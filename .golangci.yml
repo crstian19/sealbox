@@ -1,0 +1,52 @@
+version: "2"
+
+# errcheck, govet, ineffassign, staticcheck and unused are on by default in v2
+linters:
+  enable:
+    # Correctness
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - nilerr
+    - noctx
+    # Security
+    - gosec
+    # Style
+    - gocritic
+    - misspell
+    - revive
+    - unconvert
+    - unparam
+    - wastedassign
+    # Performance
+    - prealloc
+    # Guardrails
+    - depguard
+    - forbidigo
+  settings:
+    depguard:
+      rules:
+        no-weak-rand:
+          deny:
+            - pkg: math/rand
+              desc: "use crypto/rand: ids, keys and tokens must be unpredictable"
+            - pkg: math/rand/v2
+              desc: "use crypto/rand: ids, keys and tokens must be unpredictable"
+    forbidigo:
+      forbid:
+        - pattern: ^fmt\.Print.*$
+          msg: "use slog; never print request data that may contain ids or tokens"
+  exclusions:
+    rules:
+      - path: internal/
+        text: should have comment or be unexported
+        linters: [revive]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/crstian19/sealbox
