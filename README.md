@@ -16,3 +16,9 @@ post-quantum hybrid encryption (X-Wing: ML-KEM-768 + X25519).
 - [Plan and phases](the design notes)
 - [Protocol and storage spec](the protocol spec)
 - [Threat model](the design notes)
+
+## License
+
+[AGPL-3.0](LICENSE). You can run sealbox for free, internally or publicly, and brand it as you like.
+If you modify the code and offer it to others over a network, you must publish your changes under the
+same license.
