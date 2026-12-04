@@ -22,3 +22,6 @@ commit-msg:
         if echo "$body" | grep -qiE '[áéíóúñ¿¡]|\b(añade|arregla|corrige|elimina|actualiza|cambia|mejora|quita|sube|prueba|versión|imagen|fichero|mensaje|además|también|porque|desde|según|aquí|para|con|los|las|del|una|que)\b'; then
           echo "✖ Commit looks Spanish — commit messages must be in English."; exit 1
         fi
+        if grep -qiE '(co-authored-by)' "{1}"; then
+          echo "✖ Commit mentions an AI tool or model. Remove it (including Co-Authored-By trailers)."; exit 1
+        fi
