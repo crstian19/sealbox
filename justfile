@@ -3,23 +3,40 @@
 default:
     @just --list
 
-# Install hooks and toolchain
+# Install hooks, toolchain and web dependencies
 setup:
     mise install
     lefthook install
+    just web-install
 
-# Lint Go code (web lint is added with the frontend in phase 1)
-lint:
+# Lint Go and web code
+lint: go-lint web-lint
+
+# Run Go and web tests
+test: go-test web-test
+
+# Build the web UI, then the server binary with the UI embedded
+build: web-build
+    go build -trimpath -o bin/sealbox ./cmd/sealbox
+
+# Look for known vulnerabilities in Go dependencies
+vuln:
+    go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+go-lint:
     golangci-lint run ./...
 
-# Run Go tests with the race detector
-test:
+go-test:
     go test -race ./...
 
-# Build the server binary
-build:
-    go build ./...
+web-install:
+    cd web && bun install --frozen-lockfile
 
-# Look for known vulnerabilities in dependencies
-vuln:
-    go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+web-lint:
+    cd web && bun run lint && bun run check
+
+web-test:
+    cd web && bun run test
+
+web-build:
+    cd web && bun run build
