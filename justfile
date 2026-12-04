@@ -39,4 +39,4 @@ web-test:
     cd web && bun run test
 
 web-build:
-    cd web && bun run build
+    cd web && bun run build && touch build/.gitkeep
