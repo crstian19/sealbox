@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -238,5 +240,56 @@ func TestMetricsAreIsolatedPerServer(t *testing.T) {
 	get(t, a.Public, "/healthz")
 	if strings.Contains(get(t, b.Metrics, "/metrics").Body.String(), `route="/healthz"`) {
 		t.Fatal("a request on one server shows up in another server's metrics")
+	}
+}
+
+func TestOversizedHeaderGets431(t *testing.T) {
+	h, _ := newTestHandlers(t)
+	srv := NewHTTPServer("127.0.0.1:0", h.Public)
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	srv.Addr = ln.Addr().String()
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", srv.Addr)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	big := strings.Repeat("x", 32*1024)
+	req := "GET /healthz HTTP/1.1\r\nHost: " + srv.Addr + "\r\nX-Big: " + big + "\r\nConnection: close\r\n\r\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("oversized header status = %d, want 431", resp.StatusCode)
+	}
+}
+
+func TestReadiness(t *testing.T) {
+	h, _ := newTestHandlers(t)
+
+	if got := get(t, h.Public, "/readyz").Code; got != http.StatusOK {
+		t.Fatalf("readyz = %d, want 200", got)
+	}
+
+	h.BeginShutdown()
+	if got := get(t, h.Public, "/readyz").Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("readyz after BeginShutdown = %d, want 503", got)
+	}
+
+	if got := get(t, h.Public, "/healthz").Code; got != http.StatusOK {
+		t.Fatalf("healthz still 200 after BeginShutdown, got %d", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -26,15 +27,25 @@ var Version = "dev"
 
 // Handlers are the two HTTP surfaces: Public goes behind the ingress, Metrics
 // is served on its own listener so /metrics is never exposed with the app.
+// Ready reports readiness: it flips to false during drain so /readyz starts
+// returning 503 while the server is shutting down.
 type Handlers struct {
 	Public  http.Handler
 	Metrics http.Handler
+	Ready   *atomic.Bool
+}
+
+// BeginShutdown marks the server as not ready so /readyz returns 503.
+func (h Handlers) BeginShutdown() {
+	h.Ready.Store(false)
 }
 
 // New builds the handlers. spa serves every path that no API or health route
 // matches, so client-side routes such as /s/<id> reach the SPA.
 func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 	m := newMetrics()
+	ready := &atomic.Bool{}
+	ready.Store(true)
 
 	r := chi.NewRouter()
 	r.Use(requestID)
@@ -44,7 +55,13 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 	r.Use(securityHeaders)
 
 	r.Get("/healthz", ok)
-	r.Get("/readyz", ok)
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		ok(w, r)
+	})
 
 	r.Route("/api", func(api chi.Router) {
 		// Unknown API paths get a JSON 404, never the SPA shell.
@@ -70,12 +87,13 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 	})
 
 	r.NotFound(spa.ServeHTTP)
-	return Handlers{Public: r, Metrics: m.handler()}
+	return Handlers{Public: r, Metrics: m.handler(), Ready: ready}
 }
 
 // NewHTTPServer wraps h in an http.Server with timeouts that bound slow
 // clients. Large uploads (phase 2) will need per-route deadlines instead of
-// the global WriteTimeout.
+// the global WriteTimeout. The header limit follows the protocol spec §9: 16 KiB,
+// so oversized request headers get a 431 instead of eating memory.
 func NewHTTPServer(addr string, h http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,
@@ -84,7 +102,7 @@ func NewHTTPServer(addr string, h http.Handler) *http.Server {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
+		MaxHeaderBytes:    16 << 10,
 	}
 }
 
