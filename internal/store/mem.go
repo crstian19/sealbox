@@ -202,8 +202,8 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	if !hashEq(creatorToken, rec.creatorHash) {
 		return ErrNotFound
 	}
-	rec.lookupHash = sha256.Sum256(c.LookupHash)
-	rec.readHash = sha256.Sum256(c.ReadHash)
+	copy(rec.lookupHash[:], c.LookupHash)
+	copy(rec.readHash[:], c.ReadHash)
 	rec.meta = c.Meta
 	rec.envelope = clone(c.Envelope)
 	// Meta may carry upload flags; sync them onto the declared files.
@@ -469,6 +469,10 @@ func (s *memStore) updateReceiptRead(rec *memRecord, now time.Time) {
 	r.viewsLeft = rec.views
 	if r.firstReadAt.IsZero() {
 		r.firstReadAt = now
+	}
+	// When the last view is consumed, mark the receipt as read (§6.1).
+	if rec.views == 0 {
+		r.state = StateRead
 	}
 }
 

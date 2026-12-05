@@ -1,0 +1,518 @@
+// Package storetest holds the conformance suite every store backend runs:
+// the in-memory backend today, the Valkey backend (§6.1) later.
+package storetest
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/crstian19/sealbox/internal/store"
+)
+
+// Run executes every conformance case against a fresh store built by
+// newStore. Every backend must pass all of them.
+func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store) {
+	t.Helper()
+
+	t.Run("uniform error for unknown id and wrong token", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		unknown := store.ID(bytes.Repeat([]byte{0xAA}, store.IDSize))
+		wrongToken := bytes.Repeat([]byte{0xBB}, store.TokenSize)
+
+		cases := []struct {
+			name string
+			call func() error
+		}{
+			{"read unknown id", func() error { _, err := s.Read(ctx, unknown, rec.readToken); return err }},
+			{"read wrong token", func() error { _, err := s.Read(ctx, rec.id, wrongToken); return err }},
+			{"meta unknown id", func() error { _, err := s.Meta(ctx, unknown, rec.lookupToken); return err }},
+			{"meta wrong token", func() error { _, err := s.Meta(ctx, rec.id, wrongToken); return err }},
+			{"status unknown id", func() error { _, err := s.Status(ctx, unknown, wrongToken); return err }},
+			{"status wrong token", func() error { _, err := s.Status(ctx, rec.id, wrongToken); return err }},
+			{"burn unknown id", func() error { return s.Burn(ctx, unknown, wrongToken) }},
+			{"burn wrong token", func() error { return s.Burn(ctx, rec.id, wrongToken) }},
+			{"envelope wrong grant", func() error { _, err := s.Envelope(ctx, rec.id, wrongToken); return err }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				err := tc.call()
+				if !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("error = %v, want ErrNotFound", err)
+				}
+			})
+		}
+	})
+
+	t.Run("identical error value across failure kinds", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		_, errWrong := s.Read(ctx, rec.id, bytes.Repeat([]byte{0xCC}, store.TokenSize))
+		if !errors.Is(errWrong, store.ErrNotFound) {
+			t.Fatalf("wrong token: %v", errWrong)
+		}
+
+		clk.Advance(25 * time.Hour)
+		_, errExpired := s.Read(ctx, rec.id, rec.readToken)
+		if !errors.Is(errExpired, store.ErrNotFound) {
+			t.Fatalf("expired: %v", errExpired)
+		}
+
+		if !errors.Is(errWrong, errExpired) || !errors.Is(errExpired, errWrong) {
+			t.Fatalf("wrong token error %v differs from expired error %v", errWrong, errExpired)
+		}
+	})
+
+	t.Run("meta does not burn", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 2)
+
+		for range 3 {
+			_, err := s.Meta(ctx, rec.id, rec.lookupToken)
+			if err != nil {
+				t.Fatalf("meta: %v", err)
+			}
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.State != store.StateReady {
+			t.Fatalf("state = %q, want %q", st.State, store.StateReady)
+		}
+		if st.ViewsLeft != 2 {
+			t.Fatalf("views left = %d, want 2", st.ViewsLeft)
+		}
+	})
+
+	t.Run("last view deletes the record but grants stay usable", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		res, err := s.Read(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if res.ViewsLeft != 0 {
+			t.Fatalf("views left = %d, want 0", res.ViewsLeft)
+		}
+
+		if _, err := s.Read(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("second read: %v", err)
+		}
+
+		env, err := s.Envelope(ctx, rec.id, res.EnvelopeGrant.Token)
+		if err != nil {
+			t.Fatalf("envelope re-fetch: %v", err)
+		}
+		if !bytes.Equal(env.Envelope, res.Envelope) || !bytes.Equal(env.Srv, res.Srv) {
+			t.Fatal("envelope re-fetch mismatch")
+		}
+
+		clk.Advance(store.GrantTTL)
+		if _, err := s.Envelope(ctx, rec.id, res.EnvelopeGrant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("envelope after TTL: %v", err)
+		}
+	})
+
+	t.Run("burn removes grants", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 2)
+
+		res, err := s.Read(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if err := s.Burn(ctx, rec.id, rec.manage); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		if _, err := s.Envelope(ctx, rec.id, res.EnvelopeGrant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("envelope grant after burn: %v", err)
+		}
+		if _, err := s.Read(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read after burn: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status after burn: %v", err)
+		}
+		if st.State != store.StateBurned {
+			t.Fatalf("state = %q, want %q", st.State, store.StateBurned)
+		}
+	})
+
+	t.Run("failed attempts burn at the limit", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+		rec2 := reserveWithCaps(t, s, clk, store.Reservation{Views: 1, Expiry: 24 * time.Hour, MaxFailedAttempts: 2})
+		// Complete rec2 so it becomes ready; only ready records can burn on failed reads.
+		lookup2 := bytes.Repeat([]byte{0xAB}, store.TokenSize)
+		read2 := bytes.Repeat([]byte{0xCD}, store.TokenSize)
+		c2 := store.Completion{
+			LookupHash: hashOf(lookup2),
+			ReadHash:   hashOf(read2),
+			Envelope:   []byte{0x01, 0x01, 0x04},
+		}
+		if err := s.Complete(t.Context(), rec2.id, rec2.creator, c2); err != nil {
+			t.Fatalf("complete rec2: %v", err)
+		}
+		rec2.readToken = read2
+
+		wrong := bytes.Repeat([]byte{0xDD}, store.TokenSize)
+		for range 2 {
+			if _, err := s.Read(ctx, rec2.id, wrong); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("wrong read: %v", err)
+			}
+		}
+		if _, err := s.Read(ctx, rec2.id, wrong); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("wrong read at cap: %v", err)
+		}
+		if _, err := s.Read(ctx, rec2.id, rec2.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read after failed-attempt burn: %v", err)
+		}
+		st, err := s.Status(ctx, rec2.id, rec2.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.State != store.StateBurned {
+			t.Fatalf("state = %q, want %q", st.State, store.StateBurned)
+		}
+
+		// With cap off (0), wrong tokens never burn (§5).
+		for range 5 {
+			if _, err := s.Read(ctx, rec.id, wrong); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("wrong read with cap off: %v", err)
+			}
+		}
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read with cap off: %v", err)
+		}
+	})
+
+	t.Run("pending expires after 15 minutes", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if _, err := s.Read(ctx, res.ID, bytes.Repeat([]byte{0xEE}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read pending: %v", err)
+		}
+		clk.Advance(store.PendingTTL)
+		// Meta fails because the record is gone (pending expired).
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0xEE}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta after pending expiry: %v", err)
+		}
+		// Status still works: the receipt lives until the original expiry (§3.7).
+		st, err := s.Status(ctx, res.ID, res.ManageToken)
+		if err != nil {
+			t.Fatalf("status after pending expiry: %v", err)
+		}
+		if st.State != store.StateExpired {
+			t.Fatalf("state = %q, want %q", st.State, store.StateExpired)
+		}
+	})
+
+	t.Run("expiry kills the record", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+		clk.Advance(25 * time.Hour)
+		if _, err := s.Read(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read expired: %v", err)
+		}
+		if _, err := s.Meta(ctx, rec.id, rec.lookupToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta expired: %v", err)
+		}
+	})
+
+	t.Run("receipt survives burn and last read", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+
+		// Burn path: the receipt lives until the original expiry (§3.7).
+		rec := reserveReady(t, s, clk, 3)
+		if err := s.Burn(ctx, rec.id, rec.manage); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status after burn: %v", err)
+		}
+		if st.State != store.StateBurned {
+			t.Fatalf("state = %q, want %q", st.State, store.StateBurned)
+		}
+		if st.BurnedAt.IsZero() {
+			t.Fatal("burned at is zero")
+		}
+		clk.Advance(25 * time.Hour)
+		if _, err := s.Status(ctx, rec.id, rec.manage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status after receipt expiry: %v", err)
+		}
+
+		// Last-read path: the record is deleted, the receipt stays (§6.1).
+		rec2 := reserveReady(t, s, clk, 1)
+		if _, err := s.Read(ctx, rec2.id, rec2.readToken); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		st2, err := s.Status(ctx, rec2.id, rec2.manage)
+		if err != nil {
+			t.Fatalf("status after last read: %v", err)
+		}
+		if st2.State != store.StateRead {
+			t.Fatalf("state = %q, want %q", st2.State, store.StateRead)
+		}
+		if st2.FirstReadAt.IsZero() {
+			t.Fatal("first read at is zero")
+		}
+		if st2.ViewsLeft != 0 {
+			t.Fatalf("views left = %d, want 0", st2.ViewsLeft)
+		}
+	})
+
+	t.Run("status never returns envelope or srv", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.State != store.StateReady {
+			t.Fatalf("state = %q, want %q", st.State, store.StateReady)
+		}
+		if st.ViewsTotal != 1 {
+			t.Fatalf("views total = %d, want 1", st.ViewsTotal)
+		}
+	})
+
+	t.Run("complete requires creator token and pending state", func(t *testing.T) {
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		wrong := bytes.Repeat([]byte{0x11}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x88}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x99}, store.TokenSize)),
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, res.ID, wrong, c); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete with wrong creator token: %v", err)
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete on ready record: %v", err)
+		}
+	})
+
+	t.Run("files gate readiness", func(t *testing.T) {
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x22}, store.IDSize)
+		readToken := bytes.Repeat([]byte{0x78}, store.TokenSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x88}, store.TokenSize)),
+			ReadHash:   hashOf(readToken),
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if _, err := s.Read(ctx, res.ID, readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read before upload: %v", err)
+		}
+		wrong := bytes.Repeat([]byte{0x11}, store.TokenSize)
+		if err := s.MarkFileUploaded(ctx, res.ID, wrong, fileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("upload with wrong token: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("upload: %v", err)
+		}
+		// Check status is ready before consuming the view.
+		st, err := s.Status(ctx, res.ID, res.ManageToken)
+		if err != nil {
+			t.Fatalf("status after upload: %v", err)
+		}
+		if st.State != store.StateReady {
+			t.Fatalf("state = %q, want %q", st.State, store.StateReady)
+		}
+		if _, err := s.Read(ctx, res.ID, readToken); err != nil {
+			t.Fatalf("read after upload: %v", err)
+		}
+	})
+
+	t.Run("reserve rejects out-of-range input with ErrInvalid", func(t *testing.T) {
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		cases := []struct {
+			name string
+			r    store.Reservation
+		}{
+			{"zero views", store.Reservation{Views: 0, Expiry: time.Hour}},
+			{"views above hard max", store.Reservation{Views: store.MaxViews + 1, Expiry: time.Hour}},
+			{"zero expiry", store.Reservation{Views: 1}},
+			{"expiry above hard max", store.Reservation{Views: 1, Expiry: store.MaxExpiry + time.Second}},
+			{"negative failed attempts", store.Reservation{Views: 1, Expiry: time.Hour, MaxFailedAttempts: -1}},
+			{"failed attempts above hard max", store.Reservation{Views: 1, Expiry: time.Hour, MaxFailedAttempts: store.MaxFailedAttempts + 1}},
+			{"too many files", store.Reservation{Views: 1, Expiry: time.Hour, Files: manyFiles(store.MaxFiles + 1)}},
+			{"bad file id size", store.Reservation{Views: 1, Expiry: time.Hour, Files: []store.DeclaredFile{{FileID: []byte{1, 2}, PaddedSize: 256}}}},
+			{"zero padded size", store.Reservation{Views: 1, Expiry: time.Hour, Files: []store.DeclaredFile{{FileID: bytes.Repeat([]byte{3}, store.IDSize), PaddedSize: 0}}}},
+			{"duplicate file id", store.Reservation{Views: 1, Expiry: time.Hour, Files: []store.DeclaredFile{
+				{FileID: bytes.Repeat([]byte{4}, store.IDSize), PaddedSize: 256},
+				{FileID: bytes.Repeat([]byte{4}, store.IDSize), PaddedSize: 512},
+			}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := s.Reserve(ctx, tc.r)
+				if !errors.Is(err, store.ErrInvalid) {
+					t.Fatalf("error = %v, want ErrInvalid", err)
+				}
+				if errors.Is(err, store.ErrNotFound) {
+					t.Fatal("bad input must never be ErrNotFound")
+				}
+			})
+		}
+	})
+
+	t.Run("read returns envelope, srv, grants and views left", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  2,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		read := bytes.Repeat([]byte{0x55}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(read),
+			Meta:       store.Meta{Files: []store.MetaFile{{FileID: fileID, PaddedSize: 256, Uploaded: true}}},
+			Envelope:   []byte{0x01, 0x01, 0x02},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		res2, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if res2.ViewsLeft != 1 {
+			t.Fatalf("views left = %d, want 1", res2.ViewsLeft)
+		}
+		if len(res2.Srv) != store.TokenSize {
+			t.Fatalf("srv length = %d, want %d", len(res2.Srv), store.TokenSize)
+		}
+		if len(res2.FileGrants) != 1 || !bytes.Equal(res2.FileGrants[0].FileID, fileID) {
+			t.Fatalf("file grants = %v", res2.FileGrants)
+		}
+		expected := clk.Now().Add(store.GrantTTL)
+		if !res2.EnvelopeGrant.ExpiresAt.Equal(expected) {
+			t.Fatalf("envelope grant expiry = %v, want %v", res2.EnvelopeGrant.ExpiresAt, expected)
+		}
+	})
+}
+
+// setup returns a store and the injected clock every case shares.
+func setup(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store) (store.Store, *fakeClock) {
+	t.Helper()
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	return newStore(t, clk), clk
+}
+
+// reserveReady reserves, completes with no files and returns the record.
+func reserveReady(t *testing.T, s store.Store, clk *fakeClock, views int) readyRec {
+	t.Helper()
+	rec := reserveWithCaps(t, s, clk, store.Reservation{Views: views, Expiry: 24 * time.Hour})
+	lookup := bytes.Repeat([]byte{0x66}, store.TokenSize)
+	read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+	c := store.Completion{
+		LookupHash: hashOf(lookup),
+		ReadHash:   hashOf(read),
+		Envelope:   []byte{0x01, 0x01, 0x03},
+	}
+	if err := s.Complete(t.Context(), rec.id, rec.creator, c); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	rec.lookupToken = lookup
+	rec.readToken = read
+	return rec
+}
+
+// reserveWithCaps reserves with the given reservation and returns the raw tokens.
+func reserveWithCaps(t *testing.T, s store.Store, _ *fakeClock, r store.Reservation) readyRec {
+	t.Helper()
+	res, err := s.Reserve(t.Context(), r)
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	return readyRec{
+		id:      res.ID,
+		creator: res.CreatorToken,
+		manage:  res.ManageToken,
+	}
+}
+
+type readyRec struct {
+	id          store.ID
+	creator     []byte
+	manage      []byte
+	lookupToken []byte
+	readToken   []byte
+}
+
+func manyFiles(n int) []store.DeclaredFile {
+	out := make([]store.DeclaredFile, n)
+	for i := range out {
+		out[i] = store.DeclaredFile{
+			FileID:     bytes.Repeat([]byte{byte(i + 1)}, store.IDSize),
+			PaddedSize: 256,
+		}
+	}
+	return out
+}
+
+// hashOf returns the SHA-256 of raw bytes.
+func hashOf(b []byte) []byte {
+	h := sha256.Sum256(b)
+	return h[:]
+}
+
+// fakeClock is an injectable clock; no test ever sleeps.
+type fakeClock struct {
+	now time.Time
+}
+
+func (c *fakeClock) Now() time.Time { return c.now }
+
+func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
