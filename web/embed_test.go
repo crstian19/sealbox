@@ -30,12 +30,12 @@ func TestNewHandler(t *testing.T) {
 		{"root is the shell", http.MethodGet, "/", 200, "<!doctype html>shell", "no-store", false},
 		{"index.html is the shell, no redirect", http.MethodGet, "/index.html", 200, "<!doctype html>shell", "no-store", false},
 		{"client route is the shell", http.MethodGet, "/s/abc", 200, "<!doctype html>shell", "no-store", false},
-		{"missing asset is the shell", http.MethodGet, "/_app/immutable/chunks/nope.js", 200, "<!doctype html>shell", "no-store", false},
-		{"directory is never listed", http.MethodGet, "/_app/immutable/chunks/", 200, "<!doctype html>shell", "no-store", false},
+		{"missing asset under _app is a plain 404", http.MethodGet, "/_app/immutable/chunks/nope.js", 404, "404 page not found\n", "", false},
+		{"missing directory under _app is a plain 404", http.MethodGet, "/_app/immutable/chunks/", 404, "404 page not found\n", "", false},
 		{"traversal stays inside", http.MethodGet, "/../../etc/passwd", 200, "<!doctype html>shell", "no-store", false},
 		{"plain file", http.MethodGet, "/robots.txt", 200, "User-agent: *", "", false},
 		{"immutable asset is cached", http.MethodGet, "/_app/immutable/chunks/a.js", 200, "js", "public, max-age=31536000, immutable", false},
-		{"mutable app file is not marked immutable", http.MethodGet, "/_app/version.json", 200, "{}", "", false},
+		{"version.json is no-cache", http.MethodGet, "/_app/version.json", 200, "{}", "no-cache", false},
 		{"post is rejected", http.MethodPost, "/", 405, "Method Not Allowed\n", "", true},
 	}
 	for _, tt := range tests {

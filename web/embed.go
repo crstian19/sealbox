@@ -41,10 +41,18 @@ func NewHandler(fsys fs.FS) http.Handler {
 			if info, err := fs.Stat(fsys, name); err == nil && info.Mode().IsRegular() {
 				if strings.HasPrefix(name, "_app/immutable/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else if name == "_app/version.json" {
+					w.Header().Set("Cache-Control", "no-cache")
 				}
 				files.ServeHTTP(w, r)
 				return
 			}
+		}
+		// Paths under _app/ that do not exist are asset misses, not client
+		// routes: serve a plain 404 so the SPA shell never leaks into them.
+		if strings.HasPrefix(name, "_app/") {
+			http.NotFound(w, r)
+			return
 		}
 		serveIndex(w, fsys)
 	})
