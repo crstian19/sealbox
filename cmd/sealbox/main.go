@@ -72,29 +72,23 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			// config.Load already rejected invalid URLs; this is unreachable.
 			return err
 		}
-		vkClient, err = valkey.NewClient(valkey.ClientOption{
-			InitAddress:       opt.InitAddress,
-			Password:          opt.Password,
-			SelectDB:          opt.SelectDB,
-			ForceSingleClient: true,
-		})
+		// Use every option the URL carries (TLS for rediss://, user,
+		// password, database). NewClient dials at once and discovers
+		// Cluster mode by itself, so an unreachable Valkey fails here and
+		// the orchestrator restarts the pod instead of serving 503s.
+		vkClient, err = valkey.NewClient(opt)
 		if err != nil {
-			// With ForceSingleClient the client is returned even when the
-			// initial dial fails; subsequent commands re-dial lazily.
-			if vkClient == nil {
-				return fmt.Errorf("valkey: %w", err)
-			}
+			return fmt.Errorf("valkey: cannot connect to %s: %w", opt.InitAddress[0], err)
 		}
-		if vkClient != nil {
-			client := vkClient // pinned for the closure below
-			readyFn = func(ctx context.Context) error {
-				return client.Do(ctx, client.B().Ping().Build()).Error()
-			}
+		client := vkClient // pinned for the closure below
+		readyFn = func(ctx context.Context) error {
+			return client.Do(ctx, client.B().Ping().Build()).Error()
 		}
 		logger.Info("store: valkey", "host", opt.InitAddress[0])
 	} else {
 		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
 		// rejects the combination otherwise). Data is lost on restart.
+		logger.Warn("store: in-memory (SEALBOX_DEV), data is lost on restart")
 		readyFn = func(context.Context) error { return nil }
 	}
 

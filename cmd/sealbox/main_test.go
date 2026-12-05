@@ -190,10 +190,9 @@ func TestRunDevInMemoryStarts(t *testing.T) {
 	}
 }
 
-// TestRunClosedValkeyPortReadyz503 asserts that a Valkey URL pointing at a
-// closed port starts the server (valkey-go dials lazily) but /readyz reports
-// 503 while /healthz stays 200.
-func TestRunClosedValkeyPortReadyz503(t *testing.T) {
+// TestRunClosedValkeyPortFails asserts that an unreachable Valkey stops
+// startup with an error instead of serving a store that cannot work.
+func TestRunClosedValkeyPortFails(t *testing.T) {
 	// Grab a free port, then close the listener so nothing serves it.
 	var lc net.ListenConfig
 	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -205,41 +204,23 @@ func TestRunClosedValkeyPortReadyz503(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	logs := &syncBuffer{}
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, envOf(map[string]string{
-			"SEALBOX_ADDR":           "127.0.0.1:0",
-			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
-			"SEALBOX_SHUTDOWN_DRAIN": "0s",
-			"SEALBOX_VALKEY_URL":     "redis://" + closedAddr + "/0",
-		}), logs)
+		done <- run(t.Context(), envOf(map[string]string{
+			"SEALBOX_ADDR":         "127.0.0.1:0",
+			"SEALBOX_METRICS_ADDR": "127.0.0.1:0",
+			"SEALBOX_VALKEY_URL":   "redis://user:hunter2@" + closedAddr + "/0",
+		}), &syncBuffer{})
 	}()
-	addrs := listeningAddrs(t, logs)
-
-	client := &http.Client{Timeout: 5 * time.Second}
-	get := func(path string) int {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addrs[0]+path, nil)
-		if err != nil {
-			t.Fatal(err)
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("run returned nil with Valkey unreachable")
 		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return -1
+		if strings.Contains(err.Error(), "hunter2") {
+			t.Fatalf("error leaks the Valkey password: %v", err)
 		}
-		defer func() { _ = resp.Body.Close() }()
-		return resp.StatusCode
-	}
-	if got := get("/readyz"); got != http.StatusServiceUnavailable {
-		t.Fatalf("readyz with a closed Valkey = %d, want 503", got)
-	}
-	if got := get("/healthz"); got != http.StatusOK {
-		t.Fatalf("healthz with a closed Valkey = %d, want 200", got)
-	}
-	cancel()
-	if err := <-done; err != nil {
-		t.Fatalf("run returned %v, want nil", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("run hung with Valkey unreachable")
 	}
 }
