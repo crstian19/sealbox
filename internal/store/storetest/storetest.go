@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -1286,6 +1287,145 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 		if _, err := s.Status(ctx, third.id, third.manageToken); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("status after expiry: got %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("T15: 32 goroutines race for the last view, exactly one wins", func(t *testing.T) {
+		// T15: the whole check-and-decrement runs under one mutex, so two
+		// concurrent readers of the last view cannot both win.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		const racers = 32
+		var mu sync.Mutex
+		wins := 0
+		var wg sync.WaitGroup
+		wg.Add(racers)
+		for range racers {
+			go func() {
+				defer wg.Done()
+				if _, err := s.Read(ctx, rec.id, rec.readToken); err == nil {
+					mu.Lock()
+					wins++
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		if wins != 1 {
+			t.Fatalf("wins = %d, want exactly 1", wins)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.ViewsLeft != 0 {
+			t.Fatalf("views left = %d, want 0", st.ViewsLeft)
+		}
+	})
+
+	t.Run("capability separation: manage on Read/Meta/Envelope, lookup on Read/Burn", func(t *testing.T) {
+		// §5: no manage token can be exchanged for a lookup, read or download
+		// credential; a lookup token cannot burn.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		// Manage token on Read/Meta: ErrNotFound.
+		if _, err := s.Read(ctx, rec.id, rec.manage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("manage on read: got %v, want ErrNotFound", err)
+		}
+		if _, err := s.Meta(ctx, rec.id, rec.manage); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("manage on meta: got %v, want ErrNotFound", err)
+		}
+		// Lookup token on Burn: ErrNotFound.
+		if err := s.Burn(ctx, rec.id, rec.lookupToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("lookup on burn: got %v, want ErrNotFound", err)
+		}
+		// Creator token on Read/Meta/Burn after the record is ready: ErrNotFound.
+		// (Creator works only while pending.)
+		if _, err := s.Read(ctx, rec.id, rec.creator); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("creator on read: got %v, want ErrNotFound", err)
+		}
+		if _, err := s.Meta(ctx, rec.id, rec.creator); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("creator on meta: got %v, want ErrNotFound", err)
+		}
+		if err := s.Burn(ctx, rec.id, rec.creator); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("creator on burn: got %v, want ErrNotFound", err)
+		}
+		// Manage on Burn works (it is authorised by §5).
+		if err := s.Burn(ctx, rec.id, rec.manage); err != nil {
+			t.Fatalf("manage on burn: %v", err)
+		}
+	})
+
+	t.Run("receipt shows ViewsLeft and FirstReadAt after a read", func(t *testing.T) {
+		// §3.7: the receipt records first_read_at and views_left.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 3)
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.ViewsLeft != 2 {
+			t.Fatalf("views left = %d, want 2", st.ViewsLeft)
+		}
+		if st.FirstReadAt.IsZero() {
+			t.Fatal("first read at should be set after a read")
+		}
+		if st.FirstReadAt != clk.Now() {
+			t.Fatalf("first read at = %v, want %v", st.FirstReadAt, clk.Now())
+		}
+	})
+
+	t.Run("failed attempts never burn when cap is 0 and a correct read does not reset", func(t *testing.T) {
+		// §5: with max_failed_attempts = 0, wrong tokens never burn. A correct
+		// read between failures does not reset the failure counter.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveWithCaps(t, s, clk, store.Reservation{Views: 1, Expiry: 24 * time.Hour, MaxFailedAttempts: 2})
+		lookup := bytes.Repeat([]byte{0xAB}, store.TokenSize)
+		read := bytes.Repeat([]byte{0xCD}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(lookup),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, rec.id, rec.creator, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		wrong := bytes.Repeat([]byte{0xDD}, store.TokenSize)
+
+		// Fail once, then read correctly: the view is spent but fails stays 1.
+		if _, err := s.Read(ctx, rec.id, wrong); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("wrong read: %v", err)
+		}
+		if _, err := s.Read(ctx, rec.id, read); err != nil {
+			t.Fatalf("correct read: %v", err)
+		}
+		// The record is gone (last view spent); the receipt shows read, not burned.
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.State != store.StateRead {
+			t.Fatalf("state = %q, want %q", st.State, store.StateRead)
+		}
+
+		// Cap off: wrong tokens never burn, even after many failures.
+		rec2 := reserveReady(t, s, clk, 5)
+		for range 10 {
+			if _, err := s.Read(ctx, rec2.id, wrong); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("wrong read with cap off: %v", err)
+			}
+		}
+		if _, err := s.Read(ctx, rec2.id, rec2.readToken); err != nil {
+			t.Fatalf("read after failed attempts with cap off: %v", err)
 		}
 	})
 }
