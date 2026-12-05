@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/web"
@@ -33,30 +35,33 @@ func run() error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(logger)
 
-	srv := server.NewHTTPServer(cfg.Addr, server.New(cfg, logger, web.Handler()))
+	h := server.New(cfg, logger, web.Handler())
+	servers := []*http.Server{
+		server.NewHTTPServer(cfg.Addr, h.Public),
+		server.NewHTTPServer(cfg.MetricsAddr, h.Metrics),
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("listening", "addr", cfg.Addr)
-		errCh <- srv.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
+	// The first listener to fail cancels gctx, which shuts every server down.
+	g, gctx := errgroup.WithContext(ctx)
+	for _, srv := range servers {
+		g.Go(func() error {
+			logger.Info("listening", "addr", srv.Addr)
+			if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		})
+		g.Go(func() error {
+			<-gctx.Done()
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(gctx), shutdownTimeout)
+			defer cancel()
+			return srv.Shutdown(shutdownCtx)
+		})
 	}
-
-	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return err
-	}
-	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
+	if err := g.Wait(); err != nil {
 		return err
 	}
 	logger.Info("stopped")

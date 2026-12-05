@@ -20,6 +20,12 @@ var spaStub = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 
 func newTestHandler(t *testing.T) (http.Handler, *bytes.Buffer) {
 	t.Helper()
+	h, logs := newTestHandlers(t)
+	return h.Public, logs
+}
+
+func newTestHandlers(t *testing.T) (Handlers, *bytes.Buffer) {
+	t.Helper()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	return New(config.Config{}, logger, spaStub), &logs
@@ -87,7 +93,7 @@ func TestSecurityHeaders(t *testing.T) {
 				}
 			}
 			if noStore := got.Get("Cache-Control") == "no-store"; noStore != tt.wantNoStore {
-				t.Errorf("Cache-Control no-store = %v, want %v", noStore, noStore)
+				t.Errorf("Cache-Control no-store = %v, want %v", noStore, tt.wantNoStore)
 			}
 		})
 	}
@@ -120,122 +126,78 @@ func TestRequestLogUsesRoutePattern(t *testing.T) {
 
 func TestRequestID(t *testing.T) {
 	h, logs := newTestHandler(t)
+	seen := map[string]bool{}
+	for _, inbound := range []string{"", "attacker\ninjected"} {
+		logs.Reset()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil)
+		if inbound != "" {
+			req.Header.Set("X-Request-Id", inbound)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
 
-	tests := []struct {
-		name      string
-		header    string
-		wantInLog string // substring that must appear in the logs
-	}{
-		{
-			name:      "no header generates a request_id",
-			header:    "",
-			wantInLog: `"request_id"`,
-		},
-		{
-			name:      "X-Request-Id is echoed back",
-			header:    "my-id",
-			wantInLog: `my-id`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			logs.Reset()
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil)
-			if tt.header != "" {
-				req.Header.Set("X-Request-Id", tt.header)
-			}
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, req)
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
-			}
-			body := logs.String()
-			if !strings.Contains(body, tt.wantInLog) {
-				t.Fatalf("logs = %q, want it to contain %q", body, tt.wantInLog)
-			}
-		})
+		var entry struct {
+			RequestID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+			t.Fatalf("log line is not JSON: %v", err)
+		}
+		if len(entry.RequestID) != 26 {
+			t.Fatalf("request_id = %q, want a 26-char random id", entry.RequestID)
+		}
+		if got := rec.Header().Get("X-Request-Id"); got != entry.RequestID {
+			t.Fatalf("X-Request-Id = %q, want the logged id %q", got, entry.RequestID)
+		}
+		if seen[entry.RequestID] {
+			t.Fatalf("request_id %q repeated", entry.RequestID)
+		}
+		seen[entry.RequestID] = true
 	}
 }
 
 func TestMetrics(t *testing.T) {
-	h, _ := newTestHandler(t)
+	h, _ := newTestHandlers(t)
 
-	tests := []struct {
-		name        string
-		path        string
-		wantStatus  int
-		contains    []string // substrings expected in body
-		notContains []string // substrings expected NOT in body
-	}{
-		{
-			name:       "/metrics returns 200",
-			path:       "/metrics",
-			wantStatus: http.StatusOK,
-			contains: []string{
-				"sealbox_http_requests_total",
-				"sealbox_http_request_duration_seconds",
-			},
-		},
-		{
-			name:       "/s/<id> produces route=spa, never secret id",
-			path:       "/s/c2VjcmV0LWlk",
-			wantStatus: http.StatusOK,
-			notContains: []string{
-				"c2VjcmV0LWlk", // raw id must never appear in metrics
-			},
-		},
+	get(t, h.Public, "/healthz")
+	get(t, h.Public, "/s/c2VjcmV0LWlk")
+	req := httptest.NewRequestWithContext(t.Context(), "PROPFIND", "/healthz", nil)
+	h.Public.ServeHTTP(httptest.NewRecorder(), req)
+
+	rec := get(t, h.Metrics, "/metrics")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics status = %d, want 200", rec.Code)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			rec := get(t, h, tt.path)
-			if rec.Code != tt.wantStatus {
-				t.Fatalf("GET %s status = %d, want %d", tt.path, rec.Code, tt.wantStatus)
-			}
-			body := rec.Body.String()
-			for _, want := range tt.contains {
-				if !strings.Contains(body, want) {
-					t.Fatalf("metrics body does not contain %q (first 512 bytes: %q)", want, body[:min(512, len(body))])
-				}
-			}
-			for _, notWant := range tt.notContains {
-				if strings.Contains(body, notWant) {
-					t.Fatalf("metrics body contains forbidden %q (first 512 bytes: %q)", notWant, body[:min(512, len(body))])
-				}
-			}
-		})
+	body := rec.Body.String()
+	for _, want := range []string{
+		`sealbox_http_requests_total{code="2xx",method="GET",route="/healthz"} 1`,
+		`sealbox_http_requests_total{code="2xx",method="GET",route="spa"} 1`,
+		`method="other"`,
+		`sealbox_http_request_duration_seconds_bucket`,
+		`go_goroutines`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics output lacks %q", want)
+		}
+	}
+	for _, leak := range []string{"c2VjcmV0LWlk", "PROPFIND"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("metrics output contains %q", leak)
+		}
 	}
 }
 
-func TestMetricsRouteLabel(t *testing.T) {
-	h, _ := newTestHandler(t)
-
-	// Hit a route that matches a chi pattern
-	get(t, h, "/healthz")
-	// Hit the SPA fallback
-	get(t, h, "/s/c2VjcmV0")
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
-	body := rec.Body.String()
-
-	// Both metrics names must be present
-	for _, name := range []string{"sealbox_http_requests_total", "sealbox_http_request_duration_seconds"} {
-		if !strings.Contains(body, name) {
-			t.Fatalf("missing metric %q", name)
-		}
+func TestMetricsNotOnPublicHandler(t *testing.T) {
+	h, _ := newTestHandlers(t)
+	if body := get(t, h.Public, "/metrics").Body.String(); body != "spa" {
+		t.Fatalf("public /metrics = %q, want the SPA fallback", body)
 	}
+}
 
-	// The SPA fallback route label "spa" must appear in the output
-	if !strings.Contains(body, `route="spa"`) {
-		t.Fatalf("metrics body missing route=\"spa\"")
-	}
-
-	// The raw path /s/c2VjcmV0 must NOT appear anywhere in metrics output
-	if strings.Contains(body, "c2VjcmV0") {
-		t.Fatalf("raw path secret id leaked into metrics: %s", body)
+func TestMetricsAreIsolatedPerServer(t *testing.T) {
+	a, _ := newTestHandlers(t)
+	b, _ := newTestHandlers(t)
+	get(t, a.Public, "/healthz")
+	if strings.Contains(get(t, b.Metrics, "/metrics").Body.String(), `route="/healthz"`) {
+		t.Fatal("a request on one server shows up in another server's metrics")
 	}
 }
