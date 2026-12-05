@@ -1,0 +1,537 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"sync"
+	"time"
+)
+
+// NewMemory returns an in-memory Store for development and tests. It is
+// safe for concurrent use; Read is atomic (§6.1, T15).
+func NewMemory(clock Clock) Store {
+	return &memStore{
+		clock:      clock,
+		ids:        make(map[string]*memRecord),
+		receipts:   make(map[string]*memReceipt),
+		tombstones: make(map[string]time.Time),
+		grants:     make(map[[sha256.Size]byte]*memGrant),
+	}
+}
+
+// memStore is the in-memory backend. One mutex guards every map: the read
+// path holds it across check-and-decrement, so two concurrent readers of the
+// last view cannot both win (T15).
+type memStore struct {
+	clock      Clock
+	mu         sync.Mutex
+	ids        map[string]*memRecord
+	receipts   map[string]*memReceipt
+	tombstones map[string]time.Time
+	grants     map[[sha256.Size]byte]*memGrant
+}
+
+// memRecord is one secret record (§6.1 sb:{<id>}:s).
+type memRecord struct {
+	id                string
+	creatorHash       [sha256.Size]byte
+	manageHash        [sha256.Size]byte
+	lookupHash        [sha256.Size]byte
+	readHash          [sha256.Size]byte
+	srv               []byte
+	envelope          []byte
+	views             int
+	fails             int
+	meta              Meta
+	files             []memFile
+	state             State
+	createdAt         time.Time
+	expiresAt         time.Time
+	maxFailedAttempts int
+	pendingUntil      time.Time
+	firstReadAt       time.Time
+	burnedAt          time.Time
+}
+
+// memFile is one declared file with its upload status (§6.1 files field).
+type memFile struct {
+	fileID     []byte
+	paddedSize uint64
+	uploaded   bool
+}
+
+// memReceipt is the status record (§3.7 sb:{<id>}:r). It lives until the
+// original expiry, even after a burn or the last read.
+type memReceipt struct {
+	manageHash  [sha256.Size]byte
+	state       State
+	viewsLeft   int
+	viewsTotal  int
+	createdAt   time.Time
+	expiresAt   time.Time
+	firstReadAt time.Time
+	burnedAt    time.Time
+}
+
+// memGrant is one envelope or download grant (§6.1). Grants are looked up by
+// the hash of the raw token, never by the raw token; a record index links
+// every grant of one secret so a burn can delete them together (§5).
+type memGrant struct {
+	kind      grantKind
+	id        string
+	fileID    []byte
+	envelope  []byte
+	srv       []byte
+	expiresAt time.Time
+}
+
+type grantKind uint8
+
+const (
+	grantEnvelope grantKind = iota
+	grantFile
+)
+
+// Reserve validates the reservation (§9 bounds) and creates a pending record
+// with server-generated id, creator token, manage token and srv (§2).
+func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error) {
+	if err := ctx.Err(); err != nil {
+		return Reserved{}, err
+	}
+	if r.Views < 1 || r.Views > MaxViews {
+		return Reserved{}, ErrInvalidf("views out of range")
+	}
+	if r.Expiry <= 0 || r.Expiry > MaxExpiry {
+		return Reserved{}, ErrInvalidf("expiry out of range")
+	}
+	if r.MaxFailedAttempts < 0 || r.MaxFailedAttempts > MaxFailedAttempts {
+		return Reserved{}, ErrInvalidf("max failed attempts out of range")
+	}
+	if len(r.Files) > MaxFiles {
+		return Reserved{}, ErrInvalidf("too many declared files")
+	}
+	seen := make(map[[IDSize]byte]struct{}, len(r.Files))
+	for _, f := range r.Files {
+		if len(f.FileID) != IDSize {
+			return Reserved{}, ErrInvalidf("file id must be %d bytes", IDSize)
+		}
+		if f.PaddedSize == 0 || f.PaddedSize > MaxDeclaredSize {
+			return Reserved{}, ErrInvalidf("declared padded size out of range")
+		}
+		key := [IDSize]byte{}
+		copy(key[:], f.FileID)
+		if _, dup := seen[key]; dup {
+			return Reserved{}, ErrInvalidf("duplicate declared file id")
+		}
+		seen[key] = struct{}{}
+	}
+
+	id, err := randomBytes(IDSize)
+	if err != nil {
+		return Reserved{}, err
+	}
+	creator, err := randomBytes(TokenSize)
+	if err != nil {
+		return Reserved{}, err
+	}
+	manage, err := randomBytes(TokenSize)
+	if err != nil {
+		return Reserved{}, err
+	}
+	srv, err := randomBytes(TokenSize)
+	if err != nil {
+		return Reserved{}, err
+	}
+
+	now := s.clock.Now()
+	files := make([]memFile, len(r.Files))
+	for i, f := range r.Files {
+		files[i] = memFile{fileID: clone(f.FileID), paddedSize: f.PaddedSize}
+	}
+
+	idStr := string(id)
+	rec := &memRecord{
+		id:                idStr,
+		creatorHash:       sha256.Sum256(creator),
+		manageHash:        sha256.Sum256(manage),
+		srv:               srv,
+		views:             r.Views,
+		files:             files,
+		state:             StatePending,
+		createdAt:         now,
+		expiresAt:         now.Add(r.Expiry),
+		maxFailedAttempts: r.MaxFailedAttempts,
+		pendingUntil:      now.Add(PendingTTL),
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ids[idStr] = rec
+	s.receipts[idStr] = &memReceipt{
+		manageHash: rec.manageHash,
+		state:      StatePending,
+		viewsLeft:  r.Views,
+		viewsTotal: r.Views,
+		createdAt:  now,
+		expiresAt:  rec.expiresAt,
+	}
+	return Reserved{ID: ID(id), CreatorToken: creator, ManageToken: manage}, nil
+}
+
+// Complete stores the token hashes, metadata and envelope while pending and
+// turns the record ready when every declared file is uploaded (§3.1).
+func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c Completion) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(c.LookupHash) != sha256.Size || len(c.ReadHash) != sha256.Size {
+		return ErrInvalidf("token hashes must be %d bytes", sha256.Size)
+	}
+	if len(c.Envelope) == 0 {
+		return ErrInvalidf("envelope is empty")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.live(string(id), s.clock.Now())
+	if rec == nil || rec.state != StatePending {
+		return ErrNotFound
+	}
+	if !hashEq(creatorToken, rec.creatorHash) {
+		return ErrNotFound
+	}
+	rec.lookupHash = sha256.Sum256(c.LookupHash)
+	rec.readHash = sha256.Sum256(c.ReadHash)
+	rec.meta = c.Meta
+	rec.envelope = clone(c.Envelope)
+	// Meta may carry upload flags; sync them onto the declared files.
+	for _, mf := range rec.meta.Files {
+		for i := range rec.files {
+			if equalBytes(rec.files[i].fileID, mf.FileID) {
+				rec.files[i].uploaded = mf.Uploaded
+			}
+		}
+	}
+	if s.allUploaded(rec) {
+		rec.state = StateReady
+		s.updateReceiptState(rec)
+	}
+	return nil
+}
+
+// MarkFileUploaded marks one declared file uploaded, authorised by the
+// creator token, while the record is pending (§3.1 step 4).
+func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []byte, fileID []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.live(string(id), s.clock.Now())
+	if rec == nil || rec.state != StatePending {
+		return ErrNotFound
+	}
+	if !hashEq(creatorToken, rec.creatorHash) {
+		return ErrNotFound
+	}
+	found := false
+	for i := range rec.files {
+		if equalBytes(rec.files[i].fileID, fileID) {
+			rec.files[i].uploaded = true
+			found = true
+		}
+	}
+	if !found {
+		return ErrNotFound
+	}
+	if s.allUploaded(rec) {
+		rec.state = StateReady
+		s.updateReceiptState(rec)
+	}
+	return nil
+}
+
+// Meta returns the public metadata for the lookup token (§3.3). It never
+// burns and never reads.
+func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, error) {
+	if err := ctx.Err(); err != nil {
+		return Meta{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.live(string(id), s.clock.Now())
+	if rec == nil || rec.state != StateReady {
+		return Meta{}, ErrNotFound
+	}
+	if !hashEq(lookupToken, rec.lookupHash) {
+		return Meta{}, ErrNotFound
+	}
+	return cloneMeta(rec.meta), nil
+}
+
+// Read performs one atomic view (§6.1). Two concurrent readers of the last
+// view cannot both win: the whole check-and-decrement runs under one mutex.
+func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ReadResult{}, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	rec := s.live(string(id), now)
+	if rec == nil || rec.state != StateReady {
+		return ReadResult{}, ErrNotFound
+	}
+	if !hashEq(readToken, rec.readHash) {
+		rec.fails++
+		if rec.maxFailedAttempts > 0 && rec.fails >= rec.maxFailedAttempts {
+			s.burnLocked(rec, now)
+		}
+		return ReadResult{}, ErrNotFound
+	}
+	if rec.views <= 0 {
+		return ReadResult{}, ErrNotFound
+	}
+	rec.views--
+	if rec.firstReadAt.IsZero() {
+		rec.firstReadAt = now
+	}
+	s.updateReceiptRead(rec, now)
+
+	grantExpiry := now.Add(GrantTTL)
+	envGrant, err := s.newGrant(grantEnvelope, rec.id, nil, rec.envelope, rec.srv, grantExpiry)
+	if err != nil {
+		return ReadResult{}, err
+	}
+	result := ReadResult{
+		Envelope:      clone(rec.envelope),
+		Srv:           clone(rec.srv),
+		EnvelopeGrant: Grant{Token: envGrant.raw, ExpiresAt: grantExpiry},
+		ViewsLeft:     rec.views,
+	}
+	for _, f := range rec.files {
+		g, err := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
+		if err != nil {
+			return ReadResult{}, err
+		}
+		result.FileGrants = append(result.FileGrants, FileGrant{
+			FileID: clone(f.fileID),
+			Grant:  Grant{Token: g.raw, ExpiresAt: grantExpiry},
+		})
+	}
+	if rec.views == 0 {
+		// Delete the record and keep a tombstone for the grant TTL (§6.1).
+		delete(s.ids, rec.id)
+		s.tombstones[rec.id] = grantExpiry
+	}
+	return result, nil
+}
+
+// Envelope re-fetches the envelope and srv with one envelope grant (§5).
+func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeResult, error) {
+	if err := ctx.Err(); err != nil {
+		return EnvelopeResult{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	key := string(id)
+	g := s.grants[hash(grant)]
+	if g == nil || g.kind != grantEnvelope || g.id != key || !g.expiresAt.After(now) {
+		return EnvelopeResult{}, ErrNotFound
+	}
+	return EnvelopeResult{Envelope: clone(g.envelope), Srv: clone(g.srv)}, nil
+}
+
+// Status returns the receipt (§3.7). It never returns the envelope, srv or
+// metadata.
+func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Status, error) {
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	rec := s.receipts[string(id)]
+	if rec == nil || !rec.expiresAt.After(now) {
+		return Status{}, ErrNotFound
+	}
+	if !hashEq(manageToken, rec.manageHash) {
+		return Status{}, ErrNotFound
+	}
+	state := rec.state
+	if state != StateBurned && !rec.expiresAt.After(now) {
+		state = StateExpired
+	}
+	if live := s.ids[string(id)]; live != nil && live.state == StateReady {
+		state = StateReady
+	}
+	return Status{
+		State:       state,
+		ViewsLeft:   rec.viewsLeft,
+		ViewsTotal:  rec.viewsTotal,
+		CreatedAt:   rec.createdAt,
+		ExpiresAt:   rec.expiresAt,
+		FirstReadAt: rec.firstReadAt,
+		BurnedAt:    rec.burnedAt,
+	}, nil
+}
+
+// Burn deletes the record, every outstanding grant and the tombstone (§5).
+// Authorised by the read token or the manage token.
+func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	rec := s.live(string(id), now)
+	if rec == nil {
+		return ErrNotFound
+	}
+	if !hashEq(token, rec.readHash) && !hashEq(token, rec.manageHash) {
+		return ErrNotFound
+	}
+	s.burnLocked(rec, now)
+	return nil
+}
+
+// burnLocked deletes the record, grants and tombstone, and marks the receipt
+// burned. The receipt lives until the original expiry (§3.7).
+func (s *memStore) burnLocked(rec *memRecord, now time.Time) {
+	rec.state = StateBurned
+	rec.burnedAt = now
+	delete(s.ids, rec.id)
+	delete(s.tombstones, rec.id)
+	for key, g := range s.grants {
+		if g.id == rec.id {
+			delete(s.grants, key)
+		}
+	}
+	s.updateReceiptState(rec)
+}
+
+// live returns the record if it exists and is not expired, burned or past its
+// pending TTL. Expired records are marked and removed here so every entry
+// point sees the same state (§6.1, §3.1).
+func (s *memStore) live(key string, now time.Time) *memRecord {
+	rec := s.ids[key]
+	if rec == nil {
+		return nil
+	}
+	if rec.state == StatePending && !now.Before(rec.pendingUntil) {
+		rec.state = StateExpired
+		s.updateReceiptState(rec)
+		delete(s.ids, key)
+		return nil
+	}
+	if !now.Before(rec.expiresAt) {
+		rec.state = StateExpired
+		s.updateReceiptState(rec)
+		delete(s.ids, key)
+		return nil
+	}
+	if rec.state == StateBurned {
+		return nil
+	}
+	return rec
+}
+
+func (s *memStore) allUploaded(rec *memRecord) bool {
+	for _, f := range rec.files {
+		if !f.uploaded {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *memStore) updateReceiptState(rec *memRecord) {
+	r := s.receipts[rec.id]
+	if r == nil {
+		return
+	}
+	r.state = rec.state
+	r.viewsLeft = rec.views
+	r.firstReadAt = rec.firstReadAt
+	r.burnedAt = rec.burnedAt
+}
+
+func (s *memStore) updateReceiptRead(rec *memRecord, now time.Time) {
+	r := s.receipts[rec.id]
+	if r == nil {
+		return
+	}
+	r.viewsLeft = rec.views
+	if r.firstReadAt.IsZero() {
+		r.firstReadAt = now
+	}
+}
+
+// newGrant creates a random-token grant and stores it by token hash. The raw
+// token is returned once; only its hash is stored (§6.1).
+func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) (*storedGrant, error) {
+	raw, err := randomBytes(TokenSize)
+	if err != nil {
+		return nil, err
+	}
+	s.grants[hash(raw)] = &memGrant{
+		kind:      kind,
+		id:        id,
+		fileID:    clone(fileID),
+		envelope:  clone(envelope),
+		srv:       clone(srv),
+		expiresAt: expiry,
+	}
+	return &storedGrant{raw: raw, kind: kind, fileID: clone(fileID), envelope: clone(envelope), srv: clone(srv), expiresAt: expiry}, nil
+}
+
+type storedGrant struct {
+	raw       []byte
+	kind      grantKind
+	fileID    []byte
+	envelope  []byte
+	srv       []byte
+	expiresAt time.Time
+}
+
+func randomBytes(n int) ([]byte, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func hash(b []byte) [sha256.Size]byte { return sha256.Sum256(b) }
+
+// hashEq compares the SHA-256 of a raw token with a stored hash in constant
+// time. The tokens are 256-bit random values, so a plain hash is enough (§3.3).
+func hashEq(token []byte, stored [sha256.Size]byte) bool {
+	h := sha256.Sum256(token)
+	return subtle.ConstantTimeCompare(h[:], stored[:]) == 1
+}
+
+func equalBytes(a, b []byte) bool {
+	return subtle.ConstantTimeCompare(a, b) == 1
+}
+
+func clone(b []byte) []byte {
+	if b == nil {
+		return nil
+	}
+	out := make([]byte, len(b))
+	copy(out, b)
+	return out
+}
+
+func cloneMeta(m Meta) Meta {
+	out := m
+	out.Files = make([]MetaFile, len(m.Files))
+	copy(out.Files, m.Files)
+	return out
+}
