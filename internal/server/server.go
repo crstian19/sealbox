@@ -43,24 +43,33 @@ func (h Handlers) BeginShutdown() {
 
 // Deps is the set of dependencies for server.New. Logger and SPA are mandatory;
 // Store and SecretConfig are optional (nil means the secret endpoints are not
-// registered).
+// registered). Ready is an optional probe run on every /readyz request; when
+// nil, /readyz only checks the shutdown flag.
 type Deps struct {
 	Logger       *slog.Logger
 	SPA          http.Handler
 	Store        store.Store
 	SecretConfig *secret.Config
+	// Ready probes the backing store with a short timeout. A non-nil error
+	// makes /readyz answer 503. Never called after BeginShutdown.
+	Ready func(ctx context.Context) error
 }
+
+// readyTimeout bounds the store probe in /readyz, so a slow or dead store
+// cannot hold an HTTP request open.
+const readyTimeout = 2 * time.Second
 
 // New builds the handlers. dep is the collection of dependencies; logger is
 // the slog logger, spa serves every path that no API or health route matches,
 // so client-side routes such as /s/<id> reach the SPA.
 func New(dep Deps) Handlers {
-	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig)
+	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.Ready)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
 // behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config) Handlers {
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, readyFn func(context.Context) error) Handlers {
+
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -76,6 +85,14 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 		if !ready.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
+		}
+		if readyFn != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+			defer cancel()
+			if err := readyFn(ctx); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 		}
 		ok(w, r)
 	})

@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -206,7 +207,7 @@ func TestObservePanicIsLoggedAs500(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	h := newHandlers(logger, spaStub, func(r chi.Router) {
 		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("boom") })
-	}, nil, nil)
+	}, nil, nil, nil)
 
 	rec := get(t, h.Public, "/boom")
 	if rec.Code != http.StatusInternalServerError {
@@ -286,6 +287,52 @@ func TestReadiness(t *testing.T) {
 
 	if got := get(t, h.Public, "/healthz").Code; got != http.StatusOK {
 		t.Fatalf("healthz still 200 after BeginShutdown, got %d", got)
+	}
+}
+
+func TestReadinessWithReadyHook(t *testing.T) {
+	tests := []struct {
+		name       string
+		readyErr   error
+		wantStatus int
+	}{
+		{"ready hook succeeds", nil, http.StatusOK},
+		{"ready hook fails", fmt.Errorf("valkey down"), http.StatusServiceUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			h := New(Deps{
+				Logger: logger,
+				SPA:    spaStub,
+				Store:  store.NewMemory(storetestClock{}),
+				Ready:  func(context.Context) error { return tt.readyErr },
+			})
+			if got := get(t, h.Public, "/readyz").Code; got != tt.wantStatus {
+				t.Fatalf("readyz = %d, want %d", got, tt.wantStatus)
+			}
+			if got := get(t, h.Public, "/healthz").Code; got != http.StatusOK {
+				t.Fatalf("healthz = %d, want 200", got)
+			}
+		})
+	}
+}
+
+func TestReadinessReadyHookTimeout(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	h := New(Deps{
+		Logger: logger,
+		SPA:    spaStub,
+		Store:  store.NewMemory(storetestClock{}),
+		Ready: func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	})
+	if got := get(t, h.Public, "/readyz").Code; got != http.StatusServiceUnavailable {
+		t.Fatalf("readyz with a timed-out hook = %d, want 503", got)
 	}
 }
 
