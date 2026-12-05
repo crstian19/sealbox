@@ -9,8 +9,10 @@ import (
 var ErrInvalidPadding = errors.New("suite1: invalid padding")
 
 // maxPayloadLen bounds the payload length that PaddedLen accepts, so the
-// arithmetic below cannot overflow.
-const maxPayloadLen = 1 << 31 // 2 GiB of payload, far above any limit (§9)
+// arithmetic below cannot overflow. It is deliberately below 2^31 so the
+// bound and every derived length fit a 32-bit int (GOARCH=386); it is still
+// far above every limit in spec §9.
+const maxPayloadLen = 1 << 30 // 1 GiB of payload
 
 // padme returns the Padmé bucket for L >= 2
 // (https://petsymposium.org/2019/files/papers/issue4/popets-2019-0056.pdf).

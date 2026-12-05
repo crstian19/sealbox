@@ -141,3 +141,64 @@ func TestUnpadStrict(t *testing.T) {
 		})
 	}
 }
+
+// TestUnpadMutationRejection verifies that mutating a valid padded block in
+// any way that breaks the strict padding invariant is rejected.
+func TestUnpadMutationRejection(t *testing.T) {
+	// Use a payload that crosses the bucket boundary (256 → PaddedLen 272)
+	// so the padded block has padding bytes we can mutate.
+	payload := bytes.Repeat([]byte("x"), 256) // PaddedLen 272
+	valid, err := Pad(payload)
+	if err != nil {
+		t.Fatalf("Pad: %v", err)
+	}
+	marker := len(payload) // 256
+	if len(valid) != 272 {
+		t.Fatalf("expected padded len 272, got %d", len(valid))
+	}
+
+	tests := []struct {
+		name  string
+		input []byte
+	}{
+		{
+			"non-zero padding byte",
+			func() []byte {
+				b := append([]byte(nil), valid...)
+				b[marker+1] = 0x01 // replace a zero with 0x01
+				return b
+			}(),
+		},
+		{
+			"dropped trailing zero",
+			func() []byte {
+				return valid[:len(valid)-1]
+			}(),
+		},
+		{
+			"added trailing zero",
+			func() []byte {
+				return append(append([]byte(nil), valid...), 0x00)
+			}(),
+		},
+		{
+			"last non-zero byte not 0x80",
+			func() []byte {
+				b := append([]byte(nil), valid...)
+				b[marker] = 0x7f // replace 0x80 with 0x7f
+				return b
+			}(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Unpad(tt.input)
+			if err == nil {
+				t.Fatalf("Unpad accepted mutated input %q", tt.name)
+			}
+			if !errors.Is(err, ErrInvalidPadding) {
+				t.Fatalf("err = %v, want ErrInvalidPadding", err)
+			}
+		})
+	}
+}
