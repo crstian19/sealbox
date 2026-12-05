@@ -136,10 +136,13 @@ func TestStreamVectors(t *testing.T) {
 				}
 			}
 
-			dec := NewFileDecryptor(root, srv, secretID, fileID, bytes.NewReader(blobBytes))
-			got, err := io.ReadAll(dec)
+			dec, err := NewFileDecryptor(root, srv, secretID, fileID, cv.FileLen, bytes.NewReader(blobBytes))
+			got, rerr := io.ReadAll(dec)
 			if err != nil {
-				t.Fatalf("ReadAll: %v", err)
+				t.Fatalf("NewFileDecryptor: %v", err)
+			}
+			if rerr != nil {
+				t.Fatalf("ReadAll: %v", rerr)
 			}
 			if !bytes.Equal(got, plain) {
 				t.Fatalf("round-trip mismatch: got %d bytes, want %d", len(got), len(plain))
