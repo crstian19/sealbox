@@ -276,6 +276,45 @@ type Store interface {
 	HasTombstone(ctx context.Context, id ID) (bool, error)
 }
 
+// ValidateReservation is the shared input validation used by every Reserve
+// implementation (§9). Bad input is ErrInvalid, never ErrNotFound. Exported so
+// backends in other packages (valkeystore) can reuse it.
+func ValidateReservation(r Reservation) error {
+	if r.Views < 1 || r.Views > MaxViews {
+		return ErrInvalidf("views out of range")
+	}
+	if r.Expiry <= 0 || r.Expiry > MaxExpiry {
+		return ErrInvalidf("expiry out of range")
+	}
+	if r.MaxFailedAttempts < 0 || r.MaxFailedAttempts > MaxFailedAttempts {
+		return ErrInvalidf("max failed attempts out of range")
+	}
+	if len(r.Files) > MaxFiles {
+		return ErrInvalidf("too many declared files")
+	}
+	seen := make(map[[IDSize]byte]struct{}, len(r.Files))
+	var total uint64
+	for _, f := range r.Files {
+		if len(f.FileID) != IDSize {
+			return ErrInvalidf("file id must be %d bytes", IDSize)
+		}
+		if f.PaddedSize == 0 || f.PaddedSize > MaxDeclaredSize {
+			return ErrInvalidf("declared padded size out of range")
+		}
+		total += f.PaddedSize
+		if total > MaxTotalDeclaredSize {
+			return ErrInvalidf("total declared size exceeds %d bytes", MaxTotalDeclaredSize)
+		}
+		key := [IDSize]byte{}
+		copy(key[:], f.FileID)
+		if _, dup := seen[key]; dup {
+			return ErrInvalidf("duplicate declared file id")
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
 // Completion is the input of Complete (§3.1 step 3).
 type Completion struct {
 	// LookupHash is H(lookup_token) (§2).

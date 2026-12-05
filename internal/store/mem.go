@@ -112,37 +112,8 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 	if err := ctx.Err(); err != nil {
 		return Reserved{}, err
 	}
-	if r.Views < 1 || r.Views > MaxViews {
-		return Reserved{}, ErrInvalidf("views out of range")
-	}
-	if r.Expiry <= 0 || r.Expiry > MaxExpiry {
-		return Reserved{}, ErrInvalidf("expiry out of range")
-	}
-	if r.MaxFailedAttempts < 0 || r.MaxFailedAttempts > MaxFailedAttempts {
-		return Reserved{}, ErrInvalidf("max failed attempts out of range")
-	}
-	if len(r.Files) > MaxFiles {
-		return Reserved{}, ErrInvalidf("too many declared files")
-	}
-	seen := make(map[[IDSize]byte]struct{}, len(r.Files))
-	var total uint64
-	for _, f := range r.Files {
-		if len(f.FileID) != IDSize {
-			return Reserved{}, ErrInvalidf("file id must be %d bytes", IDSize)
-		}
-		if f.PaddedSize == 0 || f.PaddedSize > MaxDeclaredSize {
-			return Reserved{}, ErrInvalidf("declared padded size out of range")
-		}
-		total += f.PaddedSize
-		if total > MaxTotalDeclaredSize {
-			return Reserved{}, ErrInvalidf("total declared size exceeds %d bytes", MaxTotalDeclaredSize)
-		}
-		key := [IDSize]byte{}
-		copy(key[:], f.FileID)
-		if _, dup := seen[key]; dup {
-			return Reserved{}, ErrInvalidf("duplicate declared file id")
-		}
-		seen[key] = struct{}{}
+	if err := ValidateReservation(r); err != nil {
+		return Reserved{}, err
 	}
 
 	id, err := s.randomBytes(IDSize)
