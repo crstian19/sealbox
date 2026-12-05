@@ -1,0 +1,17 @@
+# Local compose file: sealbox service built from the Dockerfile (not ko).
+# Release images are published with ko (.ko.yaml); this file is for development.
+services:
+  sealbox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VERSION: dev
+    ports:
+      - "8080:8080"
+      - "127.0.0.1:9090:9090"
+    environment:
+      SEALBOX_ADDR: ":8080"
+      SEALBOX_METRICS_ADDR: ":9090"
+      SEALBOX_LOG_LEVEL: "info"
+      SEALBOX_SHUTDOWN_DRAIN: "5s"
