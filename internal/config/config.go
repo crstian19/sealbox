@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"strings"
+	"time"
 )
 
 // Config holds every runtime setting. Values come from env vars only.
@@ -17,13 +18,17 @@ type Config struct {
 	MetricsAddr string
 	// LogLevel is from SEALBOX_LOG_LEVEL: debug, info, warn or error (default info).
 	LogLevel slog.Level
+	// ShutdownDrain is the drain window in milliseconds, from
+	// SEALBOX_SHUTDOWN_DRAIN (default 5000). During drain /readyz returns 503
+	// while in-flight requests finish; after drain the process exits.
+	ShutdownDrain time.Duration
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
 // touch the real environment. A set but invalid value is an error: a typo
 // must not silently fall back to a default.
 func Load(getenv func(string) string) (Config, error) {
-	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo}
+	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -40,6 +45,14 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.MetricsAddr == cfg.Addr {
 		return Config{}, fmt.Errorf("SEALBOX_METRICS_ADDR must differ from SEALBOX_ADDR (%q)", cfg.Addr)
+	}
+
+	if v := getenv("SEALBOX_SHUTDOWN_DRAIN"); v != "" {
+		d, err := time.ParseDuration(v + "ms")
+		if err != nil {
+			return Config{}, fmt.Errorf("SEALBOX_SHUTDOWN_DRAIN %q: %w", v, err)
+		}
+		cfg.ShutdownDrain = d
 	}
 
 	if v := getenv("SEALBOX_LOG_LEVEL"); v != "" {

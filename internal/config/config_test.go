@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 )
@@ -21,17 +22,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name: "custom addr",
 			env:  map[string]string{"SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name: "custom metrics addr",
 			env:  map[string]string{"SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
@@ -46,7 +47,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "host port addr",
 			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name:    "addr without port is invalid",
@@ -61,17 +62,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "debug log level",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name: "warn log level",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name: "log level is case insensitive",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second},
 		},
 		{
 			name:    "unknown log level is an error",
@@ -81,7 +82,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "empty log level falls back to info",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
 		},
 	}
 	for _, tt := range tests {
