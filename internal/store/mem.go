@@ -451,9 +451,6 @@ func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Statu
 	if state != StateBurned && !rec.expiresAt.After(now) {
 		state = StateExpired
 	}
-	if live := s.ids[string(id)]; live != nil && live.state == StateReady {
-		state = StateReady
-	}
 	return Status{
 		State:       state,
 		ViewsLeft:   rec.viewsLeft,
@@ -493,10 +490,11 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 		}
 		delete(s.grantsByID, key)
 		delete(s.tombstones, key)
-		// Only a read secret becomes burned here; a burned or expired one
-		// keeps its state and its first burned_at.
-		if r.state == StateRead {
-			r.state = StateBurned
+		// A manage burn after the last read keeps state = read and sets
+		// burned_at (§3.7): the record is already gone, only the receipt
+		// remains. A burned or expired one keeps its state and its first
+		// burned_at.
+		if r.state == StateRead && r.burnedAt.IsZero() {
 			r.burnedAt = now
 		}
 		return nil
@@ -576,9 +574,8 @@ func (s *memStore) live(key string, now time.Time) *memRecord {
 		delete(s.ids, key)
 		return nil
 	}
-	if rec.state == StateBurned {
-		return nil
-	}
+	// Burned records are deleted from ids by burnLocked, so this state
+	// never appears here; the check was unreachable dead code.
 	return rec
 }
 

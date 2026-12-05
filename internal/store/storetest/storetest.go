@@ -1049,6 +1049,72 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatal("tombstone for unknown id")
 		}
 	})
+
+	t.Run("Status returns pending for a record with no Complete", func(t *testing.T) {
+		// §3.7: Status returns only state, views_left, views_total, created_at,
+		// expires_at, first_read_at and burned_at. A pending record has no
+		// Complete yet; Status must report pending, not ready or not found.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 2, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		st, err := s.Status(ctx, res.ID, res.ManageToken)
+		if err != nil {
+			t.Fatalf("status on pending: %v", err)
+		}
+		if st.State != store.StatePending {
+			t.Fatalf("state = %q, want %q", st.State, store.StatePending)
+		}
+		if st.ViewsLeft != 2 || st.ViewsTotal != 2 {
+			t.Fatalf("views = %d/%d, want 2/2", st.ViewsLeft, st.ViewsTotal)
+		}
+		if !st.FirstReadAt.IsZero() {
+			t.Fatal("first read at should be zero before any read")
+		}
+		if !st.BurnedAt.IsZero() {
+			t.Fatal("burned at should be zero before any burn")
+		}
+	})
+
+	t.Run("manage burn after last read keeps state read and sets burned_at", func(t *testing.T) {
+		// §3.7: a manage burn after the last read keeps state = read and sets
+		// burned_at; the record is already gone, only the receipt remains.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if err := s.Burn(ctx, rec.id, rec.manage); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status after manage burn: %v", err)
+		}
+		if st.State != store.StateRead {
+			t.Fatalf("state = %q, want %q", st.State, store.StateRead)
+		}
+		if st.BurnedAt.IsZero() {
+			t.Fatal("burned at should be set after manage burn")
+		}
+	})
+
+	t.Run("Status on a pending record with no Complete returns ErrNotFound for wrong token", func(t *testing.T) {
+		// A wrong manage token on a pending record returns ErrNotFound (§3.7).
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		wrong := bytes.Repeat([]byte{0xEE}, store.TokenSize)
+		if _, err := s.Status(ctx, res.ID, wrong); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status with wrong manage token: got %v, want ErrNotFound", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
