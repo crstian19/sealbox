@@ -3,6 +3,8 @@ package config
 import (
 	"log/slog"
 	"testing"
+
+	"github.com/google/go-cmp/cmp"
 )
 
 func env(pairs map[string]string) func(string) string {
@@ -76,8 +78,8 @@ func TestLoad(t *testing.T) {
 			if err != nil {
 				return
 			}
-			if got != tt.want {
-				t.Errorf("Load() = %+v, want %+v", got, tt.want)
+			if diff := cmp.Diff(got, tt.want); diff != "" {
+				t.Errorf("Load() diff (-got +want):\n%s", diff)
 			}
 		})
 	}
