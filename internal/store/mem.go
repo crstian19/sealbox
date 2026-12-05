@@ -197,19 +197,9 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 		return ErrInvalidf("envelope is empty")
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
-	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != StatePending {
-		return ErrNotFound
-	}
-	if !hashEq(creatorToken, rec.creatorHash) {
-		return ErrNotFound
-	}
-	copy(rec.lookupHash[:], c.LookupHash)
-	copy(rec.readHash[:], c.ReadHash)
-	// Validate KDF via suite1.KDFDesc.Validate (reuse, don't duplicate bounds).
+	// Validate all inputs before writing anything to the record.
+	// An invalid Complete must leave the record untouched (a later valid
+	// Complete works and Meta shows only the valid data).
 	if c.KDF != nil {
 		desc := suite1.KDFDesc{
 			MemoryKiB: c.KDF.MemoryKiB,
@@ -220,7 +210,27 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 		if err := desc.Validate(); err != nil {
 			return ErrInvalidf("kdf params: %v", err)
 		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
+	rec := s.live(string(id), s.clock.Now())
+	if rec == nil || rec.state != StatePending {
+		return ErrNotFound
+	}
+	if !hashEq(creatorToken, rec.creatorHash) {
+		return ErrNotFound
+	}
+	// All inputs validated: now assign every field. A second Complete while
+	// pending fully replaces the first.
+	copy(rec.lookupHash[:], c.LookupHash)
+	copy(rec.readHash[:], c.ReadHash)
+	if c.KDF == nil {
+		rec.kdf = nil
+	} else {
 		kdfCopy := *c.KDF
+		kdfCopy.Salt = clone(c.KDF.Salt)
 		rec.kdf = &kdfCopy
 	}
 	rec.envelope = clone(c.Envelope)

@@ -694,6 +694,125 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("read after upload only: got %v, want ErrNotFound", err)
 		}
 	})
+
+	t.Run("invalid Complete leaves the record untouched", func(t *testing.T) {
+		// §3.1: Complete validates before it writes. An invalid Complete must
+		// leave the record untouched so a later valid Complete works and Meta
+		// shows only the valid data.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		goodLookup := bytes.Repeat([]byte{0x44}, store.TokenSize)
+		goodRead := bytes.Repeat([]byte{0x55}, store.TokenSize)
+		goodKDF := &store.KDFParams{
+			MemoryKiB: 65536,
+			Time:      3,
+			Threads:   1,
+			Salt:      bytes.Repeat([]byte{0xAB}, 16),
+		}
+		// First: an invalid Complete (bad KDF) must fail and leave the record pending.
+		badKDF := &store.KDFParams{MemoryKiB: 1024, Time: 3, Threads: 1, Salt: bytes.Repeat([]byte{0xAB}, 16)}
+		bad := store.Completion{
+			LookupHash: hashOf(goodLookup),
+			ReadHash:   hashOf(goodRead),
+			KDF:        badKDF,
+			Envelope:   []byte{0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, bad); !errors.Is(err, store.ErrInvalid) {
+			t.Fatalf("invalid complete: got %v, want ErrInvalid", err)
+		}
+		// Record is still pending: Meta returns ErrNotFound.
+		if _, err := s.Meta(ctx, res.ID, goodLookup); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta after invalid complete: got %v, want ErrNotFound", err)
+		}
+		// A later valid Complete works.
+		good := store.Completion{
+			LookupHash: hashOf(goodLookup),
+			ReadHash:   hashOf(goodRead),
+			KDF:        goodKDF,
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, good); err != nil {
+			t.Fatalf("valid complete after invalid: %v", err)
+		}
+		meta, err := s.Meta(ctx, res.ID, goodLookup)
+		if err != nil {
+			t.Fatalf("meta after valid complete: %v", err)
+		}
+		// Meta shows only the valid data (no partial state from the invalid attempt).
+		if meta.KDF == nil || meta.KDF.MemoryKiB != goodKDF.MemoryKiB {
+			t.Fatalf("meta.KDF = %+v, want %+v", meta.KDF, goodKDF)
+		}
+		// Read works with the valid read token.
+		if _, err := s.Read(ctx, res.ID, goodRead); err != nil {
+			t.Fatalf("read after valid complete: %v", err)
+		}
+	})
+
+	t.Run("second Complete while pending fully replaces the first", func(t *testing.T) {
+		// §3.1: a second Complete while pending fully replaces the first.
+		// Use a declared file so the record stays pending after the first Complete.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		lookup1 := bytes.Repeat([]byte{0x44}, store.TokenSize)
+		read1 := bytes.Repeat([]byte{0x55}, store.TokenSize)
+		c1 := store.Completion{
+			LookupHash: hashOf(lookup1),
+			ReadHash:   hashOf(read1),
+			Envelope:   []byte{0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c1); err != nil {
+			t.Fatalf("first complete: %v", err)
+		}
+		// Record is still pending (file not uploaded). Second Complete replaces the first.
+		lookup2 := bytes.Repeat([]byte{0x66}, store.TokenSize)
+		read2 := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c2 := store.Completion{
+			LookupHash: hashOf(lookup2),
+			ReadHash:   hashOf(read2),
+			Envelope:   []byte{0x02, 0x02},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c2); err != nil {
+			t.Fatalf("second complete: %v", err)
+		}
+		// Old lookup token no longer works.
+		if _, err := s.Meta(ctx, res.ID, lookup1); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("old lookup after replace: got %v, want ErrNotFound", err)
+		}
+		// New lookup token works (record still pending: file not uploaded, but Meta
+		// returns ErrNotFound because the record is not ready yet).
+		// Upload the file to make it ready.
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		meta, err := s.Meta(ctx, res.ID, lookup2)
+		if err != nil {
+			t.Fatalf("meta with new lookup after upload: %v", err)
+		}
+		if len(meta.Files) != 1 || !bytes.Equal(meta.Files[0].FileID, fileID) {
+			t.Fatalf("meta files = %v, want one file %v", meta.Files, fileID)
+		}
+		// Old read token no longer works.
+		if _, err := s.Read(ctx, res.ID, read1); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("old read after replace: got %v, want ErrNotFound", err)
+		}
+		// New read token works.
+		if _, err := s.Read(ctx, res.ID, read2); err != nil {
+			t.Fatalf("read with new read token: %v", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
