@@ -6,10 +6,24 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/crstian19/sealbox/internal/store"
 )
 
 func env(pairs map[string]string) func(string) string {
 	return func(k string) string { return pairs[k] }
+}
+
+// secretDefaults is the SecretConfig that Load populates when no secret-limit
+// env vars are set.
+var secretDefaults = SecretConfig{
+	MaxTextBytes:      65536,
+	DefaultViews:      1,
+	MaxViews:          store.MaxViews,
+	DefaultExpiry:     24 * time.Hour,
+	MaxExpiry:         store.MaxExpiry,
+	MaxFailedAttempts: 0,
 }
 
 func TestLoad(t *testing.T) {
@@ -22,17 +36,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name: "custom addr",
 			env:  map[string]string{"SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name: "custom metrics addr",
 			env:  map[string]string{"SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
@@ -42,12 +56,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "drain as a duration",
 			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "250ms"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Secret: secretDefaults},
 		},
 		{
 			name: "zero drain",
 			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "0s"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, Secret: secretDefaults},
 		},
 		{
 			name:    "drain without unit is invalid",
@@ -67,7 +81,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "both on port 0 is allowed",
 			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
-			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name:    "metrics addr without port is invalid",
@@ -77,7 +91,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "host port addr",
 			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name:    "addr without port is invalid",
@@ -92,17 +106,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "debug log level",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name: "warn log level",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name: "log level is case insensitive",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 		{
 			name:    "unknown log level is an error",
@@ -112,7 +126,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "empty log level falls back to info",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults},
 		},
 	}
 	for _, tt := range tests {
@@ -128,5 +142,139 @@ func TestLoad(t *testing.T) {
 				t.Errorf("Load() diff (-got +want):\n%s", diff)
 			}
 		})
+	}
+}
+
+func TestLoadSecretLimits(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    SecretConfig
+		wantErr bool
+	}{
+		{
+			name: "defaults",
+			env:  map[string]string{},
+			want: secretDefaults,
+		},
+		{
+			name: "custom max text bytes",
+			env:  map[string]string{"SEALBOX_MAX_TEXT_BYTES": "32768"},
+			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+		},
+		{
+			name:    "max text bytes zero is invalid",
+			env:     map[string]string{"SEALBOX_MAX_TEXT_BYTES": "0"},
+			wantErr: true,
+		},
+		{
+			name:    "max text bytes over hard max is invalid",
+			env:     map[string]string{"SEALBOX_MAX_TEXT_BYTES": "2097153"},
+			wantErr: true,
+		},
+		{
+			name:    "max text bytes not integer is invalid",
+			env:     map[string]string{"SEALBOX_MAX_TEXT_BYTES": "abc"},
+			wantErr: true,
+		},
+		{
+			name: "custom default views",
+			env:  map[string]string{"SEALBOX_DEFAULT_VIEWS": "5"},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+		},
+		{
+			name:    "default views zero is invalid",
+			env:     map[string]string{"SEALBOX_DEFAULT_VIEWS": "0"},
+			wantErr: true,
+		},
+		{
+			name:    "default views over max is invalid",
+			env:     map[string]string{"SEALBOX_DEFAULT_VIEWS": "1001"},
+			wantErr: true,
+		},
+		{
+			name: "custom max views",
+			env:  map[string]string{"SEALBOX_MAX_VIEWS": "50"},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 50, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+		},
+		{
+			name:    "max views zero is invalid",
+			env:     map[string]string{"SEALBOX_MAX_VIEWS": "0"},
+			wantErr: true,
+		},
+		{
+			name: "custom default expiry",
+			env:  map[string]string{"SEALBOX_DEFAULT_EXPIRY": "12h"},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 12 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+		},
+		{
+			name:    "default expiry too short is invalid",
+			env:     map[string]string{"SEALBOX_DEFAULT_EXPIRY": "500ms"},
+			wantErr: true,
+		},
+		{
+			name:    "default expiry over max is invalid",
+			env:     map[string]string{"SEALBOX_DEFAULT_EXPIRY": "721h"},
+			wantErr: true,
+		},
+		{
+			name: "custom max expiry",
+			env:  map[string]string{"SEALBOX_MAX_EXPIRY": "168h"},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0},
+		},
+		{
+			name:    "max expiry zero is invalid",
+			env:     map[string]string{"SEALBOX_MAX_EXPIRY": "0s"},
+			wantErr: true,
+		},
+		{
+			name: "custom max failed attempts",
+			env:  map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 5},
+		},
+		{
+			name: "zero max failed attempts means off",
+			env:  map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "0"},
+			want: secretDefaults,
+		},
+		{
+			name:    "negative max failed attempts is invalid",
+			env:     map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "-1"},
+			wantErr: true,
+		},
+		{
+			name:    "max failed attempts over hard max is invalid",
+			env:     map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "21"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := Load(env(tt.env))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil {
+				return
+			}
+			if diff := cmp.Diff(got.Secret, tt.want); diff != "" {
+				t.Errorf("Load().Secret diff (-got +want):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestLoadSecretLimitsIgnoredWhenZeroDrain verifies that the Secret field is
+// always populated even when ShutdownDrain is zero (the zero-drain test case
+// in TestLoad uses a Config literal without Secret, so this checks the
+// cmpopts-free path works).
+func TestLoadSecretLimitsAlwaysPopulated(t *testing.T) {
+	got, err := Load(env(map[string]string{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cmpopts.IgnoreFields(Config{}, "Secret")
+	if got.Secret != secretDefaults {
+		t.Errorf("Secret not populated with defaults: %+v", got.Secret)
 	}
 }

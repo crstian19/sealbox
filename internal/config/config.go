@@ -5,9 +5,35 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/crstian19/sealbox/internal/store"
 )
+
+// SecretConfig holds the secret limits from the protocol spec §9, loaded from env
+// vars. Values are validated to [1, hard max] at startup.
+type SecretConfig struct {
+	// MaxTextBytes is the maximum plaintext text size in bytes
+	// (default 65536, hard max 1048576). SEALBOX_MAX_TEXT_BYTES.
+	MaxTextBytes int
+	// DefaultViews is the default view count for new secrets
+	// (default 1, hard max 1000). SEALBOX_DEFAULT_VIEWS.
+	DefaultViews int
+	// MaxViews is the maximum view count for new secrets
+	// (hard max 1000). SEALBOX_MAX_VIEWS.
+	MaxViews int
+	// DefaultExpiry is the default lifetime of a secret
+	// (default 24h, hard max 30d). SEALBOX_DEFAULT_EXPIRY as a Go duration.
+	DefaultExpiry time.Duration
+	// MaxExpiry is the maximum lifetime of a secret
+	// (hard max 30d). SEALBOX_MAX_EXPIRY as a Go duration.
+	MaxExpiry time.Duration
+	// MaxFailedAttempts is the maximum failed read attempts before burn
+	// (0 = off, hard max 20). SEALBOX_MAX_FAILED_ATTEMPTS.
+	MaxFailedAttempts int
+}
 
 // Config holds every runtime setting. Values come from env vars only.
 type Config struct {
@@ -22,6 +48,8 @@ type Config struct {
 	// close, so the load balancer stops routing to this replica first. From
 	// SEALBOX_SHUTDOWN_DRAIN as a Go duration (default 5s, at most 60s).
 	ShutdownDrain time.Duration
+	// Secret holds the secret limits (§9). Always populated with defaults.
+	Secret SecretConfig
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
@@ -29,6 +57,7 @@ type Config struct {
 // must not silently fall back to a default.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
+	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -73,5 +102,75 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("SEALBOX_LOG_LEVEL %q: want debug, info, warn or error", v)
 		}
 	}
+
+	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// loadSecretLimits reads the §9 secret-limit env vars and validates each one
+// to [1, hard max] (0 is allowed for MaxFailedAttempts, which means "off").
+func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
+	type limit struct {
+		name string
+		min  int
+		max  int
+		dst  *int
+	}
+
+	intLimits := []limit{
+		{"SEALBOX_MAX_TEXT_BYTES", 1, 1 << 20, &sc.MaxTextBytes},
+		{"SEALBOX_DEFAULT_VIEWS", 1, store.MaxViews, &sc.DefaultViews},
+		{"SEALBOX_MAX_VIEWS", 1, store.MaxViews, &sc.MaxViews},
+	}
+
+	for _, l := range intLimits {
+		if v := getenv(l.name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return fmt.Errorf("%s %q: not an integer", l.name, v)
+			}
+			if n < l.min || n > l.max {
+				return fmt.Errorf("%s %q: want %d to %d", l.name, v, l.min, l.max)
+			}
+			*l.dst = n
+		}
+	}
+
+	if v := getenv("SEALBOX_MAX_FAILED_ATTEMPTS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_MAX_FAILED_ATTEMPTS %q: not an integer", v)
+		}
+		if n < 0 || n > store.MaxFailedAttempts {
+			return fmt.Errorf("SEALBOX_MAX_FAILED_ATTEMPTS %q: want 0 to %d", v, store.MaxFailedAttempts)
+		}
+		sc.MaxFailedAttempts = n
+	}
+
+	durLimits := []struct {
+		name string
+		min  time.Duration
+		max  time.Duration
+		dst  *time.Duration
+	}{
+		{"SEALBOX_DEFAULT_EXPIRY", time.Second, store.MaxExpiry, &sc.DefaultExpiry},
+		{"SEALBOX_MAX_EXPIRY", time.Second, store.MaxExpiry, &sc.MaxExpiry},
+	}
+
+	for _, l := range durLimits {
+		if v := getenv(l.name); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil {
+				return fmt.Errorf("%s %q: not a duration", l.name, v)
+			}
+			if d < l.min || d > l.max {
+				return fmt.Errorf("%s %q: want %s to %s", l.name, v, l.min, l.max)
+			}
+			*l.dst = d
+		}
+	}
+
+	return nil
 }
