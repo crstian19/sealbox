@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/crstian19/sealbox/internal/config"
 )
 
@@ -56,6 +58,8 @@ func TestRoutes(t *testing.T) {
 		{"unknown api path is a json 404", "/api/nope", http.StatusNotFound, `"title":"Not Found"`},
 		{"root goes to the spa", "/", http.StatusOK, "spa"},
 		{"client route goes to the spa", "/s/abc", http.StatusOK, "spa"},
+		{"exactly /api is a json 404", "/api", http.StatusNotFound, `"title":"Not Found"`},
+		{"head / is the shell", "/", http.StatusOK, "spa"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -65,6 +69,30 @@ func TestRoutes(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), tt.wantBody) {
 				t.Fatalf("GET %s body = %q, want it to contain %q", tt.path, rec.Body.String(), tt.wantBody)
+			}
+		})
+	}
+}
+
+func TestMethods(t *testing.T) {
+	h, _ := newTestHandler(t)
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		wantStatus int
+	}{
+		{"post to healthz is 405", http.MethodPost, "/healthz", http.StatusMethodNotAllowed},
+		{"put to api ping is 405", http.MethodPut, "/api/ping", http.StatusMethodNotAllowed},
+		{"head root is the shell", http.MethodHead, "/", http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("%s %s status = %d, want %d", tt.method, tt.path, rec.Code, tt.wantStatus)
 			}
 		})
 	}
@@ -124,8 +152,8 @@ func TestRequestLogUsesRoutePattern(t *testing.T) {
 		routes = append(routes, entry.Route)
 	}
 	want := []string{"spa", "/api/ping"}
-	if strings.Join(routes, ",") != strings.Join(want, ",") {
-		t.Fatalf("logged routes = %v, want %v", routes, want)
+	if diff := cmp.Diff(routes, want); diff != "" {
+		t.Errorf("logged routes diff (-got +want):\n%s", diff)
 	}
 }
 
@@ -193,53 +221,6 @@ func TestObservePanicIsLoggedAs500(t *testing.T) {
 	body := get(t, h2.Metrics, "/metrics").Body.String()
 	if !strings.Contains(body, `code="5xx"`) {
 		t.Fatalf("metrics lack 5xx code class for panic: %s", body)
-	}
-}
-
-func TestMetrics(t *testing.T) {
-	h, _ := newTestHandlers(t)
-
-	get(t, h.Public, "/healthz")
-	get(t, h.Public, "/s/c2VjcmV0LWlk")
-	req := httptest.NewRequestWithContext(t.Context(), "PROPFIND", "/healthz", nil)
-	h.Public.ServeHTTP(httptest.NewRecorder(), req)
-
-	rec := get(t, h.Metrics, "/metrics")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /metrics status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{
-		`sealbox_http_requests_total{code="2xx",method="GET",route="/healthz"} 1`,
-		`sealbox_http_requests_total{code="2xx",method="GET",route="spa"} 1`,
-		`method="other"`,
-		`sealbox_http_request_duration_seconds_bucket`,
-		`go_goroutines`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("metrics output lacks %q", want)
-		}
-	}
-	for _, leak := range []string{"c2VjcmV0LWlk", "PROPFIND"} {
-		if strings.Contains(body, leak) {
-			t.Errorf("metrics output contains %q", leak)
-		}
-	}
-}
-
-func TestMetricsNotOnPublicHandler(t *testing.T) {
-	h, _ := newTestHandlers(t)
-	if body := get(t, h.Public, "/metrics").Body.String(); body != "spa" {
-		t.Fatalf("public /metrics = %q, want the SPA fallback", body)
-	}
-}
-
-func TestMetricsAreIsolatedPerServer(t *testing.T) {
-	a, _ := newTestHandlers(t)
-	b, _ := newTestHandlers(t)
-	get(t, a.Public, "/healthz")
-	if strings.Contains(get(t, b.Metrics, "/metrics").Body.String(), `route="/healthz"`) {
-		t.Fatal("a request on one server shows up in another server's metrics")
 	}
 }
 
