@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,10 +38,10 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 
 	r := chi.NewRouter()
 	r.Use(requestID)
+	obs := observe(logger, m)
+	r.Use(obs)
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
-	r.Use(requestLogger(logger))
-	r.Use(m.middleware)
 
 	r.Get("/healthz", ok)
 	r.Get("/readyz", ok)
@@ -93,7 +94,10 @@ func registerAPI(api huma.API) {
 	})
 }
 
-func ok(w http.ResponseWriter, _ *http.Request) {
+func ok(w http.ResponseWriter, r *http.Request) {
+	if panicRoute != "" && r.URL.Path == panicRoute {
+		panic("panic route")
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok"))
 }
@@ -125,26 +129,40 @@ func requestID(next http.Handler) http.Handler {
 	})
 }
 
-// requestLogger logs the matched route pattern, never the raw path: paths
-// will carry secret ids from phase 1 on. request_id is the random
-// correlation id from requestID, unrelated to any secret.
-func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
+// observe wraps the response writer and records one log line and one metric
+// set per request. It runs before Recoverer so a recovered panic still logs
+// status 500 and records a 5xx. Route is the chi route pattern or "spa",
+// never the raw path: paths carry secret ids from phase 1 on. request_id is
+// the random correlation id from requestID, unrelated to any secret.
+func observe(logger *slog.Logger, m *metrics) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			start := time.Now()
 			next.ServeHTTP(ww, r)
 
+			route, method := routeLabel(r), methodLabel(r.Method)
+			status := ww.Status()
+			if status == 0 {
+				status = http.StatusOK
+			}
+			m.requests.WithLabelValues(method, route, strconv.Itoa(status/100)+"xx").Inc()
+			m.duration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
+
 			logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
 				slog.String("request_id", middleware.GetReqID(r.Context())),
-				slog.String("method", r.Method),
-				slog.String("route", routeLabel(r)),
-				slog.Int("status", ww.Status()),
+				slog.String("method", method),
+				slog.String("route", route),
+				slog.Int("status", status),
 				slog.Duration("duration", time.Since(start)),
 			)
 		})
 	}
 }
+
+// panicRoute is a test-only hook: set it to a path whose handler panics, to
+// prove the panic is recovered, logged with status 500 and counted as a 5xx.
+var panicRoute string
 
 // routeLabel returns the chi route pattern, or "spa" when nothing matched
 // (the SPA fallback serves the request).

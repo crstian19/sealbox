@@ -155,6 +155,42 @@ func TestRequestID(t *testing.T) {
 	}
 }
 
+func TestObservePanicIsLoggedAs500(t *testing.T) {
+	panicRoute = "/healthz"
+	t.Cleanup(func() { panicRoute = "" })
+
+	h, logs := newTestHandler(t)
+	h2, _ := newTestHandlers(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("panic status = %d, want 500", rec.Code)
+	}
+
+	var entry struct {
+		Msg    string `json:"msg"`
+		Level  string `json:"level"`
+		Status int    `json:"status"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatalf("log line is not JSON: %v", err)
+	}
+	if entry.Msg != "request" || entry.Level != "INFO" || entry.Status != 500 {
+		t.Fatalf("log entry = %+v, want msg=request level=INFO status=500", entry)
+	}
+
+	panicRoute = "/healthz"
+	t.Cleanup(func() { panicRoute = "" })
+	h2.Public.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
+
+	body := get(t, h2.Metrics, "/metrics").Body.String()
+	if !strings.Contains(body, `code="5xx"`) {
+		t.Fatalf("metrics lack 5xx code class for panic: %s", body)
+	}
+}
+
 func TestMetrics(t *testing.T) {
 	h, _ := newTestHandlers(t)
 
