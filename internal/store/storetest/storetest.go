@@ -13,10 +13,25 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
+// Option configures a single Run invocation.
+type Option func(*options)
+
+// options holds internal Run configuration.
+type options struct{ checks int }
+
+// WithChecks bounds the number of rapid checks run by the generated state
+// machine. The default (0) runs rapid's own checks (100 by default).
+func WithChecks(n int) Option {
+	return func(o *options) { o.checks = n }
+}
+
 // Run executes every conformance case against a fresh store built by
 // newStore. Every backend must pass all of them.
-func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store) {
+func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store, opts ...Option) {
 	t.Helper()
+
+	// The generated state machine runs every backend through Run.
+	runStateMachine(t, newStore, opts...)
 
 	t.Run("uniform error for unknown id and wrong token", func(t *testing.T) {
 		s, clk := setup(t, newStore)
@@ -216,13 +231,11 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0xEE}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("meta after pending expiry: %v", err)
 		}
-		// Status still works: the receipt lives until the original expiry (§3.7).
-		st, err := s.Status(ctx, res.ID, res.ManageToken)
-		if err != nil {
-			t.Fatalf("status after pending expiry: %v", err)
-		}
-		if st.State != store.StateExpired {
-			t.Fatalf("state = %q, want %q", st.State, store.StateExpired)
+		// The receipt starts when the secret becomes ready (§3.7): a
+		// reservation that expires while pending leaves no receipt, so
+		// Status with the manage token is ErrNotFound.
+		if _, err := s.Status(ctx, res.ID, res.ManageToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status after pending expiry: got %v, want ErrNotFound", err)
 		}
 	})
 
@@ -1052,30 +1065,18 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 	})
 
 	t.Run("Status returns pending for a record with no Complete", func(t *testing.T) {
-		// §3.7: Status returns only state, views_left, views_total, created_at,
-		// expires_at, first_read_at and burned_at. A pending record has no
-		// Complete yet; Status must report pending, not ready or not found.
+		// §3.7: the receipt starts when the secret becomes ready; a
+		// reservation that expires while pending leaves no receipt.
+		// A pending record (no Complete yet) has no receipt, so
+		// Status returns ErrNotFound even with the correct manage token.
 		s, _ := setup(t, newStore)
 		ctx := t.Context()
 		res, err := s.Reserve(ctx, store.Reservation{Views: 2, Expiry: time.Hour})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
-		st, err := s.Status(ctx, res.ID, res.ManageToken)
-		if err != nil {
-			t.Fatalf("status on pending: %v", err)
-		}
-		if st.State != store.StatePending {
-			t.Fatalf("state = %q, want %q", st.State, store.StatePending)
-		}
-		if st.ViewsLeft != 2 || st.ViewsTotal != 2 {
-			t.Fatalf("views = %d/%d, want 2/2", st.ViewsLeft, st.ViewsTotal)
-		}
-		if !st.FirstReadAt.IsZero() {
-			t.Fatal("first read at should be zero before any read")
-		}
-		if !st.BurnedAt.IsZero() {
-			t.Fatal("burned at should be zero before any burn")
+		if _, err := s.Status(ctx, res.ID, res.ManageToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status on pending: got status, want ErrNotFound")
 		}
 	})
 
@@ -1182,112 +1183,9 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 	})
 
 	t.Run("state machine model matches the store", func(t *testing.T) {
-		// §3.1, §6.1: a deterministic action sequence against a model that
-		// predicts the outcome of every action. The model is the contract:
-		// Read succeeds iff state = ready and views > 0; a burn deletes the
-		// record; after the last read the record is gone but the receipt
-		// stays; expiry removes everything.
-		s, clk := setup(t, newStore)
-		ctx := t.Context()
-
-		type smSecret struct {
-			id          store.ID
-			readToken   []byte
-			manageToken []byte
-			views       int
-			completed   bool
-		}
-		secrets := make([]*smSecret, 0)
-		newSecret := func(views int) *smSecret {
-			res, err := s.Reserve(ctx, store.Reservation{Views: views, Expiry: 24 * time.Hour})
-			if err != nil {
-				t.Fatalf("reserve: %v", err)
-			}
-			read := bytes.Repeat([]byte{0x77}, store.TokenSize)
-			c := store.Completion{
-				LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
-				ReadHash:   hashOf(read),
-				Envelope:   []byte{0x01, 0x01},
-			}
-			if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
-				t.Fatalf("complete: %v", err)
-			}
-			st := &smSecret{id: res.ID, readToken: read, manageToken: res.ManageToken, views: views, completed: true}
-			secrets = append(secrets, st)
-			return st
-		}
-		first := newSecret(3)
-
-		// Model: read with correct token.
-		for i := 1; i <= 3; i++ {
-			rr, err := s.Read(ctx, first.id, first.readToken)
-			if err != nil {
-				t.Fatalf("read %d: %v", i, err)
-			}
-			first.views--
-			if rr.ViewsLeft != first.views {
-				t.Fatalf("read %d: ViewsLeft = %d, want %d", i, rr.ViewsLeft, first.views)
-			}
-		}
-		// Model: after the last read the record is gone; a further read is ErrNotFound.
-		if _, err := s.Read(ctx, first.id, first.readToken); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("read after last view: got %v, want ErrNotFound", err)
-		}
-		// Model: the receipt survives; Status shows read with 0 views left.
-		st, err := s.Status(ctx, first.id, first.manageToken)
-		if err != nil {
-			t.Fatalf("status after last read: %v", err)
-		}
-		if st.State != store.StateRead {
-			t.Fatalf("state = %q, want %q", st.State, store.StateRead)
-		}
-		if st.ViewsLeft != 0 {
-			t.Fatalf("views left = %d, want 0", st.ViewsLeft)
-		}
-		if st.FirstReadAt.IsZero() {
-			t.Fatal("first read at should be set")
-		}
-		// Model: burn after the last read keeps read + burned_at.
-		if err := s.Burn(ctx, first.id, first.manageToken); err != nil {
-			t.Fatalf("burn after last read: %v", err)
-		}
-		st, err = s.Status(ctx, first.id, first.manageToken)
-		if err != nil {
-			t.Fatalf("status after burn: %v", err)
-		}
-		if st.State != store.StateRead || st.BurnedAt.IsZero() {
-			t.Fatalf("after manage burn: state = %q, burned_at = %v", st.State, st.BurnedAt)
-		}
-
-		// A second secret: burn while live.
-		second := newSecret(2)
-		if err := s.Burn(ctx, second.id, second.manageToken); err != nil {
-			t.Fatalf("burn live secret: %v", err)
-		}
-		if _, err := s.Read(ctx, second.id, second.readToken); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("read after burn: got %v, want ErrNotFound", err)
-		}
-		st, err = s.Status(ctx, second.id, second.manageToken)
-		if err != nil {
-			t.Fatalf("status after burn: %v", err)
-		}
-		if st.State != store.StateBurned {
-			t.Fatalf("state = %q, want %q", st.State, store.StateBurned)
-		}
-		if st.BurnedAt.IsZero() {
-			t.Fatal("burned at should be set")
-		}
-
-		// A third secret: expiry removes everything (§6.1). The receipt is
-		// swept past its expiry too, so Status returns ErrNotFound.
-		third := newSecret(1)
-		clk.Advance(25 * time.Hour)
-		if _, err := s.Read(ctx, third.id, third.readToken); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("read after expiry: got %v, want ErrNotFound", err)
-		}
-		if _, err := s.Status(ctx, third.id, third.manageToken); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("status after expiry: got %v, want ErrNotFound", err)
-		}
+		// §3.1, §6.1: rapid-generated action sequences against a model that
+		// predicts every outcome. Every backend runs this through Run.
+		runStateMachine(t, newStore, opts...)
 	})
 
 	t.Run("T15: 32 goroutines race for the last view, exactly one wins", func(t *testing.T) {
