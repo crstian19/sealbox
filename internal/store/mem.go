@@ -381,7 +381,12 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 
 	// Generate every random grant token BEFORE spending the view: a
 	// randomBytes failure after the decrement would burn a view for nothing.
+	// Grant expiry is min(now + 10 min, record expiry) (§6.1): a grant never
+	// outlives the secret.
 	grantExpiry := now.Add(GrantTTL)
+	if rec.expiresAt.Before(grantExpiry) {
+		grantExpiry = rec.expiresAt
+	}
 	// undo removes grants created so far if a later randomBytes fails, so a
 	// failed read leaves no partial state and spends no view.
 	undo := func() {
