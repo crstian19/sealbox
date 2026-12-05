@@ -1,12 +1,16 @@
 // Package server wires the HTTP layer: the chi router, the huma API under
-// /api, health probes, security headers, request logging and the embedded SPA.
+// /api, health probes, security headers, request logging, Prometheus metrics
+// and the embedded SPA.
 package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"log/slog"
 	"net/http"
-	"strings"
+	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -21,20 +25,60 @@ import (
 // -ldflags "-X github.com/crstian19/sealbox/internal/server.Version=...".
 var Version = "dev"
 
-// New builds the root handler. spa serves every path that no API or health
-// route matches, so client-side routes such as /s/<id> reach the SPA.
-func New(_ config.Config, logger *slog.Logger, spa http.Handler) http.Handler {
+// Handlers are the two HTTP surfaces: Public goes behind the ingress, Metrics
+// is served on its own listener so /metrics is never exposed with the app.
+type Handlers struct {
+	Public  http.Handler
+	Metrics http.Handler
+
+	ready *atomic.Bool
+}
+
+// BeginShutdown makes /readyz answer 503, so the load balancer stops sending
+// new requests during the drain window before the listeners close.
+func (h Handlers) BeginShutdown() {
+	h.ready.Store(false)
+}
+
+// New builds the handlers. spa serves every path that no API or health route
+// matches, so client-side routes such as /s/<id> reach the SPA.
+func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
+	return newHandlers(logger, spa, nil)
+}
+
+// newHandlers lets tests mount extra routes (for example one that panics)
+// behind the same middleware stack without shipping them.
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) Handlers {
+	m := newMetrics()
+	ready := &atomic.Bool{}
+	ready.Store(true)
+
 	r := chi.NewRouter()
+	r.Use(requestID)
+	r.Use(observe(logger, m))
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
-	r.Use(requestLogger(logger))
 
 	r.Get("/healthz", ok)
-	r.Get("/readyz", ok)
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if !ready.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		ok(w, r)
+	})
 
 	r.Route("/api", func(api chi.Router) {
-		// Unknown API paths get a plain 404, never the SPA shell.
-		api.NotFound(http.NotFound)
+		// Unknown API paths get a JSON 404, never the SPA shell.
+		api.NotFound(notFound)
+
+		// API responses are never cached.
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
 
 		hc := huma.DefaultConfig("sealbox", Version)
 		hc.OpenAPIPath = "/openapi"
@@ -47,14 +91,19 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) http.Handler {
 		registerAPI(humachi.New(api, hc))
 	})
 
+	if extra != nil {
+		extra(r)
+	}
 	r.NotFound(spa.ServeHTTP)
-	return r
+	return Handlers{Public: r, Metrics: m.handler(), ready: ready}
 }
 
 // NewHTTPServer wraps h in an http.Server with timeouts that bound slow
 // clients. Large uploads (phase 2) will need per-route deadlines instead of
-// the global WriteTimeout.
-func NewHTTPServer(addr string, h http.Handler) *http.Server {
+// the global WriteTimeout. The header limit follows the protocol spec §9: 16 KiB,
+// so oversized request headers get a 431 instead of eating memory. Errors
+// from the server go through the caller's slog logger, not stderr.
+func NewHTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           h,
@@ -62,7 +111,8 @@ func NewHTTPServer(addr string, h http.Handler) *http.Server {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 }
 
@@ -86,39 +136,78 @@ func ok(w http.ResponseWriter, _ *http.Request) {
 }
 
 // securityHeaders sets the baseline from the design notes on every response.
-// API responses are never cached.
+// API responses are never cached; Cache-Control is set
+// per-route under /api instead.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
-			h.Set("Cache-Control", "no-store")
-		}
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		next.ServeHTTP(w, r)
 	})
 }
 
-// requestLogger logs the matched route pattern, never the raw path: paths
-// will carry secret ids from phase 1 on.
-func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
+// notFound returns a JSON 404 in the huma error shape for unknown /api
+// paths, so the SPA shell never leaks into the API surface.
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	body := &huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// requestID gives every request a fresh random correlation id, stored where
+// chi's middleware.GetReqID finds it and echoed in X-Request-Id. A client's
+// own X-Request-Id is ignored: it would let anyone write text into our logs.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := rand.Text()
+		w.Header().Set(middleware.RequestIDHeader, id)
+		ctx := context.WithValue(r.Context(), middleware.RequestIDKey, id)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// observe wraps the response writer and records one log line and one metric
+// set per request. It runs before Recoverer so a recovered panic still logs
+// status 500 and records a 5xx. Route is the chi route pattern or "spa",
+// never the raw path: paths carry secret ids from phase 1 on. request_id is
+// the random correlation id from requestID, unrelated to any secret.
+func observe(logger *slog.Logger, m *metrics) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			start := time.Now()
 			next.ServeHTTP(ww, r)
 
-			route := "spa"
-			if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
-				route = rc.RoutePattern()
+			route, method := routeLabel(r), methodLabel(r.Method)
+			status := ww.Status()
+			if status == 0 {
+				status = http.StatusOK
 			}
+			m.requests.WithLabelValues(method, route, strconv.Itoa(status/100)+"xx").Inc()
+			m.duration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
+
 			logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
-				slog.String("method", r.Method),
+				slog.String("request_id", middleware.GetReqID(r.Context())),
+				slog.String("method", method),
 				slog.String("route", route),
-				slog.Int("status", ww.Status()),
+				slog.Int("status", status),
 				slog.Duration("duration", time.Since(start)),
 			)
 		})
 	}
+}
+
+// routeLabel returns the chi route pattern, or "spa" when nothing matched
+// (the SPA fallback serves the request).
+func routeLabel(r *http.Request) string {
+	if rc := chi.RouteContext(r.Context()); rc != nil && rc.RoutePattern() != "" {
+		return rc.RoutePattern()
+	}
+	return "spa"
 }

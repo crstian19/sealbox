@@ -1,0 +1,139 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// syncBuffer lets the test read the logs while run is still writing them.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func envOf(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+// listeningAddrs waits for both "listening" lines and returns their addresses.
+func listeningAddrs(t *testing.T, logs *syncBuffer) []string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var addrs []string
+		for _, line := range strings.Split(logs.String(), "\n") {
+			var e struct{ Msg, Addr string }
+			if json.Unmarshal([]byte(line), &e) == nil && e.Msg == "listening" {
+				addrs = append(addrs, e.Addr)
+			}
+		}
+		if len(addrs) == 2 {
+			return addrs
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("server did not start; logs:\n%s", logs.String())
+	return nil
+}
+
+func TestRunServesAndDrains(t *testing.T) {
+	const drain = 300 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":           "127.0.0.1:0",
+			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
+			"SEALBOX_SHUTDOWN_DRAIN": drain.String(),
+		}), logs)
+	}()
+	addrs := listeningAddrs(t, logs)
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	readyz := func() int {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addrs[0]+"/readyz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return -1
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := readyz(); got != http.StatusOK {
+		t.Fatalf("readyz before shutdown = %d, want 200", got)
+	}
+
+	start := time.Now()
+	cancel()
+	// During the drain the listener is still open and readyz says 503.
+	deadline := time.Now().Add(drain / 2)
+	for readyz() != http.StatusServiceUnavailable {
+		if time.Now().After(deadline) {
+			t.Fatal("readyz never turned 503 during the drain")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed < drain {
+		t.Fatalf("run returned after %v, before the %v drain", elapsed, drain)
+	}
+}
+
+func TestRunPortTaken(t *testing.T) {
+	var lc net.ListenConfig
+	taken, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(t.Context(), envOf(map[string]string{
+			"SEALBOX_ADDR":         taken.Addr().String(),
+			"SEALBOX_METRICS_ADDR": "127.0.0.1:0",
+		}), &syncBuffer{})
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("run returned nil with the port taken")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run hung with the port taken")
+	}
+}
+
+func TestRunInvalidConfig(t *testing.T) {
+	err := run(t.Context(), envOf(map[string]string{"SEALBOX_LOG_LEVEL": "loud"}), &syncBuffer{})
+	if err == nil {
+		t.Fatal("run returned nil for an invalid config")
+	}
+}

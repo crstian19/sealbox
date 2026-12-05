@@ -7,9 +7,6 @@
 			"quoteStyle": "single",
 			"semicolons": "asNeeded",
 			"trailingCommas": "all"
-		},
-		"parser": {
-			"unsafeParameterDecoratorsEnabled": true
 		}
 	},
 	"json": {
@@ -23,7 +20,15 @@
 		"rules": {
 			"preset": "recommended",
 			"style": {
-				"noNonNullAssertion": "warn"
+				"noNonNullAssertion": "warn",
+				"noRestrictedGlobals": {
+					"level": "error",
+					"options": {
+						"deniedGlobals": {
+							"$effect": "Derive values with $derived. For DOM or third-party sync use an attachment ({@attach}) or an event handler. If an effect is really needed, add a biome-ignore with the reason."
+						}
+					}
+				}
 			}
 		}
 	},

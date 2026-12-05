@@ -4,59 +4,103 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/web"
 )
 
+// shutdownTimeout bounds http.Server.Shutdown after the drain window, so a
+// stuck connection cannot keep the process alive forever.
 const shutdownTimeout = 10 * time.Second
 
 func main() {
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Once the first signal arrives, restore the default handlers: a second
+	// Ctrl-C or SIGTERM during the drain kills the process at once.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
+	err := run(ctx, os.Getenv, os.Stdout)
+	stop()
+	if err != nil {
 		slog.Error("sealbox stopped", "error", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	cfg, err := config.Load(os.Getenv)
+// run serves until ctx is cancelled or a listener fails. Shutdown order:
+// /readyz turns 503, the drain window passes, then both servers shut down.
+func run(ctx context.Context, getenv func(string) string, stdout io.Writer) error {
+	cfg, err := config.Load(getenv)
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
-	slog.SetDefault(logger)
+	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	srv := server.NewHTTPServer(cfg.Addr, server.New(cfg, logger, web.Handler()))
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("listening", "addr", cfg.Addr)
-		errCh <- srv.ListenAndServe()
-	}()
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
+	h := server.New(cfg, logger, web.Handler())
+	servers := []*http.Server{
+		server.NewHTTPServer(cfg.Addr, h.Public, logger),
+		server.NewHTTPServer(cfg.MetricsAddr, h.Metrics, logger),
 	}
 
-	logger.Info("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return err
+	// Bind before logging "listening", so a taken port fails fast and the
+	// log never claims a listener that does not exist.
+	var lc net.ListenConfig
+	listeners := make([]net.Listener, 0, len(servers))
+	for _, srv := range servers {
+		ln, err := lc.Listen(ctx, "tcp", srv.Addr)
+		if err != nil {
+			for _, l := range listeners {
+				_ = l.Close()
+			}
+			return err
+		}
+		listeners = append(listeners, ln)
 	}
-	if err := <-errCh; !errors.Is(err, http.ErrServerClosed) {
+
+	g, gctx := errgroup.WithContext(ctx)
+	for i, srv := range servers {
+		ln := listeners[i]
+		logger.Info("listening", "addr", ln.Addr().String())
+		g.Go(func() error {
+			if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+				return err
+			}
+			return nil
+		})
+	}
+	g.Go(func() error {
+		<-gctx.Done()
+		h.BeginShutdown()
+		logger.Info("draining", "window", cfg.ShutdownDrain.String())
+		// Only a cancelled parent context (a signal) gets the drain window; a
+		// failed listener shuts down at once.
+		if ctx.Err() != nil {
+			time.Sleep(cfg.ShutdownDrain)
+		}
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(gctx), shutdownTimeout)
+		defer cancel()
+		errs := make([]error, 0, len(servers))
+		for _, srv := range servers {
+			errs = append(errs, srv.Shutdown(shutdownCtx))
+		}
+		return errors.Join(errs...)
+	})
+
+	if err := g.Wait(); err != nil {
 		return err
 	}
 	logger.Info("stopped")

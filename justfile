@@ -9,15 +9,27 @@ setup:
     lefthook install
     just web-install
 
+# Check formatting without applying changes
+fmt-check:
+    golangci-lint fmt --diff
+
+# Apply formatting fixes
+fmt:
+    golangci-lint fmt
+
 # Lint Go and web code
 lint: go-lint web-lint
+
+# Run all checks: format, lint, tests
+check: fmt-check go-lint go-test web-lint web-test
 
 # Run Go and web tests
 test: go-test web-test
 
-# Build the web UI, then the server binary with the UI embedded
+# Build the web UI, then the server binary with the UI embedded. The version
+# comes from git describe so releases carry a real tag.
 build: web-build
-    go build -trimpath -o bin/sealbox ./cmd/sealbox
+    go build -trimpath -ldflags "-X github.com/crstian19/sealbox/internal/server.Version=$(git describe --tags --always --dirty)" -o bin/sealbox ./cmd/sealbox
 
 # Look for known vulnerabilities in Go dependencies
 vuln:
@@ -40,3 +52,12 @@ web-test:
 
 web-build:
     cd web && bun run build && touch build/.gitkeep
+
+# Run the Go server and the Vite dev server together for local development
+# (one shell for the whole recipe, so the trap stops the Go server on Ctrl-C)
+dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'kill 0' EXIT
+    go run ./cmd/sealbox &
+    cd web && bun run dev
