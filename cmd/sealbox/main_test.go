@@ -66,6 +66,7 @@ func TestRunServesAndDrains(t *testing.T) {
 			"SEALBOX_ADDR":           "127.0.0.1:0",
 			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
 			"SEALBOX_SHUTDOWN_DRAIN": drain.String(),
+			"SEALBOX_DEV":            "true",
 		}), logs)
 	}()
 	addrs := listeningAddrs(t, logs)
@@ -119,6 +120,7 @@ func TestRunPortTaken(t *testing.T) {
 		done <- run(t.Context(), envOf(map[string]string{
 			"SEALBOX_ADDR":         taken.Addr().String(),
 			"SEALBOX_METRICS_ADDR": "127.0.0.1:0",
+			"SEALBOX_DEV":          "true",
 		}), &syncBuffer{})
 	}()
 	select {
@@ -135,5 +137,109 @@ func TestRunInvalidConfig(t *testing.T) {
 	err := run(t.Context(), envOf(map[string]string{"SEALBOX_LOG_LEVEL": "loud"}), &syncBuffer{})
 	if err == nil {
 		t.Fatal("run returned nil for an invalid config")
+	}
+}
+
+// TestRunNoValkeyNoDevErrors asserts run fails with the exact config error
+// when neither SEALBOX_VALKEY_URL nor SEALBOX_DEV is set.
+func TestRunNoValkeyNoDevErrors(t *testing.T) {
+	err := run(t.Context(), envOf(map[string]string{
+		"SEALBOX_ADDR":         "127.0.0.1:0",
+		"SEALBOX_METRICS_ADDR": "127.0.0.1:0",
+	}), &syncBuffer{})
+	if err == nil {
+		t.Fatal("run returned nil without SEALBOX_VALKEY_URL or SEALBOX_DEV")
+	}
+	if !strings.Contains(err.Error(), "set SEALBOX_VALKEY_URL, or SEALBOX_DEV=true for the in-memory store") {
+		t.Fatalf("error %q does not name the missing variables", err)
+	}
+}
+
+// TestRunDevInMemoryStarts asserts the in-memory store path (SEALBOX_DEV=true)
+// serves /readyz 200 with no Valkey.
+func TestRunDevInMemoryStarts(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":           "127.0.0.1:0",
+			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
+			"SEALBOX_SHUTDOWN_DRAIN": "0s",
+			"SEALBOX_DEV":            "true",
+		}), logs)
+	}()
+	addrs := listeningAddrs(t, logs)
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addrs[0]+"/readyz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("readyz = %d, want 200", resp.StatusCode)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v, want nil", err)
+	}
+}
+
+// TestRunClosedValkeyPortReadyz503 asserts that a Valkey URL pointing at a
+// closed port starts the server (valkey-go dials lazily) but /readyz reports
+// 503 while /healthz stays 200.
+func TestRunClosedValkeyPortReadyz503(t *testing.T) {
+	// Grab a free port, then close the listener so nothing serves it.
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":           "127.0.0.1:0",
+			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
+			"SEALBOX_SHUTDOWN_DRAIN": "0s",
+			"SEALBOX_VALKEY_URL":     "redis://" + closedAddr + "/0",
+		}), logs)
+	}()
+	addrs := listeningAddrs(t, logs)
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	get := func(path string) int {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addrs[0]+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return -1
+		}
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode
+	}
+	if got := get("/readyz"); got != http.StatusServiceUnavailable {
+		t.Fatalf("readyz with a closed Valkey = %d, want 503", got)
+	}
+	if got := get("/healthz"); got != http.StatusOK {
+		t.Fatalf("healthz with a closed Valkey = %d, want 200", got)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v, want nil", err)
 	}
 }

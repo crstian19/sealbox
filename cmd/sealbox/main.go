@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -13,12 +14,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/store/valkeystore"
 	"github.com/crstian19/sealbox/web"
 )
 
@@ -57,9 +60,43 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	// In-memory store: fine for development and tests, but data is lost
-	// on restart. The Valkey backend (§6.1) is required for production.
+	// Valkey is the production store (§6.1). The URL may carry credentials;
+	// only its scheme and host are logged, never the URL itself.
+	var vkClient valkey.Client
+	var readyFn func(context.Context) error
 	memStore := store.NewMemory(realClock{})
+
+	if cfg.ValkeyURL != "" {
+		opt, err := valkey.ParseURL(cfg.ValkeyURL)
+		if err != nil {
+			// config.Load already rejected invalid URLs; this is unreachable.
+			return err
+		}
+		vkClient, err = valkey.NewClient(valkey.ClientOption{
+			InitAddress:       opt.InitAddress,
+			Password:          opt.Password,
+			SelectDB:          opt.SelectDB,
+			ForceSingleClient: true,
+		})
+		if err != nil {
+			// With ForceSingleClient the client is returned even when the
+			// initial dial fails; subsequent commands re-dial lazily.
+			if vkClient == nil {
+				return fmt.Errorf("valkey: %w", err)
+			}
+		}
+		if vkClient != nil {
+			client := vkClient // pinned for the closure below
+			readyFn = func(ctx context.Context) error {
+				return client.Do(ctx, client.B().Ping().Build()).Error()
+			}
+		}
+		logger.Info("store: valkey", "host", opt.InitAddress[0])
+	} else {
+		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
+		// rejects the combination otherwise). Data is lost on restart.
+		readyFn = func(context.Context) error { return nil }
+	}
 
 	secCfg := secret.Config{
 		MaxTextBytes:      cfg.Secret.MaxTextBytes,
@@ -70,15 +107,17 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		MaxFailedAttempts: cfg.Secret.MaxFailedAttempts,
 	}
 
-	// Log a startup warning: the in-memory store loses data on restart.
-	// No store id, secret id or token appears in this log.
-	logger.Warn("in-memory store: data is lost on restart, use Valkey for production", "addr", cfg.Addr)
+	chosenStore := memStore
+	if vkClient != nil {
+		chosenStore = valkeystore.New(vkClient, realClock{})
+	}
 
 	h := server.New(server.Deps{
 		Logger:       logger,
 		SPA:          web.Handler(),
-		Store:        memStore,
+		Store:        chosenStore,
 		SecretConfig: &secCfg,
+		Ready:        readyFn,
 	})
 
 	servers := []*http.Server{
@@ -126,6 +165,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		errs := make([]error, 0, len(servers))
 		for _, srv := range servers {
 			errs = append(errs, srv.Shutdown(shutdownCtx))
+		}
+		// Close the Valkey client only after the HTTP servers are stopped:
+		// a pending request may still reach the store while they serve.
+		if vkClient != nil {
+			vkClient.Close()
 		}
 		return errors.Join(errs...)
 	})
