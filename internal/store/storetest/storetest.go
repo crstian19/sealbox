@@ -472,6 +472,102 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("Meta on pending record: got %v, want ErrNotFound", err)
 		}
 	})
+
+	t.Run("Meta returns KDF, ExpiresAt, ViewsLeft, Files", func(t *testing.T) {
+		// §3.3: public metadata carries KDF params (incl. salt), expiry, views left
+		// and declared files. No HasPassword, no separate Argon2 fields.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		kdf := &store.KDFParams{
+			MemoryKiB: 65536,
+			Time:      3,
+			Threads:   1,
+			Salt:      bytes.Repeat([]byte{0xAB}, 16),
+		}
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  3,
+			Expiry: 2 * time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 512}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x55}, store.TokenSize)),
+			KDF:        kdf,
+			Envelope:   []byte{0x01, 0x01, 0x02},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		meta, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x44}, store.TokenSize))
+		if err != nil {
+			t.Fatalf("meta: %v", err)
+		}
+		// KDF matches.
+		if meta.KDF == nil {
+			t.Fatal("Meta.KDF = nil, want non-nil")
+		}
+		if meta.KDF.MemoryKiB != kdf.MemoryKiB || meta.KDF.Time != kdf.Time || meta.KDF.Threads != kdf.Threads {
+			t.Fatalf("Meta.KDF params = %+v, want %+v", meta.KDF, kdf)
+		}
+		if !bytes.Equal(meta.KDF.Salt, kdf.Salt) {
+			t.Fatalf("Meta.KDF.Salt mismatch")
+		}
+		// ExpiresAt matches record expiry.
+		if !meta.ExpiresAt.Equal(clk.Now().Add(2 * time.Hour)) {
+			t.Fatalf("Meta.ExpiresAt = %v, want %v", meta.ExpiresAt, clk.Now().Add(2*time.Hour))
+		}
+		// ViewsLeft is 3 (no reads yet).
+		if meta.ViewsLeft != 3 {
+			t.Fatalf("Meta.ViewsLeft = %d, want 3", meta.ViewsLeft)
+		}
+		// Files lists the declared file.
+		if len(meta.Files) != 1 {
+			t.Fatalf("Meta.Files len = %d, want 1", len(meta.Files))
+		}
+		if !bytes.Equal(meta.Files[0].FileID, fileID) || meta.Files[0].PaddedSize != 512 {
+			t.Fatalf("Meta.Files[0] = %+v, want fileID %v padded 512", meta.Files[0], fileID)
+		}
+	})
+
+	t.Run("Complete rejects invalid KDF params", func(t *testing.T) {
+		// KDF validation reuses suite1.KDFDesc.Validate: bounds are not duplicated.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		cases := []struct {
+			name string
+			kdf  *store.KDFParams
+		}{
+			{"memory too low", &store.KDFParams{MemoryKiB: 1024, Time: 3, Threads: 1, Salt: bytes.Repeat([]byte{0xAB}, 16)}},
+			{"memory too high", &store.KDFParams{MemoryKiB: 300 * 1024, Time: 3, Threads: 1, Salt: bytes.Repeat([]byte{0xAB}, 16)}},
+			{"time too low", &store.KDFParams{MemoryKiB: 65536, Time: 1, Threads: 1, Salt: bytes.Repeat([]byte{0xAB}, 16)}},
+			{"threads not 1", &store.KDFParams{MemoryKiB: 65536, Time: 3, Threads: 2, Salt: bytes.Repeat([]byte{0xAB}, 16)}},
+			{"salt wrong size", &store.KDFParams{MemoryKiB: 65536, Time: 3, Threads: 1, Salt: bytes.Repeat([]byte{0xAB}, 8)}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				c := store.Completion{
+					LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+					ReadHash:   hashOf(bytes.Repeat([]byte{0x55}, store.TokenSize)),
+					KDF:        tc.kdf,
+					Envelope:   []byte{0x01},
+				}
+				if err := s.Complete(ctx, res.ID, res.CreatorToken, c); !errors.Is(err, store.ErrInvalid) {
+					t.Fatalf("Complete with bad KDF: got %v, want ErrInvalid", err)
+				}
+			})
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.

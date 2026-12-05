@@ -82,6 +82,15 @@ const (
 	StateExpired State = "expired"
 )
 
+// KDFParams carries the Argon2id parameters and salt for a password-protected
+// secret (§3.3). A nil KDFParams means no password.
+type KDFParams struct {
+	MemoryKiB uint32
+	Time      uint32
+	Threads   uint32
+	Salt      []byte
+}
+
 // DeclaredFile is one file the creator declared at reserve time: the file id
 // (16 random bytes, §2) and its declared padded blob size (§3.6:
 // 16 + padded_len + 16 × chunks). Blob upload itself comes later; the status
@@ -120,12 +129,15 @@ type Reserved struct {
 // Meta is the public metadata of a ready secret (§3.3). It never carries the
 // envelope, srv, token hashes or blob content.
 type Meta struct {
-	// HasPassword says the client must ask for a password (§3.3).
-	HasPassword bool
-	// Argon2 parameters travel in the metadata so they can be raised later (§3.3).
-	Argon2M, Argon2T, Argon2P uint32
-	// Files lists the declared padded blob sizes in declaration order, with
-	// the upload status (§3.6). The client needs the sizes to pick a sink.
+	// KDF carries the Argon2id parameters and salt when a password is set
+	// (§3.3). A nil KDF means no password.
+	KDF *KDFParams
+	// ExpiresAt is when the record expires (§3.7).
+	ExpiresAt time.Time
+	// ViewsLeft is the views remaining (§3.7).
+	ViewsLeft int
+	// Files lists the declared padded blob sizes in declaration order (§3.6).
+	// The client needs the sizes to pick a sink.
 	Files []MetaFile
 }
 
@@ -255,6 +267,9 @@ type Completion struct {
 	LookupHash []byte
 	// ReadHash is H(read_token) (§2).
 	ReadHash []byte
+	// KDF carries the Argon2id parameters and salt when a password is set
+	// (§3.3). A nil KDF means no password.
+	KDF *KDFParams
 	// Envelope is the envelope bytes (§3.5).
 	Envelope []byte
 }

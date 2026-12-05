@@ -7,6 +7,8 @@ import (
 	"crypto/subtle"
 	"sync"
 	"time"
+
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // NewMemory returns an in-memory Store for development and tests. It is
@@ -42,9 +44,9 @@ type memRecord struct {
 	readHash          [sha256.Size]byte
 	srv               []byte
 	envelope          []byte
+	kdf               *KDFParams
 	views             int
 	fails             int
-	meta              Meta
 	files             []memFile
 	state             State
 	createdAt         time.Time
@@ -204,6 +206,20 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	}
 	copy(rec.lookupHash[:], c.LookupHash)
 	copy(rec.readHash[:], c.ReadHash)
+	// Validate KDF via suite1.KDFDesc.Validate (reuse, don't duplicate bounds).
+	if c.KDF != nil {
+		desc := suite1.KDFDesc{
+			MemoryKiB: c.KDF.MemoryKiB,
+			Time:      c.KDF.Time,
+			Threads:   c.KDF.Threads,
+			Salt:      c.KDF.Salt,
+		}
+		if err := desc.Validate(); err != nil {
+			return ErrInvalidf("kdf params: %v", err)
+		}
+		kdfCopy := *c.KDF
+		rec.kdf = &kdfCopy
+	}
 	rec.envelope = clone(c.Envelope)
 	// Files are built from rec.files by Meta(), never from client input.
 	// Upload status comes from MarkFileUploaded only (§3.1 step 5).
@@ -261,7 +277,21 @@ func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 	if !hashEq(lookupToken, rec.lookupHash) {
 		return Meta{}, ErrNotFound
 	}
-	return cloneMeta(rec.meta), nil
+	meta := Meta{
+		KDF:       rec.kdf,
+		ExpiresAt: rec.expiresAt,
+		ViewsLeft: rec.views,
+	}
+	if len(rec.files) > 0 {
+		meta.Files = make([]MetaFile, len(rec.files))
+		for i, f := range rec.files {
+			meta.Files[i] = MetaFile{
+				FileID:     clone(f.fileID),
+				PaddedSize: f.paddedSize,
+			}
+		}
+	}
+	return meta, nil
 }
 
 // Read performs one atomic view (§6.1). Two concurrent readers of the last
@@ -523,12 +553,5 @@ func clone(b []byte) []byte {
 	}
 	out := make([]byte, len(b))
 	copy(out, b)
-	return out
-}
-
-func cloneMeta(m Meta) Meta {
-	out := m
-	out.Files = make([]MetaFile, len(m.Files))
-	copy(out.Files, m.Files)
 	return out
 }
