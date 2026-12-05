@@ -189,7 +189,7 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 	}
 	args = append(args, strings.Join(fileOrder, ","))
 
-	keys := []string{recordKey(id), receiptKey(id)}
+	keys := []string{recordKey(id)}
 	res, err := reserveScript.Exec(ctx, b.client, keys, args).ToInt64()
 	if err != nil {
 		return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)

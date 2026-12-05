@@ -25,10 +25,9 @@ import "github.com/valkey-io/valkey-go"
 // which key prefix to build.
 
 const reserveScriptSrc = `
--- KEYS[1]=record KEYS[2]=receipt
+-- KEYS[1]=record
 -- ARGV: now views expiryMs pendingMs maxFailed ch mh srv fileCount (fidB64 size)* fileOrderStr
 local rec = KEYS[1]
-local rcpt = KEYS[2]
 local now = tonumber(ARGV[1])
 local views = tonumber(ARGV[2])
 local expiryMs = tonumber(ARGV[3])
@@ -54,16 +53,11 @@ for i = 10, 9 + 2 * fileCount, 2 do
   redis.call('HSET', rec, 'f:' .. ARGV[i], ARGV[i + 1] .. ':0')
 end
 
-redis.call('HSET', rcpt,
-  'mh', mh, 'state', 'pending',
-  'viewsLeft', tostring(views), 'viewsTotal', tostring(views),
-  'createdAt', tostring(now), 'expiresAt', tostring(now + expiryMs),
-  'firstReadAt', '0', 'burnedAt', '0')
-
--- Physical TTLs are relative so a fake clock in the past cannot delete keys
+-- Physical TTL is relative so a fake clock in the past cannot delete keys
 -- immediately; logical expiry is enforced by scripts via now.
+-- No receipt created: a reservation that expires while pending leaves no
+-- receipt (§3.7). The receipt starts when the secret becomes ready.
 redis.call('PEXPIRE', rec, pendingMs)
-redis.call('PEXPIRE', rcpt, expiryMs)
 return 1
 `
 
@@ -80,15 +74,19 @@ local kdf = ARGV[5]
 local env = ARGV[6]
 
 local fields = redis.call('HMGET', rec,
-  'state', 'ch', 'expiresAt', 'pendingUntil', 'fileCount', 'uploadedCount', 'completed')
+  'state', 'ch', 'expiresAt', 'pendingUntil', 'views',
+  'mh', 'createdAt', 'completed', 'fileCount', 'uploadedCount')
 if fields[1] == false then return 0 end
 local recState = fields[1]
 local recCh = fields[2]
 local expiresAt = tonumber(fields[3])
 local pendingUntil = tonumber(fields[4] or '0')
-local fileCount = tonumber(fields[5] or '0')
-local uploadedCount = tonumber(fields[6] or '0')
-local completed = fields[7]
+local views = tonumber(fields[5] or '0')
+local recMh = fields[6]
+local recCreatedAt = fields[7]
+local completed = fields[8]
+local fileCount = tonumber(fields[9] or '0')
+local uploadedCount = tonumber(fields[10] or '0')
 
 -- Writes on dead records are rejected (live() semantics in mem.go, §6.1):
 -- pending past pendingUntil is expired, and now >= expiresAt is expired.
@@ -107,10 +105,14 @@ if uploadedCount >= fileCount then
   -- otherwise a secret completed before its uploads finish would die at
   -- the pending TTL (15 minutes after Reserve).
   redis.call('PEXPIRE', rec, expiresAt - now)
-  -- The receipt is only updated if it still exists (§6.1).
-  if redis.call('EXISTS', rcpt) == 1 then
-    redis.call('HSET', rcpt, 'state', 'ready')
-  end
+  -- Create the receipt: it starts when the secret becomes ready (§3.7).
+  redis.call('HSET', rcpt,
+    'mh', recMh,
+    'state', 'ready',
+    'viewsLeft', tostring(views), 'viewsTotal', tostring(views),
+    'createdAt', recCreatedAt, 'expiresAt', tostring(expiresAt),
+    'firstReadAt', '0', 'burnedAt', '0')
+  redis.call('PEXPIRE', rcpt, expiresAt - now)
 end
 return 1
 `
@@ -125,15 +127,19 @@ local creatorHash = ARGV[2]
 local fileId = ARGV[3]
 
 local fields = redis.call('HMGET', rec,
-  'state', 'ch', 'expiresAt', 'pendingUntil', 'fileCount', 'uploadedCount', 'completed')
+  'state', 'ch', 'expiresAt', 'pendingUntil', 'views',
+  'mh', 'createdAt', 'completed', 'fileCount', 'uploadedCount')
 if fields[1] == false then return 0 end
 local recState = fields[1]
 local recCh = fields[2]
 local expiresAt = tonumber(fields[3])
 local pendingUntil = tonumber(fields[4] or '0')
-local fileCount = tonumber(fields[5] or '0')
-local uploadedCount = tonumber(fields[6] or '0')
-local completed = fields[7]
+local views = tonumber(fields[5] or '0')
+local recMh = fields[6]
+local recCreatedAt = fields[7]
+local completed = fields[8]
+local fileCount = tonumber(fields[9] or '0')
+local uploadedCount = tonumber(fields[10] or '0')
 
 -- Writes on dead records are rejected (live() semantics in mem.go, §6.1).
 if recState == 'pending' and now >= pendingUntil then return 0 end
@@ -160,10 +166,14 @@ if completed == '1' and uploadedCount >= fileCount then
   redis.call('HSET', rec, 'state', 'ready')
   -- Refresh the record TTL to the full expiry now that it is ready.
   redis.call('PEXPIRE', rec, expiresAt - now)
-  -- The receipt is only updated if it still exists (§6.1).
-  if redis.call('EXISTS', rcpt) == 1 then
-    redis.call('HSET', rcpt, 'state', 'ready')
-  end
+  -- Create the receipt: it starts when the secret becomes ready (§3.7).
+  redis.call('HSET', rcpt,
+    'mh', recMh,
+    'state', 'ready',
+    'viewsLeft', tostring(views), 'viewsTotal', tostring(views),
+    'createdAt', recCreatedAt, 'expiresAt', tostring(expiresAt),
+    'firstReadAt', '0', 'burnedAt', '0')
+  redis.call('PEXPIRE', rcpt, expiresAt - now)
 end
 return 1
 `
@@ -398,17 +408,6 @@ if now >= rcptExpires then return {} end
 if rcptMap.mh ~= manageHash then return {} end
 
 local state = rcptMap.state
--- A pending record whose pending TTL passed is expired (§3.1, §3.7). The
--- receipt keeps state = pending because no script ran; compute expired here.
-if state == 'pending' then
-  local cfields = redis.call('HMGET', rec, 'pendingUntil')
-  if cfields[1] == false then
-    state = 'expired'
-  else
-    local pendingUntil = tonumber(cfields[1] or '0')
-    if now >= pendingUntil then state = 'expired' end
-  end
-end
 
 return {state, rcptMap.viewsLeft, rcptMap.viewsTotal, rcptMap.createdAt,
         rcptMap.expiresAt, rcptMap.firstReadAt, rcptMap.burnedAt}
