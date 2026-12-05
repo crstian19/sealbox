@@ -1,0 +1,5 @@
+[allowlist]
+description = "Allowlist for test vector files (deterministic hex data, not real secrets)"
+paths = [
+  '''testdata/vectors/.*''',
+]
