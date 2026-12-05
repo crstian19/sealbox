@@ -217,6 +217,11 @@ type Status struct {
 // wraps a reason; the reason is safe to log because it never carries ids.
 var ErrInvalid = errors.New("store: invalid input")
 
+// ErrFull marks a backend that has reached its hard cap (record count or
+// byte limit). It maps to a uniform 503, never ErrNotFound: a full backend
+// is temporary, not a missing secret.
+var ErrFull = errors.New("store: backend full")
+
 // ErrInvalidf returns a wrapped ErrInvalid with a reason that must never
 // contain an id, a token, an envelope or file content.
 func ErrInvalidf(format string, args ...any) error {

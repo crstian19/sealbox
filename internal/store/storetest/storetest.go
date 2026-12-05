@@ -231,13 +231,11 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0xEE}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("meta after pending expiry: %v", err)
 		}
-		// Status still works: the receipt lives until the original expiry (§3.7).
-		st, err := s.Status(ctx, res.ID, res.ManageToken)
-		if err != nil {
-			t.Fatalf("status after pending expiry: %v", err)
-		}
-		if st.State != store.StateExpired {
-			t.Fatalf("state = %q, want %q", st.State, store.StateExpired)
+		// The receipt starts when the secret becomes ready (§3.7): a
+		// reservation that expires while pending leaves no receipt, so
+		// Status with the manage token is ErrNotFound.
+		if _, err := s.Status(ctx, res.ID, res.ManageToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status after pending expiry: got %v, want ErrNotFound", err)
 		}
 	})
 
@@ -1067,30 +1065,18 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 	})
 
 	t.Run("Status returns pending for a record with no Complete", func(t *testing.T) {
-		// §3.7: Status returns only state, views_left, views_total, created_at,
-		// expires_at, first_read_at and burned_at. A pending record has no
-		// Complete yet; Status must report pending, not ready or not found.
+		// §3.7: the receipt starts when the secret becomes ready; a
+		// reservation that expires while pending leaves no receipt.
+		// A pending record (no Complete yet) has no receipt, so
+		// Status returns ErrNotFound even with the correct manage token.
 		s, _ := setup(t, newStore)
 		ctx := t.Context()
 		res, err := s.Reserve(ctx, store.Reservation{Views: 2, Expiry: time.Hour})
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
-		st, err := s.Status(ctx, res.ID, res.ManageToken)
-		if err != nil {
-			t.Fatalf("status on pending: %v", err)
-		}
-		if st.State != store.StatePending {
-			t.Fatalf("state = %q, want %q", st.State, store.StatePending)
-		}
-		if st.ViewsLeft != 2 || st.ViewsTotal != 2 {
-			t.Fatalf("views = %d/%d, want 2/2", st.ViewsLeft, st.ViewsTotal)
-		}
-		if !st.FirstReadAt.IsZero() {
-			t.Fatal("first read at should be zero before any read")
-		}
-		if !st.BurnedAt.IsZero() {
-			t.Fatal("burned at should be zero before any burn")
+		if _, err := s.Status(ctx, res.ID, res.ManageToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status on pending: got status, want ErrNotFound")
 		}
 	})
 

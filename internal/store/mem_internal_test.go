@@ -271,3 +271,140 @@ func TestReadRandFailureSpendsNoView(t *testing.T) {
 		t.Errorf("views left = %d, want 0", st.ViewsLeft)
 	}
 }
+
+func TestCaps(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		opts   []MemoryOption
+		fill   int
+		expect int
+	}{
+		{"default caps", nil, 100_000, 100_000},
+		{"max records 3", []MemoryOption{WithMaxRecords(3)}, 3, 3},
+		{"max records 1", []MemoryOption{WithMaxRecords(1)}, 1, 1},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clk := &fakeClockSweep{now: time.Unix(0, 0)}
+			ms := NewMemory(clk, tc.opts...).(*memStore)
+			ctx := context.Background()
+
+			// Fill up to the cap.
+			for range tc.fill {
+				fileID := []byte("file")
+				fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
+				res, err := ms.Reserve(ctx, Reservation{
+					Views:  1,
+					Expiry: time.Hour,
+					Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+				})
+				if err != nil {
+					t.Fatalf("reserve: %v", err)
+				}
+				if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+					LookupHash: sha256Byte([]byte("lookup")),
+					ReadHash:   sha256Byte([]byte("read")),
+					Envelope:   []byte{0x01},
+				}); err != nil {
+					t.Fatalf("complete: %v", err)
+				}
+				if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+					t.Fatalf("mark: %v", err)
+				}
+			}
+			// The next reserve must return ErrFull.
+			if _, err := ms.Reserve(ctx, Reservation{Views: 1, Expiry: time.Hour}); !errors.Is(err, ErrFull) {
+				t.Fatalf("reserve after cap: got %v, want ErrFull", err)
+			}
+			// The store holds exactly tc.fill records.
+			ms.mu.Lock()
+			n := len(ms.ids)
+			ms.mu.Unlock()
+			if n != tc.expect {
+				t.Fatalf("records = %d, want %d", n, tc.expect)
+			}
+		})
+	}
+}
+func TestCapsBytes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reserve over byte cap returns ErrFull", func(t *testing.T) {
+		t.Parallel()
+		clk := &fakeClockSweep{now: time.Unix(0, 0)}
+		// Allow 512 bytes; declared padded 256 + envelope 1 = 257 fits.
+		// A second reserve with declared 256 would need 257+256 = 513 > 512.
+		ms := NewMemory(clk, WithMaxBytes(512)).(*memStore)
+		ctx := context.Background()
+
+		fileID := []byte("file")
+		fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
+		res, err := ms.Reserve(ctx, Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+			LookupHash: sha256Byte([]byte("lookup")),
+			ReadHash:   sha256Byte([]byte("read")),
+			Envelope:   []byte{0x01},
+		}); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		// Second reserve: declared 256 exceeds remaining 255 bytes.
+		if _, err := ms.Reserve(ctx, Reservation{Views: 1, Expiry: time.Hour, Files: []DeclaredFile{{FileID: fileID, PaddedSize: 256}}}); !errors.Is(err, ErrFull) {
+			t.Fatalf("reserve over byte cap: got %v, want ErrFull", err)
+		}
+	})
+
+	t.Run("complete over byte cap returns ErrFull and leaves record untouched", func(t *testing.T) {
+		t.Parallel()
+		clk := &fakeClockSweep{now: time.Unix(0, 0)}
+		// Max 32 bytes; envelope 33 > 32 returns ErrFull on Complete.
+		ms := NewMemory(clk, WithMaxBytes(32)).(*memStore)
+		ctx := context.Background()
+
+		// No declared files: the record becomes ready on Complete alone.
+		res, err := ms.Reserve(ctx, Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		// Envelope 33 exceeds the 32-byte cap.
+		if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+			LookupHash: sha256Byte([]byte("lookup")),
+			ReadHash:   sha256Byte([]byte("read")),
+			Envelope:   make([]byte, 33),
+		}); !errors.Is(err, ErrFull) {
+			t.Fatalf("complete over byte cap: got %v, want ErrFull", err)
+		}
+		// The record is still pending (no receipt yet, so Status is ErrNotFound).
+		if _, err := ms.Status(ctx, res.ID, res.ManageToken); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("status after failed complete: got %v, want ErrNotFound", err)
+		}
+		// A complete that fits now succeeds.
+		if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+			LookupHash: sha256Byte([]byte("lookup")),
+			ReadHash:   sha256Byte([]byte("read")),
+			Envelope:   make([]byte, 32),
+		}); err != nil {
+			t.Fatalf("complete fitting: %v", err)
+		}
+		// Now the record is ready and Status works.
+		st, err := ms.Status(ctx, res.ID, res.ManageToken)
+		if err != nil {
+			t.Fatalf("status after complete: %v", err)
+		}
+		if st.State != StateReady {
+			t.Fatalf("state = %q, want %q", st.State, StateReady)
+		}
+	})
+}
