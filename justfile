@@ -9,8 +9,19 @@ setup:
     lefthook install
     just web-install
 
+# Check formatting without applying changes
+fmt-check:
+    golangci-lint fmt --diff
+
+# Apply formatting fixes
+fmt:
+    golangci-lint fmt
+
 # Lint Go and web code
 lint: go-lint web-lint
+
+# Run all checks: format, lint, tests
+check: fmt-check go-lint go-test web-lint web-test
 
 # Run Go and web tests
 test: go-test web-test
