@@ -813,6 +813,37 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("read with new read token: %v", err)
 		}
 	})
+
+	t.Run("Complete rejects all-zero KDFParams", func(t *testing.T) {
+		// A non-nil KDFParams means the client wants a password. An all-zero
+		// KDFParams is a client bug, not "no password": it must be ErrInvalid.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x55}, store.TokenSize)),
+			KDF:        &store.KDFParams{},
+			Envelope:   []byte{0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); !errors.Is(err, store.ErrInvalid) {
+			t.Fatalf("Complete with all-zero KDF: got %v, want ErrInvalid", err)
+		}
+		// The record is untouched: still pending, later valid Complete works.
+		goodKDF := &store.KDFParams{MemoryKiB: 65536, Time: 3, Threads: 1, Salt: bytes.Repeat([]byte{0xAB}, 16)}
+		good := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x55}, store.TokenSize)),
+			KDF:        goodKDF,
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, good); err != nil {
+			t.Fatalf("valid complete after zero KDF: %v", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.

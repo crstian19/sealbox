@@ -207,6 +207,11 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 			Threads:   c.KDF.Threads,
 			Salt:      c.KDF.Salt,
 		}
+		// c.KDF != nil means the client wants a password. A zero-value KDF
+		// is rejected: it signals a bug on the client side, not "no password".
+		if !desc.Set() {
+			return ErrInvalidf("kdf params: non-nil KDFParams is all zero")
+		}
 		if err := desc.Validate(); err != nil {
 			return ErrInvalidf("kdf params: %v", err)
 		}
