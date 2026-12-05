@@ -192,6 +192,9 @@ async function runValidCase(c: LinkCase): Promise<void> {
 	const opened = await open(keys.encKey, secretId, desc, hexToBytes(c.envelope))
 	expect(bytesToHex(opened)).toBe(bytesToHex(plaintext))
 
+	// The payload JSON must be byte-identical to what Go MarshalPayload writes.
+	expect(bytesToHex(marshal(unmarshal(plaintext)))).toBe(bytesToHex(plaintext))
+
 	// Check file_key if present.
 	if (c.file_key && c.file_nonce && c.file_id) {
 		const fileNonce = hexToBytes(c.file_nonce)
