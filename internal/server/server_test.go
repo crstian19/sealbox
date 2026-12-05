@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
 )
 
@@ -285,4 +287,120 @@ func TestReadiness(t *testing.T) {
 	if got := get(t, h.Public, "/healthz").Code; got != http.StatusOK {
 		t.Fatalf("healthz still 200 after BeginShutdown, got %d", got)
 	}
+}
+
+// --- Item 7: Tests on the real stack (server.New with SecretConfig) ---
+
+// secretTestClock is a minimal injectable clock for tests.
+type secretTestClock struct{ now time.Time }
+
+func (c *secretTestClock) Now() time.Time          { return c.now }
+func (c *secretTestClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
+// secretTestConfig is the config used by the full-stack tests.
+var secretTestConfig = secret.Config{
+	MaxTextBytes:      65536,
+	DefaultViews:      1,
+	MaxViews:          store.MaxViews,
+	DefaultExpiry:     24 * time.Hour,
+	MaxExpiry:         store.MaxExpiry,
+	MaxFailedAttempts: 3,
+}
+
+// newSecretTestHandler builds the full stack with secret endpoints.
+func newSecretTestHandler(t *testing.T, clk *secretTestClock) (http.Handler, store.Store) {
+	t.Helper()
+	s := store.NewMemory(clk)
+	h := New(Deps{
+		Logger:       slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		SPA:          spaStub,
+		Store:        s,
+		SecretConfig: &secretTestConfig,
+	})
+	return h.Public, s
+}
+
+// reserveForTest reserves a secret and returns the response body.
+func reserveForTest(t *testing.T, h http.Handler, views int, expirySeconds int) map[string]any {
+	t.Helper()
+	body := fmt.Sprintf(`{"views":%d,"expiry_seconds":%d}`, views, expirySeconds)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("reserve: status = %d, body = %s", w.Code, w.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal reserve: %v", err)
+	}
+	return resp
+}
+
+// TestSecretFullStack exercises the secret endpoints on the real server.New stack.
+func TestSecretFullStack(t *testing.T) {
+	clk := &secretTestClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h, s := newSecretTestHandler(t, clk)
+
+	// 1. Reserve a secret.
+	res := reserveForTest(t, h, 2, 3600)
+	id := res["id"].(string)
+	creatorToken := res["creator_token"].(string)
+
+	// 2. Meta before complete returns 404 (uniform).
+	metaRec := httptest.NewRecorder()
+	metaReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/secrets/"+id+"/meta", nil)
+	metaReq.Header.Set("Authorization", "Sealbox "+creatorToken)
+	h.ServeHTTP(metaRec, metaReq)
+	if metaRec.Code != http.StatusNotFound {
+		t.Errorf("meta before complete: status = %d, want %d", metaRec.Code, http.StatusNotFound)
+	}
+
+	// 3. Complete with empty body: store lookup fails for pending secret → 404.
+	compRec := httptest.NewRecorder()
+	compReq := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/secrets/"+id+"/complete", strings.NewReader(`{}`))
+	compReq.Header.Set("Authorization", "Sealbox "+creatorToken)
+	compReq.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(compRec, compReq)
+	if compRec.Code != http.StatusNotFound {
+		t.Errorf("complete empty body: status = %d, want %d", compRec.Code, http.StatusNotFound)
+	}
+
+	// 4. Burn with creator token on pending secret → 404 (uniform).
+	burnRec := httptest.NewRecorder()
+	burnReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets/"+id+"/burn", nil)
+	burnReq.Header.Set("Authorization", "Sealbox "+creatorToken)
+	h.ServeHTTP(burnRec, burnReq)
+	if burnRec.Code != http.StatusNotFound {
+		t.Errorf("burn pending: status = %d, want %d", burnRec.Code, http.StatusNotFound)
+	}
+
+	// 5. Unknown id returns uniform 404.
+	unknownRec := httptest.NewRecorder()
+	unknownReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/secrets/AAAAAAAAAAAAAAAAAAAAAA/meta", nil)
+	unknownReq.Header.Set("Authorization", "Sealbox "+creatorToken)
+	h.ServeHTTP(unknownRec, unknownReq)
+	if unknownRec.Code != http.StatusNotFound {
+		t.Errorf("unknown id meta: status = %d, want %d", unknownRec.Code, http.StatusNotFound)
+	}
+
+	// 6. Verify security headers on API responses.
+	apiRec := httptest.NewRecorder()
+	apiReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/secrets/"+id+"/meta", nil)
+	apiReq.Header.Set("Authorization", "Sealbox "+creatorToken)
+	h.ServeHTTP(apiRec, apiReq)
+	for name, want := range map[string]string{
+		"Cache-Control":          "no-store",
+		"X-Content-Type-Options": "nosniff",
+		"X-Frame-Options":        "DENY",
+		"Referrer-Policy":        "no-referrer",
+		"Content-Type":           "application/problem+json",
+	} {
+		if v := apiRec.Header().Get(name); v != want {
+			t.Errorf("%s = %q, want %q", name, v, want)
+		}
+	}
+
+	_ = s
 }
