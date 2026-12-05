@@ -23,4 +23,11 @@ export default defineConfig({
 	build: {
 		outDir: 'build',
 	},
+	server: {
+		proxy: {
+			'/api': 'http://127.0.0.1:8080',
+			'/healthz': 'http://127.0.0.1:8080',
+			'/readyz': 'http://127.0.0.1:8080',
+		},
+	},
 })

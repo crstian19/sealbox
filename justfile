@@ -52,3 +52,8 @@ web-test:
 
 web-build:
     cd web && bun run build && touch build/.gitkeep
+
+# Run the Go server and the Vite dev server together for local development
+dev:
+    trap 'kill 0' EXIT
+    go run ./cmd/sealbox & (cd web && bun run dev)
