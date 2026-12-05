@@ -47,6 +47,7 @@ type memRecord struct {
 	kdf               *KDFParams
 	views             int
 	fails             int
+	completed         bool
 	files             []memFile
 	state             State
 	createdAt         time.Time
@@ -223,6 +224,8 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 		rec.kdf = &kdfCopy
 	}
 	rec.envelope = clone(c.Envelope)
+	rec.completed = true
+	// Ready requires both completed and all files uploaded (§3.1).
 	// Files are built from rec.files by Meta(), never from client input.
 	// Upload status comes from MarkFileUploaded only (§3.1 step 5).
 	if s.allUploaded(rec) {
@@ -258,7 +261,9 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	if !found {
 		return ErrNotFound
 	}
-	if s.allUploaded(rec) {
+	// Ready requires both completed and all files uploaded (§3.1).
+	// MarkFileUploaded alone must not make a record ready if Complete never ran.
+	if rec.completed && s.allUploaded(rec) {
 		rec.state = StateReady
 		s.updateReceiptState(rec)
 	}

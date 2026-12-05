@@ -593,6 +593,107 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("Envelope after burn: got %v, want ErrNotFound", err)
 		}
 	})
+
+	t.Run("complete then upload makes record ready", func(t *testing.T) {
+		// §3.1: Complete then MarkFileUploaded should make the record ready.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		readToken := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(readToken),
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		// Still pending: file not uploaded.
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x44}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta before upload: got %v, want ErrNotFound", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		// Now ready: Meta works, Read works.
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x44}, store.TokenSize)); err != nil {
+			t.Fatalf("meta after upload: %v", err)
+		}
+		if _, err := s.Read(ctx, res.ID, readToken); err != nil {
+			t.Fatalf("read after upload: %v", err)
+		}
+	})
+
+	t.Run("upload then complete makes record ready", func(t *testing.T) {
+		// §3.1: MarkFileUploaded then Complete should make the record ready.
+		// MarkFileUploaded alone must NOT make it ready (fix 1).
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		// Upload before complete: record stays pending (not completed).
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		readToken := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(readToken),
+			Envelope:   []byte{0x01, 0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		// Now ready.
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x44}, store.TokenSize)); err != nil {
+			t.Fatalf("meta after complete: %v", err)
+		}
+		if _, err := s.Read(ctx, res.ID, readToken); err != nil {
+			t.Fatalf("read after complete: %v", err)
+		}
+	})
+
+	t.Run("mark uploaded alone does not make record ready", func(t *testing.T) {
+		// §3.1 step 5: MarkFileUploaded must not make the record ready if Complete never ran.
+		// The record stays pending with an empty envelope and zero read hash.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		// Meta fails: record is not ready (no envelope, no read hash).
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x44}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta after upload only: got %v, want ErrNotFound", err)
+		}
+		// Read fails: record is not ready.
+		if _, err := s.Read(ctx, res.ID, bytes.Repeat([]byte{0x77}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read after upload only: got %v, want ErrNotFound", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
