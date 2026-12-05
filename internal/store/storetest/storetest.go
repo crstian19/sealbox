@@ -568,6 +568,31 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			})
 		}
 	})
+
+	t.Run("burn with manage token after the last read", func(t *testing.T) {
+		// §6.1: an explicit burn deletes the record, the grants and the tombstone
+		// together. After the last view the record is deleted; a burn with the
+		// manage token must still delete the grants and tombstone (§3.7 manage can burn).
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+		// Read the last view.
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		// The read token can no longer burn (its hash is gone): keep returning ErrNotFound.
+		if err := s.Burn(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("burn with read token after last read: got %v, want ErrNotFound", err)
+		}
+		// Burn with the manage token must succeed and delete grants + tombstone.
+		if err := s.Burn(ctx, rec.id, rec.manage); err != nil {
+			t.Fatalf("burn with manage token after last read: %v", err)
+		}
+		// After the burn, envelope (grant) must return ErrNotFound.
+		if _, err := s.Envelope(ctx, rec.id, bytes.Repeat([]byte{0xEE}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("Envelope after burn: got %v, want ErrNotFound", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.

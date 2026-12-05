@@ -412,9 +412,29 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
-	rec := s.live(string(id), now)
+	key := string(id)
+	rec := s.live(key, now)
 	if rec == nil {
-		return ErrNotFound
+		// Record deleted (e.g., after last read) but receipt may still exist.
+		// Burn with manage token should delete grants and tombstone (§6.1).
+		r := s.receipts[key]
+		if r == nil || !r.expiresAt.After(now) {
+			return ErrNotFound
+		}
+		if !hashEq(token, r.manageHash) {
+			return ErrNotFound
+		}
+		// Delete grants and tombstone.
+		for k, g := range s.grants {
+			if g.id == key {
+				delete(s.grants, k)
+			}
+		}
+		delete(s.tombstones, key)
+		// Mark receipt burned.
+		r.state = StateBurned
+		r.burnedAt = now
+		return nil
 	}
 	if !hashEq(token, rec.readHash) && !hashEq(token, rec.manageHash) {
 		return ErrNotFound
