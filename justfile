@@ -54,6 +54,10 @@ web-build:
     cd web && bun run build && touch build/.gitkeep
 
 # Run the Go server and the Vite dev server together for local development
+# (one shell for the whole recipe, so the trap stops the Go server on Ctrl-C)
 dev:
+    #!/usr/bin/env bash
+    set -euo pipefail
     trap 'kill 0' EXIT
-    go run ./cmd/sealbox & (cd web && bun run dev)
+    go run ./cmd/sealbox &
+    cd web && bun run dev
