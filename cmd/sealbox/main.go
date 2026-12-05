@@ -37,8 +37,8 @@ func run() error {
 
 	h := server.New(cfg, logger, web.Handler())
 	servers := []*http.Server{
-		server.NewHTTPServer(cfg.Addr, h.Public),
-		server.NewHTTPServer(cfg.MetricsAddr, h.Metrics),
+		server.NewHTTPServer(cfg.Addr, h.Public, logger),
+		server.NewHTTPServer(cfg.MetricsAddr, h.Metrics, logger),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

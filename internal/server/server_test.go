@@ -245,7 +245,7 @@ func TestMetricsAreIsolatedPerServer(t *testing.T) {
 
 func TestOversizedHeaderGets431(t *testing.T) {
 	h, _ := newTestHandlers(t)
-	srv := NewHTTPServer("127.0.0.1:0", h.Public)
+	srv := NewHTTPServer("127.0.0.1:0", h.Public, slog.Default())
 	lc := net.ListenConfig{}
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {

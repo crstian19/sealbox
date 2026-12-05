@@ -93,8 +93,9 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 // NewHTTPServer wraps h in an http.Server with timeouts that bound slow
 // clients. Large uploads (phase 2) will need per-route deadlines instead of
 // the global WriteTimeout. The header limit follows the protocol spec §9: 16 KiB,
-// so oversized request headers get a 431 instead of eating memory.
-func NewHTTPServer(addr string, h http.Handler) *http.Server {
+// so oversized request headers get a 431 instead of eating memory. Errors
+// from the server go through the caller's slog logger, not stderr.
+func NewHTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           h,
@@ -103,6 +104,7 @@ func NewHTTPServer(addr string, h http.Handler) *http.Server {
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 }
 
