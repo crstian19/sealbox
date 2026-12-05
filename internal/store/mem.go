@@ -483,6 +483,38 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 	return nil
 }
 
+// FileGrant reports whether the grant is a live file grant for exactly this
+// secret id and file id (§6.2). Returns nil if valid, ErrNotFound otherwise.
+func (s *memStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
+	now := s.clock.Now()
+	g := s.grants[hash(grant)]
+	if g == nil || g.kind != grantFile || g.id != string(id) || !g.expiresAt.After(now) {
+		return ErrNotFound
+	}
+	if !equalBytes(g.fileID, fileID) {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// HasTombstone reports whether the secret has a live tombstone (§6.1, §6.2).
+func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
+	_, ok := s.tombstones[string(id)]
+	return ok, nil
+}
+
 // burnLocked deletes the record, grants and tombstone, and marks the receipt
 // burned. The receipt lives until the original expiry (§3.7).
 func (s *memStore) burnLocked(rec *memRecord, now time.Time) {

@@ -259,6 +259,17 @@ type Store interface {
 	// (§5 DELETE). Authorised by the read token or the manage token. The
 	// receipt lives until the original expiry.
 	Burn(ctx context.Context, id ID, token []byte) error
+
+	// FileGrant reports whether the grant is a live file grant for exactly
+	// this secret id and file id. The janitor uses it to decide whether a
+	// blob is still needed (§6.2). Returns nil if the grant is valid,
+	// ErrNotFound otherwise.
+	FileGrant(ctx context.Context, id ID, fileID []byte, grant []byte) error
+
+	// HasTombstone reports whether the secret has a live tombstone (§6.1,
+	// §6.2). The janitor uses it to keep blobs of a secret whose last view
+	// is still within the grant TTL.
+	HasTombstone(ctx context.Context, id ID) (bool, error)
 }
 
 // Completion is the input of Complete (§3.1 step 3).

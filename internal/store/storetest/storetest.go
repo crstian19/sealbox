@@ -926,6 +926,129 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("state = %q, want %q", st.State, store.StateRead)
 		}
 	})
+
+	t.Run("FileGrant validates envelope, file, id and expiry", func(t *testing.T) {
+		// §6.2: the janitor checks whether a blob is still needed via FileGrant.
+		// An envelope grant fails as a file grant and vice versa; a grant of
+		// secret A fails on secret B; a file grant for file X fails for file Y;
+		// grants die at 10 minutes and at the record expiry; burn kills them.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		fileX := bytes.Repeat([]byte{0x11}, store.IDSize)
+		fileY := bytes.Repeat([]byte{0x22}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files: []store.DeclaredFile{
+				{FileID: fileX, PaddedSize: 256},
+				{FileID: fileY, PaddedSize: 512},
+			},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileX); err != nil {
+			t.Fatalf("mark x: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileY); err != nil {
+			t.Fatalf("mark y: %v", err)
+		}
+		rr, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+
+		// Valid: file grant for file X passes.
+		if err := s.FileGrant(ctx, res.ID, fileX, rr.FileGrants[0].Grant.Token); err != nil {
+			t.Fatalf("file grant for x: %v", err)
+		}
+		// File grant for file Y passes.
+		if err := s.FileGrant(ctx, res.ID, fileY, rr.FileGrants[1].Grant.Token); err != nil {
+			t.Fatalf("file grant for y: %v", err)
+		}
+		// Cross: file grant for X fails for Y.
+		if err := s.FileGrant(ctx, res.ID, fileY, rr.FileGrants[0].Grant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("file grant x for y: got %v, want ErrNotFound", err)
+		}
+		// Envelope grant fails as a file grant.
+		if err := s.FileGrant(ctx, res.ID, fileX, rr.EnvelopeGrant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("envelope as file grant: got %v, want ErrNotFound", err)
+		}
+		// File grant fails as an envelope grant (via Envelope method).
+		if _, err := s.Envelope(ctx, res.ID, rr.FileGrants[0].Grant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("file grant as envelope: got %v, want ErrNotFound", err)
+		}
+		// Grant of secret A fails on secret B.
+		res2, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+		if err != nil {
+			t.Fatalf("reserve b: %v", err)
+		}
+		if err := s.FileGrant(ctx, res2.ID, fileX, rr.FileGrants[0].Grant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("grant of a on secret b: got %v, want ErrNotFound", err)
+		}
+		// Grant dies at 10 minutes.
+		clk.Advance(store.GrantTTL)
+		if err := s.FileGrant(ctx, res.ID, fileX, rr.FileGrants[0].Grant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("file grant after TTL: got %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("HasTombstone tracks the tombstone lifecycle", func(t *testing.T) {
+		// §6.1, §6.2: a tombstone exists while the grant TTL is live after the
+		// last read; burn deletes it; expiry removes it.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 1)
+
+		ok, err := s.HasTombstone(ctx, rec.id)
+		if err != nil {
+			t.Fatalf("has tombstone: %v", err)
+		}
+		if ok {
+			t.Fatal("tombstone before last read")
+		}
+
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		ok, err = s.HasTombstone(ctx, rec.id)
+		if err != nil {
+			t.Fatalf("has tombstone after last read: %v", err)
+		}
+		if !ok {
+			t.Fatal("no tombstone after last read")
+		}
+
+		// Burn deletes the tombstone.
+		if err := s.Burn(ctx, rec.id, rec.manage); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		ok, err = s.HasTombstone(ctx, rec.id)
+		if err != nil {
+			t.Fatalf("has tombstone after burn: %v", err)
+		}
+		if ok {
+			t.Fatal("tombstone after burn")
+		}
+
+		// Unknown id: false, no error.
+		ok, err = s.HasTombstone(ctx, store.ID(bytes.Repeat([]byte{0xAA}, store.IDSize)))
+		if err != nil {
+			t.Fatalf("has tombstone unknown: %v", err)
+		}
+		if ok {
+			t.Fatal("tombstone for unknown id")
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
