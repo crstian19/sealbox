@@ -43,7 +43,7 @@ go-test:
 
 # Run integration tests (requires Docker)
 test-integration:
-    go test -race -tags=integration ./...
+    go test -race -count=1 -tags=integration ./...
 
 web-install:
     cd web && bun install --frozen-lockfile

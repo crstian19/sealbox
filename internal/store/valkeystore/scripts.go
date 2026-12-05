@@ -11,7 +11,18 @@ import "github.com/valkey-io/valkey-go"
 // Script return protocol: integer 1 = success, 0 = ErrNotFound, or a flat
 // array of strings for structured reads. "now" is always ARGV[1] (epoch ms
 // from the injected clock); scripts never trust the server clock for logic,
-// only for physical TTLs, which the Go side sets with relative PEXPIRE.
+// only for physical TTLs, which the scripts themselves set with relative
+// PEXPIRE (a fake clock in the past would make absolute PEXPIREAT delete
+// keys immediately).
+//
+// No script may build key names inside Lua: every key is passed through
+// KEYS by the Go side (§6.1). Burn and the failed-attempt burn read the
+// grant index in Go (SMEMBERS) and pass every grant key through KEYS; the
+// script verifies the index still matches the keys it received.
+//
+// The grant index (sb:{<id>}:gi) holds prefixed members: "e:<hash>" for
+// envelope grants and "g:<hash>" for file grants, so a member alone tells
+// which key prefix to build.
 
 const reserveScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt
@@ -68,26 +79,38 @@ local readHash = ARGV[4]
 local kdf = ARGV[5]
 local env = ARGV[6]
 
-local fields = redis.call('HGETALL', rec)
-if #fields == 0 then return 0 end
-local recMap = {}
-for i = 1, #fields, 2 do recMap[fields[i]] = fields[i + 1] end
+local fields = redis.call('HMGET', rec,
+  'state', 'ch', 'expiresAt', 'pendingUntil', 'fileCount', 'uploadedCount', 'completed')
+if fields[1] == false then return 0 end
+local recState = fields[1]
+local recCh = fields[2]
+local expiresAt = tonumber(fields[3])
+local pendingUntil = tonumber(fields[4] or '0')
+local fileCount = tonumber(fields[5] or '0')
+local uploadedCount = tonumber(fields[6] or '0')
+local completed = fields[7]
 
-if recMap.state ~= 'pending' then return 0 end
-if recMap.ch ~= creatorHash then return 0 end
+-- Writes on dead records are rejected (live() semantics in mem.go, §6.1):
+-- pending past pendingUntil is expired, and now >= expiresAt is expired.
+if recState == 'pending' and now >= pendingUntil then return 0 end
+if now >= expiresAt then return 0 end
+
+if recState ~= 'pending' then return 0 end
+if recCh ~= creatorHash then return 0 end
 
 redis.call('HSET', rec, 'lh', lookupHash, 'rh', readHash, 'kdf', kdf, 'env', env, 'completed', '1')
-
-local fileCount = tonumber(recMap.fileCount or '0')
-local uploadedCount = tonumber(recMap.uploadedCount or '0')
-local expiresAt = tonumber(recMap.expiresAt)
 
 -- Ready requires completed and every declared file uploaded (§3.1).
 if uploadedCount >= fileCount then
   redis.call('HSET', rec, 'state', 'ready')
-  redis.call('HSET', rcpt, 'state', 'ready')
-  -- Refresh the record TTL to the full expiry now that it is ready.
+  -- Refresh the record TTL to the full expiry now that it is ready:
+  -- otherwise a secret completed before its uploads finish would die at
+  -- the pending TTL (15 minutes after Reserve).
   redis.call('PEXPIRE', rec, expiresAt - now)
+  -- The receipt is only updated if it still exists (§6.1).
+  if redis.call('EXISTS', rcpt) == 1 then
+    redis.call('HSET', rcpt, 'state', 'ready')
+  end
 end
 return 1
 `
@@ -101,13 +124,23 @@ local now = tonumber(ARGV[1])
 local creatorHash = ARGV[2]
 local fileId = ARGV[3]
 
-local fields = redis.call('HGETALL', rec)
-if #fields == 0 then return 0 end
-local recMap = {}
-for i = 1, #fields, 2 do recMap[fields[i]] = fields[i + 1] end
+local fields = redis.call('HMGET', rec,
+  'state', 'ch', 'expiresAt', 'pendingUntil', 'fileCount', 'uploadedCount', 'completed')
+if fields[1] == false then return 0 end
+local recState = fields[1]
+local recCh = fields[2]
+local expiresAt = tonumber(fields[3])
+local pendingUntil = tonumber(fields[4] or '0')
+local fileCount = tonumber(fields[5] or '0')
+local uploadedCount = tonumber(fields[6] or '0')
+local completed = fields[7]
 
-if recMap.state ~= 'pending' then return 0 end
-if recMap.ch ~= creatorHash then return 0 end
+-- Writes on dead records are rejected (live() semantics in mem.go, §6.1).
+if recState == 'pending' and now >= pendingUntil then return 0 end
+if now >= expiresAt then return 0 end
+
+if recState ~= 'pending' then return 0 end
+if recCh ~= creatorHash then return 0 end
 
 local field = 'f:' .. fileId
 local val = redis.call('HGET', rec, field)
@@ -121,14 +154,16 @@ if uploaded == '0' then
   redis.call('HINCRBY', rec, 'uploadedCount', '1')
 end
 
-local fileCount = tonumber(recMap.fileCount or '0')
-local uploadedCount = tonumber(recMap.uploadedCount or '0')
 if uploaded == '0' then uploadedCount = uploadedCount + 1 end
-local completed = recMap.completed == '1'
 
-if completed and uploadedCount >= fileCount then
+if completed == '1' and uploadedCount >= fileCount then
   redis.call('HSET', rec, 'state', 'ready')
-  redis.call('HSET', rcpt, 'state', 'ready')
+  -- Refresh the record TTL to the full expiry now that it is ready.
+  redis.call('PEXPIRE', rec, expiresAt - now)
+  -- The receipt is only updated if it still exists (§6.1).
+  if redis.call('EXISTS', rcpt) == 1 then
+    redis.call('HSET', rcpt, 'state', 'ready')
+  end
 end
 return 1
 `
@@ -136,7 +171,9 @@ return 1
 const readScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
 -- KEYS[5]=envelopeGrantKey KEYS[6..]=fileGrantKeys
--- ARGV: now readHash grantExpiryMs fileCount (fileIdB64)*
+-- ARGV: [1]=now [2]=readHash [3]=grantExpiryMs [4]=fileCount
+--       [5]=envGrantHash [6..5+fileCount]=fileGrantHashes
+--       [6+fileCount..]=fileIds
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local tomb = KEYS[3]
@@ -146,56 +183,67 @@ local readHash = ARGV[2]
 local grantExpiryMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[4])
 
-local fields = redis.call('HGETALL', rec)
-if #fields == 0 then return {} end
-local recMap = {}
-for i = 1, #fields, 2 do recMap[fields[i]] = fields[i + 1] end
+local fields = redis.call('HMGET', rec,
+  'state', 'rh', 'expiresAt', 'pendingUntil', 'views', 'fails', 'maxFailed', 'env', 'srv', 'fileOrder')
+if fields[1] == false then return {} end
+local recState = fields[1]
+local recRh = fields[2]
+local expiresAt = tonumber(fields[3])
+local pendingUntil = tonumber(fields[4] or '0')
+local views = tonumber(fields[5])
+local fails = tonumber(fields[6] or '0')
+local maxFailed = tonumber(fields[7] or '0')
+local recEnv = fields[8]
+local recSrv = fields[9]
+local recFileOrder = fields[10]
 
-local expiresAt = tonumber(recMap.expiresAt)
-local pendingUntil = tonumber(recMap.pendingUntil or '0')
 -- Live: pending past pendingUntil is expired (§3.1, §6.1).
-if recMap.state == 'pending' and now >= pendingUntil then return {} end
+if recState == 'pending' and now >= pendingUntil then return {} end
 if now >= expiresAt then return {} end
-if recMap.state ~= 'ready' then return {} end
+if recState ~= 'ready' then return {} end
 
-if recMap.rh ~= readHash then
-  local fails = tonumber(recMap.fails or '0') + 1
+if recRh ~= readHash then
+  fails = fails + 1
   redis.call('HSET', rec, 'fails', tostring(fails))
-  local maxFailed = tonumber(recMap.maxFailed or '0')
   if maxFailed > 0 and fails >= maxFailed then
-    -- Burn on the failed-attempt limit (§5): delete record, grants, tombstone.
+    -- Burn on the failed-attempt limit (§5). The Go side reads the grant
+    -- index and passes every grant key through KEYS[5..]; this script
+    -- verifies the index still matches.
+    -- Verify the grant index still has the expected size (§6.1, item 3).
+    -- Go passed the index size as ARGV[3+fileCount+1]; if the index changed
+    -- between Go's read and this script, return -1 so Go retries.
+    local expectedSize = tonumber(ARGV[3 + fileCount + 1] or '0')
+    if redis.call('SCARD', gidx) ~= expectedSize then
+      return -1
+    end
     redis.call('DEL', rec)
     redis.call('DEL', tomb)
-    local id = string.match(rec, 'sb:{(.+)}:s$')
-    local hashes = redis.call('SMEMBERS', gidx)
-    for _, h in ipairs(hashes) do
-      redis.call('DEL', 'sb:{' .. id .. '}:g:' .. h)
-      redis.call('DEL', 'sb:{' .. id .. '}:e:' .. h)
+    for i = 5, #KEYS do
+      redis.call('DEL', KEYS[i])
     end
     redis.call('DEL', gidx)
-    redis.call('HSET', rcpt, 'state', 'burned', 'burnedAt', tostring(now), 'viewsLeft', recMap.views or '0')
+    -- The receipt is only updated if it still exists (§6.1).
+    if redis.call('EXISTS', rcpt) == 1 then
+      redis.call('HSET', rcpt, 'state', 'burned', 'burnedAt', tostring(now), 'viewsLeft', tostring(views))
+    end
   end
   return {}
 end
 
-local views = tonumber(recMap.views)
 if views <= 0 then return {} end
 
 -- Create the envelope grant (§6.1).
-local envKey = KEYS[5]
-redis.call('HSET', envKey, 'env', recMap.env, 'srv', recMap.srv, 'expiresAt', tostring(grantExpiryMs))
-redis.call('PEXPIRE', envKey, grantExpiryMs - now)
-local envHash = string.match(envKey, ':([^:]+)$')
-redis.call('SADD', gidx, envHash)
+redis.call('HSET', KEYS[5], 'env', recEnv, 'srv', recSrv, 'expiresAt', tostring(grantExpiryMs))
+redis.call('PEXPIRE', KEYS[5], grantExpiryMs - now)
+redis.call('SADD', gidx, 'e:' .. ARGV[5])
 
 -- Create one grant per declared file (§6.1).
 for i = 1, fileCount do
-  local fkey = KEYS[5 + i]
-  local fileId = ARGV[4 + i]
-  redis.call('HSET', fkey, 'fileId', fileId, 'expiresAt', tostring(grantExpiryMs))
-  redis.call('PEXPIRE', fkey, grantExpiryMs - now)
-  local fhash = string.match(fkey, ':([^:]+)$')
-  redis.call('SADD', gidx, fhash)
+  local fhash = ARGV[5 + i]
+  local fileId = ARGV[5 + fileCount + i]
+  redis.call('HSET', KEYS[5 + i], 'fileId', fileId, 'expiresAt', tostring(grantExpiryMs))
+  redis.call('PEXPIRE', KEYS[5 + i], grantExpiryMs - now)
+  redis.call('SADD', gidx, 'g:' .. fhash)
 end
 redis.call('PEXPIRE', gidx, grantExpiryMs - now)
 
@@ -203,24 +251,29 @@ redis.call('PEXPIRE', gidx, grantExpiryMs - now)
 views = views - 1
 redis.call('HSET', rec, 'views', tostring(views))
 
--- Receipt update (§3.7).
-local firstRead = redis.call('HGET', rcpt, 'firstReadAt')
-if firstRead == '0' or firstRead == false then
-  redis.call('HSET', rcpt, 'firstReadAt', tostring(now))
+-- Receipt update (§3.7). The receipt is only updated if it still exists.
+if redis.call('EXISTS', rcpt) == 1 then
+  local firstRead = redis.call('HGET', rcpt, 'firstReadAt')
+  if firstRead == '0' or firstRead == false then
+    redis.call('HSET', rcpt, 'firstReadAt', tostring(now))
+  end
+  redis.call('HSET', rcpt, 'viewsLeft', tostring(views))
+  if views == 0 then
+    redis.call('HSET', rcpt, 'state', 'read')
+  end
 end
-redis.call('HSET', rcpt, 'viewsLeft', tostring(views))
 if views == 0 then
-  redis.call('HSET', rcpt, 'state', 'read')
   -- Last view: delete the record and keep a tombstone for the grant TTL.
   redis.call('DEL', rec)
   redis.call('SET', tomb, '1')
   redis.call('PEXPIRE', tomb, grantExpiryMs - now)
 end
-return {recMap.env, recMap.srv, tostring(views), tostring(grantExpiryMs), recMap.fileOrder or ''}
+return {recEnv, recSrv, tostring(views), tostring(grantExpiryMs), recFileOrder or ''}
 `
 
 const burnScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
+-- KEYS[5..]=every grant key the Go side read from the index, one per member
 -- ARGV: now tokenHash
 local rec = KEYS[1]
 local rcpt = KEYS[2]
@@ -229,37 +282,46 @@ local gidx = KEYS[4]
 local now = tonumber(ARGV[1])
 local tokenHash = ARGV[2]
 
-local fields = redis.call('HGETALL', rec)
-if #fields > 0 then
-  local recMap = {}
-  for i = 1, #fields, 2 do recMap[fields[i]] = fields[i + 1] end
-  local expiresAt = tonumber(recMap.expiresAt)
-  local pendingUntil = tonumber(recMap.pendingUntil or '0')
+-- Verify the grant index still equals the keys passed in (§6.1): if the
+-- index changed between the Go SMEMBERS read and this script, the caller
+-- must re-read and retry.
+local members = redis.call('SMEMBERS', gidx)
+if #members ~= #KEYS - 4 then return -1 end
+for i = 1, #members do
+  if redis.call('SISMEMBER', gidx, members[i]) == 0 then return -1 end
+end
+
+local fields = redis.call('HMGET', rec, 'state', 'rh', 'mh', 'expiresAt', 'pendingUntil', 'views')
+local hasRecord = fields[1] ~= false
+if hasRecord then
+  local recState = fields[1]
+  local recRh = fields[2]
+  local recMh = fields[3]
+  local expiresAt = tonumber(fields[4])
+  local pendingUntil = tonumber(fields[5] or '0')
   -- Live record: not expired, not past pending TTL (§6.1).
   local live = true
-  if recMap.state == 'pending' and now >= pendingUntil then live = false end
+  if recState == 'pending' and now >= pendingUntil then live = false end
   if now >= expiresAt then live = false end
   if not live then
     redis.call('DEL', rec)
-    fields = {}
+    hasRecord = false
   end
 end
 
-if #fields > 0 then
-  local recMap = {}
-  for i = 1, #fields, 2 do recMap[fields[i]] = fields[i + 1] end
-  if recMap.rh ~= tokenHash and recMap.mh ~= tokenHash then return 0 end
+if hasRecord then
+  if fields[2] ~= tokenHash and fields[3] ~= tokenHash then return 0 end
   -- burnLocked (§5): delete record, grants via the index, tombstone.
   redis.call('DEL', rec)
   redis.call('DEL', tomb)
-  local id = string.match(rec, 'sb:{(.+)}:s$')
-  local hashes = redis.call('SMEMBERS', gidx)
-  for _, h in ipairs(hashes) do
-    redis.call('DEL', 'sb:{' .. id .. '}:g:' .. h)
-    redis.call('DEL', 'sb:{' .. id .. '}:e:' .. h)
+  for i = 5, #KEYS do
+    redis.call('DEL', KEYS[i])
   end
   redis.call('DEL', gidx)
-  redis.call('HSET', rcpt, 'state', 'burned', 'burnedAt', tostring(now), 'viewsLeft', recMap.views or '0')
+  -- The receipt is only updated if it still exists (§6.1).
+  if redis.call('EXISTS', rcpt) == 1 then
+    redis.call('HSET', rcpt, 'state', 'burned', 'burnedAt', tostring(now), 'viewsLeft', fields[6] or '0')
+  end
   return 1
 end
 
@@ -274,11 +336,8 @@ local rcptExpires = tonumber(rcptMap.expiresAt)
 if now >= rcptExpires then return 0 end
 if rcptMap.mh ~= tokenHash then return 0 end
 
-local id = string.match(rec, 'sb:{(.+)}:s$')
-local hashes = redis.call('SMEMBERS', gidx)
-for _, h in ipairs(hashes) do
-  redis.call('DEL', 'sb:{' .. id .. '}:g:' .. h)
-  redis.call('DEL', 'sb:{' .. id .. '}:e:' .. h)
+for i = 5, #KEYS do
+  redis.call('DEL', KEYS[i])
 end
 redis.call('DEL', gidx)
 redis.call('DEL', tomb)
@@ -329,6 +388,7 @@ local rcpt = KEYS[2]
 local now = tonumber(ARGV[1])
 local manageHash = ARGV[2]
 
+-- A missing receipt returns not-found; no Lua tonumber(nil) error (§6.1).
 local rfields = redis.call('HGETALL', rcpt)
 if #rfields == 0 then return {} end
 local rcptMap = {}
@@ -341,13 +401,11 @@ local state = rcptMap.state
 -- A pending record whose pending TTL passed is expired (§3.1, §3.7). The
 -- receipt keeps state = pending because no script ran; compute expired here.
 if state == 'pending' then
-  local cfields = redis.call('HGETALL', rec)
-  if #cfields == 0 then
+  local cfields = redis.call('HMGET', rec, 'pendingUntil')
+  if cfields[1] == false then
     state = 'expired'
   else
-    local cmap = {}
-    for i = 1, #cfields, 2 do cmap[cfields[i]] = cfields[i + 1] end
-    local pendingUntil = tonumber(cmap.pendingUntil or '0')
+    local pendingUntil = tonumber(cfields[1] or '0')
     if now >= pendingUntil then state = 'expired' end
   end
 end

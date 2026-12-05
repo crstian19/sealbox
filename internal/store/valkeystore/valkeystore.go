@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,6 +63,13 @@ func hexEncode(b []byte) string {
 func msgsToStr(msgs []valkey.ValkeyMessage) ([]string, error) {
 	out := make([]string, 0, len(msgs))
 	for _, m := range msgs {
+		// HMGET can return nil for missing fields (a ValkeyMessage with
+		// typ == nilType). ToString() on a nil-valued message returns
+		// ErrNil, so we treat it as an empty string (the field was absent).
+		if errors.Is(m.Error(), valkey.Nil) {
+			out = append(out, "")
+			continue
+		}
 		s, err := m.ToString()
 		if err != nil {
 			return nil, err
@@ -281,17 +289,20 @@ func (b *Backend) Meta(ctx context.Context, id store.ID, lookupToken []byte) (st
 	now := nowMs(b.clock)
 	key := recordKey(id)
 
-	res, err := b.client.Do(ctx, b.client.B().Hgetall().Key(key).Build()).AsStrMap()
+	// HMGET: read only the fields Meta needs (§6.1, item 6).
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(key).Field(
+		"state", "lh", "expiresAt", "pendingUntil", "views", "kdf", "fileOrder",
+	).Build()).AsStrSlice()
 	if err != nil {
 		return store.Meta{}, fmt.Errorf("valkeystore: meta: %w", err)
 	}
-	if res == nil {
+	if len(res) < 7 || res[0] == "" {
 		return store.Meta{}, store.ErrNotFound
 	}
 
-	expiresAt := atoi64(res["expiresAt"])
-	pendingUntil := atoi64(res["pendingUntil"])
-	state := res["state"]
+	expiresAt := atoi64(res[2])
+	pendingUntil := atoi64(res[3])
+	state := res[0]
 	if state == string(store.StatePending) && now >= pendingUntil {
 		return store.Meta{}, store.ErrNotFound
 	}
@@ -301,23 +312,24 @@ func (b *Backend) Meta(ctx context.Context, id store.ID, lookupToken []byte) (st
 	if state != string(store.StateReady) {
 		return store.Meta{}, store.ErrNotFound
 	}
-	if res["lh"] != hashHex(hashToken(lookupToken)) {
+	if res[1] != hashHex(hashToken(lookupToken)) {
 		return store.Meta{}, store.ErrNotFound
 	}
 
 	meta := store.Meta{
 		ExpiresAt: msTime(expiresAt),
-		ViewsLeft: atoi(res["views"]),
+		ViewsLeft: atoi(res[4]),
 	}
 
-	if kdfStr := res["kdf"]; kdfStr != "" && kdfStr != "null" {
+	if kdfStr := res[5]; kdfStr != "" && kdfStr != "null" {
 		var params store.KDFParams
-		if err := json.Unmarshal([]byte(kdfStr), &params); err == nil {
-			meta.KDF = &params
+		if err := json.Unmarshal([]byte(kdfStr), &params); err != nil {
+			return store.Meta{}, fmt.Errorf("valkeystore: meta: malformed kdf: %w", err)
 		}
+		meta.KDF = &params
 	}
 
-	fileOrderStr := res["fileOrder"]
+	fileOrderStr := res[6]
 	if fileOrderStr != "" {
 		fileOrder := strings.Split(fileOrderStr, ",")
 		meta.Files = make([]store.MetaFile, 0, len(fileOrder))
@@ -329,7 +341,10 @@ func (b *Backend) Meta(ctx context.Context, id store.ID, lookupToken []byte) (st
 			if err != nil {
 				continue
 			}
-			val := res["f:"+fidB64]
+			val, err := b.client.Do(ctx, b.client.B().Hget().Key(key).Field("f:"+fidB64).Build()).ToString()
+			if err != nil {
+				continue
+			}
 			parts := strings.SplitN(val, ":", 2)
 			if len(parts) != 2 {
 				continue
@@ -356,18 +371,19 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	now := nowMs(b.clock)
 	nowT := time.UnixMilli(now)
 
-	// Pre-read the record to get file list and expiry for grant generation.
+	// Pre-read the record to get file list and expiry for grant generation
+	// (§6.1, item 6): HMGET, not HGETALL.
 	recKey := recordKey(id)
-	recRes, err := b.client.Do(ctx, b.client.B().Hgetall().Key(recKey).Build()).AsStrMap()
+	recRes, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field("expiresAt", "fileOrder").Build()).AsStrSlice()
 	if err != nil {
 		return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 	}
-	if recRes == nil {
+	if len(recRes) < 2 || recRes[0] == "" {
 		return store.ReadResult{}, store.ErrNotFound
 	}
 
 	// Clamp grant expiry to the record's expiry (mem.go semantics).
-	expiresAt := atoi64(recRes["expiresAt"])
+	expiresAt := atoi64(recRes[0])
 	grantExpiry := nowT.Add(store.GrantTTL)
 	if expTime := msTime(expiresAt); grantExpiry.After(expTime) {
 		grantExpiry = expTime
@@ -382,7 +398,7 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	envGrantHash := hashHex(hashToken(envToken))
 
 	// Build file grant tokens in declaration order.
-	files := parseFileOrder(recRes["fileOrder"])
+	files := parseFileOrder(recRes[1])
 	fileGrants := make([]store.FileGrant, 0, len(files))
 	fileGrantHashes := make([]string, 0, len(files))
 	for _, fidB64 := range files {
@@ -399,6 +415,13 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 			},
 		})
 		fileGrantHashes = append(fileGrantHashes, hashHex(hashToken(token)))
+	}
+
+	// Read the grant index size in Go (§6.1, item 3) so the script can verify
+	// the index hasn't changed between this read and the script execution.
+	gidxSize, err := b.client.Do(ctx, b.client.B().Scard().Key(grantIndexKey(id)).Build()).AsInt64()
+	if err != nil {
+		return store.ReadResult{}, fmt.Errorf("valkeystore: read: scard: %w", err)
 	}
 
 	// Build keys: record, receipt, tombstone, grantIndex, envelopeGrant, fileGrants...
@@ -418,14 +441,47 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 		hashHex(hashToken(readToken)),
 		strconv.FormatInt(grantExpiryMs, 10),
 		strconv.Itoa(len(fileGrants)),
+		envGrantHash,
 	}
+	args = append(args, fileGrantHashes...)
 	for _, fg := range fileGrants {
 		args = append(args, base64.RawURLEncoding.EncodeToString(fg.FileID))
 	}
+	// Append the grant index size for the burn-path verification.
+	args = append(args, strconv.FormatInt(gidxSize, 10))
 
-	res, err := readScript.Exec(ctx, b.client, keys, args).ToArray()
-	if err != nil {
-		return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
+	// Execute the read script with bounded retries (§6.1, item 3). The script
+	// returns -1 if the grant index changed between Go's SCARD read and the
+	// script execution (only possible in the failed-attempt burn path).
+	var res []valkey.ValkeyMessage
+	for attempt := 1; attempt <= 5; attempt++ {
+		msg, err := readScript.Exec(ctx, b.client, keys, args).ToMessage()
+		if err != nil {
+			return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
+		}
+		// Check if the script returned an integer (-1 = index changed, retry).
+		if msg.IsInt64() {
+			i, err := msg.AsInt64()
+			if err != nil {
+				return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
+			}
+			if i == -1 {
+				// Index changed: re-read SCARD and retry.
+				gidxSize, err = b.client.Do(ctx, b.client.B().Scard().Key(grantIndexKey(id)).Build()).AsInt64()
+				if err != nil {
+					return store.ReadResult{}, fmt.Errorf("valkeystore: read: scard: %w", err)
+				}
+				args[len(args)-1] = strconv.FormatInt(gidxSize, 10)
+				continue
+			}
+			// Other integer returns: treat as ErrNotFound.
+			return store.ReadResult{}, store.ErrNotFound
+		}
+		res, err = msg.ToArray()
+		if err != nil {
+			return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
+		}
+		break
 	}
 
 	// Lua returns {} for ErrNotFound or {envB64, srvB64, viewsLeft, grantExpiryMs, fileOrder}
@@ -563,20 +619,49 @@ func (b *Backend) Burn(ctx context.Context, id store.ID, token []byte) error {
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id)}
-	args := []string{
-		strconv.FormatInt(now, 10),
-		hashHex(hashToken(token)),
-	}
+	tokenHash := hashHex(hashToken(token))
 
-	res, err := burnScript.Exec(ctx, b.client, keys, args).ToInt64()
-	if err != nil {
-		return fmt.Errorf("valkeystore: burn: %w", err)
+	// Read the grant index in Go and pass every grant key through KEYS
+	// (§6.1). Retry bounded (5 attempts) if the index changes between the
+	// SMEMBERS read and the script's verification.
+	for attempt := 1; attempt <= 5; attempt++ {
+		members, err := b.client.Do(ctx, b.client.B().Smembers().Key(grantIndexKey(id)).Build()).AsStrSlice()
+		if err != nil {
+			return fmt.Errorf("valkeystore: burn: %w", err)
+		}
+
+		keys := []string{recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id)}
+		for _, m := range members {
+			if len(m) > 2 && m[1] == ':' {
+				switch m[0] {
+				case 'e':
+					keys = append(keys, envelopeGrantKey(id, m[2:]))
+				case 'g':
+					keys = append(keys, fileGrantKey(id, m[2:]))
+				}
+			}
+		}
+
+		args := []string{
+			strconv.FormatInt(now, 10),
+			tokenHash,
+		}
+
+		res, err := burnScript.Exec(ctx, b.client, keys, args).ToInt64()
+		if err != nil {
+			return fmt.Errorf("valkeystore: burn: %w", err)
+		}
+		switch res {
+		case 1:
+			return nil
+		case -1:
+			// Index changed between SMEMBERS and script: retry.
+			continue
+		default:
+			return store.ErrNotFound
+		}
 	}
-	if res != 1 {
-		return store.ErrNotFound
-	}
-	return nil
+	return fmt.Errorf("valkeystore: burn: index changed too many times")
 }
 
 // FileGrant reports whether the grant is a live file grant for this id and file.

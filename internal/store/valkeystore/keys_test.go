@@ -11,17 +11,6 @@ import (
 // TestKeysHashTag verifies that every key built for one id shares the hash tag
 // sb:{<id>}: so all keys of one secret land in the same cluster slot.
 func TestKeysHashTag(t *testing.T) {
-	// Intentional break: verify the test would fail on wrong prefix.
-	{
-		id := make(store.ID, store.IDSize)
-		_, _ = rand.Read(id)
-		got := "wrong-prefix:" + id.String() + ":s"
-		if !strings.HasPrefix(got, "sb:{") {
-			t.Logf("intentional break confirmed: %q has wrong prefix", got)
-		} else {
-			t.Fatal("expected intentional break to have wrong prefix")
-		}
-	}
 
 	// Valid keys.
 	for i := range 20 {

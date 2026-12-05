@@ -239,6 +239,38 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 	})
 
+	t.Run("writes on dead records are rejected", func(t *testing.T) {
+		// §6.1: Complete and MarkFileUploaded must return ErrNotFound when
+		// now >= pendingUntil or now >= expiresAt, like live() in mem.go.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+
+		// Case 1: pending record past its expiry (5 min expiry, write at 6 min).
+		res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: 5 * time.Minute})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		clk.Advance(6 * time.Minute)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x88}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x99}, store.TokenSize)),
+			Envelope:   []byte{0x01, 0x01, 0x03},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete on dead record: got %v, want ErrNotFound", err)
+		}
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x88}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta on dead record: got %v, want ErrNotFound", err)
+		}
+
+		// Case 2: ready record past expiry (write at expiry + 1 min).
+		rec := reserveReady(t, s, clk, 1)
+		clk.Advance(24*time.Hour + 1*time.Minute)
+		if err := s.MarkFileUploaded(ctx, rec.id, rec.creator, manyFiles(1)[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("markUploaded on expired record: got %v, want ErrNotFound", err)
+		}
+	})
+
 	t.Run("receipt survives burn and last read", func(t *testing.T) {
 		s, clk := setup(t, newStore)
 		ctx := t.Context()

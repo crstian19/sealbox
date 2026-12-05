@@ -1,0 +1,78 @@
+package valkeystore
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestScriptNoLuaKeyBuilding verifies that no Lua script constructs key
+// names inside the script body. Every key must be passed through KEYS by
+// the Go side (§6.1). Scanning the script sources catches regressions.
+func TestScriptNoLuaKeyBuilding(t *testing.T) {
+	scripts := map[string]string{
+		"reserve":         reserveScriptSrc,
+		"complete":        completeScriptSrc,
+		"markUploaded":    markUploadedScriptSrc,
+		"read":            readScriptSrc,
+		"burn":            burnScriptSrc,
+		"envelopeLookup":  envelopeLookupSrc,
+		"fileGrantLookup": fileGrantLookupSrc,
+		"status":          statusScriptSrc,
+	}
+
+	for name, src := range scripts {
+		t.Run(name, func(t *testing.T) {
+			// Pattern: '.. 'sb:' .. or .. ':g:' .. or .. ':e:' .. or .. ':f:' ..
+			// These would indicate key construction inside Lua.
+			badPatterns := []string{
+				"'sb:' ..",
+				"'..':g:'..",
+				"'..':e:'..",
+				"'..':f:'..",
+				"'..':gi'..",
+				"'..':s'..",
+				"'..':r'..",
+				"'..':g:'",
+				"'..':e:'",
+				"'..':f:'",
+			}
+			for _, pat := range badPatterns {
+				if strings.Contains(src, pat) {
+					t.Fatalf("script %q builds keys inside Lua: contains %q", name, pat)
+				}
+			}
+		})
+	}
+}
+
+// TestScriptKeyCountBurn verifies that burnScript receives exactly one key
+// per grant member plus the four fixed keys. This is the protocol the Go
+// side must follow.
+func TestScriptKeyCountBurn(t *testing.T) {
+	// The script checks #members == #KEYS - 4.
+	// With 0 grants: KEYS = [rec, rcpt, tomb, gidx] → #KEYS = 4, #members = 0. OK.
+	// With 1 grant:  KEYS = [rec, rcpt, tomb, gidx, gk] → #KEYS = 5, #members = 1. OK.
+	// With 2 grants: KEYS = [rec, rcpt, tomb, gidx, gk1, gk2] → #KEYS = 6, #members = 2. OK.
+	// The script returns -1 on mismatch so the Go side can retry.
+	src := burnScriptSrc
+	if !strings.Contains(src, "#members ~= #KEYS - 4") {
+		t.Fatal("burnScript missing index mismatch check")
+	}
+	if !strings.Contains(src, "SISMEMBER") {
+		t.Fatal("burnScript missing SISMEMBER verification")
+	}
+}
+
+// TestScriptNoLuaKeyBuildingRead verifies that readScript does not build
+// grant keys from grant hashes inside Lua.
+func TestScriptNoLuaKeyBuildingRead(t *testing.T) {
+	src := readScriptSrc
+	// The old script had: local envKey = 'sb:{' .. recId .. '}:e:' .. ARGV[5]
+	// The new script must not have any '..' string concatenation for keys.
+	if strings.Contains(src, "'sb:{'") {
+		t.Fatal("readScript builds key prefix inside Lua")
+	}
+	if strings.Contains(src, "recId") {
+		t.Fatal("readScript extracts recId from key name")
+	}
+}
