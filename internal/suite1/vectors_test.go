@@ -1,8 +1,12 @@
 package suite1
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -39,7 +43,10 @@ type VectorCase struct {
 	FileKey         string  `json:"file_key"`          // hex
 }
 
-// InvalidCase is one vector whose envelope must fail Open (§7).
+// InvalidCase is one vector whose envelope must fail Open (§7). Expect is the
+// sentinel the failure must match: "auth" (ErrInvalidEnvelope), "padding"
+// (ErrInvalidPadding), "kdf" (ErrInvalidKDF) or "kdf_desc" (ErrInvalidKDF,
+// out-of-range parameters in the record itself).
 type InvalidCase struct {
 	Name     string  `json:"name"`
 	K        string  `json:"k"`         // hex
@@ -48,6 +55,21 @@ type InvalidCase struct {
 	KDF      *KDFVec `json:"kdf"`       // null or object
 	SRV      string  `json:"srv"`       // hex
 	Envelope string  `json:"envelope"`  // hex
+	Expect   string  `json:"expect"`    // auth | padding | kdf | kdf_desc
+}
+
+// expectSentinel maps an Expect label to the sentinel error it must match.
+func expectSentinel(expect string) (bool, error) {
+	switch expect {
+	case "auth":
+		return true, ErrInvalidEnvelope
+	case "padding":
+		return true, ErrInvalidPadding
+	case "kdf", "kdf_desc":
+		return true, ErrInvalidKDF
+	default:
+		return false, nil
+	}
 }
 
 // KDFVec is the KDF description in a vector (§7).
@@ -196,7 +218,7 @@ func TestVectors(t *testing.T) {
 			}
 
 			// Verify envelope.
-			env, err := Seal(ek, secretID, d, []byte(c.Plaintext), nonce)
+			env, err := seal(ek, secretID, d, []byte(c.Plaintext), nonce)
 			if err != nil {
 				t.Fatalf("Seal: %v", err)
 			}
@@ -274,6 +296,20 @@ func TestInvalidVectors(t *testing.T) {
 				}
 				d = KDFDesc{MemoryKiB: ic.KDF.MKiB, Time: ic.KDF.T, Threads: ic.KDF.P, Salt: salt}
 			}
+			env, err := hex.DecodeString(ic.Envelope)
+			if err != nil {
+				t.Fatalf("decode envelope: %v", err)
+			}
+
+			// kdf_desc: the record's own parameters are out of range, so
+			// PasswordKey rejects them before any key is derived.
+			if ic.Expect == "kdf_desc" {
+				if _, err := PasswordKey([]byte(ic.Password), d); !errors.Is(err, ErrInvalidKDF) {
+					t.Fatalf("PasswordKey err = %v, want ErrInvalidKDF", err)
+				}
+				return
+			}
+
 			var pwKey []byte
 			if ic.Password != "" {
 				pwKey, err = PasswordKey([]byte(ic.Password), d)
@@ -289,12 +325,16 @@ func TestInvalidVectors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("EncKey: %v", err)
 			}
-			env, err := hex.DecodeString(ic.Envelope)
-			if err != nil {
-				t.Fatalf("decode envelope: %v", err)
-			}
-			if _, err := Open(ek, secretID, d, env); err == nil {
+			_, err = Open(ek, secretID, d, env)
+			if err == nil {
 				t.Fatalf("Open succeeded on invalid envelope %q", ic.Name)
+			}
+			ok, want := expectSentinel(ic.Expect)
+			if !ok {
+				t.Fatalf("case %q: unknown expect %q", ic.Name, ic.Expect)
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("case %q: err = %v, want %v", ic.Name, err, want)
 			}
 		})
 	}
@@ -534,7 +574,7 @@ func generateVectors(t *testing.T, vectorsPath, padmePath, invalidPath string) {
 		}
 		c.AAD = hex.EncodeToString(aad)
 
-		env, err := Seal(ek, secretIDBytes, d, cs.plaintext, nonceBytes)
+		env, err := seal(ek, secretIDBytes, d, cs.plaintext, nonceBytes)
 		if err != nil {
 			t.Fatalf("Seal: %v", err)
 		}
@@ -604,9 +644,11 @@ func generateVectors(t *testing.T, vectorsPath, padmePath, invalidPath string) {
 }
 
 // invalidVectors builds envelopes that must fail Open, derived from the
-// first valid case: one flipped ciphertext bit, wrong version byte, wrong
-// suite byte, truncated tag, envelope with the KDF desc of another case,
-// and an envelope opened with a different secret id.
+// first valid case. Each case records the sentinel it must match via Expect:
+// "auth" (ErrInvalidEnvelope) or "kdf_desc" (ErrInvalidKDF from the record's
+// own parameters). Padding-specific failures are covered by the padding unit
+// tests and property tests instead, because seal always produces valid
+// padding.
 func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 	ek, err := hex.DecodeString(base.EncKey)
 	if err != nil {
@@ -633,8 +675,9 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 		return nil, fmt.Errorf("base envelope too short: %d", len(env))
 	}
 
+	// Flip a bit of the ciphertext itself (after version, suite and nonce).
 	flipped := append([]byte(nil), env...)
-	flipped[2] ^= 0x01
+	flipped[2+NonceSize] ^= 0x01
 
 	wrongVersion := append([]byte(nil), env...)
 	wrongVersion[0] = Version ^ 0x01
@@ -648,7 +691,7 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 	otherKDF := KDFDesc{MemoryKiB: 19456, Time: 2, Threads: 1, Salt: make([]byte, SaltSize)}
 
 	// Envelope sealed with the KDF desc of another case (password vs none).
-	envOtherKDF, err := Seal(ek, secretID, otherKDF, []byte(base.Plaintext), mustHexDecode(base.Nonce))
+	envOtherKDF, err := seal(ek, secretID, otherKDF, []byte(base.Plaintext), mustHexDecode(base.Nonce))
 	if err != nil {
 		return nil, err
 	}
@@ -657,10 +700,50 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 	otherSecretID := make([]byte, IDSize)
 	copy(otherSecretID, secretID)
 	otherSecretID[0] ^= 0x01
-	envOtherSecretID, err := Seal(ek, otherSecretID, d, []byte(base.Plaintext), mustHexDecode(base.Nonce))
+	envOtherSecretID, err := seal(ek, otherSecretID, d, []byte(base.Plaintext), mustHexDecode(base.Nonce))
 	if err != nil {
 		return nil, err
 	}
+
+	// Password-protected envelope opened with kdf: null. The password case
+	// of link.json carries the sealed bytes; here we re-seal with the same
+	// parameters but a known password so the vector is self-contained.
+	pwCase := KDFDesc{MemoryKiB: 19456, Time: 2, Threads: 1, Salt: make([]byte, SaltSize)}
+	pwKey, err := PasswordKey([]byte("task6-password"), pwCase)
+	if err != nil {
+		return nil, err
+	}
+	pwRoot, err := Root(mustHexDecode(base.K), pwKey, secretID)
+	if err != nil {
+		return nil, err
+	}
+	pwEK, err := EncKey(pwRoot)
+	if err != nil {
+		return nil, err
+	}
+	envPassword, err := seal(pwEK, secretID, pwCase, []byte(base.Plaintext), mustHexDecode(base.Nonce))
+	if err != nil {
+		return nil, err
+	}
+
+	// Blocks that authenticate but carry bad padding: Open must fail after
+	// GCM, in Unpad. No marker: 256 bytes of 'a'. Wrong bucket: a valid
+	// marker after 10 bytes, but zero-filled to 272 instead of 256.
+	noMarker := bytes.Repeat([]byte{'a'}, 256)
+	envNoMarker, err := sealRawBlock(ek, secretID, d, noMarker, mustHexDecode(base.Nonce))
+	if err != nil {
+		return nil, err
+	}
+	wrongBucket := make([]byte, 272)
+	copy(wrongBucket, "0123456789")
+	wrongBucket[10] = 0x80
+	envWrongBucket, err := sealRawBlock(ek, secretID, d, wrongBucket, mustHexDecode(base.Nonce))
+	if err != nil {
+		return nil, err
+	}
+
+	// Out-of-range KDF in the record itself: m_kib = 1024 < 19 MiB.
+	outOfRangeKDF := &KDFVec{MKiB: 1024, T: 2, P: 1, Salt: hex.EncodeToString(make([]byte, SaltSize))}
 
 	cases := []InvalidCase{
 		{
@@ -671,6 +754,7 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 			KDF:      base.KDF,
 			SRV:      base.SRV,
 			Envelope: hex.EncodeToString(flipped),
+			Expect:   "auth",
 		},
 		{
 			Name:     "wrong_version",
@@ -680,6 +764,7 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 			KDF:      base.KDF,
 			SRV:      base.SRV,
 			Envelope: hex.EncodeToString(wrongVersion),
+			Expect:   "auth",
 		},
 		{
 			Name:     "wrong_suite",
@@ -689,6 +774,7 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 			KDF:      base.KDF,
 			SRV:      base.SRV,
 			Envelope: hex.EncodeToString(wrongSuite),
+			Expect:   "auth",
 		},
 		{
 			Name:     "truncated_tag",
@@ -698,6 +784,7 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 			KDF:      base.KDF,
 			SRV:      base.SRV,
 			Envelope: hex.EncodeToString(truncated),
+			Expect:   "auth",
 		},
 		{
 			Name:     "other_kdf_desc",
@@ -707,6 +794,7 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 			KDF:      nil,
 			SRV:      base.SRV,
 			Envelope: hex.EncodeToString(envOtherKDF),
+			Expect:   "auth",
 		},
 		{
 			Name:     "other_secret_id",
@@ -716,6 +804,47 @@ func invalidVectors(base VectorCase) ([]InvalidCase, error) {
 			KDF:      base.KDF,
 			SRV:      base.SRV,
 			Envelope: hex.EncodeToString(envOtherSecretID),
+			Expect:   "auth",
+		},
+		{
+			Name:     "password_with_null_kdf",
+			K:        base.K,
+			SecretID: base.SecretID,
+			Password: "",
+			KDF:      nil,
+			SRV:      base.SRV,
+			Envelope: hex.EncodeToString(envPassword),
+			Expect:   "auth",
+		},
+		{
+			Name:     "out_of_range_kdf",
+			K:        base.K,
+			SecretID: base.SecretID,
+			Password: "task6-password",
+			KDF:      outOfRangeKDF,
+			SRV:      base.SRV,
+			Envelope: "",
+			Expect:   "kdf_desc",
+		},
+		{
+			Name:     "padding_without_marker",
+			K:        base.K,
+			SecretID: base.SecretID,
+			Password: base.Password,
+			KDF:      base.KDF,
+			SRV:      base.SRV,
+			Envelope: hex.EncodeToString(envNoMarker),
+			Expect:   "padding",
+		},
+		{
+			Name:     "padding_wrong_bucket",
+			K:        base.K,
+			SecretID: base.SecretID,
+			Password: base.Password,
+			KDF:      base.KDF,
+			SRV:      base.SRV,
+			Envelope: hex.EncodeToString(envWrongBucket),
+			Expect:   "padding",
 		},
 	}
 	return cases, nil
@@ -727,4 +856,23 @@ func mustHexDecode(s string) []byte {
 		panic(err)
 	}
 	return b
+}
+
+// sealRawBlock encrypts block as is (no padding) with the envelope framing and
+// AAD, so a vector can carry a block that authenticates but is badly padded.
+func sealRawBlock(encKey, secretID []byte, d KDFDesc, block, nonce []byte) ([]byte, error) {
+	aad, err := AAD(secretID, d)
+	if err != nil {
+		return nil, err
+	}
+	c, err := aes.NewCipher(encKey)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(c)
+	if err != nil {
+		return nil, err
+	}
+	env := append([]byte{Version, Suite}, nonce...)
+	return gcm.Seal(env, nonce, block, aad), nil
 }
