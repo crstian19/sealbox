@@ -735,6 +735,9 @@ func TestParseToken(t *testing.T) {
 		{"scheme with no space", "Sealbox" + valid, false},
 		{"wrong token length", "Sealbox " + encode(make([]byte, 16)), false},
 		{"invalid b64", "Sealbox <not-b64>!", false},
+		{"uppercase scheme", "SEALBOX " + valid, true},
+		{"mixed case scheme", "sealbox " + valid, true},
+		{"scheme with extra spaces", "Sealbox   " + valid, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1088,5 +1091,34 @@ func TestStrictBase64(t *testing.T) {
 	})
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("id with %%0A: status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+// TestReserveNilBodyUsesDefaults verifies POST /api/secrets with no body
+// uses the config defaults instead of 400 (item 6).
+func TestReserveNilBodyUsesDefaults(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := Config{
+		MaxTextBytes:      65536,
+		DefaultViews:      3,
+		MaxViews:          10,
+		DefaultExpiry:     24 * time.Hour,
+		MaxExpiry:         7 * 24 * time.Hour,
+		MaxFailedAttempts: 0,
+	}
+	_, h := testServer(t, clk, cfg)
+
+	// No body at all.
+	rec := do(h, http.MethodPost, "/api/secrets", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("nil body: status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var body reserveResponse
+	decode(t, rec, &body)
+	if body.Limits.DefaultViews != cfg.DefaultViews {
+		t.Errorf("nil body default_views = %d, want %d", body.Limits.DefaultViews, cfg.DefaultViews)
+	}
+	if body.Limits.DefaultExpirySec != int(cfg.DefaultExpiry.Seconds()) {
+		t.Errorf("nil body default_expiry_seconds = %d, want %d", body.Limits.DefaultExpirySec, int(cfg.DefaultExpiry.Seconds()))
 	}
 }

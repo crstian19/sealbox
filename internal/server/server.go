@@ -104,6 +104,20 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 		hc.CreateHooks = nil
 		// The router is mounted under /api, so the document must say so.
 		hc.Servers = []*huma.Server{{URL: "/api"}}
+		// Strip the `value` field from validation errors so the client never
+		// sees back the raw request body (which may contain secret data).
+		// The transformer runs on every response; only error bodies carry
+		// ErrorDetail values, so success bodies pass through untouched.
+		hc.Transformers = []huma.Transformer{func(_ huma.Context, _ string, v any) (any, error) {
+			em, ok := v.(*huma.ErrorModel)
+			if !ok {
+				return v, nil
+			}
+			for _, d := range em.Errors {
+				d.Value = nil
+			}
+			return em, nil
+		}}
 
 		apiHuma := humachi.New(api, hc)
 		registerAPI(apiHuma)

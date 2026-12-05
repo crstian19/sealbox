@@ -144,10 +144,12 @@ func parseID(s string) (store.ID, error) {
 // The value must start with "Sealbox " followed by b64u of TokenSize bytes;
 // anything else is store.ErrNotFound.
 func parseToken(headerValue string) ([]byte, error) {
-	v, ok := strings.CutPrefix(headerValue, authHeader+" ")
-	if !ok {
+	// RFC 9110: the auth scheme is case-insensitive; compare it with EqualFold.
+	prefix := authHeader + " "
+	if len(headerValue) < len(prefix) || !strings.EqualFold(headerValue[:len(prefix)-1], authHeader) || headerValue[len(prefix)-1] != ' ' {
 		return nil, store.ErrNotFound
 	}
+	v := headerValue[len(prefix):]
 	tok, err := b64u(strings.TrimSpace(v))
 	if err != nil || len(tok) != store.TokenSize {
 		return nil, store.ErrNotFound
@@ -198,17 +200,22 @@ func requestFromCtx(ctx context.Context) *http.Request {
 	return nil
 }
 
-// reserveInput is the JSON body of POST /api/secrets.
+// reserveBody is the optional JSON body of POST /api/secrets; a nil body
+// means "use all defaults" (§5).
+type reserveBody struct {
+	Views            int `json:"views,omitempty"`
+	ExpirySeconds    int `json:"expiry_seconds,omitempty"`
+	MaxFailedAttempt int `json:"max_failed_attempts,omitempty"`
+	Files            []struct {
+		FileID     string `json:"file_id"`
+		PaddedSize int    `json:"padded_size"`
+	} `json:"files,omitempty"`
+}
+
+// reserveInput is the JSON body of POST /api/secrets. The body is optional:
+// a nil body means "use all defaults" (§5), so huma must not require it.
 type reserveInput struct {
-	Body struct {
-		Views            int `json:"views,omitempty"`
-		ExpirySeconds    int `json:"expiry_seconds,omitempty"`
-		MaxFailedAttempt int `json:"max_failed_attempts,omitempty"`
-		Files            []struct {
-			FileID     string `json:"file_id"`
-			PaddedSize int    `json:"padded_size"`
-		} `json:"files,omitempty"`
-	}
+	Body *reserveBody
 }
 
 // reserveOutput is the JSON body of POST /api/secrets.
@@ -228,8 +235,13 @@ type reserveOutput struct {
 	}
 }
 
-func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, error) {
+func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
+
+	// A nil body means "use all defaults".
+	if in.Body == nil {
+		in.Body = &reserveBody{}
+	}
 
 	views := in.Body.Views
 	if views == 0 {
@@ -271,7 +283,7 @@ func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, 
 		}
 	}
 
-	res, err := h.st.Reserve(context.Background(), store.Reservation{
+	res, err := h.st.Reserve(ctx, store.Reservation{
 		Views:             views,
 		Expiry:            expiry,
 		MaxFailedAttempts: mfa,
@@ -320,7 +332,7 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 
 	r := requestFromCtx(ctx)
 	if r == nil {
-		return nil, store.ErrNotFound
+		return nil, storeError(store.ErrNotFound)
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
@@ -410,7 +422,7 @@ func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) 
 
 	r := requestFromCtx(ctx)
 	if r == nil {
-		return nil, store.ErrNotFound
+		return nil, storeError(store.ErrNotFound)
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
@@ -466,7 +478,7 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 
 	r := requestFromCtx(ctx)
 	if r == nil {
-		return nil, store.ErrNotFound
+		return nil, storeError(store.ErrNotFound)
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
@@ -516,7 +528,7 @@ func (h *handler) envelope(ctx context.Context, in *envelopeInput) (*envelopeOut
 
 	r := requestFromCtx(ctx)
 	if r == nil {
-		return nil, store.ErrNotFound
+		return nil, storeError(store.ErrNotFound)
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
@@ -560,7 +572,7 @@ func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, e
 
 	r := requestFromCtx(ctx)
 	if r == nil {
-		return nil, store.ErrNotFound
+		return nil, storeError(store.ErrNotFound)
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
@@ -600,7 +612,7 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 
 	r := requestFromCtx(ctx)
 	if r == nil {
-		return nil, store.ErrNotFound
+		return nil, storeError(store.ErrNotFound)
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
