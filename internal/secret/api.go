@@ -1,0 +1,557 @@
+// Package secret registers the text-secret HTTP endpoints (§5 of the protocol spec)
+// on the huma API. Every failure the client can trigger returns the uniform
+// 404: unknown id, wrong token, expired, burned and pending are
+// byte-identical, so an id alone reveals nothing.
+package secret
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/crstian19/sealbox/internal/store"
+)
+
+// authHeader is the scheme of the Authorization header that carries every
+// token and grant (§5): never in the URL, never in the body.
+const authHeader = "Sealbox"
+
+// ctxKeyRequest is the context key under which the middleware stores the
+// *http.Request so handlers can read the Authorization header.
+type ctxKeyRequest struct{}
+
+// Config holds the secret limits the endpoints enforce (§9).
+type Config struct {
+	// MaxTextBytes bounds the decoded envelope size (§9).
+	MaxTextBytes int
+	// DefaultViews is the default view count for a new secret (§9).
+	DefaultViews int
+	// MaxViews is the maximum view count (§9).
+	MaxViews int
+	// DefaultExpiry is the default lifetime (§9).
+	DefaultExpiry time.Duration
+	// MaxExpiry is the maximum lifetime (§9).
+	MaxExpiry time.Duration
+	// MaxFailedAttempts is the burn threshold for wrong read tokens (§9, 0 = off).
+	MaxFailedAttempts int
+}
+
+// Register adds every text-secret endpoint to api, backed by st. Call it
+// after the huma API is built; the chi middleware that stores the request in
+// the context is installed by the caller (server.New).
+func Register(api huma.API, st store.Store, cfg Config) {
+	h := &handler{st: st, cfg: cfg}
+	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
+		o.OperationID = "reserveSecret"
+		o.Summary = "Reserve a secret record"
+	})
+	huma.Put(api, "/secrets/{id}", h.complete, func(o *huma.Operation) {
+		o.OperationID = "completeSecret"
+		o.Summary = "Complete a pending secret with the envelope"
+	})
+	huma.Get(api, "/secrets/{id}/meta", h.meta, func(o *huma.Operation) {
+		o.OperationID = "secretMeta"
+		o.Summary = "Read public metadata"
+	})
+	huma.Post(api, "/secrets/{id}/read", h.read, func(o *huma.Operation) {
+		o.OperationID = "readSecret"
+		o.Summary = "Read the secret (spends one view)"
+	})
+	huma.Get(api, "/secrets/{id}/envelope", h.envelope, func(o *huma.Operation) {
+		o.OperationID = "secretEnvelope"
+		o.Summary = "Re-fetch the envelope with an envelope grant"
+	})
+	huma.Get(api, "/secrets/{id}/status", h.status, func(o *huma.Operation) {
+		o.OperationID = "secretStatus"
+		o.Summary = "Read status with the manage token"
+	})
+	huma.Delete(api, "/secrets/{id}", h.burn, func(o *huma.Operation) {
+		o.OperationID = "burnSecret"
+		o.Summary = "Burn the secret"
+	})
+}
+
+// WithRequest is a chi middleware that stores the *http.Request in the
+// context under ctxKeyRequest so handlers can read the Authorization header.
+// It must run before the huma router.
+func WithRequest(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := context.WithValue(r.Context(), ctxKeyRequest{}, r)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+type handler struct {
+	st  store.Store
+	cfg Config
+}
+
+// b64u decodes base64url without padding.
+func b64u(s string) ([]byte, error) {
+	return base64.RawURLEncoding.DecodeString(s)
+}
+
+// b64uEnc encodes raw bytes as base64url without padding.
+func b64uEnc(b []byte) string {
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// parseID decodes a path id: b64u of 16 bytes, or store.ErrNotFound.
+// A malformed id reveals nothing about the store (§5 uniform failures).
+func parseID(s string) (store.ID, error) {
+	id, err := b64u(s)
+	if err != nil || len(id) != store.IDSize {
+		return nil, store.ErrNotFound
+	}
+	return store.ID(id), nil
+}
+
+// parseToken decodes a raw token from the Authorization header value.
+// The value must start with "Sealbox " followed by b64u of TokenSize bytes;
+// anything else is store.ErrNotFound.
+func parseToken(headerValue string) ([]byte, error) {
+	v, ok := strings.CutPrefix(headerValue, authHeader+" ")
+	if !ok {
+		return nil, store.ErrNotFound
+	}
+	tok, err := b64u(strings.TrimSpace(v))
+	if err != nil || len(tok) != store.TokenSize {
+		return nil, store.ErrNotFound
+	}
+	return tok, nil
+}
+
+// tokenFromRequest extracts the raw token from the Authorization header.
+// It returns store.ErrNotFound for a missing, malformed or wrong-length
+// header, so the caller can never tell the failure apart from an unknown id.
+func tokenFromRequest(r *http.Request) ([]byte, error) {
+	h := r.Header.Get("Authorization")
+	if h == "" {
+		return nil, store.ErrNotFound
+	}
+	return parseToken(h)
+}
+
+// requestFromCtx retrieves the *http.Request stored by WithRequest.
+func requestFromCtx(ctx context.Context) *http.Request {
+	if v := ctx.Value(ctxKeyRequest{}); v != nil {
+		return v.(*http.Request)
+	}
+	return nil
+}
+
+// reserveInput is the JSON body of POST /api/secrets.
+type reserveInput struct {
+	Body struct {
+		Views            int `json:"views"`
+		ExpirySeconds    int `json:"expiry_seconds"`
+		MaxFailedAttempt int `json:"max_failed_attempts"`
+		Files            []struct {
+			FileID     string `json:"file_id"`
+			PaddedSize int    `json:"padded_size"`
+		} `json:"files"`
+	}
+}
+
+// reserveOutput is the JSON body of POST /api/secrets.
+type reserveOutput struct {
+	Body struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+		ManageToken  string `json:"manage_token"`
+		Limits       struct {
+			MaxTextBytes      int `json:"max_text_bytes"`
+			DefaultViews      int `json:"default_views"`
+			MaxViews          int `json:"max_views"`
+			DefaultExpirySec  int `json:"default_expiry_seconds"`
+			MaxExpirySec      int `json:"max_expiry_seconds"`
+			MaxFailedAttempts int `json:"max_failed_attempts"`
+		} `json:"limits"`
+	}
+}
+
+func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, error) {
+	out := &reserveOutput{}
+
+	views := in.Body.Views
+	if views == 0 {
+		views = h.cfg.DefaultViews
+	}
+	if views < 1 || views > h.cfg.MaxViews {
+		return nil, fmt.Errorf("views must be between 1 and %d", h.cfg.MaxViews)
+	}
+
+	expiry := time.Duration(in.Body.ExpirySeconds) * time.Second
+	if in.Body.ExpirySeconds == 0 {
+		expiry = h.cfg.DefaultExpiry
+	}
+	if expiry < time.Second || expiry > h.cfg.MaxExpiry {
+		return nil, fmt.Errorf("expiry_seconds must be between 1 and %d", int(h.cfg.MaxExpiry.Seconds()))
+	}
+
+	mfa := in.Body.MaxFailedAttempt
+	if mfa < 0 || mfa > h.cfg.MaxFailedAttempts {
+		return nil, fmt.Errorf("max_failed_attempts must be between 0 and %d", h.cfg.MaxFailedAttempts)
+	}
+
+	// Text secrets only in this task: files are empty for now.
+	if len(in.Body.Files) != 0 {
+		return nil, fmt.Errorf("files are not supported yet for text secrets")
+	}
+
+	files := make([]store.DeclaredFile, len(in.Body.Files))
+	for i, f := range in.Body.Files {
+		fid, err := b64u(f.FileID)
+		if err != nil || len(fid) != store.IDSize {
+			return nil, fmt.Errorf("file_id must be base64url of %d bytes", store.IDSize)
+		}
+		files[i] = store.DeclaredFile{
+			FileID:     fid,
+			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated in handler
+		}
+	}
+
+	res, err := h.st.Reserve(context.Background(), store.Reservation{
+		Views:             views,
+		Expiry:            expiry,
+		MaxFailedAttempts: mfa,
+		Files:             files,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	out.Body.ID = b64uEnc(res.ID)
+	out.Body.CreatorToken = b64uEnc(res.CreatorToken)
+	out.Body.ManageToken = b64uEnc(res.ManageToken)
+	out.Body.Limits.MaxTextBytes = h.cfg.MaxTextBytes
+	out.Body.Limits.DefaultViews = h.cfg.DefaultViews
+	out.Body.Limits.MaxViews = h.cfg.MaxViews
+	out.Body.Limits.DefaultExpirySec = int(h.cfg.DefaultExpiry.Seconds())
+	out.Body.Limits.MaxExpirySec = int(h.cfg.MaxExpiry.Seconds())
+	out.Body.Limits.MaxFailedAttempts = h.cfg.MaxFailedAttempts
+	return out, nil
+}
+
+// completeInput is the JSON body of PUT /api/secrets/{id}.
+type completeInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		LookupHash string    `json:"lookup_hash"`
+		ReadHash   string    `json:"read_hash"`
+		KDF        *kdfInput `json:"kdf"`
+		Envelope   string    `json:"envelope"`
+	}
+}
+
+// kdfInput is the optional KDF parameters in a complete request.
+type kdfInput struct {
+	MKiB uint32 `json:"m_kib"`
+	T    uint32 `json:"t"`
+	P    uint32 `json:"p"`
+	Salt string `json:"salt"`
+}
+
+func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	r := requestFromCtx(ctx)
+	if r == nil {
+		return nil, store.ErrNotFound
+	}
+	tok, err := tokenFromRequest(r)
+	if err != nil {
+		return nil, err
+	}
+
+	lookupHash, err := b64u(in.Body.LookupHash)
+	if err != nil || len(lookupHash) != 32 {
+		return nil, fmt.Errorf("lookup_hash must be base64url of 32 bytes")
+	}
+
+	readHash, err := b64u(in.Body.ReadHash)
+	if err != nil || len(readHash) != 32 {
+		return nil, fmt.Errorf("read_hash must be base64url of 32 bytes")
+	}
+
+	envelope, err := b64u(in.Body.Envelope)
+	if err != nil {
+		return nil, fmt.Errorf("envelope must be base64url")
+	}
+	if len(envelope) == 0 {
+		return nil, fmt.Errorf("envelope must not be empty")
+	}
+	// Bound the decoded envelope: padded_len ≤ max(256, Padmé(maxTextBytes+1))
+	// plus version(1) + suite(1) + nonce(12) + tag(16). Use a conservative
+	// upper bound so the check is cheap and never rejects a valid envelope.
+	maxEnvelope := 2 + 12 + 16 + h.cfg.MaxTextBytes + 256
+	if len(envelope) > maxEnvelope {
+		return nil, fmt.Errorf("envelope exceeds the maximum text size")
+	}
+
+	var kdf *store.KDFParams
+	if in.Body.KDF != nil {
+		salt, err := b64u(in.Body.KDF.Salt)
+		if err != nil || len(salt) != 16 {
+			return nil, fmt.Errorf("kdf.salt must be base64url of 16 bytes")
+		}
+		kdf = &store.KDFParams{
+			MemoryKiB: in.Body.KDF.MKiB,
+			Time:      in.Body.KDF.T,
+			Threads:   in.Body.KDF.P,
+			Salt:      salt,
+		}
+	}
+
+	err = h.st.Complete(ctx, id, tok, store.Completion{
+		LookupHash: lookupHash,
+		ReadHash:   readHash,
+		KDF:        kdf,
+		Envelope:   envelope,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+// metaInput is the path input of GET /api/secrets/{id}/meta.
+type metaInput struct {
+	ID string `path:"id"`
+}
+
+// metaOutput is the JSON body of GET /api/secrets/{id}/meta.
+type metaOutput struct {
+	Body struct {
+		KDF       *kdfOutput `json:"kdf"`
+		ExpiresAt string     `json:"expires_at"`
+		ViewsLeft int        `json:"views_left"`
+	}
+}
+
+// kdfOutput is the KDF parameters in a meta response.
+type kdfOutput struct {
+	MKiB uint32 `json:"m_kib"`
+	T    uint32 `json:"t"`
+	P    uint32 `json:"p"`
+	Salt string `json:"salt"`
+}
+
+func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	r := requestFromCtx(ctx)
+	if r == nil {
+		return nil, store.ErrNotFound
+	}
+	tok, err := tokenFromRequest(r)
+	if err != nil {
+		return nil, err
+	}
+
+	meta, err := h.st.Meta(ctx, id, tok)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &metaOutput{}
+	if meta.KDF != nil {
+		out.Body.KDF = &kdfOutput{
+			MKiB: meta.KDF.MemoryKiB,
+			T:    meta.KDF.Time,
+			P:    meta.KDF.Threads,
+			Salt: b64uEnc(meta.KDF.Salt),
+		}
+	}
+	out.Body.ExpiresAt = meta.ExpiresAt.UTC().Format(time.RFC3339)
+	out.Body.ViewsLeft = meta.ViewsLeft
+	return out, nil
+}
+
+// readInput is the path input of POST /api/secrets/{id}/read.
+type readInput struct {
+	ID string `path:"id"`
+}
+
+// readOutput is the JSON body of POST /api/secrets/{id}/read.
+type readOutput struct {
+	Body struct {
+		Envelope      string        `json:"envelope"`
+		Srv           string        `json:"srv"`
+		EnvelopeGrant *grantOutput  `json:"envelope_grant"`
+		ViewsLeft     int           `json:"views_left"`
+		FileGrants    []grantOutput `json:"file_grants"`
+	}
+}
+
+// grantOutput is one grant in a response.
+type grantOutput struct {
+	Token     string `json:"token"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	r := requestFromCtx(ctx)
+	if r == nil {
+		return nil, store.ErrNotFound
+	}
+	tok, err := tokenFromRequest(r)
+	if err != nil {
+		return nil, err
+	}
+
+	res, err := h.st.Read(ctx, id, tok)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &readOutput{}
+	out.Body.Envelope = b64uEnc(res.Envelope)
+	out.Body.Srv = b64uEnc(res.Srv)
+	out.Body.EnvelopeGrant = &grantOutput{
+		Token:     b64uEnc(res.EnvelopeGrant.Token),
+		ExpiresAt: res.EnvelopeGrant.ExpiresAt.UTC().Format(time.RFC3339),
+	}
+	out.Body.ViewsLeft = res.ViewsLeft
+	for _, fg := range res.FileGrants {
+		out.Body.FileGrants = append(out.Body.FileGrants, grantOutput{
+			Token:     b64uEnc(fg.Grant.Token),
+			ExpiresAt: fg.Grant.ExpiresAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return out, nil
+}
+
+// envelopeInput is the path input of GET /api/secrets/{id}/envelope.
+type envelopeInput struct {
+	ID string `path:"id"`
+}
+
+// envelopeOutput is the JSON body of GET /api/secrets/{id}/envelope.
+type envelopeOutput struct {
+	Body struct {
+		Envelope string `json:"envelope"`
+		Srv      string `json:"srv"`
+	}
+}
+
+func (h *handler) envelope(ctx context.Context, in *envelopeInput) (*envelopeOutput, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	r := requestFromCtx(ctx)
+	if r == nil {
+		return nil, store.ErrNotFound
+	}
+	tok, err := tokenFromRequest(r)
+	if err != nil {
+		return nil, err
+	}
+
+	res, err := h.st.Envelope(ctx, id, tok)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &envelopeOutput{}
+	out.Body.Envelope = b64uEnc(res.Envelope)
+	out.Body.Srv = b64uEnc(res.Srv)
+	return out, nil
+}
+
+// statusInput is the path input of GET /api/secrets/{id}/status.
+type statusInput struct {
+	ID string `path:"id"`
+}
+
+// statusOutput is the JSON body of GET /api/secrets/{id}/status (§3.7 fields only).
+type statusOutput struct {
+	Body struct {
+		State       string `json:"state"`
+		ViewsLeft   int    `json:"views_left"`
+		ViewsTotal  int    `json:"views_total"`
+		CreatedAt   string `json:"created_at"`
+		ExpiresAt   string `json:"expires_at"`
+		FirstReadAt string `json:"first_read_at"`
+		BurnedAt    string `json:"burned_at"`
+	}
+}
+
+func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	r := requestFromCtx(ctx)
+	if r == nil {
+		return nil, store.ErrNotFound
+	}
+	tok, err := tokenFromRequest(r)
+	if err != nil {
+		return nil, err
+	}
+
+	st, err := h.st.Status(ctx, id, tok)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &statusOutput{}
+	out.Body.State = string(st.State)
+	out.Body.ViewsLeft = st.ViewsLeft
+	out.Body.ViewsTotal = st.ViewsTotal
+	out.Body.CreatedAt = st.CreatedAt.UTC().Format(time.RFC3339)
+	out.Body.ExpiresAt = st.ExpiresAt.UTC().Format(time.RFC3339)
+	if !st.FirstReadAt.IsZero() {
+		out.Body.FirstReadAt = st.FirstReadAt.UTC().Format(time.RFC3339)
+	}
+	if !st.BurnedAt.IsZero() {
+		out.Body.BurnedAt = st.BurnedAt.UTC().Format(time.RFC3339)
+	}
+	return out, nil
+}
+
+// burnInput is the path input of DELETE /api/secrets/{id}.
+type burnInput struct {
+	ID string `path:"id"`
+}
+
+func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	r := requestFromCtx(ctx)
+	if r == nil {
+		return nil, store.ErrNotFound
+	}
+	tok, err := tokenFromRequest(r)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := h.st.Burn(ctx, id, tok); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}

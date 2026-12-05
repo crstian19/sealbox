@@ -18,7 +18,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/secret"
+	"github.com/crstian19/sealbox/internal/store"
 )
 
 // Version is reported in the OpenAPI document. Release builds set it with
@@ -40,15 +41,26 @@ func (h Handlers) BeginShutdown() {
 	h.ready.Store(false)
 }
 
-// New builds the handlers. spa serves every path that no API or health route
-// matches, so client-side routes such as /s/<id> reach the SPA.
-func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
-	return newHandlers(logger, spa, nil)
+// Deps is the set of dependencies for server.New. Logger and SPA are mandatory;
+// Store and SecretConfig are optional (nil means the secret endpoints are not
+// registered).
+type Deps struct {
+	Logger       *slog.Logger
+	SPA          http.Handler
+	Store        store.Store
+	SecretConfig *secret.Config
+}
+
+// New builds the handlers. dep is the collection of dependencies; logger is
+// the slog logger, spa serves every path that no API or health route matches,
+// so client-side routes such as /s/<id> reach the SPA.
+func New(dep Deps) Handlers {
+	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
 // behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) Handlers {
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config) Handlers {
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -80,6 +92,10 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) 
 			})
 		})
 
+		// Store the *http.Request in the context so secret handlers can read
+		// the Authorization header.
+		api.Use(secret.WithRequest)
+
 		hc := huma.DefaultConfig("sealbox", Version)
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -88,7 +104,13 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) 
 		hc.CreateHooks = nil
 		// The router is mounted under /api, so the document must say so.
 		hc.Servers = []*huma.Server{{URL: "/api"}}
-		registerAPI(humachi.New(api, hc))
+
+		apiHuma := humachi.New(api, hc)
+		registerAPI(apiHuma)
+
+		if st != nil && secCfg != nil {
+			secret.Register(apiHuma, st, *secCfg)
+		}
 	})
 
 	if extra != nil {

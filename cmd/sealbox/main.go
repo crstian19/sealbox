@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -16,7 +17,9 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
+	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/web"
 )
 
@@ -24,19 +27,24 @@ import (
 // stuck connection cannot keep the process alive forever.
 const shutdownTimeout = 10 * time.Second
 
+// realClock is a time.Time wrapper implementing store.Clock for the in-memory
+// store. It cannot be nil-checked in the zero value, so use time.Now directly.
+type realClock struct{}
+
+func (c realClock) Now() time.Time { return time.Now() }
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// Once the first signal arrives, restore the default handlers: a second
 	// Ctrl-C or SIGTERM during the drain kills the process at once.
 	go func() {
-		<-ctx.Done()
 		stop()
 	}()
 
 	err := run(ctx, os.Getenv, os.Stdout)
 	stop()
 	if err != nil {
-		slog.Error("sealbox stopped", "error", err)
+		fmt.Fprintf(os.Stderr, "sealbox: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -50,7 +58,30 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	h := server.New(cfg, logger, web.Handler())
+	// In-memory store: fine for development and tests, but data is lost
+	// on restart. The Valkey backend (§6.1) is required for production.
+	memStore := store.NewMemory(realClock{})
+
+	secCfg := secret.Config{
+		MaxTextBytes:      cfg.Secret.MaxTextBytes,
+		DefaultViews:      cfg.Secret.DefaultViews,
+		MaxViews:          cfg.Secret.MaxViews,
+		DefaultExpiry:     cfg.Secret.DefaultExpiry,
+		MaxExpiry:         cfg.Secret.MaxExpiry,
+		MaxFailedAttempts: cfg.Secret.MaxFailedAttempts,
+	}
+
+	// Log a startup warning: the in-memory store loses data on restart.
+	// No store id, secret id or token appears in this log.
+	logger.Warn("in-memory store: data is lost on restart, use Valkey for production", "addr", cfg.Addr)
+
+	h := server.New(server.Deps{
+		Logger:       logger,
+		SPA:          web.Handler(),
+		Store:        memStore,
+		SecretConfig: &secCfg,
+	})
+
 	servers := []*http.Server{
 		server.NewHTTPServer(cfg.Addr, h.Public, logger),
 		server.NewHTTPServer(cfg.MetricsAddr, h.Metrics, logger),

@@ -11,12 +11,18 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/store"
 )
+
+// storetestClock is a minimal real clock for tests that do not need time control.
+type storetestClock struct{}
+
+func (storetestClock) Now() time.Time { return time.Now() }
 
 // spaStub stands in for the embedded SPA so routing can be tested alone.
 var spaStub = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -33,7 +39,11 @@ func newTestHandlers(t *testing.T) (Handlers, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	return New(config.Config{}, logger, spaStub), &logs
+	return New(Deps{
+		Logger: logger,
+		SPA:    spaStub,
+		Store:  store.NewMemory(storetestClock{}),
+	}), &logs
 }
 
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
@@ -194,7 +204,7 @@ func TestObservePanicIsLoggedAs500(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	h := newHandlers(logger, spaStub, func(r chi.Router) {
 		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("boom") })
-	})
+	}, nil, nil)
 
 	rec := get(t, h.Public, "/boom")
 	if rec.Code != http.StatusInternalServerError {
