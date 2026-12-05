@@ -6,10 +6,10 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -47,8 +47,16 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 	r.Get("/readyz", ok)
 
 	r.Route("/api", func(api chi.Router) {
-		// Unknown API paths get a plain 404, never the SPA shell.
-		api.NotFound(http.NotFound)
+		// Unknown API paths get a JSON 404, never the SPA shell.
+		api.NotFound(notFound)
+
+		// API responses are never cached.
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
 
 		hc := huma.DefaultConfig("sealbox", Version)
 		hc.OpenAPIPath = "/openapi"
@@ -103,18 +111,28 @@ func ok(w http.ResponseWriter, r *http.Request) {
 }
 
 // securityHeaders sets the baseline from the design notes on every response.
-// API responses are never cached.
+// API responses are never cached; Cache-Control is set
+// per-route under /api instead.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
-		if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") {
-			h.Set("Cache-Control", "no-store")
-		}
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// notFound returns a JSON 404 in the huma error shape for unknown /api
+// paths, so the SPA shell never leaks into the API surface.
+func notFound(w http.ResponseWriter, _ *http.Request) {
+	body := &huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // requestID gives every request a fresh random correlation id, stored where

@@ -51,7 +51,7 @@ func TestRoutes(t *testing.T) {
 		{"readyz", "/readyz", http.StatusOK, "ok"},
 		{"api ping", "/api/ping", http.StatusOK, `"message":"pong"`},
 		{"openapi document", "/api/openapi.json", http.StatusOK, `"openapi"`},
-		{"unknown api path is a plain 404", "/api/nope", http.StatusNotFound, "404 page not found"},
+		{"unknown api path is a json 404", "/api/nope", http.StatusNotFound, `"title":"Not Found"`},
 		{"root goes to the spa", "/", http.StatusOK, "spa"},
 		{"client route goes to the spa", "/s/abc", http.StatusOK, "spa"},
 	}
@@ -84,9 +84,12 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Run(tt.path, func(t *testing.T) {
 			got := get(t, h, tt.path).Header()
 			for name, want := range map[string]string{
-				"Referrer-Policy":        "no-referrer",
-				"X-Content-Type-Options": "nosniff",
-				"X-Frame-Options":        "DENY",
+				"Referrer-Policy":              "no-referrer",
+				"X-Content-Type-Options":       "nosniff",
+				"X-Frame-Options":              "DENY",
+				"Cross-Origin-Opener-Policy":   "same-origin",
+				"Cross-Origin-Resource-Policy": "same-origin",
+				"Permissions-Policy":           "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 			} {
 				if v := got.Get(name); v != want {
 					t.Errorf("%s = %q, want %q", name, v, want)
