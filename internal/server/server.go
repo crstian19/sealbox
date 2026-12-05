@@ -27,30 +27,35 @@ var Version = "dev"
 
 // Handlers are the two HTTP surfaces: Public goes behind the ingress, Metrics
 // is served on its own listener so /metrics is never exposed with the app.
-// Ready reports readiness: it flips to false during drain so /readyz starts
-// returning 503 while the server is shutting down.
 type Handlers struct {
 	Public  http.Handler
 	Metrics http.Handler
-	Ready   *atomic.Bool
+
+	ready *atomic.Bool
 }
 
-// BeginShutdown marks the server as not ready so /readyz returns 503.
+// BeginShutdown makes /readyz answer 503, so the load balancer stops sending
+// new requests during the drain window before the listeners close.
 func (h Handlers) BeginShutdown() {
-	h.Ready.Store(false)
+	h.ready.Store(false)
 }
 
 // New builds the handlers. spa serves every path that no API or health route
 // matches, so client-side routes such as /s/<id> reach the SPA.
 func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
+	return newHandlers(logger, spa, nil)
+}
+
+// newHandlers lets tests mount extra routes (for example one that panics)
+// behind the same middleware stack without shipping them.
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) Handlers {
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
 
 	r := chi.NewRouter()
 	r.Use(requestID)
-	obs := observe(logger, m)
-	r.Use(obs)
+	r.Use(observe(logger, m))
 	r.Use(middleware.Recoverer)
 	r.Use(securityHeaders)
 
@@ -86,8 +91,11 @@ func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
 		registerAPI(humachi.New(api, hc))
 	})
 
+	if extra != nil {
+		extra(r)
+	}
 	r.NotFound(spa.ServeHTTP)
-	return Handlers{Public: r, Metrics: m.handler(), Ready: ready}
+	return Handlers{Public: r, Metrics: m.handler(), ready: ready}
 }
 
 // NewHTTPServer wraps h in an http.Server with timeouts that bound slow
@@ -122,10 +130,7 @@ func registerAPI(api huma.API) {
 	})
 }
 
-func ok(w http.ResponseWriter, r *http.Request) {
-	if panicRoute != "" && r.URL.Path == panicRoute {
-		panic("panic route")
-	}
+func ok(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok"))
 }
@@ -197,10 +202,6 @@ func observe(logger *slog.Logger, m *metrics) func(http.Handler) http.Handler {
 		})
 	}
 }
-
-// panicRoute is a test-only hook: set it to a path whose handler panics, to
-// prove the panic is recovered, logged with status 500 and counted as a 5xx.
-var panicRoute string
 
 // routeLabel returns the chi route pattern, or "spa" when nothing matched
 // (the SPA fallback serves the request).

@@ -40,6 +40,36 @@ func TestLoad(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "drain as a duration",
+			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "250ms"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond},
+		},
+		{
+			name: "zero drain",
+			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "0s"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo},
+		},
+		{
+			name:    "drain without unit is invalid",
+			env:     map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "100"},
+			wantErr: true,
+		},
+		{
+			name:    "negative drain is invalid",
+			env:     map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "-1s"},
+			wantErr: true,
+		},
+		{
+			name:    "drain over a minute is invalid",
+			env:     map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "2m"},
+			wantErr: true,
+		},
+		{
+			name: "both on port 0 is allowed",
+			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second},
+		},
+		{
 			name:    "metrics addr without port is invalid",
 			env:     map[string]string{"SEALBOX_METRICS_ADDR": "localhost"},
 			wantErr: true,

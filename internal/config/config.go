@@ -18,9 +18,9 @@ type Config struct {
 	MetricsAddr string
 	// LogLevel is from SEALBOX_LOG_LEVEL: debug, info, warn or error (default info).
 	LogLevel slog.Level
-	// ShutdownDrain is the drain window in milliseconds, from
-	// SEALBOX_SHUTDOWN_DRAIN (default 5000). During drain /readyz returns 503
-	// while in-flight requests finish; after drain the process exits.
+	// ShutdownDrain is how long /readyz answers 503 before the listeners
+	// close, so the load balancer stops routing to this replica first. From
+	// SEALBOX_SHUTDOWN_DRAIN as a Go duration (default 5s, at most 60s).
 	ShutdownDrain time.Duration
 }
 
@@ -43,14 +43,18 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		cfg.MetricsAddr = v
 	}
-	if cfg.MetricsAddr == cfg.Addr {
+	// Port 0 asks the kernel for a free port, so equal ":0" values are fine.
+	if cfg.MetricsAddr == cfg.Addr && !strings.HasSuffix(cfg.Addr, ":0") {
 		return Config{}, fmt.Errorf("SEALBOX_METRICS_ADDR must differ from SEALBOX_ADDR (%q)", cfg.Addr)
 	}
 
 	if v := getenv("SEALBOX_SHUTDOWN_DRAIN"); v != "" {
-		d, err := time.ParseDuration(v + "ms")
+		d, err := time.ParseDuration(v)
 		if err != nil {
 			return Config{}, fmt.Errorf("SEALBOX_SHUTDOWN_DRAIN %q: %w", v, err)
+		}
+		if d < 0 || d > time.Minute {
+			return Config{}, fmt.Errorf("SEALBOX_SHUTDOWN_DRAIN %q: want 0s to 60s", v)
 		}
 		cfg.ShutdownDrain = d
 	}

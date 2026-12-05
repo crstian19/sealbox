@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/crstian19/sealbox/internal/config"
@@ -189,38 +190,39 @@ func TestRequestID(t *testing.T) {
 }
 
 func TestObservePanicIsLoggedAs500(t *testing.T) {
-	panicRoute = "/healthz"
-	t.Cleanup(func() { panicRoute = "" })
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	h := newHandlers(logger, spaStub, func(r chi.Router) {
+		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("boom") })
+	})
 
-	h, logs := newTestHandler(t)
-	h2, _ := newTestHandlers(t)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-
+	rec := get(t, h.Public, "/boom")
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("panic status = %d, want 500", rec.Code)
 	}
 
+	// Recoverer logs its own stack trace line; the request line is the last.
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
 	var entry struct {
 		Msg    string `json:"msg"`
-		Level  string `json:"level"`
+		Route  string `json:"route"`
 		Status int    `json:"status"`
 	}
-	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &entry); err != nil {
 		t.Fatalf("log line is not JSON: %v", err)
 	}
-	if entry.Msg != "request" || entry.Level != "INFO" || entry.Status != 500 {
-		t.Fatalf("log entry = %+v, want msg=request level=INFO status=500", entry)
+	want := struct {
+		Msg    string `json:"msg"`
+		Route  string `json:"route"`
+		Status int    `json:"status"`
+	}{"request", "/boom", 500}
+	if diff := cmp.Diff(want, entry); diff != "" {
+		t.Fatalf("request log (-want +got):\n%s", diff)
 	}
 
-	panicRoute = "/healthz"
-	t.Cleanup(func() { panicRoute = "" })
-	h2.Public.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil))
-
-	body := get(t, h2.Metrics, "/metrics").Body.String()
-	if !strings.Contains(body, `code="5xx"`) {
-		t.Fatalf("metrics lack 5xx code class for panic: %s", body)
+	body := get(t, h.Metrics, "/metrics").Body.String()
+	if !strings.Contains(body, `sealbox_http_requests_total{code="5xx",method="GET",route="/boom"} 1`) {
+		t.Fatalf("metrics lack the 5xx for the panic:\n%s", body)
 	}
 }
 
