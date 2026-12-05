@@ -2,6 +2,8 @@ package config
 
 import (
 	"log/slog"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,9 +21,9 @@ func env(pairs map[string]string) func(string) string {
 // env vars are set.
 var secretDefaults = SecretConfig{
 	MaxTextBytes:      65536,
-	DefaultViews:      1,
+	DefaultViews:      100,
 	MaxViews:          store.MaxViews,
-	DefaultExpiry:     24 * time.Hour,
+	DefaultExpiry:     7 * 24 * time.Hour,
 	MaxExpiry:         store.MaxExpiry,
 	MaxFailedAttempts: 0,
 }
@@ -160,7 +162,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max text bytes",
 			env:  map[string]string{"SEALBOX_MAX_TEXT_BYTES": "32768"},
-			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "max text bytes zero is invalid",
@@ -180,7 +182,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default views",
 			env:  map[string]string{"SEALBOX_DEFAULT_VIEWS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "default views zero is invalid",
@@ -194,8 +196,8 @@ func TestLoadSecretLimits(t *testing.T) {
 		},
 		{
 			name: "custom max views",
-			env:  map[string]string{"SEALBOX_MAX_VIEWS": "50"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 50, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			env:  map[string]string{"SEALBOX_MAX_VIEWS": "500", "SEALBOX_DEFAULT_VIEWS": "50"},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "max views zero is invalid",
@@ -205,7 +207,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default expiry",
 			env:  map[string]string{"SEALBOX_DEFAULT_EXPIRY": "12h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 12 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 12 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "default expiry too short is invalid",
@@ -220,7 +222,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max expiry",
 			env:  map[string]string{"SEALBOX_MAX_EXPIRY": "168h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "max expiry zero is invalid",
@@ -230,7 +232,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max failed attempts",
 			env:  map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 5},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 5},
 		},
 		{
 			name: "zero max failed attempts means off",
@@ -276,5 +278,41 @@ func TestLoadSecretLimitsAlwaysPopulated(t *testing.T) {
 	_ = cmpopts.IgnoreFields(Config{}, "Secret")
 	if got.Secret != secretDefaults {
 		t.Errorf("Secret not populated with defaults: %+v", got.Secret)
+	}
+}
+
+// TestLoadFromEnvExample verifies that .env.example loads successfully through
+// config.Load. Every value must be parseable by time.ParseDuration and within
+// hard limits.
+func TestLoadFromEnvExample(t *testing.T) {
+	data, err := os.ReadFile("../../.env.example")
+	if err != nil {
+		t.Fatalf("read .env.example: %v", err)
+	}
+
+	// Parse the file into a map.
+	lines := strings.Split(string(data), "\n")
+	envMap := make(map[string]string)
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found {
+			continue
+		}
+		envMap[strings.TrimSpace(key)] = strings.TrimSpace(value)
+	}
+
+	got, err := Load(env(envMap))
+	if err != nil {
+		t.Fatalf("Load(.env.example): %v", err)
+	}
+
+	// Verify defaults match (MaxViews/MaxExpiry differ because .env.example
+	// overrides them to non-default values).
+	if diff := cmp.Diff(got.Secret, secretDefaults, cmpopts.IgnoreFields(SecretConfig{}, "MaxViews", "MaxExpiry")); diff != "" {
+		t.Errorf("Secret diff (-got +want):\n%s", diff)
 	}
 }

@@ -57,7 +57,7 @@ type Config struct {
 // must not silently fall back to a default.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
-	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: store.MaxViews, DefaultExpiry: 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0}
+	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -104,6 +104,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
+		return Config{}, err
+	}
+	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -172,5 +175,17 @@ func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
 		}
 	}
 
+	return nil
+}
+
+// validateSecretConfig enforces DEFAULT ≤ MAX for views and expiry so the
+// user cannot misconfigure the system at startup.
+func validateSecretConfig(sc SecretConfig) error {
+	if sc.DefaultViews > sc.MaxViews {
+		return fmt.Errorf("SEALBOX_DEFAULT_VIEWS (%d) must not exceed SEALBOX_MAX_VIEWS (%d)", sc.DefaultViews, sc.MaxViews)
+	}
+	if sc.DefaultExpiry > sc.MaxExpiry {
+		return fmt.Errorf("SEALBOX_DEFAULT_EXPIRY (%s) must not exceed SEALBOX_MAX_EXPIRY (%s)", sc.DefaultExpiry, sc.MaxExpiry)
+	}
 	return nil
 }
