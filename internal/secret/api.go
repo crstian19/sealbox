@@ -7,6 +7,7 @@ package secret
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -137,6 +138,20 @@ func tokenFromRequest(r *http.Request) ([]byte, error) {
 	return parseToken(h)
 }
 
+// storeError maps a store error to a huma status error. ErrInvalid becomes
+// a 400; every other store failure (unknown id, wrong token, expired,
+// burned, pending, wrong grant) becomes a uniform 404 that is byte-identical
+// to the router 404, so the client can never tell the failures apart (T2).
+func storeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, store.ErrInvalid) {
+		return huma.Error400BadRequest(err.Error())
+	}
+	return huma.Error404NotFound("Not Found")
+}
+
 // requestFromCtx retrieves the *http.Request stored by WithRequest.
 func requestFromCtx(ctx context.Context) *http.Request {
 	if v := ctx.Value(ctxKeyRequest{}); v != nil {
@@ -148,13 +163,13 @@ func requestFromCtx(ctx context.Context) *http.Request {
 // reserveInput is the JSON body of POST /api/secrets.
 type reserveInput struct {
 	Body struct {
-		Views            int `json:"views"`
-		ExpirySeconds    int `json:"expiry_seconds"`
-		MaxFailedAttempt int `json:"max_failed_attempts"`
+		Views            int `json:"views,omitempty"`
+		ExpirySeconds    int `json:"expiry_seconds,omitempty"`
+		MaxFailedAttempt int `json:"max_failed_attempts,omitempty"`
 		Files            []struct {
 			FileID     string `json:"file_id"`
 			PaddedSize int    `json:"padded_size"`
-		} `json:"files"`
+		} `json:"files,omitempty"`
 	}
 }
 
@@ -183,7 +198,7 @@ func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, 
 		views = h.cfg.DefaultViews
 	}
 	if views < 1 || views > h.cfg.MaxViews {
-		return nil, fmt.Errorf("views must be between 1 and %d", h.cfg.MaxViews)
+		return nil, huma.Error400BadRequest(fmt.Sprintf("views must be between 1 and %d", h.cfg.MaxViews))
 	}
 
 	expiry := time.Duration(in.Body.ExpirySeconds) * time.Second
@@ -191,24 +206,24 @@ func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, 
 		expiry = h.cfg.DefaultExpiry
 	}
 	if expiry < time.Second || expiry > h.cfg.MaxExpiry {
-		return nil, fmt.Errorf("expiry_seconds must be between 1 and %d", int(h.cfg.MaxExpiry.Seconds()))
+		return nil, huma.Error400BadRequest(fmt.Sprintf("expiry_seconds must be between 1 and %d", int(h.cfg.MaxExpiry.Seconds())))
 	}
 
 	mfa := in.Body.MaxFailedAttempt
 	if mfa < 0 || mfa > h.cfg.MaxFailedAttempts {
-		return nil, fmt.Errorf("max_failed_attempts must be between 0 and %d", h.cfg.MaxFailedAttempts)
+		return nil, huma.Error400BadRequest(fmt.Sprintf("max_failed_attempts must be between 0 and %d", h.cfg.MaxFailedAttempts))
 	}
 
 	// Text secrets only in this task: files are empty for now.
 	if len(in.Body.Files) != 0 {
-		return nil, fmt.Errorf("files are not supported yet for text secrets")
+		return nil, huma.Error400BadRequest("files are not supported yet for text secrets")
 	}
 
 	files := make([]store.DeclaredFile, len(in.Body.Files))
 	for i, f := range in.Body.Files {
 		fid, err := b64u(f.FileID)
 		if err != nil || len(fid) != store.IDSize {
-			return nil, fmt.Errorf("file_id must be base64url of %d bytes", store.IDSize)
+			return nil, huma.Error400BadRequest(fmt.Sprintf("file_id must be base64url of %d bytes", store.IDSize))
 		}
 		files[i] = store.DeclaredFile{
 			FileID:     fid,
@@ -223,7 +238,7 @@ func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, 
 		Files:             files,
 	})
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	out.Body.ID = b64uEnc(res.ID)
@@ -244,7 +259,7 @@ type completeInput struct {
 	Body struct {
 		LookupHash string    `json:"lookup_hash"`
 		ReadHash   string    `json:"read_hash"`
-		KDF        *kdfInput `json:"kdf"`
+		KDF        *kdfInput `json:"kdf,omitempty"`
 		Envelope   string    `json:"envelope"`
 	}
 }
@@ -260,7 +275,7 @@ type kdfInput struct {
 func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, error) {
 	id, err := parseID(in.ID)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	r := requestFromCtx(ctx)
@@ -269,39 +284,39 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	lookupHash, err := b64u(in.Body.LookupHash)
 	if err != nil || len(lookupHash) != 32 {
-		return nil, fmt.Errorf("lookup_hash must be base64url of 32 bytes")
+		return nil, huma.Error400BadRequest("lookup_hash must be base64url of 32 bytes")
 	}
 
 	readHash, err := b64u(in.Body.ReadHash)
 	if err != nil || len(readHash) != 32 {
-		return nil, fmt.Errorf("read_hash must be base64url of 32 bytes")
+		return nil, huma.Error400BadRequest("read_hash must be base64url of 32 bytes")
 	}
 
 	envelope, err := b64u(in.Body.Envelope)
 	if err != nil {
-		return nil, fmt.Errorf("envelope must be base64url")
+		return nil, huma.Error400BadRequest("envelope must be base64url")
 	}
 	if len(envelope) == 0 {
-		return nil, fmt.Errorf("envelope must not be empty")
+		return nil, huma.Error400BadRequest("envelope must not be empty")
 	}
 	// Bound the decoded envelope: padded_len ≤ max(256, Padmé(maxTextBytes+1))
 	// plus version(1) + suite(1) + nonce(12) + tag(16). Use a conservative
 	// upper bound so the check is cheap and never rejects a valid envelope.
 	maxEnvelope := 2 + 12 + 16 + h.cfg.MaxTextBytes + 256
 	if len(envelope) > maxEnvelope {
-		return nil, fmt.Errorf("envelope exceeds the maximum text size")
+		return nil, huma.Error400BadRequest("envelope exceeds the maximum text size")
 	}
 
 	var kdf *store.KDFParams
 	if in.Body.KDF != nil {
 		salt, err := b64u(in.Body.KDF.Salt)
 		if err != nil || len(salt) != 16 {
-			return nil, fmt.Errorf("kdf.salt must be base64url of 16 bytes")
+			return nil, huma.Error400BadRequest("kdf.salt must be base64url of 16 bytes")
 		}
 		kdf = &store.KDFParams{
 			MemoryKiB: in.Body.KDF.MKiB,
@@ -318,7 +333,7 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 		Envelope:   envelope,
 	})
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 	return nil, nil
 }
@@ -348,7 +363,7 @@ type kdfOutput struct {
 func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) {
 	id, err := parseID(in.ID)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	r := requestFromCtx(ctx)
@@ -357,12 +372,12 @@ func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) 
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	meta, err := h.st.Meta(ctx, id, tok)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	out := &metaOutput{}
@@ -404,7 +419,7 @@ type grantOutput struct {
 func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) {
 	id, err := parseID(in.ID)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	r := requestFromCtx(ctx)
@@ -413,12 +428,12 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	out := &readOutput{}
@@ -454,7 +469,7 @@ type envelopeOutput struct {
 func (h *handler) envelope(ctx context.Context, in *envelopeInput) (*envelopeOutput, error) {
 	id, err := parseID(in.ID)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	r := requestFromCtx(ctx)
@@ -463,12 +478,12 @@ func (h *handler) envelope(ctx context.Context, in *envelopeInput) (*envelopeOut
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	res, err := h.st.Envelope(ctx, id, tok)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	out := &envelopeOutput{}
@@ -498,7 +513,7 @@ type statusOutput struct {
 func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, error) {
 	id, err := parseID(in.ID)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	r := requestFromCtx(ctx)
@@ -507,12 +522,12 @@ func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, e
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	st, err := h.st.Status(ctx, id, tok)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	out := &statusOutput{}
@@ -538,7 +553,7 @@ type burnInput struct {
 func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 	id, err := parseID(in.ID)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	r := requestFromCtx(ctx)
@@ -547,11 +562,11 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 	}
 	tok, err := tokenFromRequest(r)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	if err := h.st.Burn(ctx, id, tok); err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 	return nil, nil
 }
