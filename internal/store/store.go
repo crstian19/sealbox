@@ -50,10 +50,10 @@ const (
 	// content plus the padding overhead the client adds (16-byte block
 	// alignment plus a 16 KiB chunk framing). The exact bound is
 	// 1<<30 + 16 + 16*1024; document it in the protocol spec §9.
-	MaxDeclaredSize = 1<<30 + 16 + 16*1024
+	MaxDeclaredSize uint64 = 1<<30 + 16 + 16*1024
 	// MaxTotalDeclaredSize bounds the total declared padded size per secret
 	// (§9: SEALBOX_MAX_UPLOAD_BYTES hard max 2 GiB).
-	MaxTotalDeclaredSize = 2 << 30
+	MaxTotalDeclaredSize uint64 = 2 << 30
 )
 
 // ID is a secret id as raw bytes (§2). Ids are never used as labels, log
