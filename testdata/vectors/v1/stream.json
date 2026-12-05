@@ -1,0 +1,116 @@
+[
+  {
+    "name": "file_len_0",
+    "root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "srv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "secret_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "file_id": "505152535455565758595a5b5c5d5e5f",
+    "file_nonce": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "plaintext": {
+      "repeat": "ab",
+      "len": 0
+    },
+    "file_len": 0,
+    "padded_len": 256,
+    "chunks": 1,
+    "blob_sha256": "742f47b2e54330452f77d5bec778912fd035f71d30750e909a449d80079e8def",
+    "blob_len": 288,
+    "blob_first": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfa5b71a347fcfe4b1e56fc689a3a9e27c",
+    "blob_last": "03722ddddeb4ff6082a9f15aaacce6861e30a285db02b21aca6938f85e77d2a6"
+  },
+  {
+    "name": "file_len_1",
+    "root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "srv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "secret_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "file_id": "505152535455565758595a5b5c5d5e5f",
+    "file_nonce": "c1c2c3c4c5c6c7c8c9cacbcccdcecfd0",
+    "plaintext": {
+      "repeat": "ab",
+      "len": 1
+    },
+    "file_len": 1,
+    "padded_len": 256,
+    "chunks": 1,
+    "blob_sha256": "f18a4bc716790e63d8f8f2148846c3e0d7c12a700cd19059929078e7a50f7ebe",
+    "blob_len": 288,
+    "blob_first": "c1c2c3c4c5c6c7c8c9cacbcccdcecfd0ef17de60c7450356aa166d8252cc84de",
+    "blob_last": "881ef6c96d84854a4b72c10ad5bf520b702c18ab22a81e8c8d0bec1a2b1698a7"
+  },
+  {
+    "name": "file_len_1mib_17",
+    "root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "srv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "secret_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "file_id": "505152535455565758595a5b5c5d5e5f",
+    "file_nonce": "c2c3c4c5c6c7c8c9cacbcccdcecfd0d1",
+    "plaintext": {
+      "repeat": "ab",
+      "len": 1048559
+    },
+    "file_len": 1048559,
+    "padded_len": 1048576,
+    "chunks": 1,
+    "blob_sha256": "df31302d9854e8f0f766b7d04ba5fc18b55a984dabedf4b64d5ecc09102fb6ee",
+    "blob_len": 1048608,
+    "blob_first": "c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d9420982c86a6223dc59fe02248bfd09",
+    "blob_last": "46feec946c6f87eeb4cbc6feed7c61d9b6abdea3d87c61fd1b239cafac8bf90b"
+  },
+  {
+    "name": "file_len_1mib_1",
+    "root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "srv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "secret_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "file_id": "505152535455565758595a5b5c5d5e5f",
+    "file_nonce": "c3c4c5c6c7c8c9cacbcccdcecfd0d1d2",
+    "plaintext": {
+      "repeat": "ab",
+      "len": 1048575
+    },
+    "file_len": 1048575,
+    "padded_len": 1048576,
+    "chunks": 1,
+    "blob_sha256": "3d0a9120cfd89552f15a194b960ef887d902c8d58814b24557fa4b22736ce058",
+    "blob_len": 1048608,
+    "blob_first": "c3c4c5c6c7c8c9cacbcccdcecfd0d1d23a7ee8f3804a4ae8bd3e2a759dee9ded",
+    "blob_last": "b20004efd190c043d872896408410f4778cdcc2c76ab864a2c537e0d7def5ba8"
+  },
+  {
+    "name": "file_len_1mib",
+    "root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "srv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "secret_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "file_id": "505152535455565758595a5b5c5d5e5f",
+    "file_nonce": "c4c5c6c7c8c9cacbcccdcecfd0d1d2d3",
+    "plaintext": {
+      "repeat": "ab",
+      "len": 1048576
+    },
+    "file_len": 1048576,
+    "padded_len": 1081344,
+    "chunks": 2,
+    "blob_sha256": "cc5f59f846b375f09f6d67cfd060d480d9c75b52cb4c66c3585a2ce52ac6f443",
+    "blob_len": 1081392,
+    "blob_first": "c4c5c6c7c8c9cacbcccdcecfd0d1d2d39da3d311ac1592c94b90452df531d66d",
+    "blob_last": "a94d82fa72eb0353e7f2c8f97d5619426ea29fda1c7b055e3af96e7a031acdb5"
+  },
+  {
+    "name": "file_len_1mib_1_add",
+    "root": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "srv": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+    "secret_id": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "file_id": "505152535455565758595a5b5c5d5e5f",
+    "file_nonce": "c5c6c7c8c9cacbcccdcecfd0d1d2d3d4",
+    "plaintext": {
+      "repeat": "ab",
+      "len": 1048577
+    },
+    "file_len": 1048577,
+    "padded_len": 1081344,
+    "chunks": 2,
+    "blob_sha256": "1660c56a5662b0758205c68a521647cb3e9ca28436e8a4f3ba0c746d457497b7",
+    "blob_len": 1081392,
+    "blob_first": "c5c6c7c8c9cacbcccdcecfd0d1d2d3d4fcec42008d98594cc6b488d5aeaf114d",
+    "blob_last": "3357149e982f614164259dc694bd758fc329669f7ac8c2c23e0f900c3218f79f"
+  }
+]
