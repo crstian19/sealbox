@@ -39,6 +39,9 @@ type memStore struct {
 	// is kept until the last grant of the secret expires; sweep removes empty
 	// entries.
 	grantsByID map[string]map[[sha256.Size]byte]struct{}
+	// randFail is a test hook: when non-nil, randomBytes returns this error
+	// instead of generating bytes. Production code never sets it.
+	randFail func(n int) error
 }
 
 // memRecord is one secret record (§6.1 sb:{<id>}:s).
@@ -137,19 +140,19 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		seen[key] = struct{}{}
 	}
 
-	id, err := randomBytes(IDSize)
+	id, err := s.randomBytes(IDSize)
 	if err != nil {
 		return Reserved{}, err
 	}
-	creator, err := randomBytes(TokenSize)
+	creator, err := s.randomBytes(TokenSize)
 	if err != nil {
 		return Reserved{}, err
 	}
-	manage, err := randomBytes(TokenSize)
+	manage, err := s.randomBytes(TokenSize)
 	if err != nil {
 		return Reserved{}, err
 	}
-	srv, err := randomBytes(TokenSize)
+	srv, err := s.randomBytes(TokenSize)
 	if err != nil {
 		return Reserved{}, err
 	}
@@ -358,32 +361,49 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 	if rec.views <= 0 {
 		return ReadResult{}, ErrNotFound
 	}
+
+	// Generate every random grant token BEFORE spending the view: a
+	// randomBytes failure after the decrement would burn a view for nothing.
+	grantExpiry := now.Add(GrantTTL)
+	// undo removes grants created so far if a later randomBytes fails, so a
+	// failed read leaves no partial state and spends no view.
+	undo := func() {
+		for h := range s.grantsByID[rec.id] {
+			delete(s.grants, h)
+		}
+		delete(s.grantsByID, rec.id)
+	}
+	envGrant, err := s.newGrant(grantEnvelope, rec.id, nil, rec.envelope, rec.srv, grantExpiry)
+	if err != nil {
+		undo()
+		return ReadResult{}, err
+	}
+	fileGrants := make([]FileGrant, 0, len(rec.files))
+	for _, f := range rec.files {
+		g, err := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
+		if err != nil {
+			undo()
+			return ReadResult{}, err
+		}
+		fileGrants = append(fileGrants, FileGrant{
+			FileID: clone(f.fileID),
+			Grant:  Grant{Token: g.raw, ExpiresAt: grantExpiry},
+		})
+	}
+
+	// All grants created: now spend the view.
 	rec.views--
 	if rec.firstReadAt.IsZero() {
 		rec.firstReadAt = now
 	}
 	s.updateReceiptRead(rec, now)
 
-	grantExpiry := now.Add(GrantTTL)
-	envGrant, err := s.newGrant(grantEnvelope, rec.id, nil, rec.envelope, rec.srv, grantExpiry)
-	if err != nil {
-		return ReadResult{}, err
-	}
 	result := ReadResult{
 		Envelope:      clone(rec.envelope),
 		Srv:           clone(rec.srv),
 		EnvelopeGrant: Grant{Token: envGrant.raw, ExpiresAt: grantExpiry},
 		ViewsLeft:     rec.views,
-	}
-	for _, f := range rec.files {
-		g, err := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
-		if err != nil {
-			return ReadResult{}, err
-		}
-		result.FileGrants = append(result.FileGrants, FileGrant{
-			FileID: clone(f.fileID),
-			Grant:  Grant{Token: g.raw, ExpiresAt: grantExpiry},
-		})
+		FileGrants:    fileGrants,
 	}
 	if rec.views == 0 {
 		// Delete the record and keep a tombstone for the grant TTL (§6.1).
@@ -642,7 +662,7 @@ func (s *memStore) updateReceiptRead(rec *memRecord, now time.Time) {
 // newGrant creates a random-token grant and stores it by token hash. The raw
 // token is returned once; only its hash is stored (§6.1).
 func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) (*storedGrant, error) {
-	raw, err := randomBytes(TokenSize)
+	raw, err := s.randomBytes(TokenSize)
 	if err != nil {
 		return nil, err
 	}
@@ -672,7 +692,14 @@ type storedGrant struct {
 	expiresAt time.Time
 }
 
-func randomBytes(n int) ([]byte, error) {
+// randomBytes is the only source of random material (depguard: crypto/rand
+// only, no math/rand).
+func (s *memStore) randomBytes(n int) ([]byte, error) {
+	if s.randFail != nil {
+		if err := s.randFail(n); err != nil {
+			return nil, err
+		}
+	}
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
 		return nil, err
