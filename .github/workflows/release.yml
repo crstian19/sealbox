@@ -5,9 +5,10 @@ on:
     branches: [main]
     tags: ["v*"]
 
+# One build per ref: a push to main must never cancel a tag build.
 concurrency:
-  group: release
-  cancel-in-progress: true
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -20,7 +21,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
     env:
       KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
     steps:
@@ -41,9 +41,11 @@ jobs:
       - run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tags="${GITHUB_REF_NAME#v}"
-            VERSION="${GITHUB_REF_NAME#v}"
+            version="${GITHUB_REF_NAME#v}"
           else
             tags="main,sha-${GITHUB_SHA::7}"
-            VERSION="main-${GITHUB_SHA::7}"
+            version="main-${GITHUB_SHA::7}"
           fi
+          # .ko.yaml reads VERSION from the environment for the -X ldflag.
+          export VERSION="$version"
           ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" --sbom=spdx ./cmd/sealbox
