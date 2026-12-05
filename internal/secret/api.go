@@ -186,9 +186,13 @@ func storeError(err error) error {
 		// Let client-gone surface; huma will handle it as a 4xx.
 		return huma.Error400BadRequest("client gone")
 	}
-	// Any other error: generic 503, logged once, no detail.
-	// Use a sentinel log message; never include id or token.
-	slog.Error("store: unexpected failure", "error", err.Error())
+	// A full backend is expected under load: same 503, no log line.
+	if errors.Is(err, store.ErrFull) {
+		return huma.Error503ServiceUnavailable("Service Unavailable")
+	}
+	// Any other error: generic 503, logged once. Only the error's type is
+	// logged: backend messages can quote keys, and keys carry secret ids.
+	slog.Error("store: unexpected failure", "error_type", fmt.Sprintf("%T", err))
 	return huma.Error503ServiceUnavailable("Service Unavailable")
 }
 

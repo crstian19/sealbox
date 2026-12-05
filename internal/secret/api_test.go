@@ -1025,6 +1025,20 @@ func TestStoreErrorPlainIs503(t *testing.T) {
 	}
 }
 
+// TestStoreFullIs503 verifies that a full backend gives the same 503 body as
+// any other backend fault, so load cannot be told apart from failure.
+func TestStoreFullIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	full := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: fmt.Errorf("wrapped: %w", store.ErrFull)}, clk, defaultTestConfig)
+	fault := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, clk, defaultTestConfig)
+
+	a := do(full, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	b := do(fault, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if a.Code != http.StatusServiceUnavailable || a.Body.String() != b.Body.String() {
+		t.Fatalf("full store: %d %q, other fault: %d %q", a.Code, a.Body.String(), b.Code, b.Body.String())
+	}
+}
+
 // TestExpiryOverflowReject verifies that huge expiry_seconds are rejected
 // before multiplying by time.Second (today the multiply overflows).
 func TestExpiryOverflowReject(t *testing.T) {
