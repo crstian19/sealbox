@@ -1,6 +1,7 @@
 package store
 
 import (
+	"container/heap"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,16 +12,53 @@ import (
 	"github.com/crstian19/sealbox/internal/suite1"
 )
 
+// MemoryOption configures an in-memory store created by NewMemory.
+type MemoryOption func(*memConfig)
+
+type memConfig struct {
+	maxRecords int
+	maxBytes   uint64
+}
+
+// WithMaxRecords bounds the number of live records. The default is 100 000.
+// When full, Reserve returns ErrFull.
+func WithMaxRecords(n int) MemoryOption {
+	return func(c *memConfig) { c.maxRecords = n }
+}
+
+// WithMaxBytes bounds the bytes the store accounts for: envelope bytes plus
+// declared padded sizes. The default is 256 MiB. When full, Reserve returns
+// ErrFull.
+func WithMaxBytes(n uint64) MemoryOption {
+	return func(c *memConfig) { c.maxBytes = n }
+}
+
+const (
+	defaultMaxRecords = 100_000
+	defaultMaxBytes   = 256 << 20 // 256 MiB
+)
+
 // NewMemory returns an in-memory Store for development and tests. It is
-// safe for concurrent use; Read is atomic (§6.1, T15).
-func NewMemory(clock Clock) Store {
+// safe for concurrent use; Read is atomic (§6.1, T15). opts tune the hard
+// caps; without them the defaults (100 000 records, 256 MiB) apply.
+func NewMemory(clock Clock, opts ...MemoryOption) Store {
+	cfg := memConfig{
+		maxRecords: defaultMaxRecords,
+		maxBytes:   defaultMaxBytes,
+	}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
 	return &memStore{
 		clock:      clock,
+		maxRecords: cfg.maxRecords,
+		maxBytes:   cfg.maxBytes,
 		ids:        make(map[string]*memRecord),
 		receipts:   make(map[string]*memReceipt),
 		tombstones: make(map[string]time.Time),
 		grants:     make(map[[sha256.Size]byte]*memGrant),
 		grantsByID: make(map[string]map[[sha256.Size]byte]struct{}),
+		expHeap:    &expHeap{},
 	}
 }
 
@@ -29,6 +67,12 @@ func NewMemory(clock Clock) Store {
 // last view cannot both win (T15).
 type memStore struct {
 	clock      Clock
+	maxRecords int
+	maxBytes   uint64
+	// bytesInUse is the account byte counter: envelope bytes plus declared
+	// padded sizes (§9). It grows at Reserve/Complete and shrinks when the
+	// record is removed.
+	bytesInUse uint64
 	mu         sync.Mutex
 	ids        map[string]*memRecord
 	receipts   map[string]*memReceipt
@@ -36,12 +80,50 @@ type memStore struct {
 	grants     map[[sha256.Size]byte]*memGrant
 	// grantsByID mirrors sb:{<id>}:gi: the set of outstanding grant hashes
 	// per secret, so burn deletes grants without scanning (§6.1). The index
-	// is kept until the last grant of the secret expires; sweep removes empty
-	// entries.
+	// is kept until the last grant of the secret expires; expired entries
+	// are pruned lazily when the heap pops.
 	grantsByID map[string]map[[sha256.Size]byte]struct{}
+	// expHeap is a min-heap of (deadline, kind, key). expireDue pops only
+	// the entries whose deadline has passed, so expiry costs O(log n + due)
+	// per call instead of the old O(n) full sweep.
+	expHeap *expHeap
 	// randFail is a test hook: when non-nil, randomBytes returns this error
 	// instead of generating bytes. Production code never sets it.
 	randFail func(n int) error
+}
+
+// expKind names the map an expired heap entry belongs to.
+type expKind uint8
+
+const (
+	expRecord expKind = iota
+	expReceipt
+	expTombstone
+	expGrant
+)
+
+// expEntry is one heap element: a deadline and the map it points into.
+type expEntry struct {
+	deadline time.Time
+	kind     expKind
+	key      string
+	// hash is the grant hash for expGrant entries; empty otherwise.
+	hash [sha256.Size]byte
+}
+
+// expHeap is a min-heap of expEntry, ordered by deadline.
+type expHeap []expEntry
+
+func (h expHeap) Len() int           { return len(h) }
+func (h expHeap) Less(i, j int) bool { return h[i].deadline.Before(h[j].deadline) }
+func (h expHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *expHeap) Push(x any)        { *h = append(*h, x.(expEntry)) }
+func (h *expHeap) Pop() any {
+	old := *h
+	n := len(old)
+	e := old[n-1]
+	*h = old[:n-1]
+	return e
 }
 
 // memRecord is one secret record (§6.1 sb:{<id>}:s).
@@ -65,6 +147,7 @@ type memRecord struct {
 	pendingUntil      time.Time
 	firstReadAt       time.Time
 	burnedAt          time.Time
+	bytes             uint64 // envelope bytes + declared padded sizes; shrunk on record removal
 }
 
 // memFile is one declared file with its upload status (§6.1 files field).
@@ -75,7 +158,8 @@ type memFile struct {
 }
 
 // memReceipt is the status record (§3.7 sb:{<id>}:r). It lives until the
-// original expiry, even after a burn or the last read.
+// original expiry, even after a burn or the last read. A reservation that
+// expires while pending leaves no receipt (§3.7).
 type memReceipt struct {
 	manageHash  [sha256.Size]byte
 	state       State
@@ -107,7 +191,8 @@ const (
 )
 
 // Reserve validates the reservation (§9 bounds) and creates a pending record
-// with server-generated id, creator token, manage token and srv (§2).
+// with server-generated id, creator token, manage token and srv (§2). When
+// the store is at a hard cap (record count or bytes) it returns ErrFull.
 func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error) {
 	if err := ctx.Err(); err != nil {
 		return Reserved{}, err
@@ -135,8 +220,10 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 
 	now := s.clock.Now()
 	files := make([]memFile, len(r.Files))
+	var declared uint64
 	for i, f := range r.Files {
 		files[i] = memFile{fileID: clone(f.FileID), paddedSize: f.PaddedSize}
+		declared += f.PaddedSize
 	}
 
 	idStr := string(id)
@@ -156,21 +243,25 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
-	s.ids[idStr] = rec
-	s.receipts[idStr] = &memReceipt{
-		manageHash: rec.manageHash,
-		state:      StatePending,
-		viewsLeft:  r.Views,
-		viewsTotal: r.Views,
-		createdAt:  now,
-		expiresAt:  rec.expiresAt,
+	s.expireDue(s.clock.Now())
+	if len(s.ids) >= s.maxRecords {
+		return Reserved{}, ErrFull
 	}
+	if s.bytesInUse+declared > s.maxBytes {
+		return Reserved{}, ErrFull
+	}
+	s.bytesInUse += declared
+	s.ids[idStr] = rec
+	heap.Push(s.expHeap, expEntry{deadline: rec.pendingUntil, kind: expRecord, key: idStr})
+	// No receipt yet: a reservation that expires while pending leaves no
+	// receipt (§3.7). The receipt starts when the secret becomes ready.
 	return Reserved{ID: ID(id), CreatorToken: creator, ManageToken: manage}, nil
 }
 
 // Complete stores the token hashes, metadata and envelope while pending and
-// turns the record ready when every declared file is uploaded (§3.1).
+// turns the record ready when every declared file is uploaded (§3.1). When
+// the store is at a hard cap it returns ErrFull and leaves the record
+// untouched.
 func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c Completion) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -207,13 +298,16 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
 	if rec == nil || rec.state != StatePending {
 		return ErrNotFound
 	}
 	if !hashEq(creatorToken, rec.creatorHash) {
 		return ErrNotFound
+	}
+	if s.bytesInUse+uint64(len(c.Envelope)) > s.maxBytes {
+		return ErrFull
 	}
 	// All inputs validated: now assign every field. A second Complete while
 	// pending fully replaces the first.
@@ -226,14 +320,16 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 		kdfCopy.Salt = clone(c.KDF.Salt)
 		rec.kdf = &kdfCopy
 	}
+	s.bytesInUse -= rec.bytes
+	rec.bytes = uint64(len(c.Envelope))
+	s.bytesInUse += rec.bytes
 	rec.envelope = clone(c.Envelope)
 	rec.completed = true
 	// Ready requires both completed and all files uploaded (§3.1).
 	// Files are built from rec.files by Meta(), never from client input.
 	// Upload status comes from MarkFileUploaded only (§3.1 step 5).
 	if s.allUploaded(rec) {
-		rec.state = StateReady
-		s.updateReceiptState(rec)
+		s.makeReady(rec)
 	}
 	return nil
 }
@@ -249,7 +345,7 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
 	if rec == nil || rec.state != StatePending {
 		return ErrNotFound
@@ -270,8 +366,7 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	// Ready requires both completed and all files uploaded (§3.1).
 	// MarkFileUploaded alone must not make a record ready if Complete never ran.
 	if rec.completed && s.allUploaded(rec) {
-		rec.state = StateReady
-		s.updateReceiptState(rec)
+		s.makeReady(rec)
 	}
 	return nil
 }
@@ -287,7 +382,7 @@ func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
 	if rec == nil || rec.state != StateReady {
 		return Meta{}, ErrNotFound
@@ -333,7 +428,7 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	now := s.clock.Now()
 	rec := s.live(string(id), now)
 	if rec == nil || rec.state != StateReady {
@@ -400,8 +495,11 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 	}
 	if rec.views == 0 {
 		// Delete the record and keep a tombstone for the grant TTL (§6.1).
+		s.bytesInUse -= rec.bytes
+		rec.bytes = 0
 		delete(s.ids, rec.id)
 		s.tombstones[rec.id] = grantExpiry
+		heap.Push(s.expHeap, expEntry{deadline: grantExpiry, kind: expTombstone, key: rec.id})
 	}
 	return result, nil
 }
@@ -416,7 +514,7 @@ func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	now := s.clock.Now()
 	key := string(id)
 	g := s.grants[hash(grant)]
@@ -427,7 +525,8 @@ func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 }
 
 // Status returns the receipt (§3.7). It never returns the envelope, srv or
-// metadata.
+// metadata. A reservation that expires while pending leaves no receipt, so
+// its Status is ErrNotFound.
 func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
@@ -437,7 +536,7 @@ func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Statu
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	now := s.clock.Now()
 	rec := s.receipts[string(id)]
 	if rec == nil || !rec.expiresAt.After(now) {
@@ -472,7 +571,7 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	now := s.clock.Now()
 	key := string(id)
 	rec := s.live(key, now)
@@ -519,7 +618,7 @@ func (s *memStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	now := s.clock.Now()
 	g := s.grants[hash(grant)]
 	if g == nil || g.kind != grantFile || g.id != string(id) || !g.expiresAt.After(now) {
@@ -541,7 +640,7 @@ func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sweepLocked(s.clock.Now())
+	s.expireDue(s.clock.Now())
 	_, ok := s.tombstones[string(id)]
 	return ok, nil
 }
@@ -551,6 +650,8 @@ func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 func (s *memStore) burnLocked(rec *memRecord, now time.Time) {
 	rec.state = StateBurned
 	rec.burnedAt = now
+	s.bytesInUse -= rec.bytes
+	rec.bytes = 0
 	delete(s.ids, rec.id)
 	delete(s.tombstones, rec.id)
 	// Delete every outstanding grant through the per-secret index (§6.1,
@@ -576,15 +677,11 @@ func (s *memStore) live(key string, now time.Time) *memRecord {
 		return nil
 	}
 	if rec.state == StatePending && !now.Before(rec.pendingUntil) {
-		rec.state = StateExpired
-		s.updateReceiptState(rec)
-		delete(s.ids, key)
+		s.expirePending(rec)
 		return nil
 	}
 	if !now.Before(rec.expiresAt) {
-		rec.state = StateExpired
-		s.updateReceiptState(rec)
-		delete(s.ids, key)
+		s.expireRecord(rec)
 		return nil
 	}
 	// Burned records are deleted from ids by burnLocked, so this state
@@ -592,46 +689,84 @@ func (s *memStore) live(key string, now time.Time) *memRecord {
 	return rec
 }
 
-// sweepLocked removes expired entries from all maps: records past expiry or
-// pending TTL, grants past their expiry, tombstones past their expiry, and
-// receipts past their expiry. Called at the start of every public method to
-// bound memory (§6.1). O(n) in the number of live entries; cheap for a dev
-// store and keeps the Valkey backend's lazy-expiry behaviour out of mem.go.
-func (s *memStore) sweepLocked(now time.Time) {
-	for key, rec := range s.ids {
-		if rec.state == StatePending && !now.Before(rec.pendingUntil) {
-			rec.state = StateExpired
-			s.updateReceiptState(rec)
-			delete(s.ids, key)
-			continue
-		}
-		if !now.Before(rec.expiresAt) {
-			rec.state = StateExpired
-			s.updateReceiptState(rec)
-			delete(s.ids, key)
-		}
-	}
-	for key, g := range s.grants {
-		if !now.Before(g.expiresAt) {
-			delete(s.grants, key)
-			if set := s.grantsByID[g.id]; set != nil {
-				delete(set, key)
-				if len(set) == 0 {
-					delete(s.grantsByID, g.id)
+// expireDue pops the min-heap while the head entry is due and removes it
+// from its map. It costs O(log n + due) per call, not the old O(n) full
+// sweep, so a store with many live records stays cheap per request.
+func (s *memStore) expireDue(now time.Time) {
+	for s.expHeap.Len() > 0 && !(*s.expHeap)[0].deadline.After(now) {
+		e := heap.Pop(s.expHeap).(expEntry)
+		switch e.kind {
+		case expRecord:
+			if rec := s.ids[e.key]; rec != nil {
+				if rec.state != StatePending {
+					// The record completed and became ready (or was
+					// burned): its pending TTL entry is stale. The
+					// record's own expiresAt entry handles its expiry.
+					continue
+				}
+				s.expirePending(rec)
+			}
+		case expReceipt:
+			if r := s.receipts[e.key]; r != nil && !r.expiresAt.After(now) {
+				delete(s.receipts, e.key)
+			}
+		case expTombstone:
+			if t, ok := s.tombstones[e.key]; ok && !t.After(now) {
+				delete(s.tombstones, e.key)
+			}
+		case expGrant:
+			if g := s.grants[e.hash]; g != nil && !g.expiresAt.After(now) {
+				delete(s.grants, e.hash)
+				if set := s.grantsByID[g.id]; set != nil {
+					delete(set, e.hash)
+					if len(set) == 0 {
+						delete(s.grantsByID, g.id)
+					}
 				}
 			}
 		}
 	}
-	for key, t := range s.tombstones {
-		if !now.Before(t) {
-			delete(s.tombstones, key)
-		}
+}
+
+// expirePending expires a record whose pending TTL passed without completing
+// (§3.1). A reservation that expires while pending leaves no receipt (§3.7):
+// a never-completed secret has nothing to report.
+func (s *memStore) expirePending(rec *memRecord) {
+	rec.state = StateExpired
+	s.bytesInUse -= rec.bytes
+	rec.bytes = 0
+	delete(s.ids, rec.id)
+	// No receipt to delete: pending records have none.
+}
+
+// expireRecord expires a record past its expiry (§6.1). The receipt keeps
+// living until the original expiry (§3.7); it is removed by its own heap
+// entry when that deadline passes.
+func (s *memStore) expireRecord(rec *memRecord) {
+	rec.state = StateExpired
+	s.bytesInUse -= rec.bytes
+	rec.bytes = 0
+	delete(s.ids, rec.id)
+	s.updateReceiptState(rec)
+}
+
+// makeReady turns a completed record with every file uploaded ready (§3.1)
+// and starts its receipt (§3.7): the receipt begins when the secret becomes
+// ready.
+func (s *memStore) makeReady(rec *memRecord) {
+	rec.state = StateReady
+	s.receipts[rec.id] = &memReceipt{
+		manageHash:  rec.manageHash,
+		state:       StateReady,
+		viewsLeft:   rec.views,
+		viewsTotal:  rec.views,
+		createdAt:   rec.createdAt,
+		expiresAt:   rec.expiresAt,
+		firstReadAt: rec.firstReadAt,
+		burnedAt:    rec.burnedAt,
 	}
-	for key, r := range s.receipts {
-		if !now.Before(r.expiresAt) {
-			delete(s.receipts, key)
-		}
-	}
+	heap.Push(s.expHeap, expEntry{deadline: rec.expiresAt, kind: expReceipt, key: rec.id})
+	s.updateReceiptState(rec)
 }
 
 func (s *memStore) allUploaded(rec *memRecord) bool {
@@ -690,6 +825,7 @@ func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 		s.grantsByID[id] = make(map[[sha256.Size]byte]struct{})
 	}
 	s.grantsByID[id][h] = struct{}{}
+	heap.Push(s.expHeap, expEntry{deadline: expiry, kind: expGrant, key: id, hash: h})
 	return &storedGrant{raw: raw, kind: kind, fileID: clone(fileID), envelope: clone(envelope), srv: clone(srv), expiresAt: expiry}, nil
 }
 

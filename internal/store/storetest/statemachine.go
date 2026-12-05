@@ -44,6 +44,7 @@ type smSecret struct {
 	kdf            *store.KDFParams
 	fails          int
 	maxFailed      int
+	createdAt      time.Time
 	expiresAt      time.Time
 	pendingUntil   time.Time
 	firstReadAt    time.Time
@@ -259,6 +260,8 @@ func (sm *smState) reserve(rt *rapid.T) {
 	sm.assertErr("reserve", err, nil)
 
 	now := sm.clk.Now()
+	// The receipt starts when the secret becomes ready (§3.7): a
+	// reservation that expires while pending leaves no receipt.
 	sec := &smSecret{
 		id:           res.ID,
 		creator:      res.CreatorToken,
@@ -266,16 +269,10 @@ func (sm *smState) reserve(rt *rapid.T) {
 		views:        views,
 		viewsTotal:   views,
 		maxFailed:    maxFailed,
+		createdAt:    now,
 		expiresAt:    now.Add(expiry),
 		pendingUntil: now.Add(store.PendingTTL),
 		state:        store.StatePending,
-		receipt: &smReceipt{
-			state:      store.StatePending,
-			viewsLeft:  views,
-			viewsTotal: views,
-			createdAt:  now,
-			expiresAt:  now.Add(expiry),
-		},
 	}
 	for _, f := range files {
 		sec.files = append(sec.files, smFile{id: f.FileID, padded: f.PaddedSize})
@@ -339,8 +336,15 @@ func (sm *smState) complete(rt *rapid.T) {
 		sec.kdf = kdf
 		sec.completed = true
 		if sec.allUploaded() {
+			// The receipt starts when the secret becomes ready (§3.7).
 			sec.state = store.StateReady
-			sec.receipt.state = store.StateReady
+			sec.receipt = &smReceipt{
+				state:      store.StateReady,
+				viewsLeft:  sec.views,
+				viewsTotal: sec.viewsTotal,
+				createdAt:  sec.createdAt,
+				expiresAt:  sec.expiresAt,
+			}
 		}
 	}
 }
@@ -370,8 +374,15 @@ func (sm *smState) markFileUploaded(rt *rapid.T) {
 	sm.assertErr("mark file uploaded", err, nil)
 	sec.files[idx].uploaded = true
 	if sec.completed && sec.allUploaded() {
+		// The receipt starts when the secret becomes ready (§3.7).
 		sec.state = store.StateReady
-		sec.receipt.state = store.StateReady
+		sec.receipt = &smReceipt{
+			state:      store.StateReady,
+			viewsLeft:  sec.views,
+			viewsTotal: sec.viewsTotal,
+			createdAt:  sec.createdAt,
+			expiresAt:  sec.expiresAt,
+		}
 	}
 }
 
@@ -490,6 +501,12 @@ func (sm *smState) status(rt *rapid.T) {
 
 	now := sm.clk.Now()
 	st, err := sm.s.Status(sm.ctx, sec.id, token)
+	// A pending reservation has no receipt yet (§3.7): Status is
+	// ErrNotFound with any token.
+	if sec.receipt == nil {
+		sm.assertErr("status pending", err, store.ErrNotFound)
+		return
+	}
 	if wrongToken {
 		sm.assertErr("status wrong token", err, store.ErrNotFound)
 		return
@@ -531,9 +548,11 @@ func (sm *smState) burn(rt *rapid.T) {
 	// on read state keeps state=read and sets burned_at (§3.7).
 	if recordLive {
 		sec.burnLocked(now)
-		sec.receipt.state = store.StateBurned
-		sec.receipt.burnedAt = now
-	} else if sec.receipt.burnedAt.IsZero() {
+		if sec.receipt != nil {
+			sec.receipt.state = store.StateBurned
+			sec.receipt.burnedAt = now
+		}
+	} else if sec.receipt != nil && sec.receipt.burnedAt.IsZero() {
 		// Manage burn on a deleted record (StateRead): the receipt
 		// keeps state=read but records burned_at (§3.7).
 		sec.receipt.burnedAt = now
