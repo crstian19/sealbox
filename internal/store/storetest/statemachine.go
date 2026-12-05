@@ -242,7 +242,10 @@ func (sm *smState) reserve(rt *rapid.T) {
 	files := make([]store.DeclaredFile, nFiles)
 	for i := range files {
 		files[i] = store.DeclaredFile{
-			FileID:     rapid.SliceOfN(rapid.Byte(), store.IDSize, store.IDSize).Draw(rt, "fileid"),
+			// Distinct ids by construction: rapid shrinks byte slices towards
+			// zero, so two drawn ids collide often and Reserve rightly rejects
+			// duplicates.
+			FileID:     append([]byte{byte(i)}, rapid.SliceOfN(rapid.Byte(), store.IDSize-1, store.IDSize-1).Draw(rt, "fileid")...),
 			PaddedSize: uint64(rapid.IntRange(1, 512).Draw(rt, "padded")), //nolint:gosec // bounded test value, always >= 1
 		}
 	}
@@ -436,7 +439,15 @@ func (sm *smState) read(rt *rapid.T) {
 
 // meta draws a Meta call: correct lookup token on ready, or wrong token.
 func (sm *smState) meta(rt *rapid.T) {
-	sec := sm.pickSecret(rt, sm.readySecrets(), "no ready secrets")
+	// Any live secret whose lookup token is known (Complete ran): Meta must
+	// succeed only when the record is ready, never while uploads are pending.
+	var pool []*smSecret
+	for _, sec := range sm.liveSecrets() {
+		if sec.completed && (sec.state == store.StateReady || sec.state == store.StatePending) {
+			pool = append(pool, sec)
+		}
+	}
+	sec := sm.pickSecret(rt, pool, "no completed live secrets")
 
 	wrongToken := rapid.Bool().Draw(rt, "wrong_token")
 	token := sec.lookupToken
@@ -445,8 +456,8 @@ func (sm *smState) meta(rt *rapid.T) {
 	}
 
 	m, err := sm.s.Meta(sm.ctx, sec.id, token)
-	if wrongToken {
-		sm.assertErr("meta wrong token", err, store.ErrNotFound)
+	if wrongToken || sec.state != store.StateReady {
+		sm.assertErr("meta wrong token or not ready", err, store.ErrNotFound)
 		return
 	}
 	sm.assertErr("meta", err, nil)
