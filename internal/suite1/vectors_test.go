@@ -390,7 +390,7 @@ func generateVectors(t *testing.T, vectorsPath, padmePath, invalidPath string) {
 			name:      "no_password_empty_text",
 			k:         k,
 			secretID:  secretID,
-			plaintext: payloadFor(32),
+			plaintext: payloadFor(25),
 		},
 		{
 			name:      "no_password_payload_254",
