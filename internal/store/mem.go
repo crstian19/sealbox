@@ -170,6 +170,7 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	s.ids[idStr] = rec
 	s.receipts[idStr] = &memReceipt{
 		manageHash: rec.manageHash,
@@ -197,6 +198,7 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
 	if rec == nil || rec.state != StatePending {
 		return ErrNotFound
@@ -238,6 +240,7 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
 	if rec == nil || rec.state != StatePending {
 		return ErrNotFound
@@ -270,6 +273,7 @@ func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
 	if rec == nil || rec.state != StateReady {
 		return Meta{}, ErrNotFound
@@ -303,6 +307,7 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	now := s.clock.Now()
 	rec := s.live(string(id), now)
 	if rec == nil || rec.state != StateReady {
@@ -360,6 +365,7 @@ func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	now := s.clock.Now()
 	key := string(id)
 	g := s.grants[hash(grant)]
@@ -377,6 +383,7 @@ func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Statu
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	now := s.clock.Now()
 	rec := s.receipts[string(id)]
 	if rec == nil || !rec.expiresAt.After(now) {
@@ -411,6 +418,7 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepLocked(s.clock.Now())
 	now := s.clock.Now()
 	key := string(id)
 	rec := s.live(key, now)
@@ -482,6 +490,42 @@ func (s *memStore) live(key string, now time.Time) *memRecord {
 		return nil
 	}
 	return rec
+}
+
+// sweepLocked removes expired entries from all maps: records past expiry or
+// pending TTL, grants past their expiry, tombstones past their expiry, and
+// receipts past their expiry. Called at the start of every public method to
+// bound memory (§6.1). O(n) in the number of live entries; cheap for a dev
+// store and keeps the Valkey backend's lazy-expiry behaviour out of mem.go.
+func (s *memStore) sweepLocked(now time.Time) {
+	for key, rec := range s.ids {
+		if rec.state == StatePending && !now.Before(rec.pendingUntil) {
+			rec.state = StateExpired
+			s.updateReceiptState(rec)
+			delete(s.ids, key)
+			continue
+		}
+		if !now.Before(rec.expiresAt) {
+			rec.state = StateExpired
+			s.updateReceiptState(rec)
+			delete(s.ids, key)
+		}
+	}
+	for key, g := range s.grants {
+		if !now.Before(g.expiresAt) {
+			delete(s.grants, key)
+		}
+	}
+	for key, t := range s.tombstones {
+		if !now.Before(t) {
+			delete(s.tombstones, key)
+		}
+	}
+	for key, r := range s.receipts {
+		if !now.Before(r.expiresAt) {
+			delete(s.receipts, key)
+		}
+	}
 }
 
 func (s *memStore) allUploaded(rec *memRecord) bool {

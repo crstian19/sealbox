@@ -1,0 +1,135 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"sync"
+	"testing"
+	"time"
+)
+
+// TestSweep tests that sweepLocked clears expired entries from all maps.
+// It exercises the sweep that runs at the start of every public method.
+func TestSweep(t *testing.T) {
+	t.Parallel()
+
+	clk := &fakeClockSweep{now: time.Unix(0, 0)}
+	ms := NewMemory(clk).(*memStore)
+	ctx := context.Background()
+
+	// makeReady reserves a record with one declared file, completes it and
+	// marks the file uploaded so the record becomes ready.
+	makeReady := func() (ID, []byte) {
+		fileID := []byte("file")
+		fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
+		res, err := ms.Reserve(ctx, Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+			LookupHash: sha256Byte([]byte("lookup")),
+			ReadHash:   sha256Byte([]byte("read")),
+			Envelope:   []byte{0x01},
+		}); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		return res.ID, res.ManageToken
+	}
+
+	// Create 100 records.
+	ids := make([]ID, 100)
+	tokens := make([][]byte, 100)
+	for i := range 100 {
+		ids[i], tokens[i] = makeReady()
+	}
+
+	// Verify all maps are populated.
+	ms.check(t, "pre-read", 100, 100, 0, 0)
+
+	// Read them all (last view: deletes record, creates tombstone, keeps receipt).
+	for i := range 100 {
+		_, err := ms.Read(ctx, ids[i], []byte("read"))
+		if err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+	}
+
+	// After last read: record deleted, tombstone created, receipt kept.
+	ms.check(t, "after-read", 0, 100, 100, 200)
+
+	// Burn all (deletes tombstones and grants, receipts kept for original expiry).
+	for i := range 100 {
+		if err := ms.Burn(ctx, ids[i], tokens[i]); err != nil {
+			t.Fatalf("burn %d: %v", i, err)
+		}
+	}
+
+	// After burn: grants removed, receipts kept for expiry.
+	ms.check(t, "after-burn", 0, 100, 0, 0)
+
+	// Advance past all original expiries — receipts should sweep away.
+	clk.advance(time.Hour + time.Second)
+
+	// Call any public method to trigger sweep.
+	_, _ = ms.Meta(ctx, ids[0], []byte("lookup"))
+
+	// All maps should be empty.
+	ms.check(t, "after-sweep", 0, 0, 0, 0)
+
+	// Concurrent sweep test: 50 goroutines each call Meta, should be safe.
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = ms.Meta(ctx, ids[0], []byte("lookup"))
+		}()
+	}
+	wg.Wait()
+
+	// Should still sweep correctly.
+	ms.check(t, "post-concurrent", 0, 0, 0, 0)
+}
+
+// sha256Byte returns the SHA-256 hash of b.
+func sha256Byte(b []byte) []byte {
+	h := sha256.Sum256(b)
+	return h[:]
+}
+
+// check asserts the internal map sizes are as expected:
+// ids, receipts, tombstones, grants.
+func (s *memStore) check(t *testing.T, phase string, ids, receipts, tombstones, grants int) {
+	t.Helper()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if got := len(s.ids); got != ids {
+		t.Errorf("%s: len(ids) = %d, want %d", phase, got, ids)
+	}
+	if got := len(s.receipts); got != receipts {
+		t.Errorf("%s: len(receipts) = %d, want %d", phase, got, receipts)
+	}
+	if got := len(s.tombstones); got != tombstones {
+		t.Errorf("%s: len(tombstones) = %d, want %d", phase, got, tombstones)
+	}
+	if got := len(s.grants); got != grants {
+		t.Errorf("%s: len(grants) = %d, want %d", phase, got, grants)
+	}
+}
+
+// fakeClockSweep is a clock with an advance method for tests.
+type fakeClockSweep struct {
+	now time.Time
+}
+
+func (c *fakeClockSweep) Now() time.Time { return c.now }
+func (c *fakeClockSweep) advance(d time.Duration) {
+	c.now = c.now.Add(d)
+}
