@@ -41,6 +41,10 @@ go-lint:
 go-test:
     go test -race ./...
 
+# Run integration tests (requires Docker)
+test-integration:
+    go test -race -tags=integration ./...
+
 web-install:
     cd web && bun install --frozen-lockfile
 
