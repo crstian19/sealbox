@@ -1124,7 +1124,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		ctx := t.Context()
 
 		// Per-file: over MaxDeclaredSize → ErrInvalid.
-		big := uint64(store.MaxDeclaredSize + 1)
+		big := store.MaxDeclaredSize + 1
 		_, err := s.Reserve(ctx, store.Reservation{
 			Views:  1,
 			Expiry: time.Hour,
@@ -1135,7 +1135,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 
 		// Total: two files over MaxTotalDeclaredSize → ErrInvalid.
-		half := uint64(store.MaxTotalDeclaredSize/2 + 1)
+		half := store.MaxTotalDeclaredSize/2 + 1
 		_, err = s.Reserve(ctx, store.Reservation{
 			Views:  1,
 			Expiry: time.Hour,
