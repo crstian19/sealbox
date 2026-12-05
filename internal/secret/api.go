@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -162,9 +163,9 @@ func tokenFromRequest(r *http.Request) ([]byte, error) {
 }
 
 // storeError maps a store error to a huma status error. ErrInvalid becomes
-// a 400; every other store failure (unknown id, wrong token, expired,
-// burned, pending, wrong grant) becomes a uniform 404 that is byte-identical
-// to the router 404, so the client can never tell the failures apart (T2).
+// a 400; ErrNotFound becomes a uniform 404; context cancellation surfaces
+// as client-gone; any other store failure returns a generic 503 with no
+// detail, logged once at error level without id or token.
 func storeError(err error) error {
 	if err == nil {
 		return nil
@@ -172,7 +173,17 @@ func storeError(err error) error {
 	if errors.Is(err, store.ErrInvalid) {
 		return huma.Error400BadRequest(err.Error())
 	}
-	return huma.Error404NotFound("Not Found")
+	if errors.Is(err, store.ErrNotFound) {
+		return huma.Error404NotFound("Not Found")
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		// Let client-gone surface; huma will handle it as a 4xx.
+		return huma.Error400BadRequest("client gone")
+	}
+	// Any other error: generic 503, logged once, no detail.
+	// Use a sentinel log message; never include id or token.
+	slog.Error("store: unexpected failure", "error", err.Error())
+	return huma.Error503ServiceUnavailable("Service Unavailable")
 }
 
 // requestFromCtx retrieves the *http.Request stored by WithRequest.

@@ -69,6 +69,35 @@ func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Han
 	return s, r
 }
 
+// testServerWithStore builds the stack with a caller-supplied store, for
+// tests that need a fault-injecting store.
+func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config) http.Handler {
+	t.Helper()
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
+		api.Use(WithRequest)
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
+		})
+		apiHuma := humachi.New(api, hc)
+		Register(apiHuma, st, cfg)
+	})
+	return r
+}
+
 // do makes one request against h and returns the recorder.
 func do(h http.Handler, method, path string, body io.Reader, headers map[string]string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
@@ -962,5 +991,33 @@ func TestEnvelopeMaxTextBytesAtBound(t *testing.T) {
 	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(enc), map[string]string{"Authorization": creatorToken})
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("over-bound envelope: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+// faultStore wraps a real store and injects a plain error from Reserve.
+type faultStore struct {
+	store.Store
+	err error
+}
+
+func (f *faultStore) Reserve(_ context.Context, _ store.Reservation) (store.Reserved, error) {
+	return store.Reserved{}, f.err
+}
+
+// TestStoreErrorPlainIs503 verifies that a plain store error becomes a
+// generic 503 with no detail, not a 404 or 400.
+func TestStoreErrorPlainIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	inner := store.NewMemory(clk)
+	fs := &faultStore{Store: inner, err: errors.New("disk on fire")}
+	h := testServerWithStore(t, fs, clk, defaultTestConfig)
+
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("plain store error: status = %d, want %d\nbody: %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	// The body must not leak the error detail.
+	if strings.Contains(rec.Body.String(), "disk on fire") {
+		t.Errorf("503 body leaks error detail: %s", rec.Body.String())
 	}
 }
