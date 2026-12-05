@@ -123,7 +123,7 @@ func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
 	}
 
 	intLimits := []limit{
-		{"SEALBOX_MAX_TEXT_BYTES", 1, 1 << 20, &sc.MaxTextBytes},
+		{"SEALBOX_MAX_TEXT_BYTES", 1, 87377, &sc.MaxTextBytes},
 		{"SEALBOX_DEFAULT_VIEWS", 1, store.MaxViews, &sc.DefaultViews},
 		{"SEALBOX_MAX_VIEWS", 1, store.MaxViews, &sc.MaxViews},
 	}

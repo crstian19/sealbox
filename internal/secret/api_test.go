@@ -526,7 +526,7 @@ func Test400Cases(t *testing.T) {
 		{"files not supported", http.MethodPost, "/api/secrets", `{"files":[{"file_id":"x","padded_size":1}]}`, "", http.StatusBadRequest},
 		{"envelope bad b64", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"<not-b64>!"}`, goodToken, http.StatusBadRequest},
 		{"envelope empty", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":""}`, goodToken, http.StatusBadRequest},
-		{"envelope oversize", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", 90000) + `"}`, goodToken, http.StatusBadRequest},
+		{"envelope oversize", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", 600000) + `"}`, goodToken, http.StatusBadRequest},
 		{"lookup_hash wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","read_hash":"` + encode(make([]byte, 32)) + `","lookup_hash":"` + encode(make([]byte, 16)) + `"}`, goodToken, http.StatusBadRequest},
 		{"read_hash wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 16)) + `"}`, goodToken, http.StatusBadRequest},
 		{"kdf salt wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","kdf":{"m_kib":64,"t":2,"p":1,"salt":"` + encode(make([]byte, 8)) + `"}}`, goodToken, http.StatusBadRequest},
@@ -882,5 +882,85 @@ func TestStoreInterface(t *testing.T) {
 	}
 	if len(res.ManageToken) != store.TokenSize {
 		t.Fatalf("reserve manageToken len = %d, want %d", len(res.ManageToken), store.TokenSize)
+	}
+}
+
+// TestEnvelopeExactBound verifies the computed envelope bound matches
+// PaddedLen of the worst-case JSON payload (6*MaxTextBytes+25).
+func TestEnvelopeExactBound(t *testing.T) {
+	for _, mtb := range []int{256, 1024, 65536, 87377} {
+		want := maxEnvelopeLen(mtb)
+		maxPayload := 6*mtb + 25
+		padded, err := suite1.PaddedLen(maxPayload)
+		if err != nil {
+			t.Fatalf("mtb=%d: %v", mtb, err)
+		}
+		if want != 30+padded {
+			t.Errorf("maxEnvelopeLen(%d) = %d, want 30+%d", mtb, want, padded)
+		}
+	}
+}
+
+// TestEnvelopeMaxTextBytesAtBound verifies that an envelope of exactly
+// maxEnvelopeLen(…) succeeds while one byte over returns 400.
+func TestEnvelopeMaxTextBytesAtBound(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	// Reserve through the HTTP API.
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var reserveBody reserveResponse
+	decode(t, rec, &reserveBody)
+	id := decodeB64(reserveBody.ID)
+	creatorToken := "Sealbox " + reserveBody.CreatorToken
+
+	// Compute exact envelope bound for MaxTextBytes=65536.
+	bound := maxEnvelopeLen(defaultTestConfig.MaxTextBytes)
+
+	// Build a valid envelope at exactly bound.
+	envelope := make([]byte, bound)
+	rand.Read(envelope)
+
+	// Build KDF params using suite1.DefaultKDF.
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	kdfDesc := suite1.DefaultKDF(salt)
+	kdf := &store.KDFParams{
+		MemoryKiB: kdfDesc.MemoryKiB,
+		Time:      kdfDesc.Time,
+		Threads:   kdfDesc.Threads,
+		Salt:      salt,
+	}
+	encKey := make([]byte, suite1.KeySize)
+	rand.Read(encKey)
+	tokenHash := suite1.TokenHash(encKey)
+	readHash := suite1.TokenHash(make([]byte, suite1.NonceSize))
+
+	// At-bound envelope must succeed.
+	reqBody := map[string]any{
+		"lookup_hash": encode(tokenHash[:]),
+		"read_hash":   encode(readHash[:]),
+		"envelope":    encode(envelope),
+		"kdf": map[string]any{
+			"m_kib": kdf.MemoryKiB, "t": kdf.Time, "p": kdf.Threads, "salt": encode(kdf.Salt),
+		},
+	}
+	enc, _ := json.Marshal(reqBody)
+	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(enc), map[string]string{"Authorization": creatorToken})
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("at-bound envelope: status = %d, want %d\nbody: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+
+	// One byte over bound must fail.
+	overEnvelope := make([]byte, bound+1)
+	rand.Read(overEnvelope)
+	reqBody["envelope"] = encode(overEnvelope)
+	enc, _ = json.Marshal(reqBody)
+	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(enc), map[string]string{"Authorization": creatorToken})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("over-bound envelope: status = %d, want %d", rec.Code, http.StatusBadRequest)
 	}
 }

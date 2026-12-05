@@ -16,6 +16,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // authHeader is the scheme of the Authorization header that carries every
@@ -90,6 +91,28 @@ func WithRequest(next http.Handler) http.Handler {
 type handler struct {
 	st  store.Store
 	cfg Config
+}
+
+// maxEnvelopeLen computes the exact maximum decoded envelope length for a
+// text secret whose text is at most maxTextBytes.
+//
+// The payload is {"kind":"text","text":"<text>"}, which JSON escapes to at
+// most 6*maxTextBytes + 25 bytes (each text byte can become \uXXXX = 6 bytes;
+// the wrapper {"kind":"text","text":""} is 25 bytes).
+//
+// The envelope is version(1) + suite(1) + nonce(12) + PaddedLen(payload) +
+// tag(16) = 30 + PaddedLen(payload).
+func maxEnvelopeLen(maxTextBytes int) int {
+	// Worst-case JSON payload: 6*maxTextBytes + 25.
+	maxPayload := 6*maxTextBytes + 25
+	padded, err := suite1.PaddedLen(maxPayload)
+	if err != nil {
+		// PaddedLen fails only if maxPayload > maxPayloadLen (1 GiB).
+		// That cannot happen because MaxTextBytes is bounded by config.
+		// Fall back to a safe upper bound.
+		return 30 + maxPayload + 256
+	}
+	return 30 + padded
 }
 
 // b64u decodes base64url without padding.
@@ -304,10 +327,12 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 	if len(envelope) == 0 {
 		return nil, huma.Error400BadRequest("envelope must not be empty")
 	}
-	// Bound the decoded envelope: padded_len ≤ max(256, Padmé(maxTextBytes+1))
-	// plus version(1) + suite(1) + nonce(12) + tag(16). Use a conservative
-	// upper bound so the check is cheap and never rejects a valid envelope.
-	maxEnvelope := 2 + 12 + 16 + h.cfg.MaxTextBytes + 256
+	// Bound the decoded envelope exactly: the largest legal payload for
+	// MaxTextBytes of text is {"kind":"text","text":"<text>"}, which JSON
+	// escapes to at most 6*MaxTextBytes+25 bytes. The padded envelope is
+	// version(1) + suite(1) + nonce(12) + PaddedLen(payload) + tag(16).
+	// Rejecting anything larger is a client bug, not a store failure.
+	maxEnvelope := maxEnvelopeLen(h.cfg.MaxTextBytes)
 	if len(envelope) > maxEnvelope {
 		return nil, huma.Error400BadRequest("envelope exceeds the maximum text size")
 	}
