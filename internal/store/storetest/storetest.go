@@ -1179,6 +1179,115 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("burn wrong id: got %v, want ErrNotFound", err)
 		}
 	})
+
+	t.Run("state machine model matches the store", func(t *testing.T) {
+		// §3.1, §6.1: a deterministic action sequence against a model that
+		// predicts the outcome of every action. The model is the contract:
+		// Read succeeds iff state = ready and views > 0; a burn deletes the
+		// record; after the last read the record is gone but the receipt
+		// stays; expiry removes everything.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+
+		type smSecret struct {
+			id          store.ID
+			readToken   []byte
+			manageToken []byte
+			views       int
+			completed   bool
+		}
+		secrets := make([]*smSecret, 0)
+		newSecret := func(views int) *smSecret {
+			res, err := s.Reserve(ctx, store.Reservation{Views: views, Expiry: 24 * time.Hour})
+			if err != nil {
+				t.Fatalf("reserve: %v", err)
+			}
+			read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+			c := store.Completion{
+				LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+				ReadHash:   hashOf(read),
+				Envelope:   []byte{0x01, 0x01},
+			}
+			if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+				t.Fatalf("complete: %v", err)
+			}
+			st := &smSecret{id: res.ID, readToken: read, manageToken: res.ManageToken, views: views, completed: true}
+			secrets = append(secrets, st)
+			return st
+		}
+		first := newSecret(3)
+
+		// Model: read with correct token.
+		for i := 1; i <= 3; i++ {
+			rr, err := s.Read(ctx, first.id, first.readToken)
+			if err != nil {
+				t.Fatalf("read %d: %v", i, err)
+			}
+			first.views--
+			if rr.ViewsLeft != first.views {
+				t.Fatalf("read %d: ViewsLeft = %d, want %d", i, rr.ViewsLeft, first.views)
+			}
+		}
+		// Model: after the last read the record is gone; a further read is ErrNotFound.
+		if _, err := s.Read(ctx, first.id, first.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read after last view: got %v, want ErrNotFound", err)
+		}
+		// Model: the receipt survives; Status shows read with 0 views left.
+		st, err := s.Status(ctx, first.id, first.manageToken)
+		if err != nil {
+			t.Fatalf("status after last read: %v", err)
+		}
+		if st.State != store.StateRead {
+			t.Fatalf("state = %q, want %q", st.State, store.StateRead)
+		}
+		if st.ViewsLeft != 0 {
+			t.Fatalf("views left = %d, want 0", st.ViewsLeft)
+		}
+		if st.FirstReadAt.IsZero() {
+			t.Fatal("first read at should be set")
+		}
+		// Model: burn after the last read keeps read + burned_at.
+		if err := s.Burn(ctx, first.id, first.manageToken); err != nil {
+			t.Fatalf("burn after last read: %v", err)
+		}
+		st, err = s.Status(ctx, first.id, first.manageToken)
+		if err != nil {
+			t.Fatalf("status after burn: %v", err)
+		}
+		if st.State != store.StateRead || st.BurnedAt.IsZero() {
+			t.Fatalf("after manage burn: state = %q, burned_at = %v", st.State, st.BurnedAt)
+		}
+
+		// A second secret: burn while live.
+		second := newSecret(2)
+		if err := s.Burn(ctx, second.id, second.manageToken); err != nil {
+			t.Fatalf("burn live secret: %v", err)
+		}
+		if _, err := s.Read(ctx, second.id, second.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read after burn: got %v, want ErrNotFound", err)
+		}
+		st, err = s.Status(ctx, second.id, second.manageToken)
+		if err != nil {
+			t.Fatalf("status after burn: %v", err)
+		}
+		if st.State != store.StateBurned {
+			t.Fatalf("state = %q, want %q", st.State, store.StateBurned)
+		}
+		if st.BurnedAt.IsZero() {
+			t.Fatal("burned at should be set")
+		}
+
+		// A third secret: expiry removes everything (§6.1). The receipt is
+		// swept past its expiry too, so Status returns ErrNotFound.
+		third := newSecret(1)
+		clk.Advance(25 * time.Hour)
+		if _, err := s.Read(ctx, third.id, third.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read after expiry: got %v, want ErrNotFound", err)
+		}
+		if _, err := s.Status(ctx, third.id, third.manageToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status after expiry: got %v, want ErrNotFound", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
