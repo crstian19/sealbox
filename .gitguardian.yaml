@@ -1,0 +1,6 @@
+# Deterministic, public test vectors: their keys and tokens are fixed on
+# purpose so Go and the browser can prove they agree. Same rule as .gitleaks.toml.
+version: 2
+secret:
+  ignored_paths:
+    - "testdata/vectors/**"
