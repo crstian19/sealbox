@@ -417,11 +417,14 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		c := store.Completion{
 			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
 			ReadHash:   hashOf(read),
-			Meta:       store.Meta{Files: []store.MetaFile{{FileID: fileID, PaddedSize: 256, Uploaded: true}}},
 			Envelope:   []byte{0x01, 0x01, 0x02},
 		}
 		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
 			t.Fatalf("complete: %v", err)
+		}
+		// Mark the declared file uploaded (§3.1 step 4).
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
 		}
 		res2, err := s.Read(ctx, res.ID, read)
 		if err != nil {
@@ -439,6 +442,34 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		expected := clk.Now().Add(store.GrantTTL)
 		if !res2.EnvelopeGrant.ExpiresAt.Equal(expected) {
 			t.Fatalf("envelope grant expiry = %v, want %v", res2.EnvelopeGrant.ExpiresAt, expected)
+		}
+	})
+
+	t.Run("client cannot mark files uploaded via Complete", func(t *testing.T) {
+		// §3.1 step 5: only MarkFileUploaded sets upload status. Complete must
+		// ignore any Meta.Files the client sends and build them from declared files.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x44}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x55}, store.TokenSize)),
+			Envelope:   []byte{0x01, 0x01, 0x02},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		// Record stays pending: Meta must return ErrNotFound (not ready).
+		if _, err := s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x44}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("Meta on pending record: got %v, want ErrNotFound", err)
 		}
 	})
 }

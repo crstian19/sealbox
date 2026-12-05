@@ -135,8 +135,6 @@ type MetaFile struct {
 	FileID []byte
 	// PaddedSize is the declared padded blob size.
 	PaddedSize uint64
-	// Uploaded says whether the blob is stored (§3.1 step 4).
-	Uploaded bool
 }
 
 // Grant is one download or envelope credential: the raw bytes (returned once)
@@ -257,8 +255,6 @@ type Completion struct {
 	LookupHash []byte
 	// ReadHash is H(read_token) (§2).
 	ReadHash []byte
-	// Meta is the public metadata (§3.3).
-	Meta Meta
 	// Envelope is the envelope bytes (§3.5).
 	Envelope []byte
 }

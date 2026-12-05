@@ -204,16 +204,9 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	}
 	copy(rec.lookupHash[:], c.LookupHash)
 	copy(rec.readHash[:], c.ReadHash)
-	rec.meta = c.Meta
 	rec.envelope = clone(c.Envelope)
-	// Meta may carry upload flags; sync them onto the declared files.
-	for _, mf := range rec.meta.Files {
-		for i := range rec.files {
-			if equalBytes(rec.files[i].fileID, mf.FileID) {
-				rec.files[i].uploaded = mf.Uploaded
-			}
-		}
-	}
+	// Files are built from rec.files by Meta(), never from client input.
+	// Upload status comes from MarkFileUploaded only (§3.1 step 5).
 	if s.allUploaded(rec) {
 		rec.state = StateReady
 		s.updateReceiptState(rec)
