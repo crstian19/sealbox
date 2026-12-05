@@ -94,7 +94,8 @@ func fileAAD(secretID, fileID []byte) ([]byte, error) {
 // followed by the last-chunk flag (0x01 on the last chunk, 0x00 otherwise).
 func chunkNonce(j uint64, last bool) []byte {
 	nonce := make([]byte, chunkNonceSize)
-	binary.BigEndian.PutUint64(nonce[:8], j)
+	// 11-byte big-endian counter: the uint64 fills the low 8 bytes, the top 3 stay zero.
+	binary.BigEndian.PutUint64(nonce[chunkNonceSize-1-8:chunkNonceSize-1], j)
 	if last {
 		nonce[chunkNonceSize-1] = 0x01
 	}

@@ -3,6 +3,7 @@ package suite1
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"strconv"
@@ -606,5 +607,30 @@ func BenchmarkFileEncryptDecrypt(b *testing.B) {
 		if !bytes.Equal(got, plaintext) {
 			b.Fatalf("round trip mismatch")
 		}
+	}
+}
+
+// TestChunkNonceLayout pins §3.6: an 11-byte big-endian counter, then the
+// last flag. A counter written into the first 8 bytes passes every Go-only
+// round trip but breaks interoperability from the second chunk on.
+func TestChunkNonceLayout(t *testing.T) {
+	tests := []struct {
+		name string
+		j    uint64
+		last bool
+		want string
+	}{
+		{"first chunk", 0, false, "000000000000000000000000"},
+		{"first and last", 0, true, "000000000000000000000001"},
+		{"second chunk", 1, false, "000000000000000000000100"},
+		{"chunk 258 last", 258, true, "000000000000000000010201"},
+		{"max uint64", ^uint64(0), false, "000000ffffffffffffffff00"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hex.EncodeToString(chunkNonce(tt.j, tt.last)); got != tt.want {
+				t.Fatalf("chunkNonce(%d, %v) = %s, want %s", tt.j, tt.last, got, tt.want)
+			}
+		})
 	}
 }
