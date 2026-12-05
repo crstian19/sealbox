@@ -125,12 +125,17 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		return Reserved{}, ErrInvalidf("too many declared files")
 	}
 	seen := make(map[[IDSize]byte]struct{}, len(r.Files))
+	var total uint64
 	for _, f := range r.Files {
 		if len(f.FileID) != IDSize {
 			return Reserved{}, ErrInvalidf("file id must be %d bytes", IDSize)
 		}
 		if f.PaddedSize == 0 || f.PaddedSize > MaxDeclaredSize {
 			return Reserved{}, ErrInvalidf("declared padded size out of range")
+		}
+		total += f.PaddedSize
+		if total > MaxTotalDeclaredSize {
+			return Reserved{}, ErrInvalidf("total declared size exceeds %d bytes", MaxTotalDeclaredSize)
 		}
 		key := [IDSize]byte{}
 		copy(key[:], f.FileID)
@@ -199,6 +204,9 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !validID(id) {
+		return ErrNotFound
+	}
 	if len(c.LookupHash) != sha256.Size || len(c.ReadHash) != sha256.Size {
 		return ErrInvalidf("token hashes must be %d bytes", sha256.Size)
 	}
@@ -265,6 +273,9 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !validID(id) {
+		return ErrNotFound
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.clock.Now())
@@ -299,6 +310,9 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, error) {
 	if err := ctx.Err(); err != nil {
 		return Meta{}, err
+	}
+	if !validID(id) {
+		return Meta{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -341,6 +355,9 @@ func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ReadResult{}, err
+	}
+	if !validID(id) {
+		return ReadResult{}, ErrNotFound
 	}
 
 	s.mu.Lock()
@@ -418,6 +435,9 @@ func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 	if err := ctx.Err(); err != nil {
 		return EnvelopeResult{}, err
 	}
+	if !validID(id) {
+		return EnvelopeResult{}, ErrNotFound
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.clock.Now())
@@ -435,6 +455,9 @@ func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
+	}
+	if !validID(id) {
+		return Status{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -467,6 +490,9 @@ func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Statu
 func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if !validID(id) {
+		return ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -512,6 +538,9 @@ func (s *memStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if !validID(id) {
+		return ErrNotFound
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.clock.Now())
@@ -530,6 +559,9 @@ func (s *memStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []
 func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
+	}
+	if !validID(id) {
+		return false, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -553,6 +585,11 @@ func (s *memStore) burnLocked(rec *memRecord, now time.Time) {
 	delete(s.grantsByID, rec.id)
 	s.updateReceiptState(rec)
 }
+
+// validID reports whether an id is exactly IDSize bytes (§2). Ids are
+// fixed-width; anything else is a client bug or an injection attempt and
+// returns the uniform ErrNotFound.
+func validID(id ID) bool { return len(id) == IDSize }
 
 // live returns the record if it exists and is not expired, burned or past its
 // pending TTL. Expired records are marked and removed here so every entry

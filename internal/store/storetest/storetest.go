@@ -1115,6 +1115,70 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("status with wrong manage token: got %v, want ErrNotFound", err)
 		}
 	})
+
+	t.Run("Reserve rejects oversized declared sizes", func(t *testing.T) {
+		// §9: per-file declared padded size ≤ 1 GiB + overhead; total ≤ 2 GiB.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+
+		// Per-file: over MaxDeclaredSize → ErrInvalid.
+		big := uint64(store.MaxDeclaredSize + 1)
+		_, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x11}, store.IDSize), PaddedSize: big}},
+		})
+		if !errors.Is(err, store.ErrInvalid) {
+			t.Fatalf("oversized file: got %v, want ErrInvalid", err)
+		}
+
+		// Total: two files over MaxTotalDeclaredSize → ErrInvalid.
+		half := uint64(store.MaxTotalDeclaredSize/2 + 1)
+		_, err = s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files: []store.DeclaredFile{
+				{FileID: bytes.Repeat([]byte{0x11}, store.IDSize), PaddedSize: half},
+				{FileID: bytes.Repeat([]byte{0x22}, store.IDSize), PaddedSize: half},
+			},
+		})
+		if !errors.Is(err, store.ErrInvalid) {
+			t.Fatalf("oversized total: got %v, want ErrInvalid", err)
+		}
+
+		// Within limits: accepted.
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files: []store.DeclaredFile{
+				{FileID: bytes.Repeat([]byte{0x11}, store.IDSize), PaddedSize: 1 << 20},
+				{FileID: bytes.Repeat([]byte{0x22}, store.IDSize), PaddedSize: 1 << 20},
+			},
+		})
+		if err != nil {
+			t.Fatalf("valid reserve: %v", err)
+		}
+		if res.ID.String() == "" {
+			t.Fatal("empty id")
+		}
+	})
+
+	t.Run("wrong-length id returns ErrNotFound", func(t *testing.T) {
+		// §2: ids are fixed-width; a wrong-length id returns the uniform
+		// ErrNotFound (it can never match a stored record).
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		wrongID := store.ID(bytes.Repeat([]byte{0xAA}, 8))
+		if _, err := s.Status(ctx, wrongID, bytes.Repeat([]byte{0xBB}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("status wrong id: got %v, want ErrNotFound", err)
+		}
+		if _, err := s.Read(ctx, wrongID, bytes.Repeat([]byte{0xBB}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read wrong id: got %v, want ErrNotFound", err)
+		}
+		if err := s.Burn(ctx, wrongID, bytes.Repeat([]byte{0xBB}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("burn wrong id: got %v, want ErrNotFound", err)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
