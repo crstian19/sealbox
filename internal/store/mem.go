@@ -301,8 +301,17 @@ func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 	if !hashEq(lookupToken, rec.lookupHash) {
 		return Meta{}, ErrNotFound
 	}
+	var kdfOut *KDFParams
+	if rec.kdf != nil {
+		kdfOut = &KDFParams{
+			MemoryKiB: rec.kdf.MemoryKiB,
+			Time:      rec.kdf.Time,
+			Threads:   rec.kdf.Threads,
+			Salt:      clone(rec.kdf.Salt),
+		}
+	}
 	meta := Meta{
-		KDF:       rec.kdf,
+		KDF:       kdfOut,
 		ExpiresAt: rec.expiresAt,
 		ViewsLeft: rec.views,
 	}

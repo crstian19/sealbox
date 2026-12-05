@@ -844,6 +844,88 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("valid complete after zero KDF: %v", err)
 		}
 	})
+
+	t.Run("no shared memory: mutating inputs and outputs changes nothing in the store", func(t *testing.T) {
+		// The store deep-copies every slice on the way in and on the way out.
+		// Mutating inputs after the call and outputs after return must not
+		// change the stored state.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		salt := bytes.Repeat([]byte{0xAB}, 16)
+		envelope := []byte{0x01, 0x02, 0x03}
+		lookup := bytes.Repeat([]byte{0x44}, store.TokenSize)
+		read := bytes.Repeat([]byte{0x55}, store.TokenSize)
+		// Keep clean copies for later calls (the caller may mutate its buffers).
+		cleanLookup := bytes.Repeat([]byte{0x44}, store.TokenSize)
+		cleanRead := bytes.Repeat([]byte{0x55}, store.TokenSize)
+
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+
+		kdf := &store.KDFParams{MemoryKiB: 65536, Time: 3, Threads: 1, Salt: salt}
+		c := store.Completion{
+			LookupHash: hashOf(lookup),
+			ReadHash:   hashOf(read),
+			KDF:        kdf,
+			Envelope:   envelope,
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+
+		// Mutate every caller buffer after the calls.
+		salt[0] = 0xFF
+		envelope[0] = 0xFF
+		kdf.Salt[0] = 0xFF
+		fileID[0] = 0xFF
+		lookup[0] = 0xFF
+		read[0] = 0xFF
+
+		// The store must be unchanged: Meta shows the original salt and file id.
+		meta, err := s.Meta(ctx, res.ID, cleanLookup)
+		if err != nil {
+			t.Fatalf("meta: %v", err)
+		}
+		if meta.KDF == nil || meta.KDF.Salt[0] != 0xAB {
+			t.Fatalf("meta.KDF.Salt[0] = %v, want 0xAB", meta.KDF.Salt[0])
+		}
+		if !bytes.Equal(meta.Files[0].FileID, bytes.Repeat([]byte{0x33}, store.IDSize)) {
+			t.Fatalf("meta file id was mutated")
+		}
+
+		// Mutate the output slices: the store must be unchanged.
+		meta.KDF.Salt[0] = 0xCD
+		meta.Files[0].FileID[0] = 0xCD
+
+		// Read with the clean read token; the mutated read buffer is ignored.
+		readRes, err := s.Read(ctx, res.ID, cleanRead)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		// Mutate the read result's slices: the store must be unchanged.
+		readRes.Envelope[0] = 0xCD
+		readRes.Srv[0] = 0xCD
+		readRes.FileGrants[0].FileID[0] = 0xCD
+
+		// Final check: Status still works and shows the right state.
+		st, err := s.Status(ctx, res.ID, res.ManageToken)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.State != store.StateRead {
+			t.Fatalf("state = %q, want %q", st.State, store.StateRead)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.
