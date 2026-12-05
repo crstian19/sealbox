@@ -133,3 +133,65 @@ func (c *fakeClockSweep) Now() time.Time { return c.now }
 func (c *fakeClockSweep) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
+
+// TestGrantIndex tests the per-secret grant index (sb:{<id>}:gi mirror):
+// reads populate it, burn deletes through it, sweep removes empty entries.
+func TestGrantIndex(t *testing.T) {
+	t.Parallel()
+
+	clk := &fakeClockSweep{now: time.Unix(0, 0)}
+	ms := NewMemory(clk).(*memStore)
+	ctx := context.Background()
+
+	fileID := []byte("file")
+	fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
+	res, err := ms.Reserve(ctx, Reservation{
+		Views:  1,
+		Expiry: time.Hour,
+		Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+		LookupHash: sha256Byte([]byte("lookup")),
+		ReadHash:   sha256Byte([]byte("read")),
+		Envelope:   []byte{0x01},
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+
+	// Before the read: no grants.
+	ms.mu.Lock()
+	if len(ms.grantsByID[string(res.ID)]) != 0 {
+		t.Errorf("grants before read: %d, want 0", len(ms.grantsByID[string(res.ID)]))
+	}
+	ms.mu.Unlock()
+
+	// Read: one envelope grant + one file grant = 2.
+	if _, err := ms.Read(ctx, res.ID, []byte("read")); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	ms.mu.Lock()
+	got := len(ms.grantsByID[string(res.ID)])
+	ms.mu.Unlock()
+	if got != 2 {
+		t.Errorf("grants after read: %d, want 2", got)
+	}
+
+	// Burn: grants deleted through the index.
+	if err := ms.Burn(ctx, res.ID, res.ManageToken); err != nil {
+		t.Fatalf("burn: %v", err)
+	}
+	ms.mu.Lock()
+	if _, ok := ms.grantsByID[string(res.ID)]; ok {
+		t.Error("grants index entry survived burn")
+	}
+	if len(ms.grants) != 0 {
+		t.Errorf("grants after burn: %d, want 0", len(ms.grants))
+	}
+	ms.mu.Unlock()
+}

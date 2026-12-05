@@ -20,6 +20,7 @@ func NewMemory(clock Clock) Store {
 		receipts:   make(map[string]*memReceipt),
 		tombstones: make(map[string]time.Time),
 		grants:     make(map[[sha256.Size]byte]*memGrant),
+		grantsByID: make(map[string]map[[sha256.Size]byte]struct{}),
 	}
 }
 
@@ -33,6 +34,11 @@ type memStore struct {
 	receipts   map[string]*memReceipt
 	tombstones map[string]time.Time
 	grants     map[[sha256.Size]byte]*memGrant
+	// grantsByID mirrors sb:{<id>}:gi: the set of outstanding grant hashes
+	// per secret, so burn deletes grants without scanning (§6.1). The index
+	// is kept until the last grant of the secret expires; sweep removes empty
+	// entries.
+	grantsByID map[string]map[[sha256.Size]byte]struct{}
 }
 
 // memRecord is one secret record (§6.1 sb:{<id>}:s).
@@ -461,12 +467,11 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 		if !hashEq(token, r.manageHash) {
 			return ErrNotFound
 		}
-		// Delete grants and tombstone.
-		for k, g := range s.grants {
-			if g.id == key {
-				delete(s.grants, k)
-			}
+		// Delete grants and tombstone through the per-secret index (§6.1).
+		for h := range s.grantsByID[key] {
+			delete(s.grants, h)
 		}
+		delete(s.grantsByID, key)
 		delete(s.tombstones, key)
 		// Only a read secret becomes burned here; a burned or expired one
 		// keeps its state and its first burned_at.
@@ -522,11 +527,12 @@ func (s *memStore) burnLocked(rec *memRecord, now time.Time) {
 	rec.burnedAt = now
 	delete(s.ids, rec.id)
 	delete(s.tombstones, rec.id)
-	for key, g := range s.grants {
-		if g.id == rec.id {
-			delete(s.grants, key)
-		}
+	// Delete every outstanding grant through the per-secret index (§6.1,
+	// sb:{<id>}:gi): no full scan.
+	for h := range s.grantsByID[rec.id] {
+		delete(s.grants, h)
 	}
+	delete(s.grantsByID, rec.id)
 	s.updateReceiptState(rec)
 }
 
@@ -578,6 +584,12 @@ func (s *memStore) sweepLocked(now time.Time) {
 	for key, g := range s.grants {
 		if !now.Before(g.expiresAt) {
 			delete(s.grants, key)
+			if set := s.grantsByID[g.id]; set != nil {
+				delete(set, key)
+				if len(set) == 0 {
+					delete(s.grantsByID, g.id)
+				}
+			}
 		}
 	}
 	for key, t := range s.tombstones {
@@ -634,7 +646,8 @@ func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 	if err != nil {
 		return nil, err
 	}
-	s.grants[hash(raw)] = &memGrant{
+	h := hash(raw)
+	s.grants[h] = &memGrant{
 		kind:      kind,
 		id:        id,
 		fileID:    clone(fileID),
@@ -642,6 +655,11 @@ func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 		srv:       clone(srv),
 		expiresAt: expiry,
 	}
+	// Register in the per-secret index (§6.1 sb:{<id>}:gi).
+	if s.grantsByID[id] == nil {
+		s.grantsByID[id] = make(map[[sha256.Size]byte]struct{})
+	}
+	s.grantsByID[id][h] = struct{}{}
 	return &storedGrant{raw: raw, kind: kind, fileID: clone(fileID), envelope: clone(envelope), srv: clone(srv), expiresAt: expiry}, nil
 }
 
