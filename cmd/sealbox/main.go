@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -27,8 +26,7 @@ import (
 // stuck connection cannot keep the process alive forever.
 const shutdownTimeout = 10 * time.Second
 
-// realClock is a time.Time wrapper implementing store.Clock for the in-memory
-// store. It cannot be nil-checked in the zero value, so use time.Now directly.
+// realClock is the wall clock for the store.
 type realClock struct{}
 
 func (c realClock) Now() time.Time { return time.Now() }
@@ -38,13 +36,14 @@ func main() {
 	// Once the first signal arrives, restore the default handlers: a second
 	// Ctrl-C or SIGTERM during the drain kills the process at once.
 	go func() {
+		<-ctx.Done()
 		stop()
 	}()
 
 	err := run(ctx, os.Getenv, os.Stdout)
 	stop()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "sealbox: %v\n", err)
+		slog.Error("sealbox stopped", "error", err)
 		os.Exit(1)
 	}
 }
