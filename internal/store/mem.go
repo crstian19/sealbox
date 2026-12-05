@@ -439,9 +439,12 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 			}
 		}
 		delete(s.tombstones, key)
-		// Mark receipt burned.
-		r.state = StateBurned
-		r.burnedAt = now
+		// Only a read secret becomes burned here; a burned or expired one
+		// keeps its state and its first burned_at.
+		if r.state == StateRead {
+			r.state = StateBurned
+			r.burnedAt = now
+		}
 		return nil
 	}
 	if !hashEq(token, rec.readHash) && !hashEq(token, rec.manageHash) {
