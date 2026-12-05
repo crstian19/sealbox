@@ -116,9 +116,13 @@ func maxEnvelopeLen(maxTextBytes int) int {
 	return 30 + padded
 }
 
-// b64u decodes base64url without padding.
+// b64u decodes base64url without padding, rejecting non-canonical forms
+// and any line breaks.
 func b64u(s string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(s)
+	if strings.ContainsAny(s, "\r\n") {
+		return nil, errors.New("base64url: line break")
+	}
+	return base64.RawURLEncoding.Strict().DecodeString(s)
 }
 
 // b64uEnc encodes raw bytes as base64url without padding.
@@ -235,12 +239,14 @@ func (h *handler) reserve(_ context.Context, in *reserveInput) (*reserveOutput, 
 		return nil, huma.Error400BadRequest(fmt.Sprintf("views must be between 1 and %d", h.cfg.MaxViews))
 	}
 
-	expiry := time.Duration(in.Body.ExpirySeconds) * time.Second
-	if in.Body.ExpirySeconds == 0 {
-		expiry = h.cfg.DefaultExpiry
-	}
-	if expiry < time.Second || expiry > h.cfg.MaxExpiry {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("expiry_seconds must be between 1 and %d", int(h.cfg.MaxExpiry.Seconds())))
+	// Validate expiry_seconds in seconds before multiplying, so huge
+	// values are rejected instead of overflowing time.Duration.
+	expiry := h.cfg.DefaultExpiry
+	if in.Body.ExpirySeconds != 0 {
+		if in.Body.ExpirySeconds < 1 || in.Body.ExpirySeconds > int(h.cfg.MaxExpiry.Seconds()) {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("expiry_seconds must be between 1 and %d", int(h.cfg.MaxExpiry.Seconds())))
+		}
+		expiry = time.Duration(in.Body.ExpirySeconds) * time.Second
 	}
 
 	mfa := in.Body.MaxFailedAttempt

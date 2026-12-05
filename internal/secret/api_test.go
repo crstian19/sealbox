@@ -1021,3 +1021,72 @@ func TestStoreErrorPlainIs503(t *testing.T) {
 		t.Errorf("503 body leaks error detail: %s", rec.Body.String())
 	}
 }
+
+// TestExpiryOverflowReject verifies that huge expiry_seconds are rejected
+// before multiplying by time.Second (today the multiply overflows).
+func TestExpiryOverflowReject(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	// 36028797019050368 * time.Second overflows time.Duration.
+	rec := do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(`{"expiry_seconds":36028797019050368}`), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("overflow expiry_seconds: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+
+	// Boundary: exactly MaxExpiry seconds.
+	maxSec := int(store.MaxExpiry.Seconds())
+	rec = do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(fmt.Sprintf(`{"expiry_seconds":%d}`, maxSec)), nil)
+	if rec.Code != http.StatusOK {
+		t.Errorf("max expiry_seconds: status = %d, want %d\nbody: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	// One over.
+	rec = do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(fmt.Sprintf(`{"expiry_seconds":%d}`, maxSec+1)), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("max+1 expiry_seconds: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+// TestStrictBase64 rejects newline injection and non-canonical encodings.
+func TestStrictBase64(t *testing.T) {
+	// b64u must reject line breaks and non-canonical trailing bits.
+	tests := []struct {
+		name    string
+		in      string
+		wantErr bool
+	}{
+		{"canonical 16 bytes", encode(make([]byte, 16)), false},
+		{"trailing newline", encode(make([]byte, 16)) + "\n", true},
+		{"trailing carriage return", encode(make([]byte, 16)) + "\r", true},
+		{"embedded newline", "AAAA\nAAAA", true},
+		{"non-canonical last char", "AB", true},
+		{"canonical two bytes", encode([]byte{0x00, 0x01}), false},
+		{"invalid char", "A!AA", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := b64u(tc.in)
+			if tc.wantErr && err == nil {
+				t.Errorf("b64u(%q): want error, got nil", tc.in)
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("b64u(%q): want nil, got %v", tc.in, err)
+			}
+		})
+	}
+
+	// Over HTTP: a %0A in the id must not parse as a valid id.
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+	validID := encode(make([]byte, 16))
+	rec := do(h, http.MethodGet, "/api/secrets/"+validID+"%0A/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(make([]byte, 32)),
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("id with %%0A: status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
