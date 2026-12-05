@@ -200,11 +200,57 @@ func PasswordKey(password []byte, d KDFDesc) ([]byte, error) {
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	// Validate already bounds d.Time to [2, 10] and d.Threads to 1, so the
-	// uint32 -> uint8 conversion is safe; keep the explicit check for the
-	// linter.
-	if d.Threads > 255 {
-		return nil, ErrInvalidKDF
+	// Validate bounds Threads to exactly 1, so the uint32 -> uint8
+	// conversion below cannot overflow.
+	return argon2.IDKey(password, d.Salt, d.Time, d.MemoryKiB, uint8(d.Threads), KeySize), nil //nolint:gosec // Validate bounds Threads to 1
+}
+
+// Keys holds everything derived from K for one secret.
+type Keys struct {
+	LookupToken []byte
+	ReadToken   []byte
+	EncKey      []byte
+	Root        []byte
+}
+
+// DeriveKeys runs the whole key schedule (§3.3) and keeps the password and
+// its KDF description together: a set description requires a non-empty
+// password, an unset one requires an empty password. The description is
+// validated before any expensive work, so callers can never pair a password
+// with parameters a client would reject.
+func DeriveKeys(k, secretID, password []byte, d KDFDesc) (Keys, error) {
+	if err := d.Validate(); err != nil {
+		return Keys{}, err
 	}
-	return argon2.IDKey(password, d.Salt, d.Time, d.MemoryKiB, uint8(d.Threads), KeySize), nil
+	if d.Set() && len(password) == 0 {
+		return Keys{}, errors.New("suite1: password required for KDF description")
+	}
+	if !d.Set() && len(password) != 0 {
+		return Keys{}, errors.New("suite1: empty password requires an unset KDF description")
+	}
+	var pwKey []byte
+	if d.Set() {
+		var pwErr error
+		pwKey, pwErr = PasswordKey(password, d)
+		if pwErr != nil {
+			return Keys{}, pwErr
+		}
+	}
+	lookup, err := LookupToken(k, secretID)
+	if err != nil {
+		return Keys{}, err
+	}
+	root, err := Root(k, pwKey, secretID)
+	if err != nil {
+		return Keys{}, err
+	}
+	read, err := ReadToken(root)
+	if err != nil {
+		return Keys{}, err
+	}
+	ek, err := EncKey(root)
+	if err != nil {
+		return Keys{}, err
+	}
+	return Keys{LookupToken: lookup, ReadToken: read, EncKey: ek, Root: root}, nil
 }

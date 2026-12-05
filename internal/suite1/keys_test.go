@@ -240,3 +240,75 @@ func TestPasswordKeyInvalidDesc(t *testing.T) {
 		t.Fatalf("err = %v, want ErrInvalidKDF", err)
 	}
 }
+
+func TestDeriveKeys(t *testing.T) {
+	k := bytes.Repeat([]byte{0x11}, KeySize)
+	secretID := bytes.Repeat([]byte{0x22}, IDSize)
+
+	t.Run("unset desc with empty password", func(t *testing.T) {
+		got, err := DeriveKeys(k, secretID, nil, KDFDesc{})
+		if err != nil {
+			t.Fatalf("DeriveKeys: %v", err)
+		}
+		root, err := Root(k, nil, secretID)
+		if err != nil {
+			t.Fatalf("Root: %v", err)
+		}
+		lt, err := LookupToken(k, secretID)
+		if err != nil {
+			t.Fatalf("LookupToken: %v", err)
+		}
+		rt, err := ReadToken(root)
+		if err != nil {
+			t.Fatalf("ReadToken: %v", err)
+		}
+		ek, err := EncKey(root)
+		if err != nil {
+			t.Fatalf("EncKey: %v", err)
+		}
+		if !bytes.Equal(got.Root, root) || !bytes.Equal(got.LookupToken, lt) ||
+			!bytes.Equal(got.ReadToken, rt) || !bytes.Equal(got.EncKey, ek) {
+			t.Fatal("DeriveKeys mismatch")
+		}
+	})
+
+	t.Run("set desc with password", func(t *testing.T) {
+		d := KDFDesc{MemoryKiB: 19456, Time: 2, Threads: 1, Salt: bytes.Repeat([]byte{0x77}, 16)}
+		pw := []byte("hunter2")
+		got, err := DeriveKeys(k, secretID, pw, d)
+		if err != nil {
+			t.Fatalf("DeriveKeys: %v", err)
+		}
+		pwKey, err := PasswordKey(pw, d)
+		if err != nil {
+			t.Fatalf("PasswordKey: %v", err)
+		}
+		root, err := Root(k, pwKey, secretID)
+		if err != nil {
+			t.Fatalf("Root: %v", err)
+		}
+		if !bytes.Equal(got.Root, root) {
+			t.Fatal("DeriveKeys root mismatch")
+		}
+	})
+
+	t.Run("set desc with empty password", func(t *testing.T) {
+		d := KDFDesc{MemoryKiB: 19456, Time: 2, Threads: 1, Salt: bytes.Repeat([]byte{0x77}, 16)}
+		if _, err := DeriveKeys(k, secretID, nil, d); err == nil {
+			t.Fatal("DeriveKeys succeeded: set desc with empty password")
+		}
+	})
+
+	t.Run("unset desc with password", func(t *testing.T) {
+		if _, err := DeriveKeys(k, secretID, []byte("pw"), KDFDesc{}); err == nil {
+			t.Fatal("DeriveKeys succeeded: unset desc with password")
+		}
+	})
+
+	t.Run("out of range desc", func(t *testing.T) {
+		d := KDFDesc{MemoryKiB: 1024, Time: 3, Threads: 1, Salt: make([]byte, 16)}
+		if _, err := DeriveKeys(k, secretID, []byte("pw"), d); !errors.Is(err, ErrInvalidKDF) {
+			t.Fatalf("err = %v, want ErrInvalidKDF", err)
+		}
+	})
+}

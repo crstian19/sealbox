@@ -29,7 +29,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env, err := Seal(encKey, secretID, KDFDesc{}, tt.plaintext, nonce)
+			env, err := seal(encKey, secretID, KDFDesc{}, tt.plaintext, nonce)
 			if err != nil {
 				t.Fatalf("Seal: %v", err)
 			}
@@ -44,7 +44,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSealRandom(t *testing.T) {
+func TestSeal(t *testing.T) {
 	k := bytes.Repeat([]byte{0x11}, KeySize)
 	secretID := bytes.Repeat([]byte{0x22}, IDSize)
 	root, err := Root(k, nil, secretID)
@@ -57,16 +57,53 @@ func TestSealRandom(t *testing.T) {
 	}
 	plaintext := []byte("test with random nonce")
 
-	env, err := SealRandom(encKey, secretID, KDFDesc{}, plaintext)
+	env, err := Seal(encKey, secretID, KDFDesc{}, plaintext)
 	if err != nil {
-		t.Fatalf("SealRandom: %v", err)
+		t.Fatalf("Seal: %v", err)
 	}
 	got, err := Open(encKey, secretID, KDFDesc{}, env)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if !bytes.Equal(got, plaintext) {
-		t.Fatal("SealRandom round trip failed")
+		t.Fatal("Seal round trip failed")
+	}
+
+	// Seal must draw a fresh nonce: two calls must produce different
+	// envelopes for the same input.
+	env2, err := Seal(encKey, secretID, KDFDesc{}, plaintext)
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if bytes.Equal(env, env2) {
+		t.Fatal("Seal produced identical envelopes: nonce not fresh")
+	}
+}
+
+func TestSealRejectsInvalidKDF(t *testing.T) {
+	k := bytes.Repeat([]byte{0x11}, KeySize)
+	secretID := bytes.Repeat([]byte{0x22}, IDSize)
+	root, err := Root(k, nil, secretID)
+	if err != nil {
+		t.Fatalf("Root: %v", err)
+	}
+	encKey, err := EncKey(root)
+	if err != nil {
+		t.Fatalf("EncKey: %v", err)
+	}
+	bad := KDFDesc{MemoryKiB: 1024, Time: 3, Threads: 1, Salt: make([]byte, 16)}
+	if _, err := Seal(encKey, secretID, bad, []byte("test")); !errors.Is(err, ErrInvalidKDF) {
+		t.Fatalf("err = %v, want ErrInvalidKDF", err)
+	}
+}
+
+func TestOpenRejectsInvalidKDF(t *testing.T) {
+	k := bytes.Repeat([]byte{0x11}, KeySize)
+	secretID := bytes.Repeat([]byte{0x22}, IDSize)
+	bad := KDFDesc{MemoryKiB: 1024, Time: 3, Threads: 1, Salt: make([]byte, 16)}
+	_, err := Open(k, secretID, bad, bytes.Repeat([]byte{0x01}, minEnvelopeLen))
+	if !errors.Is(err, ErrInvalidKDF) {
+		t.Fatalf("err = %v, want ErrInvalidKDF", err)
 	}
 }
 
@@ -82,7 +119,7 @@ func TestOpenRejectsBadVersion(t *testing.T) {
 		t.Fatalf("EncKey: %v", err)
 	}
 	nonce := bytes.Repeat([]byte{0x33}, NonceSize)
-	env, err := Seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
+	env, err := seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -106,7 +143,7 @@ func TestOpenRejectsBadSuite(t *testing.T) {
 		t.Fatalf("EncKey: %v", err)
 	}
 	nonce := bytes.Repeat([]byte{0x33}, NonceSize)
-	env, err := Seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
+	env, err := seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -148,7 +185,7 @@ func TestOpenRejectsWrongKey(t *testing.T) {
 		t.Fatalf("EncKey: %v", err)
 	}
 	nonce := bytes.Repeat([]byte{0x33}, NonceSize)
-	env, err := Seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
+	env, err := seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -172,7 +209,7 @@ func TestOpenRejectsWrongSecretID(t *testing.T) {
 		t.Fatalf("EncKey: %v", err)
 	}
 	nonce := bytes.Repeat([]byte{0x33}, NonceSize)
-	env, err := Seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
+	env, err := seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -196,7 +233,7 @@ func TestOpenRejectsWrongKDFDesc(t *testing.T) {
 		t.Fatalf("EncKey: %v", err)
 	}
 	nonce := bytes.Repeat([]byte{0x33}, NonceSize)
-	env, err := Seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
+	env, err := seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
@@ -220,7 +257,7 @@ func TestOpenRejectsCorruptedCiphertext(t *testing.T) {
 		t.Fatalf("EncKey: %v", err)
 	}
 	nonce := bytes.Repeat([]byte{0x33}, NonceSize)
-	env, err := Seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
+	env, err := seal(encKey, secretID, KDFDesc{}, []byte("test"), nonce)
 	if err != nil {
 		t.Fatalf("Seal: %v", err)
 	}
