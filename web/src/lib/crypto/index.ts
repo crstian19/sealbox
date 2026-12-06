@@ -69,6 +69,4 @@ export {
 	ErrStreamTruncated,
 	encryptFile,
 	FILE_NONCE_SIZE,
-	newFileEncryptor,
-	setChunkSize,
 } from './stream'
