@@ -4,18 +4,13 @@ Self-hosted, open-source one-time secret sharing. Text and files are encrypted i
 server only stores ciphertext and burns it after the last view. A "request a secret" flow uses
 post-quantum hybrid encryption (X-Wing: ML-KEM-768 + X25519).
 
-> **Status: design phase.** Nothing runs yet. See [the design notes](the design notes).
+> **Status: early development.** Text secrets work end to end; files, login and the Helm chart are
+> in progress.
 
 - Zero knowledge: keys live in the URL fragment and never reach the server.
 - Branding (name, logo, colours, custom CSS) is part of the core, not a paid tier.
 - One Go binary with the web UI embedded; Valkey/Redis for secrets, S3 or disk for files.
 - Container image and Helm chart.
-
-## Docs
-
-- [Plan and phases](the design notes)
-- [Protocol and storage spec](the protocol spec)
-- [Threat model](the design notes)
 
 ## Releases
 

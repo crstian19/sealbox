@@ -49,7 +49,7 @@ const (
 	// MaxDeclaredSize bounds one declared padded blob size (§9): 1 GiB of
 	// content plus the padding overhead the client adds (16-byte block
 	// alignment plus a 16 KiB chunk framing). The exact bound is
-	// 1<<30 + 16 + 16*1024; document it in the protocol spec §9.
+	// 1<<30 + 16 + 16*1024; document it in spec §9.
 	MaxDeclaredSize uint64 = 1<<30 + 16 + 16*1024
 	// MaxTotalDeclaredSize bounds the total declared padded size per secret
 	// (§9: SEALBOX_MAX_UPLOAD_BYTES hard max 2 GiB).

@@ -21,7 +21,7 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
-// SecretConfig holds the secret limits from the protocol spec §9, loaded from env
+// SecretConfig holds the secret limits from spec §9, loaded from env
 // vars. Values are validated to [1, hard max] at startup.
 type SecretConfig struct {
 	// MaxTextBytes is the maximum plaintext text size in bytes
@@ -74,7 +74,7 @@ type Config struct {
 	Brand BrandConfig
 }
 
-// BrandConfig holds the instance branding (the design notes "Auth and branding").
+// BrandConfig holds the instance branding.
 // A company brands its sealbox by configuration only; the sealbox mark in the
 // footer stays visible always (PRODUCT.md brand commitments).
 type BrandConfig struct {
