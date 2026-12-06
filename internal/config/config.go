@@ -74,7 +74,7 @@ type Config struct {
 	Brand BrandConfig
 }
 
-// BrandConfig holds the instance branding (the design notes "Auth and branding").
+// BrandConfig holds the instance branding.
 // A company brands its sealbox by configuration only; the sealbox mark in the
 // footer stays visible always (PRODUCT.md brand commitments).
 type BrandConfig struct {
