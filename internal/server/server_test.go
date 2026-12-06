@@ -206,7 +206,7 @@ func TestObservePanicIsLoggedAs500(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	h := newHandlers(logger, spaStub, func(r chi.Router) {
 		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("boom") })
-	}, nil, nil)
+	}, nil, nil, nil, secret.RateLimitConfig{})
 
 	rec := get(t, h.Public, "/boom")
 	if rec.Code != http.StatusInternalServerError {

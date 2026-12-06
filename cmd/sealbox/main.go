@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
@@ -74,11 +75,26 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	// No store id, secret id or token appears in this log.
 	logger.Warn("in-memory store: data is lost on restart, use Valkey for production", "addr", cfg.Addr)
 
+	// Request limits (§9). In memory for now: each replica counts on its
+	// own, so the effective limit grows with the replica count.
+	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
+	rlCfg := secret.RateLimitConfig{
+		CreatePerIP:          cfg.RateLimit.CreatePerIP,
+		PendingPerIP:         cfg.RateLimit.PendingPerIP,
+		ReadPerMinute:        cfg.RateLimit.ReadPerMinute,
+		FailedReadsPerMinute: cfg.RateLimit.FailedReadsPerMinute,
+		MetaPerMinute:        cfg.RateLimit.MetaPerMinute,
+		PendingTTL:           store.PendingTTL,
+		TrustedProxies:       cfg.RateLimit.TrustedProxies,
+	}
+
 	h := server.New(server.Deps{
-		Logger:       logger,
-		SPA:          web.Handler(),
-		Store:        memStore,
-		SecretConfig: &secCfg,
+		Logger:          logger,
+		SPA:             web.Handler(),
+		Store:           memStore,
+		SecretConfig:    &secCfg,
+		RateLimiter:     rl,
+		RateLimitConfig: rlCfg,
 	})
 
 	servers := []*http.Server{

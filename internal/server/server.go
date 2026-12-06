@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
 )
@@ -49,18 +50,21 @@ type Deps struct {
 	SPA          http.Handler
 	Store        store.Store
 	SecretConfig *secret.Config
+	// RateLimiter enforces spec §9; nil disables rate limiting (tests).
+	RateLimiter     ratelimit.Limiter
+	RateLimitConfig secret.RateLimitConfig
 }
 
 // New builds the handlers. dep is the collection of dependencies; logger is
 // the slog logger, spa serves every path that no API or health route matches,
 // so client-side routes such as /s/<id> reach the SPA.
 func New(dep Deps) Handlers {
-	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig)
+	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.RateLimiter, dep.RateLimitConfig)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
 // behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config) Handlers {
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, rl ratelimit.Limiter, rlCfg secret.RateLimitConfig) Handlers {
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -93,8 +97,9 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 		})
 
 		// Store the *http.Request in the context so secret handlers can read
-		// the Authorization header.
+		// the Authorization header and the client IP.
 		api.Use(secret.WithRequest)
+		api.Use(secret.WithClientIP(rlCfg.TrustedProxies))
 
 		hc := huma.DefaultConfig("sealbox", Version)
 		hc.OpenAPIPath = "/openapi"
@@ -123,7 +128,7 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 		registerAPI(apiHuma)
 
 		if st != nil && secCfg != nil {
-			secret.Register(apiHuma, st, *secCfg)
+			secret.Register(apiHuma, st, *secCfg, rl, rlCfg)
 		}
 	})
 
