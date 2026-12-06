@@ -255,7 +255,7 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 	heap.Push(s.expHeap, expEntry{deadline: rec.pendingUntil, kind: expRecord, key: idStr})
 	// No receipt yet: a reservation that expires while pending leaves no
 	// receipt (§3.7). The receipt starts when the secret becomes ready.
-	return Reserved{ID: ID(id), CreatorToken: creator, ManageToken: manage}, nil
+	return Reserved{ID: ID(id), CreatorToken: creator, ManageToken: manage, Srv: clone(srv)}, nil
 }
 
 // Complete stores the token hashes, metadata and envelope while pending and

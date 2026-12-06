@@ -203,6 +203,7 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 		ID:           id,
 		CreatorToken: creator,
 		ManageToken:  manage,
+		Srv:          srv,
 	}, nil
 }
 
