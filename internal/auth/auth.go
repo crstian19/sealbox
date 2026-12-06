@@ -600,7 +600,23 @@ func (v *ValkeyStore) Get(id []byte) (Session, error) {
 	return s, nil
 }
 
+// touchScriptSrc is a Lua script that updates LastSeen only if the session still
+// exists. Returns 1 on success, 0 if the key was deleted between Get and Set.
+const touchScriptSrc = `
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return 0
+end
+redis.call('SET', KEYS[1], ARGV[1])
+redis.call('PEXPIRE', KEYS[1], ARGV[2])
+return 1
+`
+
+// touchScript is pre-compiled once at package init.
+var touchScript = valkey.NewLuaScript(touchScriptSrc)
+
 // Touch refreshes LastSeen for id and re-arms the PEXPIRE.
+// Uses a Lua script to prevent resurrecting deleted sessions:
+// EXISTS + SET/PEXPIRE is atomic inside Lua.
 func (v *ValkeyStore) Touch(id []byte) error {
 	key := sessionKey(id)
 	ctx := context.Background()
@@ -621,7 +637,14 @@ func (v *ValkeyStore) Touch(id []byte) error {
 	if err != nil {
 		return err
 	}
-	return v.client.Do(ctx, v.client.B().Set().Key(key).Value(newVal).Px(v.ttl).Build()).Error()
+	n, err := touchScript.Exec(ctx, v.client, []string{key}, []string{newVal, fmt.Sprintf("%d", v.ttl.Milliseconds())}).ToInt64()
+	if err != nil {
+		return fmt.Errorf("valkey store touch: %w", err)
+	}
+	if n == 0 {
+		return ErrNoSession
+	}
+	return nil
 }
 
 // Delete removes the session for id. Unknown ids are not an error.

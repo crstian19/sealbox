@@ -366,6 +366,9 @@ func (h *Handlers) Middleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// Touch to refresh idle timeout on creation.
+		_ = h.auth.SessionStore.Touch(id)
+
 		next.ServeHTTP(w, r)
 	})
 }

@@ -105,6 +105,29 @@ func SessionStoreConformance(t *testing.T, newStore func(ttl, idle time.Duration
 		}
 	})
 
+	t.Run("touch does not resurrect deleted session", func(t *testing.T) {
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		store := newStore(12*time.Hour, 2*time.Hour, func() time.Time { return now })
+
+		id, err := store.Create(Session{Subject: "u", Created: now, LastSeen: now})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+
+		// Delete the session.
+		if err := store.Delete(id); err != nil {
+			t.Fatalf("Delete: %v", err)
+		}
+
+		// Touch must not bring it back.
+		if err := store.Touch(id); !errorsIs(err, ErrNoSession) {
+			t.Fatalf("Touch after delete: want ErrNoSession, got %v", err)
+		}
+		if _, err := store.Get(id); !errorsIs(err, ErrNoSession) {
+			t.Fatalf("Get after touch-after-delete: want ErrNoSession, got %v", err)
+		}
+	})
+
 	t.Run("delete", func(t *testing.T) {
 		store := newStore(12*time.Hour, 0, time.Now)
 		id, err := store.Create(Session{Subject: "u"})
