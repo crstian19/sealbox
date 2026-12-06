@@ -68,7 +68,8 @@ type Config struct {
 // must not silently fall back to a default.
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
-	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0}
+	// §9 defaults: one view out of at most 100, 24 h out of at most 7 days.
+	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {

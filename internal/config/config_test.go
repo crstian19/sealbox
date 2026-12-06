@@ -9,8 +9,6 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
-
-	"github.com/crstian19/sealbox/internal/store"
 )
 
 func env(pairs map[string]string) func(string) string {
@@ -21,10 +19,10 @@ func env(pairs map[string]string) func(string) string {
 // env vars are set.
 var secretDefaults = SecretConfig{
 	MaxTextBytes:      65536,
-	DefaultViews:      100,
-	MaxViews:          store.MaxViews,
-	DefaultExpiry:     7 * 24 * time.Hour,
-	MaxExpiry:         store.MaxExpiry,
+	DefaultViews:      1,
+	MaxViews:          100,
+	DefaultExpiry:     24 * time.Hour,
+	MaxExpiry:         7 * 24 * time.Hour,
 	MaxFailedAttempts: 0,
 }
 
@@ -202,7 +200,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max text bytes",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_TEXT_BYTES": "32768"},
-			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "max text bytes zero is invalid",
@@ -222,7 +220,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default views",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_VIEWS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "default views zero is invalid",
@@ -237,7 +235,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max views",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_VIEWS": "500", "SEALBOX_DEFAULT_VIEWS": "50"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "max views zero is invalid",
@@ -247,7 +245,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default expiry",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_EXPIRY": "12h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 12 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 12 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "default expiry too short is invalid",
@@ -262,7 +260,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max expiry",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_EXPIRY": "168h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0},
 		},
 		{
 			name:    "max expiry zero is invalid",
@@ -272,7 +270,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max failed attempts",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 100, MaxViews: store.MaxViews, DefaultExpiry: 7 * 24 * time.Hour, MaxExpiry: store.MaxExpiry, MaxFailedAttempts: 5},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 5},
 		},
 		{
 			name: "zero max failed attempts means off",
