@@ -52,3 +52,22 @@ export {
 	marshal,
 	unmarshal,
 } from './payload'
+
+// ── STREAM file encryption (stream.ts) ───────────────────────────────────────
+export {
+	blobSize,
+	CHUNK_SIZE,
+	chunkOffset,
+	decryptFile,
+	ErrFileLengthMismatch,
+	ErrStreamAuth,
+	ErrStreamBadPadding,
+	ErrStreamMissingLast,
+	ErrStreamTooShort,
+	ErrStreamTrailingData,
+	ErrStreamTruncated,
+	encryptFile,
+	FILE_NONCE_SIZE,
+	newFileEncryptor,
+	setChunkSize,
+} from './stream'
