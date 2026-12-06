@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -88,13 +89,17 @@ func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo 
 		return
 	}
 
-	state := fs.State
-	url := fmt.Sprintf("https://github.com/login/oauth/authorize?client_id=%s&redirect_uri=%s&state=%s&scope=read:org+user:email",
-		h.auth.GitHubID,
-		redirectURL(h.auth.PublicURL),
-		state,
-	)
-	http.Redirect(w, r, url, http.StatusFound)
+	// Build the authorize URL with url.Values for proper encoding.
+	q := url.Values{}
+	q.Set("client_id", h.auth.GitHubID)
+	q.Set("redirect_uri", redirectURL(h.auth.PublicURL))
+	q.Set("state", fs.State)
+	q.Set("scope", "read:org user:email")
+	q.Set("code_challenge", fs.CodeChallenge)
+	q.Set("code_challenge_method", "S256")
+
+	authURL := "https://github.com/login/oauth/authorize?" + q.Encode()
+	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
 // Callback handles GET /auth/callback. It exchanges the authorization code,
@@ -211,13 +216,13 @@ func (h *Handlers) callbackOIDC(ctx context.Context, r *http.Request, fs *flowSt
 	return claims.Sub, claims.Email, nil
 }
 
-func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, _ *flowState) (subject, email string, err error) {
+func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, fs *flowState) (subject, email string, err error) {
 	code := r.URL.Query().Get("code")
 	if code == "" {
 		return "", "", fmt.Errorf("github: missing code")
 	}
 
-	tok, err := h.exchangeGitHubCode(ctx, code)
+	tok, err := h.exchangeGitHubCode(ctx, code, fs.Verifier)
 	if err != nil {
 		return "", "", fmt.Errorf("github: exchange: %w", err)
 	}
@@ -245,12 +250,15 @@ func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, _ *flowS
 	return subject, ghEmail, nil
 }
 
-func (h *Handlers) exchangeGitHubCode(ctx context.Context, code string) (string, error) {
+func (h *Handlers) exchangeGitHubCode(ctx context.Context, code, codeVerifier string) (string, error) {
 	values := map[string]string{
 		"client_id":     h.auth.GitHubID,
 		"client_secret": h.auth.GitHubSecret,
 		"code":          code,
 		"redirect_uri":  redirectURL(h.auth.PublicURL),
+	}
+	if codeVerifier != "" {
+		values["code_verifier"] = codeVerifier
 	}
 
 	body := strings.NewReader(toJSON(values))

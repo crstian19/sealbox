@@ -204,6 +204,8 @@ type flowState struct {
 	State string
 	// Verifier is the PKCE code verifier (S256).
 	Verifier string
+	// CodeChallenge is the S256 challenge derived from Verifier.
+	CodeChallenge string
 	// Nonce is the OIDC nonce claim (32 random bytes, base64url).
 	Nonce string
 	// ReturnTo is the sanitized same-origin path to return to after login.
@@ -230,13 +232,20 @@ func newFlowState(mode, returnTo string) (*flowState, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
+
+	// Compute S256 challenge from verifier (base64url-encoded).
+	verifierB64 := base64.RawURLEncoding.EncodeToString(verifier)
+	challenge := sha256.Sum256([]byte(verifierB64))
+	challengeB64 := base64.RawURLEncoding.EncodeToString(challenge[:])
+
 	return &flowState{
-		State:    base64.RawURLEncoding.EncodeToString(state),
-		Verifier: base64.RawURLEncoding.EncodeToString(verifier),
-		Nonce:    base64.RawURLEncoding.EncodeToString(nonce),
-		ReturnTo: returnTo,
-		Mode:     mode,
-		Created:  time.Now(),
+		State:         base64.RawURLEncoding.EncodeToString(state),
+		Verifier:      verifierB64,
+		CodeChallenge: challengeB64,
+		Nonce:         base64.RawURLEncoding.EncodeToString(nonce),
+		ReturnTo:      returnTo,
+		Mode:          mode,
+		Created:       time.Now(),
 	}, nil
 }
 
