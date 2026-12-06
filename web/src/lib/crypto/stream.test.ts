@@ -207,8 +207,14 @@ describe('stream properties', () => {
 	it('round-trips at boundary sizes', async () => {
 		await fc.assert(
 			fc.asyncProperty(
-				fc.integer({ min: 0, max: 3 * CHUNK_SIZE }),
+				// Small chunks keep the run cheap; sizes cluster at the edges
+				// where padding and the last-chunk flag change.
+				fc.oneof(
+					fc.constantFrom(0, 1, 63, 64, 65, 127, 128, 129, 255, 256, 257),
+					fc.integer({ min: 0, max: 40 * 64 }),
+				),
 				async (size) => {
+					setChunkSize(64)
 					const plaintext = new Uint8Array(size)
 					fillPseudoRandom(plaintext)
 					const enc = await newFileEncryptor(
@@ -230,10 +236,10 @@ describe('stream properties', () => {
 						bytesToStream(blob),
 					)
 					const got = await readAll(result)
-					expect(bytesToHex(got)).toBe(bytesToHex(plaintext))
+					expect(got).toEqual(plaintext)
 				},
 			),
-			{ numRuns: 20 },
+			{ numRuns: 200 },
 		)
 	})
 
