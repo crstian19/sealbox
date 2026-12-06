@@ -3,14 +3,19 @@
 // fragment the caller builds.
 
 import {
+	encode as b64uEncode,
 	decode,
+	decryptFile,
 	defaultKDF,
 	deriveKeys,
 	encode,
+	encryptFile,
+	type FileEntry,
 	type KDFDesc,
 	lookupToken,
 	marshal,
 	open,
+	type Payload,
 	seal,
 	tokenHash,
 	unmarshal,
@@ -34,6 +39,9 @@ export interface Limits {
 	max_views: number
 	default_expiry_seconds: number
 	max_expiry_seconds: number
+	max_file_bytes: number
+	max_upload_bytes: number
+	max_files: number
 }
 
 async function api<T>(
@@ -67,37 +75,88 @@ export interface Created {
 	manageLink: string
 	views: number
 	expiresAt: Date
+	files?: FileAttachment[]
 }
 
-/** createSecret reserves, encrypts and stores a text secret (spec §3.1). */
+/** One file attached to a secret, with everything needed to upload it. */
+export interface FileAttachment {
+	fileId: string
+	name: string
+	type: string
+	size: number
+	paddedSize: number
+}
+
+/**
+ * createSecret reserves, encrypts and stores a secret (spec §3.1).
+ *
+ * opts.files attaches files (spec §3.6): each file is encrypted as a STREAM
+ * blob and PUT with the creator token before the complete call. The file
+ * name and type live only in the encrypted manifest, never in a URL or
+ * header.
+ */
 export async function createSecret(
 	text: string,
 	views: number,
 	expirySeconds: number,
 	password: string,
+	opts: {
+		files?: FileInput[]
+		onProgress?: (done: number, total: number) => void
+		signal?: AbortSignal
+	} = {},
 ): Promise<Created> {
+	const files = opts.files ?? []
 	const reserved = await api<{
 		id: string
 		creator_token: string
 		manage_token: string
+		srv: string
 	}>('POST', '/secrets', {
-		body: { views, expiry_seconds: expirySeconds },
+		body: {
+			views,
+			expiry_seconds: expirySeconds,
+			files: files.map((f) => ({
+				file_id: f.fileId,
+				padded_size: f.paddedSize,
+			})),
+		},
 	})
 	const id = decode(reserved.id)
+	const creatorToken = decode(reserved.creator_token)
+	const srv = decode(reserved.srv)
 	const k = crypto.getRandomValues(new Uint8Array(32))
 	const desc: KDFDesc = password
 		? defaultKDF(crypto.getRandomValues(new Uint8Array(16)))
 		: {}
 	const keys = await deriveKeys(k, id, enc.encode(password), desc)
-	const envelope = await seal(
-		keys.encKey,
-		id,
-		desc,
-		marshal({ kind: 'text', text }),
-	)
+
+	// The manifest carries file name and type inside the encrypted payload
+	// (spec §3.4), never in a URL, header or the reserve body.
+	const manifest: FileEntry[] = files.map((f) => ({
+		id: f.fileId,
+		name: f.name,
+		type: f.type,
+		size: f.size,
+	}))
+	const payload: Payload =
+		files.length > 0
+			? { kind: 'files', files: manifest }
+			: { kind: 'text', text }
+	const envelope = await seal(keys.encKey, id, desc, marshal(payload))
+
+	// Upload every file blob first (spec §3.1 step 4), then complete (step 5).
+	// The record becomes ready only when the envelope and every blob are in.
+	let done = 0
+	for (const f of files) {
+		opts.signal?.throwIfAborted()
+		await uploadFile(id, srv, creatorToken, keys.root, f, opts.signal)
+		done++
+		opts.onProgress?.(done, files.length)
+	}
 
 	await api('PUT', `/secrets/${reserved.id}`, {
-		token: decode(reserved.creator_token),
+		token: creatorToken,
 		body: {
 			lookup_hash: encode(await tokenHash(keys.lookupToken)),
 			read_hash: encode(await tokenHash(keys.readToken)),
@@ -122,7 +181,147 @@ export async function createSecret(
 		manageLink: `${base}/manage#1.${reserved.manage_token}`,
 		views,
 		expiresAt: new Date(Date.now() + expirySeconds * 1000),
+		files: files.map((f) => ({
+			fileId: f.fileId,
+			name: f.name,
+			type: f.type,
+			size: f.size,
+			paddedSize: f.paddedSize,
+		})),
 	}
+}
+
+/** One file to attach: the browser File plus the derived STREAM parameters. */
+export interface FileInput {
+	fileId: string
+	name: string
+	type: string
+	size: number
+	paddedSize: number
+	/** The plaintext bytes, read from the File. */
+	data: Uint8Array
+}
+
+/**
+ * uploadFile streams one encrypted blob with the creator token (§3.1 step 4).
+ *
+ * The file key is derived from root || srv (§3.3): srv comes from the reserve
+ * response, so the browser never needs to trust the server with the key.
+ * encryptFile draws the file nonce itself and writes it as the blob header;
+ * the exact Content-Length is the declared padded size, which the server
+ * checks (§9).
+ */
+async function uploadFile(
+	id: Uint8Array,
+	srv: Uint8Array,
+	creatorToken: Uint8Array,
+	root: Uint8Array,
+	f: FileInput,
+	signal?: AbortSignal,
+): Promise<void> {
+	const stream = await encryptFile(
+		root,
+		srv,
+		id,
+		decode(f.fileId),
+		f.size,
+		f.data,
+	)
+	const res = await fetch(`/api/secrets/${encode(id)}/files/${f.fileId}`, {
+		method: 'PUT',
+		headers: {
+			Authorization: `Sealbox ${b64uEncode(creatorToken)}`,
+			'Content-Type': 'application/octet-stream',
+		},
+		body: stream,
+		cache: 'no-store',
+		credentials: 'same-origin',
+		referrerPolicy: 'no-referrer',
+		signal,
+		// The exact declared size lets the server reject a mismatch
+		// before it streams anything to the blob store (§9).
+		duplex: 'half',
+	} as RequestInit)
+	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
+}
+
+/** readSecretFiles spends one view and returns the manifest and download grants. */
+export async function readSecretFiles(
+	idText: string,
+	k: Uint8Array,
+	desc: KDFDesc,
+	password: string,
+): Promise<{
+	text: string
+	files: FileEntry[]
+	srv: Uint8Array
+	fileGrants: { fileId: string; token: Uint8Array }[]
+	viewsLeft: number
+}> {
+	const id = decode(idText)
+	const keys = await deriveKeys(k, id, enc.encode(password), desc)
+	const r = await api<{
+		envelope: string
+		srv: string
+		views_left: number
+		file_grants: { token: string; file_id: string }[]
+	}>('POST', `/secrets/${idText}/read`, { token: keys.readToken })
+	const payload = unmarshal(
+		await open(keys.encKey, id, desc, decode(r.envelope)),
+	)
+	return {
+		text: payload.text ?? '',
+		files: payload.files ?? [],
+		srv: decode(r.srv),
+		fileGrants: r.file_grants.map((g) => ({
+			fileId: g.file_id,
+			token: decode(g.token),
+		})),
+		viewsLeft: r.views_left,
+	}
+}
+
+/** downloadFile streams one blob through decryptFile and returns the plaintext. */
+export async function downloadFile(
+	idText: string,
+	fileId: string,
+	grantToken: Uint8Array,
+	root: Uint8Array,
+	srv: Uint8Array,
+	fileLen: number,
+	signal?: AbortSignal,
+): Promise<ReadableStream<Uint8Array>> {
+	const res = await fetch(`/api/secrets/${idText}/files/${fileId}`, {
+		method: 'GET',
+		headers: { Authorization: `Sealbox ${b64uEncode(grantToken)}` },
+		cache: 'no-store',
+		credentials: 'same-origin',
+		referrerPolicy: 'no-referrer',
+		signal,
+	})
+	if (!res.ok) throw new Error(`download failed: ${res.status}`)
+	if (!res.body) throw new Error('download: empty body')
+	const chunks = await decryptFile(
+		root,
+		srv,
+		decode(idText),
+		decode(fileId),
+		fileLen,
+		res.body,
+	)
+	// Re-emit the decrypted plaintext as a stream the caller can consume.
+	return new ReadableStream<Uint8Array>({
+		async start(controller) {
+			try {
+				for await (const chunk of chunks) {
+					controller.enqueue(chunk)
+				}
+				controller.close()
+			} catch (e) {
+				controller.error(e)
+			}
+		},
+	})
 }
 
 /** parseKey accepts a fragment ("1.<key>") or a bare 43-character key. */

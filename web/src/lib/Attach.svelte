@@ -1,0 +1,208 @@
+<script lang="ts">
+// File attachment control for the create page (spec §9 limits, §3.4 manifest).
+// Drop zone + file picker, a list with remove buttons, and limit validation
+// before any upload. Everything here is keyboard reachable (WCAG 2.2 AA).
+
+import {
+	checkLimits,
+	type PickedFile,
+	planFiles,
+	sanitiseFileName,
+} from '#lib/files.ts'
+import Icon from '#lib/Icon.svelte'
+import { t } from '#lib/i18n.svelte.ts'
+import type { Limits } from '#lib/sealbox.ts'
+
+let {
+	limits,
+	files = $bindable([] as PickedFile[]),
+}: {
+	limits: Limits
+	files?: PickedFile[]
+} = $props()
+
+let error = $derived(checkLimits(files, limits))
+
+let input: HTMLInputElement | undefined = $state()
+let dragOver = $state(false)
+
+function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
+	switch (e.kind) {
+		case 'too_many':
+			return t('fileTooMany', { count: limits.max_files })
+		case 'too_big':
+			return t('fileTooBig', { size: formatBytes(e.max) })
+		case 'total_too_big':
+			return t('totalTooBig')
+		default:
+			return t('fileReadFailed')
+	}
+}
+
+function onPick(e: Event) {
+	const input = e.currentTarget as HTMLInputElement
+	const picked = input.files
+	if (!picked) return
+	addFiles(Array.from(picked))
+	// Reset so picking the same file again still fires change.
+	input.value = ''
+}
+
+function addFiles(picked: File[]) {
+	if (picked.length === 0) return
+	const planned = planFiles(picked)
+	files = [...files, ...planned]
+}
+
+function onDrop(e: DragEvent) {
+	e.preventDefault()
+	dragOver = false
+	const dropped = e.dataTransfer?.files
+	if (!dropped) return
+	addFiles(Array.from(dropped))
+}
+
+function remove(index: number) {
+	files = files.filter((_, i) => i !== index)
+}
+
+function formatBytes(n: number): string {
+	if (n < 1024) return `${n} B`
+	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
+	return `${Math.round(n / (1024 * 1024))} MiB`
+}
+</script>
+
+<div class="attach">
+	<label class="label" for="attach-input">{t('attachLabel')}</label>
+
+	<!-- Drop zone: also a button, so keyboard users can open the picker. -->
+	<div
+		class="drop {dragOver ? 'over' : ''}"
+		role="button"
+		tabindex="0"
+		aria-label={t('attachButton')}
+		ondragover={(e) => { e.preventDefault(); dragOver = true }}
+		ondragleave={() => { dragOver = false }}
+		ondrop={onDrop}
+		onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input?.click() } }}
+		onclick={() => input?.click()}
+	>
+		<Icon name="link" size={18} />
+		<span>{dragOver ? t('attachDrop') : t('attachButton')}</span>
+	</div>
+
+	<input
+		bind:this={input}
+		id="attach-input"
+		type="file"
+		multiple
+		class="sr-only"
+		onchange={onPick}
+	/>
+
+	<p class="hint">{t('attachHint', { count: limits.max_files, maxSize: formatBytes(limits.max_file_bytes), maxTotal: formatBytes(limits.max_upload_bytes) })}</p>
+
+	{#if files.length > 0}
+		<ul class="filelist">
+			{#each files as f, i (f.fileId)}
+				<li class="file">
+					<span class="fname">{sanitiseFileName(f.file.name)}</span>
+					<span class="fsize tabular">{formatBytes(f.file.size)}</span>
+					<button
+						type="button"
+						class="remove"
+						aria-label={t('attachRemove', { name: sanitiseFileName(f.file.name) })}
+						onclick={() => remove(i)}
+					>
+						<Icon name="trash" size={14} />
+					</button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+
+	{#if error}
+		<p class="error" role="alert"><Icon name="alert" />{error}</p>
+	{/if}
+</div>
+
+<style>
+	.attach {
+		display: grid;
+		gap: 10px;
+	}
+	.drop {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		padding: 14px;
+		border: 1.5px dashed var(--border-strong);
+		border-radius: var(--radius-sm);
+		color: var(--text-muted);
+		cursor: pointer;
+		transition: border-color 0.15s ease, background-color 0.15s ease;
+		font-size: 14px;
+		font-weight: 500;
+	}
+	.drop:hover,
+	.drop.over {
+		border-color: var(--brand);
+		background: var(--brand-soft);
+	}
+	.drop:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
+	}
+	.filelist {
+		display: grid;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.file {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 8px 10px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+		font-size: 14px;
+	}
+	.fname {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.fsize {
+		color: var(--text-faint);
+		font-size: 13px;
+		flex: none;
+	}
+	.remove {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 28px;
+		height: 28px;
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--text-muted);
+		cursor: pointer;
+		flex: none;
+	}
+	.remove:hover {
+		background: var(--danger-soft);
+		color: var(--danger);
+	}
+	.remove:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
+	}
+</style>
