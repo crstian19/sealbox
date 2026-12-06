@@ -65,3 +65,10 @@ dev:
     trap 'kill 0' EXIT
     go run ./cmd/sealbox &
     cd web && bun run dev
+
+
+# Validate the Helm chart: lint, unittest, kubeconform
+chart:
+    helm lint --strict charts/sealbox
+    helm unittest charts/sealbox
+    ./scripts/kubeconform-chart.sh
