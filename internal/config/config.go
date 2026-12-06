@@ -2,13 +2,19 @@
 package config
 
 import (
+	"bytes"
+	"encoding/xml"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/valkey-io/valkey-go"
 
@@ -64,6 +70,47 @@ type Config struct {
 	Secret SecretConfig
 	// RateLimit holds the request limits (§9). Always populated with defaults.
 	RateLimit RateLimitConfig
+	// Brand holds the instance branding. Always populated with defaults.
+	Brand BrandConfig
+}
+
+// BrandConfig holds the instance branding (the design notes "Auth and branding").
+// A company brands its sealbox by configuration only; the sealbox mark in the
+// footer stays visible always (PRODUCT.md brand commitments).
+type BrandConfig struct {
+	// Name is the instance name (1-40 chars, no control characters),
+	// from SEALBOX_BRAND_NAME (default "sealbox").
+	Name string
+	// Logo is the brand logo content (png, webp or svg, at most 256 KiB),
+	// read once at startup from the SEALBOX_BRAND_LOGO path. Empty means no
+	// logo: the UI shows the default sealbox mark.
+	Logo []byte
+	// LogoType is the logo content type: image/png, image/webp or
+	// image/svg+xml. Empty when Logo is empty.
+	LogoType string
+	// Favicon is the brand favicon content (png, webp or svg, at most 64 KiB),
+	// read once at startup from the SEALBOX_BRAND_FAVICON path. Empty means
+	// the embedded sealbox favicon.
+	Favicon []byte
+	// FaviconType is the favicon content type. Empty when Favicon is empty.
+	FaviconType string
+	// CSS is the mounted brand stylesheet content (at most 32 KiB), read once
+	// at startup from the SEALBOX_BRAND_CSS path. It may override the --brand*
+	// custom properties (DESIGN.md Brand Surface Rule). Empty means no extra
+	// CSS.
+	CSS []byte
+	// DefaultLang is the instance default language: "en" or "es" (default
+	// "en"), from SEALBOX_DEFAULT_LANG.
+	DefaultLang string
+	// FooterLinks are the instance footer links (at most 5, https only;
+	// http is allowed only with Dev), from SEALBOX_FOOTER_LINKS.
+	FooterLinks []FooterLink
+}
+
+// FooterLink is one "Label|https://url" entry of SEALBOX_FOOTER_LINKS.
+type FooterLink struct {
+	Label string
+	URL   string
 }
 
 // RateLimitConfig holds the §9 request limits. Each value is validated
@@ -154,6 +201,13 @@ func Load(getenv func(string) string) (Config, error) {
 
 	if cfg.ValkeyURL == "" && !cfg.Dev {
 		return Config{}, fmt.Errorf("set SEALBOX_VALKEY_URL, or SEALBOX_DEV=true for the in-memory store")
+	}
+
+	// Brand defaults are always present; a set but invalid value fails the
+	// startup, like every other setting.
+	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en"}
+	if err := loadBrand(getenv, &cfg.Brand, cfg.Dev); err != nil {
+		return Config{}, err
 	}
 
 	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000}
@@ -284,4 +338,170 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 		rl.TrustedProxies = append(rl.TrustedProxies, p.Masked())
 	}
 	return nil
+}
+
+// loadBrand reads the instance branding settings and validates them. A set
+// but invalid value fails the startup with a clear error. The brand files are
+// read once here and kept in memory, so a later disk change never affects a
+// running instance and the content type never comes from the file name.
+func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
+	if v := getenv("SEALBOX_BRAND_NAME"); v != "" {
+		if err := validateBrandName(v); err != nil {
+			return err
+		}
+		b.Name = v
+	}
+
+	if v := getenv("SEALBOX_DEFAULT_LANG"); v != "" {
+		if v != "en" && v != "es" {
+			return fmt.Errorf("SEALBOX_DEFAULT_LANG %q: want en or es", v)
+		}
+		b.DefaultLang = v
+	}
+
+	if v := getenv("SEALBOX_BRAND_LOGO"); v != "" {
+		logo, err := readBrandImage(v, 256*1024)
+		if err != nil {
+			return err
+		}
+		b.Logo, b.LogoType = logo.content, logo.contentType
+	}
+
+	if v := getenv("SEALBOX_BRAND_FAVICON"); v != "" {
+		icon, err := readBrandImage(v, 64*1024)
+		if err != nil {
+			return err
+		}
+		b.Favicon, b.FaviconType = icon.content, icon.contentType
+	}
+
+	if v := getenv("SEALBOX_BRAND_CSS"); v != "" {
+		//nolint:gosec // G304: the path is operator configuration (SEALBOX_BRAND_CSS), read once at startup.
+		css, err := os.ReadFile(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_BRAND_CSS: %w", err)
+		}
+		if len(css) > 32*1024 {
+			return fmt.Errorf("SEALBOX_BRAND_CSS %s: at most 32 KiB", v)
+		}
+		b.CSS = css
+	}
+
+	if v := getenv("SEALBOX_FOOTER_LINKS"); v != "" {
+		links, err := parseFooterLinks(v, dev)
+		if err != nil {
+			return err
+		}
+		b.FooterLinks = links
+	}
+	return nil
+}
+
+// validateBrandName enforces the SEALBOX_BRAND_NAME rules: 1-40 characters
+// with no control characters and no leading or trailing whitespace. The name
+// is rendered as text, never as HTML, so this is about presentation only.
+func validateBrandName(name string) error {
+	if utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 40 {
+		return fmt.Errorf("SEALBOX_BRAND_NAME: want 1 to 40 characters")
+	}
+	if strings.TrimSpace(name) != name {
+		return fmt.Errorf("SEALBOX_BRAND_NAME: no leading or trailing whitespace")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("SEALBOX_BRAND_NAME: no control characters")
+		}
+	}
+	return nil
+}
+
+// brandImage is a brand image file read once at startup.
+type brandImage struct {
+	contentType string
+	content     []byte
+}
+
+// readBrandImage reads one brand image, checks its size and type by content
+// (never by file name extension: a PNG renamed .svg must be rejected) and
+// returns its content and content type. The image types are png, webp and svg;
+// svg must parse as XML with an <svg> root element.
+func readBrandImage(path string, maxSize int) (brandImage, error) {
+	//nolint:gosec // G304: the path is operator configuration (SEALBOX_BRAND_*, read once at startup).
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return brandImage{}, fmt.Errorf("SEALBOX brand file: %w", err)
+	}
+	if len(data) > maxSize {
+		return brandImage{}, fmt.Errorf("SEALBOX brand file %s: at most %d KiB", path, maxSize/1024)
+	}
+
+	switch {
+	case bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")):
+		return brandImage{contentType: "image/png", content: data}, nil
+	case bytes.HasPrefix(data, []byte("RIFF")) && bytes.HasPrefix(data[8:min(len(data), 12)], []byte("WEBP")):
+		return brandImage{contentType: "image/webp", content: data}, nil
+	case bytes.Contains(data[:min(len(data), 1024)], []byte("<svg")):
+		// SVG is text: parse it as XML so a PNG renamed .svg, or any other
+		// file that merely contains "<svg", fails at startup.
+		var probe struct {
+			XMLName xml.Name
+		}
+		if err := xml.Unmarshal(data, &probe); err != nil {
+			return brandImage{}, fmt.Errorf("SEALBOX brand file %s: svg must be valid XML: %w", path, err)
+		}
+		if probe.XMLName.Local != "svg" {
+			return brandImage{}, fmt.Errorf("SEALBOX brand file %s: svg root element must be <svg>", path)
+		}
+		return brandImage{contentType: "image/svg+xml", content: data}, nil
+	default:
+		return brandImage{}, fmt.Errorf("SEALBOX brand file %s: want png, webp or svg", path)
+	}
+}
+
+// parseFooterLinks parses SEALBOX_FOOTER_LINKS ("Label|https://url,...", at
+// most 5 links). URLs must be https; http is accepted only in dev mode so a
+// local instance can link to a plaintext endpoint. Labels are at most 40
+// characters and rendered as text, so control characters and pipes are
+// rejected.
+func parseFooterLinks(v string, dev bool) ([]FooterLink, error) {
+	parts := strings.Split(v, ",")
+	if len(parts) > 5 {
+		return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS: at most 5 links")
+	}
+	var links []FooterLink
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		label, rawURL, found := strings.Cut(part, "|")
+		if !found {
+			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: want Label|https://url", part)
+		}
+		label = strings.TrimSpace(label)
+		rawURL = strings.TrimSpace(rawURL)
+		if label == "" {
+			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: empty label", part)
+		}
+		if utf8.RuneCountInString(label) > 40 {
+			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: label at most 40 characters", part)
+		}
+		for _, r := range label {
+			if unicode.IsControl(r) {
+				return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: label has control characters", part)
+			}
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: invalid URL: %w", part, err)
+		}
+		if u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
+			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: want an absolute https URL", part)
+		}
+		links = append(links, FooterLink{Label: label, URL: rawURL})
+	}
+	if len(links) == 0 && strings.TrimSpace(v) != "" {
+		return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS: no valid links")
+	}
+	return links, nil
 }

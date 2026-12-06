@@ -1,0 +1,19 @@
+suite: pdb
+templates:
+  - pdb.yaml
+tests:
+  - it: should not render pdb when replicas is 1
+    set:
+      valkey.bundled.enabled: true
+      replicas: 1
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render pdb when replicas is greater than 1
+    set:
+      valkey.bundled.enabled: true
+      replicas: 3
+    asserts:
+      - isKind:
+          of: PodDisruptionBudget
