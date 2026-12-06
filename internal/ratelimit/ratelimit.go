@@ -1,0 +1,312 @@
+// Package ratelimit implements the request limits of spec §9: a
+// backend-neutral Limiter, an in-memory implementation with bounded memory,
+// key helpers that never put raw secret ids or tokens into a key, and client
+// IP resolution that only trusts X-Forwarded-For from configured proxies.
+package ratelimit
+
+import (
+	"container/list"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Limiter is the rate limiting contract (§9). Every method is safe for
+// concurrent use. Keys come from the helpers below.
+type Limiter interface {
+	// Allow counts one request for key and reports whether it is within
+	// limit per window. retryAfter is how long until the window frees up.
+	Allow(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
+	// Peek reports whether key is still under limit without counting.
+	// Used for failed reads: check before the store call, count on failure.
+	Peek(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
+	// Hit counts one event for key without checking a limit.
+	Hit(ctx context.Context, key string, window time.Duration) error
+	// Acquire takes one of limit slots for key, each held for ttl or until
+	// Release. Used for concurrent pending reservations per IP.
+	Acquire(ctx context.Context, key string, limit int, ttl time.Duration) (allowed bool, retryAfter time.Duration, err error)
+	// Release frees the oldest slot held for key, if any.
+	Release(ctx context.Context, key string) error
+}
+
+// Clock injects time. Same shape as store.Clock, so one clock drives both.
+type Clock interface {
+	Now() time.Time
+}
+
+// Key scopes keep the limits independent of each other.
+const (
+	ScopeCreate  = "create"
+	ScopePending = "pending"
+	ScopeRead    = "read"
+	ScopeFailed  = "failed"
+	ScopeMeta    = "meta"
+)
+
+// IDKey is the key part for a secret id: a hash, so a limiter key (in
+// memory, in Valkey or in a debug dump) never reveals the id (threat T2).
+func IDKey(id []byte) string { return "id:" + hashB64(id) }
+
+// TokenKey is the key part for a token, hashed for the same reason.
+func TokenKey(tok []byte) string { return "tok:" + hashB64(tok) }
+
+// IPKey is the key part for a client address. IPv6 clients are grouped by
+// their /64, the smallest block an ISP hands out, so one client cannot
+// dodge a per-IP limit by rotating addresses inside its own prefix.
+func IPKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return "ip:" + ip
+	}
+	addr = addr.Unmap()
+	if addr.Is6() {
+		p, _ := addr.Prefix(64)
+		return "ip6:" + p.String()
+	}
+	return "ip4:" + addr.String()
+}
+
+// ScopeKey joins a scope and key parts.
+func ScopeKey(scope string, parts ...string) string {
+	return scope + "|" + strings.Join(parts, "|")
+}
+
+func hashB64(b []byte) string {
+	sum := sha256.Sum256(b)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// DefaultMaxKeys bounds the in-memory limiter.
+const DefaultMaxKeys = 100_000
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+
+// MemLimiter is the in-memory Limiter: fixed windows per key, an LRU list
+// that caps memory at maxKeys entries with O(1) eviction, so a flood of
+// distinct keys costs a bounded amount of memory and time per request.
+type MemLimiter struct {
+	mu      sync.Mutex
+	clock   Clock
+	maxKeys int
+	lru     *list.List // front = most recently used; values are *entry
+	byKey   map[string]*list.Element
+}
+
+type entry struct {
+	key string
+	// Window counter (Allow, Peek, Hit).
+	count int
+	reset time.Time
+	// Held slots (Acquire, Release): expiry of each slot, oldest first.
+	slots []time.Time
+}
+
+// NewMemLimiter returns an in-memory limiter. maxKeys <= 0 means
+// DefaultMaxKeys; a nil clock means the wall clock.
+func NewMemLimiter(clock Clock, maxKeys int) *MemLimiter {
+	if maxKeys <= 0 {
+		maxKeys = DefaultMaxKeys
+	}
+	if clock == nil {
+		clock = realClock{}
+	}
+	return &MemLimiter{clock: clock, maxKeys: maxKeys, lru: list.New(), byKey: make(map[string]*list.Element)}
+}
+
+var errBadLimit = errors.New("ratelimit: limit and window must be positive")
+
+// get returns the entry for key, creating it (and evicting the least
+// recently used entry when full). Called with mu held.
+func (l *MemLimiter) get(key string) *entry {
+	if el, ok := l.byKey[key]; ok {
+		l.lru.MoveToFront(el)
+		e, _ := el.Value.(*entry)
+		return e
+	}
+	e := &entry{key: key}
+	l.byKey[key] = l.lru.PushFront(e)
+	for l.lru.Len() > l.maxKeys {
+		oldest := l.lru.Back()
+		old, _ := oldest.Value.(*entry)
+		delete(l.byKey, old.key)
+		l.lru.Remove(oldest)
+	}
+	return e
+}
+
+// window resets an expired window. Called with mu held.
+func (e *entry) window(now time.Time, window time.Duration) {
+	if !now.Before(e.reset) {
+		e.count = 0
+		e.reset = now.Add(window)
+	}
+}
+
+// Allow implements Limiter.
+func (l *MemLimiter) Allow(_ context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || window <= 0 {
+		return false, 0, errBadLimit
+	}
+	now := l.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.get(key)
+	e.window(now, window)
+	if e.count >= limit {
+		return false, e.reset.Sub(now), nil
+	}
+	e.count++
+	return true, 0, nil
+}
+
+// Peek implements Limiter.
+func (l *MemLimiter) Peek(_ context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || window <= 0 {
+		return false, 0, errBadLimit
+	}
+	now := l.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	el, ok := l.byKey[key]
+	if !ok {
+		return true, 0, nil
+	}
+	e, _ := el.Value.(*entry)
+	if !now.Before(e.reset) || e.count < limit {
+		return true, 0, nil
+	}
+	return false, e.reset.Sub(now), nil
+}
+
+// Hit implements Limiter.
+func (l *MemLimiter) Hit(_ context.Context, key string, window time.Duration) error {
+	if window <= 0 {
+		return errBadLimit
+	}
+	now := l.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.get(key)
+	e.window(now, window)
+	e.count++
+	return nil
+}
+
+// Acquire implements Limiter.
+func (l *MemLimiter) Acquire(_ context.Context, key string, limit int, ttl time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || ttl <= 0 {
+		return false, 0, errBadLimit
+	}
+	now := l.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.get(key)
+	live := e.slots[:0]
+	for _, exp := range e.slots {
+		if now.Before(exp) {
+			live = append(live, exp)
+		}
+	}
+	e.slots = live
+	if len(e.slots) >= limit {
+		return false, e.slots[0].Sub(now), nil
+	}
+	e.slots = append(e.slots, now.Add(ttl))
+	return true, 0, nil
+}
+
+// Release implements Limiter.
+func (l *MemLimiter) Release(_ context.Context, key string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if el, ok := l.byKey[key]; ok {
+		if e, _ := el.Value.(*entry); len(e.slots) > 0 {
+			e.slots = e.slots[1:]
+		}
+	}
+	return nil
+}
+
+// Len reports how many keys are tracked (tests and metrics).
+func (l *MemLimiter) Len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lru.Len()
+}
+
+// ClientIP returns the client address for r. X-Forwarded-For is read only
+// when the TCP peer is a trusted proxy; it is walked right to left, skipping
+// trusted hops, and the first address that is not trusted is the client. A
+// malformed entry stops the walk and the peer address is used, so a client
+// cannot inject a value that a proxy did not write.
+func ClientIP(r *http.Request, trusted []netip.Prefix) string {
+	peer := peerIP(r)
+	if len(trusted) == 0 || !isTrusted(peer, trusted) {
+		return peer
+	}
+	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		s := strings.TrimSpace(parts[i])
+		if s == "" {
+			continue
+		}
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return peer
+		}
+		if !isTrusted(addr.String(), trusted) {
+			return addr.Unmap().String()
+		}
+	}
+	return peer
+}
+
+func peerIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func isTrusted(ip string, trusted []netip.Prefix) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range trusted {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTrustedProxies parses a comma-separated list of CIDRs. An invalid
+// entry is an error, so a typo never silently disables or widens trust.
+func ParseTrustedProxies(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(part)
+		if err != nil {
+			return nil, fmt.Errorf("ratelimit: invalid CIDR %q: %w", part, err)
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
+}
