@@ -7,7 +7,9 @@ coverage.*
 
 # Web
 node_modules/
-web/build/
+# web/build holds only .gitkeep in git, so go:embed works before the web build
+web/build/*
+!web/build/.gitkeep
 web/.svelte-kit/
 
 # Env and local data
@@ -21,3 +23,8 @@ web/.svelte-kit/
 .vscode/
 .DS_Store
 
+
+
+# Playwright output
+web/test-results/
+web/playwright-report/

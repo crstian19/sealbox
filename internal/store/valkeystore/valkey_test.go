@@ -1,0 +1,287 @@
+//go:build integration
+
+package valkeystore_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/valkey-io/valkey-go"
+
+	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/store/storetest"
+	"github.com/crstian19/sealbox/internal/store/valkeystore"
+)
+
+// fakeClock is an injectable clock for integration tests that manipulate time.
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time          { return c.now }
+func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
+// newTestValkey starts a Valkey container and returns the raw client plus the
+// backend. It skips the test when Docker is unavailable, and fails when CI
+// env is set (integration must not silently pass without Valkey).
+func newTestValkey(t *testing.T) (valkey.Client, store.Store, *fakeClock) {
+	t.Helper()
+	ctx := t.Context()
+
+	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image:        "valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508",
+			ExposedPorts: []string{"6379/tcp"},
+			WaitingFor:   wait.ForLog("Ready to accept connections"),
+		},
+		Started: true,
+	})
+	if err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatalf("Docker not available in CI: %v", err)
+		}
+		t.Skipf("Docker not available: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := container.Terminate(ctx); err != nil {
+			t.Logf("terminate container: %v", err)
+		}
+	})
+
+	host, err := container.Host(ctx)
+	if err != nil {
+		t.Fatalf("container host: %v", err)
+	}
+	port, err := container.MappedPort(ctx, "6379")
+	if err != nil {
+		t.Fatalf("container port: %v", err)
+	}
+
+	client, err := valkey.NewClient(valkey.ClientOption{
+		InitAddress: []string{fmt.Sprintf("%s:%s", host, port.Port())},
+	})
+	if err != nil {
+		t.Fatalf("valkey client: %v", err)
+	}
+	t.Cleanup(func() { client.Close() })
+
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	return client, valkeystore.New(client, clk), clk
+}
+
+// TestValkeyStore runs the full conformance suite against a real Valkey
+// container. It is skipped when Docker is unavailable.
+func TestValkeyStore(t *testing.T) {
+	client, _, _ := newTestValkey(t)
+	storetest.Run(t, func(t *testing.T, clock store.Clock) store.Store {
+		return valkeystore.New(client, clock)
+	})
+}
+
+// recordKey builds the record key for an id.
+func hashOf(b []byte) []byte {
+	h := sha256.Sum256(b)
+	return h[:]
+}
+
+// checkTTLs uses SCAN to verify every key under sb:{id}* has a positive TTL.
+// expected is the expected TTL in milliseconds; keys within a margin are
+// considered valid.  This covers record, receipt, grants, index and tombstone.
+func checkTTLs(t *testing.T, client valkey.Client, id store.ID, expected time.Duration, margin time.Duration) {
+	ctx := t.Context()
+	var cursor uint64
+	for {
+		scan, err := client.Do(ctx, client.B().Scan().Cursor(cursor).Match("sb:"+string(id)+"*").Count(100).Build()).AsScanEntry()
+		if err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		for _, key := range scan.Elements {
+			pttl, err := client.Do(ctx, client.B().Pttl().Key(key).Build()).AsInt64()
+			if err != nil {
+				t.Fatalf("PTTL %s: %v", key, err)
+			}
+			if pttl < 0 {
+				t.Errorf("key %s has negative PTTL (no TTL)", key)
+			} else if expected > 0 {
+				diff := int64(expected) - pttl
+				if diff < 0 {
+					diff = -diff
+				}
+				if time.Duration(diff) > margin {
+					t.Errorf("key %s PTTL=%dms, want %s±%s", key, pttl, expected, margin)
+				}
+			}
+		}
+		cursor = scan.Cursor
+		if cursor == 0 {
+			break
+		}
+	}
+}
+
+func recordKey(id store.ID) string { return "sb:{" + id.String() + "}:s" }
+
+// receiptKey builds the receipt key for an id.
+func receiptKey(id store.ID) string { return "sb:{" + id.String() + "}:r" }
+
+// TestValkeyTTL verifies that a record's TTL is extended from the pending
+// window (15 min) to the full expiry once Complete or MarkFileUploaded makes
+// it ready (item 1).
+func TestValkeyTTL(t *testing.T) {
+	client, s, _ := newTestValkey(t)
+	ctx := t.Context()
+
+	// Case 1: complete→upload order. The record becomes ready on Complete,
+	// so its TTL should extend to the full expiry at that point.
+	res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: 24 * time.Hour})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+
+	// Initial TTL: record is pending, so PTTL ≈ 15 min (pending window).
+	recPTTL, err := client.Do(ctx, client.B().Pttl().Key(recordKey(res.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("PTTL record after reserve: %v", err)
+	}
+	t.Logf("record PTTL after reserve: %d ms", recPTTL)
+
+	// Complete the record (no files → instantly ready).
+	if err := s.Complete(ctx, res.ID, res.CreatorToken, store.Completion{
+		LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+		ReadHash:   hashOf(bytes.Repeat([]byte{0x77}, store.TokenSize)),
+		Envelope:   []byte{0x01, 0x01, 0x03},
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+
+	// After complete → record should have TTL ≈ 24h, not 15m.
+	recPTTL, err = client.Do(ctx, client.B().Pttl().Key(recordKey(res.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("PTTL record after complete: %v", err)
+	}
+	if recPTTL < 23*3600*1000 || recPTTL > 25*3600*1000 {
+		t.Errorf("record PTTL after complete = %dms, want ~24h (86_400_000ms)", recPTTL)
+	}
+
+	// Item 1: verify every key under sb:{id}* has a TTL within 1s of expected.
+	checkTTLs(t, client, res.ID, 24*time.Hour, time.Second)
+
+	// Case 2: upload→complete order. Reserve with files, upload first then
+	// complete. Record becomes ready on Complete.
+	files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x01}, store.IDSize), PaddedSize: 256}}
+	res2, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour, Files: files})
+	if err != nil {
+		t.Fatalf("reserve with files: %v", err)
+	}
+
+	// Upload before complete → record stays pending (TTL ≈ 15m).
+	if err := s.MarkFileUploaded(ctx, res2.ID, res2.CreatorToken, files[0].FileID); err != nil {
+		t.Fatalf("markUploaded: %v", err)
+	}
+
+	recPTTL2, err := client.Do(ctx, client.B().Pttl().Key(recordKey(res2.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("PTTL after upload: %v", err)
+	}
+	// Still pending: TTL is the pending window.
+	t.Logf("record PTTL after upload (still pending): %d ms", recPTTL2)
+
+	// Now complete → should extend to full expiry.
+	if err := s.Complete(ctx, res2.ID, res2.CreatorToken, store.Completion{
+		LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+		ReadHash:   hashOf(bytes.Repeat([]byte{0x77}, store.TokenSize)),
+		Envelope:   []byte{0x01, 0x01, 0x03},
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+
+	recPTTL3, err := client.Do(ctx, client.B().Pttl().Key(recordKey(res2.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("PTTL record after complete: %v", err)
+	}
+	if recPTTL3 < 59*60*1000 || recPTTL3 > 61*60*1000 {
+		t.Errorf("record PTTL after complete = %dms, want ~1h (3_600_000ms)", recPTTL3)
+	}
+
+	// Item 1: verify every key under sb:{id}* has a TTL within 1s of expected.
+	checkTTLs(t, client, res2.ID, time.Hour, time.Second)
+}
+
+// TestValkeyReceiptDeleted verifies that when the receipt key is deleted
+// out-of-band (item 5), scripts return ErrNotFound rather than a Lua nil
+// error.
+func TestValkeyReceiptDeleted(t *testing.T) {
+	client, s, _ := newTestValkey(t)
+	ctx := t.Context()
+
+	// Reserve a pending record.
+	res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+
+	// Delete the receipt out-of-band.
+	del := client.Do(ctx, client.B().Del().Key(receiptKey(res.ID)).Build())
+	if err := del.Error(); err != nil {
+		t.Fatalf("del receipt: %v", err)
+	}
+
+	// Status on a record whose receipt no longer exists → ErrNotFound,
+	// not a Lua tonumber(nil) error (§6.1, item 5).
+	if _, err := s.Status(ctx, res.ID, res.ManageToken); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("status after receipt delete: got %v, want ErrNotFound", err)
+	}
+
+	// Complete still works (the receipt is only updated conditionally).
+	if err := s.Complete(ctx, res.ID, res.CreatorToken, store.Completion{
+		LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+		ReadHash:   hashOf(bytes.Repeat([]byte{0x77}, store.TokenSize)),
+		Envelope:   []byte{0x01, 0x01, 0x03},
+	}); err != nil {
+		t.Errorf("complete after receipt delete: got %v, want nil", err)
+	}
+}
+
+// TestValkeyMalformedKDF verifies that a record with a malformed KDF JSON
+// string returns a wrapped backend error from Meta (item 7).
+func TestValkeyMalformedKDF(t *testing.T) {
+	client, s, _ := newTestValkey(t)
+	ctx := t.Context()
+
+	// Reserve and complete with valid KDF.
+	res, err := s.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+
+	if err := s.Complete(ctx, res.ID, res.CreatorToken, store.Completion{
+		LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+		ReadHash:   hashOf(bytes.Repeat([]byte{0x77}, store.TokenSize)),
+		Envelope:   []byte{0x01, 0x01, 0x03},
+		KDF:        &store.KDFParams{MemoryKiB: 65536, Time: 3, Threads: 1, Salt: bytes.Repeat([]byte{0xAA}, 16)},
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+
+	// Corrupt the KDF field in the stored record.
+	corrupt := client.Do(ctx, client.B().Hset().Key(recordKey(res.ID)).
+		FieldValue().FieldValue("kdf", "not-valid-json").Build())
+	if err := corrupt.Error(); err != nil {
+		t.Fatalf("corrupt KDF: %v", err)
+	}
+
+	// Meta should return a wrapped error, not silently ignore it.
+	_, err = s.Meta(ctx, res.ID, bytes.Repeat([]byte{0x66}, store.TokenSize))
+	if err == nil {
+		t.Fatal("meta with malformed KDF: expected error, got nil")
+	}
+	// It should be a wrapped backend error, not ErrNotFound.
+	if errors.Is(err, store.ErrNotFound) {
+		t.Errorf("meta with malformed KDF: got ErrNotFound, want wrapped backend error: %v", err)
+	}
+}

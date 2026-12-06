@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Deterministic test vectors, not real secrets"
+paths = ['''^testdata/vectors/''']
