@@ -227,21 +227,30 @@ async function uploadFile(
 		f.size,
 		f.data,
 	)
+	// The server requires an exact Content-Length (§9): a streamed body uses
+	// chunked transfer encoding, which it rejects. Buffer the encrypted blob
+	// so fetch sends a fixed-length body. Files are at most max_file_bytes
+	// (100 MiB default), well within the in-memory budget.
+	const chunks: Uint8Array[] = []
+	const reader = stream.getReader()
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		chunks.push(value)
+	}
+	const blob = new Blob(chunks as BlobPart[])
 	const res = await fetch(`/api/secrets/${encode(id)}/files/${f.fileId}`, {
 		method: 'PUT',
 		headers: {
 			Authorization: `Sealbox ${b64uEncode(creatorToken)}`,
 			'Content-Type': 'application/octet-stream',
 		},
-		body: stream,
+		body: blob,
 		cache: 'no-store',
 		credentials: 'same-origin',
 		referrerPolicy: 'no-referrer',
 		signal,
-		// The exact declared size lets the server reject a mismatch
-		// before it streams anything to the blob store (§9).
-		duplex: 'half',
-	} as RequestInit)
+	})
 	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
 }
 
@@ -255,6 +264,7 @@ export async function readSecretFiles(
 	text: string
 	files: FileEntry[]
 	srv: Uint8Array
+	root: Uint8Array
 	fileGrants: { fileId: string; token: Uint8Array }[]
 	viewsLeft: number
 }> {
@@ -273,7 +283,9 @@ export async function readSecretFiles(
 		text: payload.text ?? '',
 		files: payload.files ?? [],
 		srv: decode(r.srv),
-		fileGrants: r.file_grants.map((g) => ({
+		root: keys.root,
+		// Go marshals a nil slice as null; default to an empty list.
+		fileGrants: (r.file_grants ?? []).map((g) => ({
 			fileId: g.file_id,
 			token: decode(g.token),
 		})),

@@ -2,8 +2,7 @@
 import { onMount } from 'svelte'
 import Attach from '#lib/Attach.svelte'
 import CopyField from '#lib/CopyField.svelte'
-import type { PickedFile } from '#lib/files.ts'
-import { readFileBytes } from '#lib/files.ts'
+import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
 import {
@@ -58,10 +57,12 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 // Text stays optional when at least one file is attached.
+let fileViolation = $derived(limits ? checkLimits(files, limits) : null)
 let canSubmit = $derived(
 	(text.trim().length > 0 || files.length > 0) &&
 		!tooLong &&
 		!busy &&
+		fileViolation === null &&
 		(!usePassword || password.length > 0),
 )
 

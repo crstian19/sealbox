@@ -21,10 +21,7 @@ let {
 	files?: PickedFile[]
 } = $props()
 
-let error = $derived(checkLimits(files, limits))
-
-let input: HTMLInputElement | undefined = $state()
-let dragOver = $state(false)
+let violation = $derived(checkLimits(files, limits))
 
 function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 	switch (e.kind) {
@@ -38,6 +35,9 @@ function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 			return t('fileReadFailed')
 	}
 }
+
+let input: HTMLInputElement | undefined = $state()
+let dragOver = $state(false)
 
 function onPick(e: Event) {
 	const input = e.currentTarget as HTMLInputElement
@@ -122,8 +122,8 @@ function formatBytes(n: number): string {
 		</ul>
 	{/if}
 
-	{#if error}
-		<p class="error" role="alert"><Icon name="alert" />{error}</p>
+	{#if violation}
+		<p class="error" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
 	{/if}
 </div>
 
