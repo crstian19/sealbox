@@ -97,6 +97,14 @@ const en = {
 		'It may have been opened already, expired or been deleted, or the link may be incomplete. Ask the sender for a new one.',
 	checking: 'Checking the link…',
 
+	// Login UI
+	signInTitle: 'Sign in to create a secret',
+	signInLead:
+		'Sign in with your company account to create a secret. Opening a secret never needs an account.',
+	signInButton: 'Sign in',
+	signInGitHub: 'Sign in with GitHub',
+	signOut: 'Sign out',
+	sessionExpired: 'Your session expired. Sign in again to create the secret.',
 	manageHeading: 'Secret status',
 	stateReady: 'Not opened yet',
 	stateRead: 'Opened',
@@ -218,6 +226,16 @@ const es: Partial<Record<Key, string>> = {
 	goneLead:
 		'Puede que ya se haya abierto, haya caducado o se haya borrado, o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
 	checking: 'Comprobando el enlace…',
+
+	// Login UI
+	signInTitle: 'Inicia sesión para crear un secreto',
+	signInLead:
+		'Inicia sesión con tu cuenta de empresa para crear un secreto. Abrir un secreto nunca necesita cuenta.',
+	signInButton: 'Iniciar sesión',
+	signInGitHub: 'Iniciar sesión con GitHub',
+	signOut: 'Cerrar sesión',
+	sessionExpired:
+		'Tu sesión ha caducado. Vuelve a iniciar sesión para crear el secreto.',
 
 	manageHeading: 'Estado del secreto',
 	stateReady: 'Aún sin abrir',

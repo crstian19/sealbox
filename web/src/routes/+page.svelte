@@ -1,17 +1,26 @@
 <script lang="ts">
 import { onMount } from 'svelte'
 import Attach from '#lib/Attach.svelte'
+import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
+import SignIn from '#lib/SignIn.svelte'
 import {
 	type Created,
 	createSecret,
 	type FileInput,
 	type Limits,
 	RateLimited,
+	Unauthorized,
 } from '#lib/sealbox.ts'
+
+// Auth state: the layout calls me() on mount and populates the exported
+// state; authMode and the authenticated flag come from that shared state.
+// $derived.by tracks the $state mutation inside getMe() when me() finishes.
+let meState = $derived.by(() => getMe())
+let authMode = $derived(meState?.authMode ?? '')
 
 // Defaults and choices follow spec §9 (default 1 view, 24 h; max 100 views, 7 days).
 const MAX_TEXT = 65536
@@ -31,6 +40,9 @@ let fileError = $state('')
 let limits = $state<Limits | null>(null)
 let uploadProgress = $state<{ done: number; total: number } | null>(null)
 let cancelController = $state<AbortController | null>(null)
+// True when a create attempt got a 401: the session expired while the user
+// was drafting. The draft stays in memory; the card offers Sign in.
+let sessionExpired = $state(false)
 
 let bytes = $derived(new TextEncoder().encode(text).length)
 let tooLong = $derived(bytes > MAX_TEXT)
@@ -74,6 +86,7 @@ async function submit(e: SubmitEvent) {
 	fileError = ''
 	cancelController = new AbortController()
 	uploadProgress = files.length > 0 ? { done: 0, total: files.length } : null
+	sessionExpired = false
 	try {
 		// Read every file into memory first: the encryptor needs the exact
 		// bytes to declare the padded size (spec §3.6).
@@ -105,6 +118,12 @@ async function submit(e: SubmitEvent) {
 		password = ''
 		files = []
 	} catch (err) {
+		if (err instanceof Unauthorized) {
+			// Session expired mid-draft: keep the text, offer Sign in.
+			sessionExpired = true
+			error = t('sessionExpired')
+			return
+		}
 		error =
 			err instanceof RateLimited
 				? t('tooMany', { s: err.retryAfter })
@@ -165,6 +184,8 @@ const fmtWhen = (d: Date) =>
 		<hr class="divider" />
 		<button class="btn btn-secondary" type="button" onclick={reset}>{t('newSecret')}</button>
 	</section>
+{:else if authMode && !sessionExpired && !meState?.authenticated}
+	<SignIn authMode={authMode} />
 {:else}
 	<form class="card stack appear" onsubmit={submit} aria-labelledby="create-title" novalidate>
 		<div>
@@ -243,11 +264,16 @@ const fmtWhen = (d: Date) =>
 				<button class="btn btn-secondary" type="button" onclick={cancelUpload}>{t('cancel')}</button>
 			</div>
 		{/if}
-
-		<button class="btn btn-primary btn-block" type="submit" disabled={!canSubmit} aria-busy={busy}>
-			{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('createButton')}{/if}
-		</button>
-		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+		{#if sessionExpired}
+			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/">
+				<Icon name="shield" />{t('signInButton')}
+			</a>
+		{:else}
+			<button class="btn btn-primary btn-block" type="submit" disabled={!canSubmit} aria-busy={busy}>
+				{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('createButton')}{/if}
+			</button>
+			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+		{/if}
 	</form>
 {/if}
 

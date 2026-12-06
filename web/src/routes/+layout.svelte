@@ -1,6 +1,8 @@
 <script lang="ts">
 import '../app.css'
+import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
+import Icon from '#lib/Icon.svelte'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
 
@@ -10,6 +12,22 @@ let { children } = $props()
 // first paint: fire-and-forget, brandingData updates reactively when it
 // arrives, and the defaults keep the page correct if it fails.
 loadBranding()
+
+// Auth: me() runs at startup and updates the exported state. The header
+// reads it reactively via getMe().
+me()
+
+/** truncateEmail shortens a long email for the header display. */
+function truncateEmail(email: string): string {
+	if (email.length <= 32) return email
+	const [local, domain] = email.split('@')
+	if (!local || !domain) return email
+	return `${local.substring(0, 8)}…@${domain.substring(0, 10)}…`
+}
+
+/** auth state derived from getMe(): $derived.by tracks the $state mutation
+ * inside getMe() when me() finishes (a plain $derived(getMe()) would not). */
+let auth = $derived.by(() => getMe())
 </script>
 
 <svelte:head>
@@ -30,13 +48,23 @@ loadBranding()
 			{/if}
 			<span>{brandingData.name}</span>
 		</a>
-		<label class="lang">
-			<span class="sr-only">{t('language')}</span>
-			<select value={i18n.lang} onchange={(e) => setLang(e.currentTarget.value as Lang)}>
-				<option value="en">English</option>
-				<option value="es">Español</option>
-			</select>
-		</label>
+		<div class="controls">
+			{#if auth && auth.authenticated && auth.email}
+				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
+				<button class="btn btn-secondary btn-sm" type="button" onclick={() => logout()}>
+					{t('signOut')}
+				</button>
+			{:else if auth && !auth.authenticated}
+				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
+			{/if}
+			<label class="lang">
+				<span class="sr-only">{t('language')}</span>
+				<select value={i18n.lang} onchange={(e) => setLang(e.currentTarget.value as Lang)}>
+					<option value="en">English</option>
+					<option value="es">Español</option>
+				</select>
+			</label>
+		</div>
 	</header>
 
 	<main>
@@ -76,6 +104,30 @@ loadBranding()
 	}
 	.mark {
 		color: var(--brand);
+	}
+	.controls {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+	}
+	.email {
+		font-size: 13px;
+		color: var(--text-muted);
+		max-width: 200px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sign-in-link {
+		font-size: 13px;
+		color: var(--text-muted);
+		text-decoration: none;
+		font-weight: 500;
+	}
+	.btn-sm {
+		padding: 4px 12px;
+		height: 32px;
+		font-size: 13px;
 	}
 	.lang select {
 		appearance: none;
