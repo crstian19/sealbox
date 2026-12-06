@@ -1,4 +1,4 @@
-# Local compose file: sealbox service built from the Dockerfile (not ko).
+# Local compose file: sealbox built from the Dockerfile (not ko) plus Valkey.
 # Release images are published with ko (.ko.yaml); this file is for development.
 services:
   sealbox:
@@ -10,8 +10,23 @@ services:
     ports:
       - "8080:8080"
       - "127.0.0.1:9090:9090"
+    depends_on:
+      valkey:
+        condition: service_healthy
     environment:
       SEALBOX_ADDR: ":8080"
       SEALBOX_METRICS_ADDR: ":9090"
       SEALBOX_LOG_LEVEL: "info"
-      SEALBOX_SHUTDOWN_DRAIN: "5s"
+      SEALBOX_VALKEY_URL: "redis://valkey:6379/0"
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
+    command: --save "" --appendonly no
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: valkey-cli ping
+      interval: 2s
+      timeout: 3s
+      retries: 5

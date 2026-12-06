@@ -18,6 +18,23 @@ export default defineConfig({
 				precompress: false,
 				strict: true,
 			}),
+			// Strict CSP: scripts only from this origin or by
+			// hash; WebAssembly is needed for Argon2id (hash-wasm); no third
+			// parties anywhere. frame-ancestors is set by the server header.
+			csp: {
+				mode: 'hash',
+				directives: {
+					'default-src': ['self'],
+					'script-src': ['self', 'wasm-unsafe-eval'],
+					'style-src': ['self', 'unsafe-inline'],
+					'img-src': ['self', 'data:'],
+					'font-src': ['self'],
+					'connect-src': ['self'],
+					'form-action': ['self'],
+					'base-uri': ['none'],
+					'object-src': ['none'],
+				},
+			},
 		}),
 	],
 	build: {

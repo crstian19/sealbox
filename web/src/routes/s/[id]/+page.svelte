@@ -1,0 +1,238 @@
+<script lang="ts">
+import { onMount } from 'svelte'
+import Icon from '#lib/Icon.svelte'
+import { t } from '#lib/i18n.svelte.ts'
+import {
+	fetchMeta,
+	type Meta,
+	NotFound,
+	parseKey,
+	RateLimited,
+	readSecret,
+	takeFragment,
+} from '#lib/sealbox.ts'
+import { page } from '$app/state'
+
+type Phase =
+	| 'checking'
+	| 'needKey'
+	| 'ready'
+	| 'revealing'
+	| 'revealed'
+	| 'gone'
+
+const id = page.params.id ?? ''
+let phase = $state<Phase>('checking')
+let key: Uint8Array | null = null
+let meta = $state<Meta | null>(null)
+let keyInput = $state('')
+let keyError = $state(false)
+let password = $state('')
+let passwordWrong = $state(false)
+let error = $state('')
+let secret = $state('')
+let viewsLeft = $state(0)
+let copied = $state(false)
+
+onMount(() => {
+	// Opening the same link again in this tab only changes the fragment,
+	// which does not reload the page: start over so it is read again.
+	const restart = () => location.reload()
+	window.addEventListener('hashchange', restart)
+	// Read the fragment once and drop it from the address bar (spec §3.2).
+	const fragment = takeFragment()
+	if (!fragment) {
+		phase = 'needKey'
+		return
+	}
+	useKey(fragment)
+})
+
+async function useKey(raw: string) {
+	key = parseKey(raw)
+	if (!key) {
+		phase = fragmentWasGiven ? 'gone' : 'needKey'
+		keyError = !fragmentWasGiven
+		return
+	}
+	phase = 'checking'
+	try {
+		meta = await fetchMeta(id, key)
+		phase = 'ready'
+	} catch (err) {
+		if (err instanceof RateLimited) {
+			error = t('tooMany', { s: err.retryAfter })
+			phase = 'ready'
+		} else {
+			phase = 'gone'
+		}
+	}
+}
+
+let fragmentWasGiven = true
+function submitKey(e: SubmitEvent) {
+	e.preventDefault()
+	fragmentWasGiven = false
+	keyError = false
+	if (!parseKey(keyInput)) {
+		keyError = true
+		return
+	}
+	useKey(keyInput)
+}
+
+async function reveal(e: SubmitEvent) {
+	e.preventDefault()
+	if (!key || !meta) return
+	phase = 'revealing'
+	passwordWrong = false
+	error = ''
+	try {
+		const r = await readSecret(id, key, meta.desc, password)
+		secret = r.text
+		viewsLeft = r.viewsLeft
+		password = ''
+		phase = 'revealed'
+	} catch (err) {
+		if (err instanceof RateLimited) {
+			error = t('tooMany', { s: err.retryAfter })
+			phase = 'ready'
+		} else if (err instanceof NotFound && meta.hasPassword) {
+			// The metadata was there a moment ago, so a password secret
+			// failing now most likely means a wrong password (it never
+			// burns the secret unless the sender capped attempts).
+			passwordWrong = true
+			phase = 'ready'
+		} else {
+			phase = 'gone'
+		}
+	}
+}
+
+async function copySecret() {
+	try {
+		await navigator.clipboard.writeText(secret)
+		copied = true
+		setTimeout(() => (copied = false), 1800)
+	} catch {
+		const el = document.getElementById('secret-text')
+		if (el) window.getSelection()?.selectAllChildren(el)
+	}
+}
+</script>
+
+<svelte:head><meta name="robots" content="noindex" /></svelte:head>
+
+{#if phase === 'checking'}
+	<section class="card status appear" aria-live="polite">
+		<span class="spinner" aria-hidden="true"></span>{t('checking')}
+	</section>
+{:else if phase === 'needKey'}
+	<form class="card stack appear" onsubmit={submitKey} aria-labelledby="key-title" novalidate>
+		<div>
+			<h1 id="key-title">{t('revealTitle')}</h1>
+			<p class="lead">{t('keyNeeded')}</p>
+		</div>
+		<div>
+			<label class="label" for="key">{t('keyLabel')}</label>
+			<input
+				id="key"
+				class="input mono"
+				bind:value={keyInput}
+				placeholder={t('keyPlaceholder')}
+				autocomplete="off"
+				spellcheck="false"
+				aria-invalid={keyError}
+				aria-describedby={keyError ? 'key-error' : undefined}
+			/>
+			{#if keyError}<p id="key-error" class="hint danger">{t('keyInvalid')}</p>{/if}
+		</div>
+		<button class="btn btn-primary btn-block" type="submit" disabled={!keyInput.trim()}><Icon name="key" />{t('keyContinue')}</button>
+	</form>
+{:else if phase === 'ready' || phase === 'revealing'}
+	<form class="card stack appear" onsubmit={reveal} aria-labelledby="reveal-title">
+		<div>
+			<h1 id="reveal-title">{t('revealTitle')}</h1>
+			{#if meta}
+				<p class="lead">
+					{t('revealLead', { views: meta.viewsLeft === 1 ? t('revealOnceLeft') : t('revealTimesLeft', { n: meta.viewsLeft }) })}
+				</p>
+			{/if}
+		</div>
+		{#if meta?.hasPassword}
+			<div>
+				<label class="label" for="pw">{t('passwordLabel')}</label>
+				<input
+					id="pw"
+					class="input"
+					type="password"
+					bind:value={password}
+					autocomplete="current-password"
+					aria-invalid={passwordWrong}
+					aria-describedby="pw-hint"
+				/>
+				<p id="pw-hint" class="hint" class:danger={passwordWrong}>{passwordWrong ? t('passwordWrong') : t('passwordNeeded')}</p>
+			</div>
+		{/if}
+		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<button
+			class="btn btn-primary btn-block"
+			type="submit"
+			disabled={phase === 'revealing' || (meta?.hasPassword && !password)}
+			aria-busy={phase === 'revealing'}
+		>
+			{#if phase === 'revealing'}<span class="spinner" aria-hidden="true"></span>{t('revealing')}{:else}<Icon name="eye" />{t('revealButton')}{/if}
+		</button>
+	</form>
+{:else if phase === 'revealed'}
+	<section class="card stack appear" aria-labelledby="secret-title">
+		<h1 id="secret-title">{t('secretRevealed')}</h1>
+		<pre id="secret-text" class="secret mono unveil">{secret}</pre>
+		<button class="btn btn-primary" type="button" onclick={copySecret}>
+			<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copySecret')}
+		</button>
+		<p class="hint" role="status">{viewsLeft === 0 ? t('revealedGone') : viewsLeft === 1 ? t('revealedLeftOne') : t('revealedLeft', { n: viewsLeft })}</p>
+	</section>
+{:else}
+	<section class="card stack appear" aria-labelledby="gone-title">
+		<div>
+			<h1 id="gone-title">{t('goneTitle')}</h1>
+			<p class="lead">{t('goneLead')}</p>
+		</div>
+		<a class="btn btn-secondary" href="/">{t('createTitle')}</a>
+	</section>
+{/if}
+
+<style>
+	.status {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		color: var(--text-muted);
+	}
+	.danger {
+		color: var(--danger);
+	}
+	/* The secret wipes in from the left once, then is plain selectable text. */
+	.unveil {
+		animation: unveil 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+	}
+	@keyframes unveil {
+		from {
+			clip-path: inset(0 100% 0 0);
+			filter: blur(3px);
+		}
+	}
+	.secret {
+		margin: 0;
+		padding: 16px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 50vh;
+		overflow: auto;
+		user-select: all;
+	}
+</style>

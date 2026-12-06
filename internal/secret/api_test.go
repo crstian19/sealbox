@@ -1,0 +1,1306 @@
+package secret
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humachi"
+	"github.com/go-chi/chi/v5"
+
+	"github.com/crstian19/sealbox/internal/ratelimit"
+	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/suite1"
+)
+
+// fakeClock is an injectable clock; no test ever sleeps.
+type fakeClock struct{ now time.Time }
+
+func (c *fakeClock) Now() time.Time          { return c.now }
+func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
+// defaultTestConfig is the config used by most tests.
+var defaultTestConfig = Config{
+	MaxTextBytes:      65536,
+	DefaultViews:      1,
+	MaxViews:          store.MaxViews,
+	DefaultExpiry:     24 * time.Hour,
+	MaxExpiry:         store.MaxExpiry,
+	MaxFailedAttempts: 0,
+}
+
+// testServer builds the full stack: store, chi router, huma, secret endpoints.
+// The huma API is mounted under /api, mirroring server.New.
+func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Handler) {
+	t.Helper()
+	s := store.NewMemory(clk)
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
+		api.Use(WithRequest)
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
+		})
+		apiHuma := humachi.New(api, hc)
+		Register(apiHuma, s, cfg, nil, RateLimitConfig{})
+	})
+	return s, r
+}
+
+// testServerWithStore builds the stack with a caller-supplied store, for
+// tests that need a fault-injecting store.
+func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config) http.Handler {
+	t.Helper()
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
+		api.Use(WithRequest)
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
+		})
+		apiHuma := humachi.New(api, hc)
+		Register(apiHuma, st, cfg, nil, RateLimitConfig{})
+	})
+	return r
+}
+
+// do makes one request against h and returns the recorder.
+func do(h http.Handler, method, path string, body io.Reader, headers map[string]string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(context.Background(), method, path, body)
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// decode decodes the JSON body into v.
+func decode(t *testing.T, rec *httptest.ResponseRecorder, v any) {
+	t.Helper()
+	if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+}
+
+// encode encodes raw bytes as base64url without padding.
+func encode(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// decodeB64 decodes base64url without padding.
+func decodeB64(s string) []byte {
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// randomID returns a random 16-byte id.
+func randomID() []byte {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return b
+}
+
+// reserveResponse is the flat shape of POST /api/secrets (huma flattens Body).
+type reserveResponse struct {
+	ID           string `json:"id"`
+	CreatorToken string `json:"creator_token"`
+	ManageToken  string `json:"manage_token"`
+	Limits       struct {
+		MaxTextBytes      int `json:"max_text_bytes"`
+		DefaultViews      int `json:"default_views"`
+		MaxViews          int `json:"max_views"`
+		DefaultExpirySec  int `json:"default_expiry_seconds"`
+		MaxExpirySec      int `json:"max_expiry_seconds"`
+		MaxFailedAttempts int `json:"max_failed_attempts"`
+	} `json:"limits"`
+}
+
+// metaResponse is the flat shape of GET /api/secrets/{id}/meta.
+type metaResponse struct {
+	KDF       *struct{} `json:"kdf"`
+	ExpiresAt string    `json:"expires_at"`
+	ViewsLeft int       `json:"views_left"`
+}
+
+// readResponse is the flat shape of POST /api/secrets/{id}/read.
+type readResponse struct {
+	Envelope      string `json:"envelope"`
+	Srv           string `json:"srv"`
+	EnvelopeGrant struct {
+		Token     string `json:"token"`
+		ExpiresAt string `json:"expires_at"`
+	} `json:"envelope_grant"`
+	ViewsLeft int `json:"views_left"`
+}
+
+// envelopeResponse is the flat shape of GET /api/secrets/{id}/envelope.
+type envelopeResponse struct {
+	Envelope string `json:"envelope"`
+	Srv      string `json:"srv"`
+}
+
+// statusResponse is the flat shape of GET /api/secrets/{id}/status.
+type statusResponse struct {
+	State       string `json:"state"`
+	ViewsLeft   int    `json:"views_left"`
+	ViewsTotal  int    `json:"views_total"`
+	CreatedAt   string `json:"created_at"`
+	ExpiresAt   string `json:"expires_at"`
+	FirstReadAt string `json:"first_read_at"`
+	BurnedAt    string `json:"burned_at"`
+}
+
+// readySecret is a reserved-and-completed secret with its derived keys.
+type readySecret struct {
+	id           store.ID
+	creatorToken []byte
+	manageToken  []byte
+	lookupToken  []byte
+	readToken    []byte
+	encKey       []byte
+	envelope     []byte
+	plaintext    []byte
+}
+
+// setupReady reserves and completes a secret with a plaintext envelope and
+// returns everything needed to exercise the endpoints.
+func setupReady(t *testing.T, _ *fakeClock, h http.Handler, views int) readySecret {
+	t.Helper()
+
+	// Reserve through the HTTP API.
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(fmt.Sprintf(`{"views":%d}`, views)), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var reserveBody reserveResponse
+	decode(t, rec, &reserveBody)
+
+	id := decodeB64(reserveBody.ID)
+	creatorToken := decodeB64(reserveBody.CreatorToken)
+	manageToken := decodeB64(reserveBody.ManageToken)
+
+	// Derive keys: random link key K, no password.
+	k := make([]byte, suite1.KeySize)
+	_, err := rand.Read(k)
+	if err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	keys, err := suite1.DeriveKeys(k, id, nil, suite1.KDFDesc{})
+	if err != nil {
+		t.Fatalf("derive: %v", err)
+	}
+
+	// Seal plaintext.
+	plaintext := []byte("hello sealbox")
+	envelope, err := suite1.Seal(keys.EncKey, id, suite1.KDFDesc{}, plaintext)
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+
+	// Complete with creator token.
+	lh := suite1.TokenHash(keys.LookupToken)
+	rh := suite1.TokenHash(keys.ReadToken)
+	completeBody := map[string]any{
+		"lookup_hash": encode(lh[:]),
+		"read_hash":   encode(rh[:]),
+		"envelope":    encode(envelope),
+	}
+	body, _ := json.Marshal(completeBody)
+	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(body), map[string]string{
+		"Authorization": "Sealbox " + encode(creatorToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	return readySecret{
+		id:           id,
+		creatorToken: creatorToken,
+		manageToken:  manageToken,
+		lookupToken:  keys.LookupToken,
+		readToken:    keys.ReadToken,
+		encKey:       keys.EncKey,
+		envelope:     envelope,
+		plaintext:    plaintext,
+	}
+}
+
+// TestHappyPath walks the whole lifecycle: reserve → complete → meta → read →
+// envelope (grant) → status → burn, verifying each response shape.
+func TestHappyPath(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	secret := setupReady(t, clk, h, 1)
+
+	// Meta with lookup token.
+	rec := do(h, http.MethodGet, "/api/secrets/"+encode(secret.id)+"/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.lookupToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("meta status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var metaBody metaResponse
+	decode(t, rec, &metaBody)
+	if metaBody.ViewsLeft != 1 {
+		t.Errorf("meta views_left = %d, want 1", metaBody.ViewsLeft)
+	}
+	if metaBody.ExpiresAt == "" {
+		t.Error("meta expires_at empty")
+	}
+
+	// Read with read token.
+	rec = do(h, http.MethodPost, "/api/secrets/"+encode(secret.id)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.readToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var readBody readResponse
+	decode(t, rec, &readBody)
+	if readBody.ViewsLeft != 0 {
+		t.Errorf("read views_left = %d, want 0", readBody.ViewsLeft)
+	}
+	if readBody.Envelope == "" {
+		t.Fatal("read envelope empty")
+	}
+	if readBody.Srv == "" {
+		t.Fatal("read srv empty")
+	}
+
+	// Round-trip: open the returned envelope with the real keys.
+	got, err := suite1.Open(secret.encKey, secret.id, suite1.KDFDesc{}, decodeB64(readBody.Envelope))
+	if err != nil {
+		t.Fatalf("open envelope: %v", err)
+	}
+	if !bytes.Equal(got, secret.plaintext) {
+		t.Errorf("plaintext round-trip: got %q, want %q", got, secret.plaintext)
+	}
+
+	// Envelope re-fetch with the grant.
+	rec = do(h, http.MethodGet, "/api/secrets/"+encode(secret.id)+"/envelope", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(decodeB64(readBody.EnvelopeGrant.Token)),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("envelope status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var envBody envelopeResponse
+	decode(t, rec, &envBody)
+	if envBody.Envelope == "" {
+		t.Fatal("envelope re-fetch empty")
+	}
+
+	// Status with manage token.
+	rec = do(h, http.MethodGet, "/api/secrets/"+encode(secret.id)+"/status", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.manageToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var statusBody statusResponse
+	decode(t, rec, &statusBody)
+	if statusBody.State != "read" {
+		t.Errorf("status state = %q, want read", statusBody.State)
+	}
+	if statusBody.ViewsTotal != 1 {
+		t.Errorf("status views_total = %d, want 1", statusBody.ViewsTotal)
+	}
+	if statusBody.ViewsLeft != 0 {
+		t.Errorf("status views_left = %d, want 0", statusBody.ViewsLeft)
+	}
+	if statusBody.FirstReadAt == "" {
+		t.Error("status first_read_at empty")
+	}
+
+	// Burn with the manage token (read token is 404 after the last read).
+	rec = do(h, http.MethodDelete, "/api/secrets/"+encode(secret.id), nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.manageToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("burn status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Status after a manage burn of a read secret: state stays read (§3.7),
+	// burned_at is set.
+	rec = do(h, http.MethodGet, "/api/secrets/"+encode(secret.id)+"/status", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.manageToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status after burn = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	decode(t, rec, &statusBody)
+	if statusBody.State != "read" {
+		t.Errorf("status after burn state = %q, want read", statusBody.State)
+	}
+	if statusBody.BurnedAt == "" {
+		t.Error("status after burn burned_at empty")
+	}
+}
+
+// TestBurnWithManageToken asserts the manage token also burns.
+func TestBurnWithManageToken(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+	secret := setupReady(t, clk, h, 1)
+
+	rec := do(h, http.MethodDelete, "/api/secrets/"+encode(secret.id), nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.manageToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("burn with manage status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestUniform404 asserts every client-triggerable failure produces a
+// byte-identical 404: same status, same Content-Type, same JSON body
+//.
+func TestUniform404(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	// A known good record for token-mismatch cases.
+	secret := setupReady(t, clk, h, 2)
+
+	// The baseline: an unknown /api path 404.
+	baseline := do(h, http.MethodGet, "/api/nope", nil, nil)
+	wantStatus := baseline.Code
+	wantCT := baseline.Header().Get("Content-Type")
+	wantBody := baseline.Body.Bytes()
+	if wantStatus != http.StatusNotFound || wantCT != "application/problem+json" {
+		t.Fatalf("baseline 404: status=%d ct=%q", wantStatus, wantCT)
+	}
+
+	// Wrong-length id (b64 of 8 bytes) on every endpoint.
+	badID := encode([]byte{1, 2, 3, 4, 5, 6, 7, 8})
+	// Wrong token: a random 32-byte token.
+	wrongToken := make([]byte, 32)
+	rand.Read(wrongToken)
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		auth   string
+	}{
+		{"unknown id: meta", http.MethodGet, "/api/secrets/" + badID + "/meta", "", "Sealbox " + encode(secret.lookupToken)},
+		{"unknown id: read", http.MethodPost, "/api/secrets/" + badID + "/read", "", "Sealbox " + encode(secret.readToken)},
+		{"unknown id: envelope", http.MethodGet, "/api/secrets/" + badID + "/envelope", "", "Sealbox " + encode(secret.readToken)},
+		{"unknown id: status", http.MethodGet, "/api/secrets/" + badID + "/status", "", "Sealbox " + encode(secret.manageToken)},
+		{"unknown id: burn", http.MethodDelete, "/api/secrets/" + badID, "", "Sealbox " + encode(secret.readToken)},
+		{"missing header: meta", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/meta", "", ""},
+		{"missing header: read", http.MethodPost, "/api/secrets/" + encode(secret.id) + "/read", "", ""},
+		{"missing header: status", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/status", "", ""},
+		{"missing header: burn", http.MethodDelete, "/api/secrets/" + encode(secret.id), "", ""},
+		{"malformed header", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/meta", "", "Sealbox <not-b64>!"},
+		{"wrong scheme", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/meta", "", "Bearer " + encode(secret.lookupToken)},
+		{"wrong token: meta (read token)", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/meta", "", "Sealbox " + encode(secret.readToken)},
+		{"wrong token: meta (random)", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/meta", "", "Sealbox " + encode(wrongToken)},
+		{"wrong token: read (lookup)", http.MethodPost, "/api/secrets/" + encode(secret.id) + "/read", "", "Sealbox " + encode(secret.lookupToken)},
+		{"wrong token: read (random)", http.MethodPost, "/api/secrets/" + encode(secret.id) + "/read", "", "Sealbox " + encode(wrongToken)},
+		{"wrong token: status (lookup)", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/status", "", "Sealbox " + encode(secret.lookupToken)},
+		{"wrong token: status (read)", http.MethodGet, "/api/secrets/" + encode(secret.id) + "/status", "", "Sealbox " + encode(secret.readToken)},
+		{"wrong token: burn (lookup)", http.MethodDelete, "/api/secrets/" + encode(secret.id), "", "Sealbox " + encode(secret.lookupToken)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(h, tc.method, tc.path, strings.NewReader(tc.body), map[string]string{"Authorization": tc.auth})
+			if rec.Code != wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, wantStatus)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != wantCT {
+				t.Errorf("Content-Type = %q, want %q", ct, wantCT)
+			}
+			if !bytes.Equal(rec.Body.Bytes(), wantBody) {
+				t.Errorf("body = %q, want byte-identical %q", rec.Body.String(), string(wantBody))
+			}
+		})
+	}
+
+	// Pending secret (reserved, not completed) also produces the uniform 404.
+	// Reserve but do not complete.
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{}`), nil)
+	var pending reserveResponse
+	decode(t, rec, &pending)
+	pendingID := decodeB64(pending.ID)
+	_ = pending.CreatorToken
+
+	// Read before complete → 404 (record exists but not ready).
+	rec = do(h, http.MethodPost, "/api/secrets/"+encode(pendingID)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(wrongToken),
+	})
+	if rec.Code != wantStatus {
+		t.Errorf("read pending status = %d, want %d", rec.Code, wantStatus)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), wantBody) {
+		t.Errorf("read pending body = %q, want %q", rec.Body.String(), string(wantBody))
+	}
+
+	// Expired secret (clock advanced past expiry) → 404.
+	secret2 := setupReady(t, clk, h, 1)
+	clk.Advance(25 * time.Hour) // past the 24h default expiry
+	rec = do(h, http.MethodPost, "/api/secrets/"+encode(secret2.id)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret2.readToken),
+	})
+	if rec.Code != wantStatus {
+		t.Errorf("read expired status = %d, want %d", rec.Code, wantStatus)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), wantBody) {
+		t.Errorf("read expired body = %q, want %q", rec.Body.String(), string(wantBody))
+	}
+
+	// Burned secret → 404 on read.
+	secret3 := setupReady(t, clk, h, 1)
+	rec = do(h, http.MethodDelete, "/api/secrets/"+encode(secret3.id), nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret3.manageToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("burn for 404 test: status = %d", rec.Code)
+	}
+	rec = do(h, http.MethodPost, "/api/secrets/"+encode(secret3.id)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret3.readToken),
+	})
+	if rec.Code != wantStatus {
+		t.Errorf("read burned status = %d, want %d", rec.Code, wantStatus)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), wantBody) {
+		t.Errorf("read burned body = %q, want %q", rec.Body.String(), string(wantBody))
+	}
+}
+
+// TestCacheControl asserts every response under /api sets Cache-Control: no-store.
+func TestCacheControl(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	for _, path := range []string{"/api/nope", "/api/secrets", "/api/openapi.json"} {
+		t.Run(path, func(t *testing.T) {
+			rec := do(h, http.MethodGet, path, nil, nil)
+			if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+		})
+	}
+}
+
+// Test400Cases asserts bad input produces 400 responses, never 404 or 500.
+func Test400Cases(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := Config{
+		MaxTextBytes:      65536,
+		DefaultViews:      1,
+		MaxViews:          10,
+		DefaultExpiry:     24 * time.Hour,
+		MaxExpiry:         7 * 24 * time.Hour,
+		MaxFailedAttempts: 3,
+	}
+	_, h := testServer(t, clk, cfg)
+
+	goodID := encode(randomID())
+	goodToken := "Sealbox " + encode(make([]byte, 32))
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		auth   string
+		want   int
+	}{
+		{"views 0", http.MethodPost, "/api/secrets", `{"views":0}`, "", http.StatusOK},
+		{"views 11 over max", http.MethodPost, "/api/secrets", `{"views":11}`, "", http.StatusBadRequest},
+		{"expiry 0s", http.MethodPost, "/api/secrets", `{"expiry_seconds":0}`, "", http.StatusOK},
+		{"expiry over max (999d)", http.MethodPost, "/api/secrets", `{"expiry_seconds":86399999}`, "", http.StatusBadRequest},
+		{"mfa 4 over max", http.MethodPost, "/api/secrets", `{"max_failed_attempts":4}`, "", http.StatusBadRequest},
+		{"mfa negative", http.MethodPost, "/api/secrets", `{"max_failed_attempts":-1}`, "", http.StatusBadRequest},
+		{"bad json", http.MethodPost, "/api/secrets", `{bad}`, "", http.StatusBadRequest},
+		{"files not supported", http.MethodPost, "/api/secrets", `{"files":[{"file_id":"x","padded_size":1}]}`, "", http.StatusBadRequest},
+		{"envelope bad b64", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"<not-b64>!"}`, goodToken, http.StatusBadRequest},
+		{"envelope empty", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":""}`, goodToken, http.StatusBadRequest},
+		{"envelope oversize", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", 600000) + `"}`, goodToken, http.StatusBadRequest},
+		{"lookup_hash wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","read_hash":"` + encode(make([]byte, 32)) + `","lookup_hash":"` + encode(make([]byte, 16)) + `"}`, goodToken, http.StatusBadRequest},
+		{"read_hash wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 16)) + `"}`, goodToken, http.StatusBadRequest},
+		{"kdf salt wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","kdf":{"m_kib":64,"t":2,"p":1,"salt":"` + encode(make([]byte, 8)) + `"}}`, goodToken, http.StatusBadRequest},
+		{"kdf out of range memory", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","kdf":{"m_kib":1,"t":2,"p":1,"salt":"` + encode(make([]byte, 16)) + `"}}`, goodToken, http.StatusBadRequest},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(h, tc.method, tc.path, strings.NewReader(tc.body), map[string]string{"Authorization": tc.auth})
+			if rec.Code != tc.want {
+				t.Errorf("status = %d, want %d; body = %s", rec.Code, tc.want, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestDefaults asserts omitted optional fields use the config defaults and are
+// echoed back in the limits block.
+func TestDefaults(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := Config{
+		MaxTextBytes:      65536,
+		DefaultViews:      5,
+		MaxViews:          10,
+		DefaultExpiry:     48 * time.Hour,
+		MaxExpiry:         7 * 24 * time.Hour,
+		MaxFailedAttempts: 3,
+	}
+	_, h := testServer(t, clk, cfg)
+
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{}`), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body reserveResponse
+	decode(t, rec, &body)
+
+	want := cfg
+	if body.Limits.MaxTextBytes != want.MaxTextBytes {
+		t.Errorf("max_text_bytes = %d, want %d", body.Limits.MaxTextBytes, want.MaxTextBytes)
+	}
+	if body.Limits.DefaultViews != want.DefaultViews {
+		t.Errorf("default_views = %d, want %d", body.Limits.DefaultViews, want.DefaultViews)
+	}
+	if body.Limits.MaxViews != want.MaxViews {
+		t.Errorf("max_views = %d, want %d", body.Limits.MaxViews, want.MaxViews)
+	}
+	if body.Limits.DefaultExpirySec != int(want.DefaultExpiry.Seconds()) {
+		t.Errorf("default_expiry_seconds = %d, want %d", body.Limits.DefaultExpirySec, int(want.DefaultExpiry.Seconds()))
+	}
+	if body.Limits.MaxExpirySec != int(want.MaxExpiry.Seconds()) {
+		t.Errorf("max_expiry_seconds = %d, want %d", body.Limits.MaxExpirySec, int(want.MaxExpiry.Seconds()))
+	}
+	if body.Limits.MaxFailedAttempts != want.MaxFailedAttempts {
+		t.Errorf("max_failed_attempts = %d, want %d", body.Limits.MaxFailedAttempts, want.MaxFailedAttempts)
+	}
+}
+
+// TestMultipleViewsDetailed asserts views decrease correctly with each read.
+func TestMultipleViewsDetailed(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+	secret := setupReady(t, clk, h, 3)
+
+	expectedLeft := 2
+	for range 3 {
+		rec := do(h, http.MethodPost, "/api/secrets/"+encode(secret.id)+"/read", nil, map[string]string{
+			"Authorization": "Sealbox " + encode(secret.readToken),
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("read status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var body readResponse
+		decode(t, rec, &body)
+		if body.ViewsLeft != expectedLeft {
+			t.Errorf("views_left = %d, want %d", body.ViewsLeft, expectedLeft)
+		}
+		expectedLeft--
+	}
+
+	// 4th read: 404 (record deleted after the last view).
+	rec := do(h, http.MethodPost, "/api/secrets/"+encode(secret.id)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.readToken),
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("4th read status = %d, want 404", rec.Code)
+	}
+
+	// Burn with read token after last read: uniform 404 (receipt only stores manageHash).
+	rec = do(h, http.MethodDelete, "/api/secrets/"+encode(secret.id), nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.readToken),
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("burn with read token after last read: status = %d, want 404", rec.Code)
+	}
+
+	// Burn with manage token: 204.
+	rec = do(h, http.MethodDelete, "/api/secrets/"+encode(secret.id), nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.manageToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("burn with manage token after last read: status = %d, want 204", rec.Code)
+	}
+}
+
+// TestExpiredSecret asserts an expired secret is 404 on every endpoint.
+func TestExpiredSecret(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+	secret := setupReady(t, clk, h, 1)
+
+	clk.Advance(25 * time.Hour)
+
+	rec := do(h, http.MethodPost, "/api/secrets/"+encode(secret.id)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.readToken),
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("read expired status = %d, want 404", rec.Code)
+	}
+	rec = do(h, http.MethodGet, "/api/secrets/"+encode(secret.id)+"/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.lookupToken),
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("meta expired status = %d, want 404", rec.Code)
+	}
+}
+
+// TestTokenHashAndEnvelopeRoundTrip is the property test: the envelope a
+// client seals opens with the derived key and returns the exact plaintext,
+// for arbitrary random ids, link keys and plaintexts.
+func TestTokenHashAndEnvelopeRoundTrip(t *testing.T) {
+	const iterations = 50
+	for range iterations {
+		id := randomID()
+		k := make([]byte, suite1.KeySize)
+		_, _ = rand.Read(k)
+		plaintext := make([]byte, len(id)*137)
+		_, _ = rand.Read(plaintext)
+
+		keys, err := suite1.DeriveKeys(k, id, nil, suite1.KDFDesc{})
+		if err != nil {
+			t.Fatalf("iteration derive: %v", err)
+		}
+		envelope, err := suite1.Seal(keys.EncKey, id, suite1.KDFDesc{}, plaintext)
+		if err != nil {
+			t.Fatalf("iteration seal: %v", err)
+		}
+		got, err := suite1.Open(keys.EncKey, id, suite1.KDFDesc{}, envelope)
+		if err != nil {
+			t.Fatalf("iteration open: %v", err)
+		}
+		if !bytes.Equal(got, plaintext) {
+			t.Fatalf("iteration plaintext mismatch")
+		}
+		// Token hashes must be 32 bytes.
+		if len(suite1.TokenHash(keys.LookupToken)) != 32 {
+			t.Fatalf("iteration lookup hash wrong size")
+		}
+		if len(suite1.TokenHash(keys.ReadToken)) != 32 {
+			t.Fatalf("iteration read hash wrong size")
+		}
+	}
+}
+
+// TestParseToken is the table-driven unit test for the Authorization parser.
+func TestParseToken(t *testing.T) {
+	valid := encode(make([]byte, 32))
+	tests := []struct {
+		name  string
+		value string
+		valid bool
+	}{
+		{"valid token", "Sealbox " + valid, true},
+		{"missing scheme", valid, false},
+		{"wrong scheme", "Bearer " + valid, false},
+		{"empty header", "", false},
+		{"scheme with no space", "Sealbox" + valid, false},
+		{"wrong token length", "Sealbox " + encode(make([]byte, 16)), false},
+		{"invalid b64", "Sealbox <not-b64>!", false},
+		{"uppercase scheme", "SEALBOX " + valid, true},
+		{"mixed case scheme", "sealbox " + valid, true},
+		{"scheme with extra spaces", "Sealbox   " + valid, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tok, err := parseToken(tc.value)
+			if tc.valid {
+				if err != nil {
+					t.Errorf("parseToken(%q) = %v, want nil", tc.value, err)
+				}
+				if len(tok) != 32 {
+					t.Errorf("parseToken(%q) len = %d, want 32", tc.value, len(tok))
+				}
+			} else if !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("parseToken(%q) err = %v, want ErrNotFound", tc.value, err)
+			}
+		})
+	}
+}
+
+// TestParseID is the table-driven unit test for the path id parser.
+func TestParseID(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		valid bool
+	}{
+		{"valid 16 bytes", encode(make([]byte, 16)), true},
+		{"wrong length 8", encode(make([]byte, 8)), false},
+		{"wrong length 32", encode(make([]byte, 32)), false},
+		{"empty", "", false},
+		{"invalid b64", "<not-b64>!", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := parseID(tc.value)
+			if tc.valid {
+				if err != nil {
+					t.Errorf("parseID(%q) = %v, want nil", tc.value, err)
+				}
+				if len(id) != store.IDSize {
+					t.Errorf("parseID(%q) len = %d, want %d", tc.value, len(id), store.IDSize)
+				}
+			} else if !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("parseID(%q) err = %v, want ErrNotFound", tc.value, err)
+			}
+		})
+	}
+}
+
+// FuzzAuthorization hammers parseToken with arbitrary input.
+func FuzzAuthorization(f *testing.F) {
+	f.Add("Sealbox " + encode(make([]byte, 32)))
+	f.Add("Sealbox " + encode(make([]byte, 16)))
+	f.Add("Sealbox <bad>!")
+	f.Add("Bearer token")
+	f.Add("")
+
+	f.Fuzz(func(t *testing.T, input string) {
+		tok, err := parseToken(input)
+		if err == nil {
+			if len(tok) != 32 {
+				t.Fatalf("valid input returned len=%d, want 32", len(tok))
+			}
+			return
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("invalid input returned %v, want ErrNotFound", err)
+		}
+	})
+}
+
+// FuzzID hammers parseID with arbitrary input.
+func FuzzID(f *testing.F) {
+	f.Add(encode(make([]byte, 16)))
+	f.Add(encode(make([]byte, 8)))
+	f.Add("<bad>!")
+	f.Add("")
+
+	f.Fuzz(func(t *testing.T, input string) {
+		id, err := parseID(input)
+		if err == nil {
+			if len(id) != store.IDSize {
+				t.Fatalf("valid input returned len=%d, want %d", len(id), store.IDSize)
+			}
+			return
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("invalid input returned %v, want ErrNotFound", err)
+		}
+	})
+}
+
+// TestReserveWithParams asserts explicit reserve parameters are stored.
+func TestReserveWithParams(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := Config{
+		MaxTextBytes:      65536,
+		DefaultViews:      1,
+		MaxViews:          store.MaxViews,
+		DefaultExpiry:     24 * time.Hour,
+		MaxExpiry:         store.MaxExpiry,
+		MaxFailedAttempts: 5,
+	}
+	_, h := testServer(t, clk, cfg)
+
+	reserveBody := `{"views":5,"expiry_seconds":3600,"max_failed_attempts":2}`
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(reserveBody), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var resp reserveResponse
+	decode(t, rec, &resp)
+
+	id := decodeB64(resp.ID)
+	creatorToken := decodeB64(resp.CreatorToken)
+
+	// Complete the secret.
+	k := make([]byte, suite1.KeySize)
+	_, _ = rand.Read(k)
+	keys, err := suite1.DeriveKeys(k, id, nil, suite1.KDFDesc{})
+	if err != nil {
+		t.Fatalf("derive: %v", err)
+	}
+	envelope, err := suite1.Seal(keys.EncKey, id, suite1.KDFDesc{}, []byte("test"))
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	lh := suite1.TokenHash(keys.LookupToken)
+	rh := suite1.TokenHash(keys.ReadToken)
+	complete := map[string]any{
+		"lookup_hash": encode(lh[:]),
+		"read_hash":   encode(rh[:]),
+		"envelope":    encode(envelope),
+	}
+	body, _ := json.Marshal(complete)
+	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(body), map[string]string{
+		"Authorization": "Sealbox " + encode(creatorToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify the status shows the custom params.
+	rec = do(h, http.MethodGet, "/api/secrets/"+encode(id)+"/status", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(decodeB64(resp.ManageToken)),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var statusResp statusResponse
+	decode(t, rec, &statusResp)
+	if statusResp.ViewsTotal != 5 {
+		t.Errorf("views_total = %d, want 5", statusResp.ViewsTotal)
+	}
+}
+
+// TestStoreInterface asserts the store is the in-memory store from the server.
+func TestStoreInterface(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	st, h := testServer(t, clk, defaultTestConfig)
+	_ = h
+
+	// Reserve through the store directly to verify the store contract.
+	res, err := st.Reserve(context.Background(), store.Reservation{
+		Views: 2, Expiry: 24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if len(res.ID) != store.IDSize {
+		t.Fatalf("reserve id len = %d, want %d", len(res.ID), store.IDSize)
+	}
+	if len(res.CreatorToken) != store.TokenSize {
+		t.Fatalf("reserve creatorToken len = %d, want %d", len(res.CreatorToken), store.TokenSize)
+	}
+	if len(res.ManageToken) != store.TokenSize {
+		t.Fatalf("reserve manageToken len = %d, want %d", len(res.ManageToken), store.TokenSize)
+	}
+}
+
+// TestEnvelopeExactBound verifies the computed envelope bound matches
+// PaddedLen of the worst-case JSON payload (6*MaxTextBytes+25).
+func TestEnvelopeExactBound(t *testing.T) {
+	for _, mtb := range []int{256, 1024, 65536, 87377} {
+		want := maxEnvelopeLen(mtb)
+		maxPayload := 6*mtb + 25
+		padded, err := suite1.PaddedLen(maxPayload)
+		if err != nil {
+			t.Fatalf("mtb=%d: %v", mtb, err)
+		}
+		if want != 30+padded {
+			t.Errorf("maxEnvelopeLen(%d) = %d, want 30+%d", mtb, want, padded)
+		}
+	}
+}
+
+// TestEnvelopeMaxTextBytesAtBound verifies that an envelope of exactly
+// maxEnvelopeLen(…) succeeds while one byte over returns 400.
+func TestEnvelopeMaxTextBytesAtBound(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	// Reserve through the HTTP API.
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var reserveBody reserveResponse
+	decode(t, rec, &reserveBody)
+	id := decodeB64(reserveBody.ID)
+	creatorToken := "Sealbox " + reserveBody.CreatorToken
+
+	// Compute exact envelope bound for MaxTextBytes=65536.
+	bound := maxEnvelopeLen(defaultTestConfig.MaxTextBytes)
+
+	// Build a valid envelope at exactly bound.
+	envelope := make([]byte, bound)
+	rand.Read(envelope)
+
+	// Build KDF params using suite1.DefaultKDF.
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	kdfDesc := suite1.DefaultKDF(salt)
+	kdf := &store.KDFParams{
+		MemoryKiB: kdfDesc.MemoryKiB,
+		Time:      kdfDesc.Time,
+		Threads:   kdfDesc.Threads,
+		Salt:      salt,
+	}
+	encKey := make([]byte, suite1.KeySize)
+	rand.Read(encKey)
+	tokenHash := suite1.TokenHash(encKey)
+	readHash := suite1.TokenHash(make([]byte, suite1.NonceSize))
+
+	// At-bound envelope must succeed.
+	reqBody := map[string]any{
+		"lookup_hash": encode(tokenHash[:]),
+		"read_hash":   encode(readHash[:]),
+		"envelope":    encode(envelope),
+		"kdf": map[string]any{
+			"m_kib": kdf.MemoryKiB, "t": kdf.Time, "p": kdf.Threads, "salt": encode(kdf.Salt),
+		},
+	}
+	enc, _ := json.Marshal(reqBody)
+	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(enc), map[string]string{"Authorization": creatorToken})
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("at-bound envelope: status = %d, want %d\nbody: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+
+	// One byte over bound must fail.
+	overEnvelope := make([]byte, bound+1)
+	rand.Read(overEnvelope)
+	reqBody["envelope"] = encode(overEnvelope)
+	enc, _ = json.Marshal(reqBody)
+	rec = do(h, http.MethodPut, "/api/secrets/"+encode(id), bytes.NewReader(enc), map[string]string{"Authorization": creatorToken})
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("over-bound envelope: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+// faultStore wraps a real store and injects a plain error from Reserve.
+type faultStore struct {
+	store.Store
+	err error
+}
+
+func (f *faultStore) Reserve(_ context.Context, _ store.Reservation) (store.Reserved, error) {
+	return store.Reserved{}, f.err
+}
+
+// TestStoreErrorPlainIs503 verifies that a plain store error becomes a
+// generic 503 with no detail, not a 404 or 400.
+func TestStoreErrorPlainIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	inner := store.NewMemory(clk)
+	fs := &faultStore{Store: inner, err: errors.New("disk on fire")}
+	h := testServerWithStore(t, fs, clk, defaultTestConfig)
+
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("plain store error: status = %d, want %d\nbody: %s", rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	// The body must not leak the error detail.
+	if strings.Contains(rec.Body.String(), "disk on fire") {
+		t.Errorf("503 body leaks error detail: %s", rec.Body.String())
+	}
+}
+
+// TestStoreFullIs503 verifies that a full backend gives the same 503 body as
+// any other backend fault, so load cannot be told apart from failure.
+func TestStoreFullIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	full := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: fmt.Errorf("wrapped: %w", store.ErrFull)}, clk, defaultTestConfig)
+	fault := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, clk, defaultTestConfig)
+
+	a := do(full, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	b := do(fault, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if a.Code != http.StatusServiceUnavailable || a.Body.String() != b.Body.String() {
+		t.Fatalf("full store: %d %q, other fault: %d %q", a.Code, a.Body.String(), b.Code, b.Body.String())
+	}
+}
+
+// TestExpiryOverflowReject verifies that huge expiry_seconds are rejected
+// before multiplying by time.Second (today the multiply overflows).
+func TestExpiryOverflowReject(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+
+	// 36028797019050368 * time.Second overflows time.Duration.
+	rec := do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(`{"expiry_seconds":36028797019050368}`), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("overflow expiry_seconds: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+
+	// Boundary: exactly MaxExpiry seconds.
+	maxSec := int(store.MaxExpiry.Seconds())
+	rec = do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(fmt.Sprintf(`{"expiry_seconds":%d}`, maxSec)), nil)
+	if rec.Code != http.StatusOK {
+		t.Errorf("max expiry_seconds: status = %d, want %d\nbody: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+
+	// One over.
+	rec = do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(fmt.Sprintf(`{"expiry_seconds":%d}`, maxSec+1)), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("max+1 expiry_seconds: status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+// TestStrictBase64 rejects newline injection and non-canonical encodings.
+func TestStrictBase64(t *testing.T) {
+	// b64u must reject line breaks and non-canonical trailing bits.
+	tests := []struct {
+		name    string
+		in      string
+		wantErr bool
+	}{
+		{"canonical 16 bytes", encode(make([]byte, 16)), false},
+		{"trailing newline", encode(make([]byte, 16)) + "\n", true},
+		{"trailing carriage return", encode(make([]byte, 16)) + "\r", true},
+		{"embedded newline", "AAAA\nAAAA", true},
+		{"non-canonical last char", "AB", true},
+		{"canonical two bytes", encode([]byte{0x00, 0x01}), false},
+		{"invalid char", "A!AA", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := b64u(tc.in)
+			if tc.wantErr && err == nil {
+				t.Errorf("b64u(%q): want error, got nil", tc.in)
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("b64u(%q): want nil, got %v", tc.in, err)
+			}
+		})
+	}
+
+	// Over HTTP: a %0A in the id must not parse as a valid id.
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	_, h := testServer(t, clk, defaultTestConfig)
+	validID := encode(make([]byte, 16))
+	rec := do(h, http.MethodGet, "/api/secrets/"+validID+"%0A/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(make([]byte, 32)),
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("id with %%0A: status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+// TestReserveNilBodyUsesDefaults verifies POST /api/secrets with no body
+// uses the config defaults instead of 400 (item 6).
+func TestReserveNilBodyUsesDefaults(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := Config{
+		MaxTextBytes:      65536,
+		DefaultViews:      3,
+		MaxViews:          10,
+		DefaultExpiry:     24 * time.Hour,
+		MaxExpiry:         7 * 24 * time.Hour,
+		MaxFailedAttempts: 0,
+	}
+	_, h := testServer(t, clk, cfg)
+
+	// No body at all.
+	rec := do(h, http.MethodPost, "/api/secrets", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("nil body: status = %d, want %d; body = %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var body reserveResponse
+	decode(t, rec, &body)
+	if body.Limits.DefaultViews != cfg.DefaultViews {
+		t.Errorf("nil body default_views = %d, want %d", body.Limits.DefaultViews, cfg.DefaultViews)
+	}
+	if body.Limits.DefaultExpirySec != int(cfg.DefaultExpiry.Seconds()) {
+		t.Errorf("nil body default_expiry_seconds = %d, want %d", body.Limits.DefaultExpirySec, int(cfg.DefaultExpiry.Seconds()))
+	}
+}
+
+// testServerWithLimiter builds the same stack as testServerWithStore plus the
+// client-IP middleware and a limiter, with the §9 secret defaults.
+func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
+	t.Helper()
+	st := store.NewMemory(clk)
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(WithRequest)
+		api.Use(WithClientIP(rlCfg.TrustedProxies))
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		Register(humachi.New(api, hc), st, defaultTestConfig, rl, rlCfg)
+	})
+	return r
+}
+
+func doFrom(h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), method, path, rd)
+	req.RemoteAddr = ip + ":40000"
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func assert429(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429; body %s", rec.Code, rec.Body.String())
+	}
+	if ra := rec.Header().Get("Retry-After"); ra == "" || ra == "0" {
+		t.Fatalf("Retry-After = %q, want a positive number of seconds", ra)
+	}
+}
+
+func TestCreatePerIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{CreatePerIP: 3, PendingTTL: store.PendingTTL})
+	for i := range 3 {
+		if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+			t.Fatalf("reserve %d: %d", i, rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil))
+	// Another IP has its own quota; a spoofed X-Forwarded-For changes nothing.
+	if rec := doFrom(h, "198.51.100.2", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("other IP: %d", rec.Code)
+	}
+	assert429(t, doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, map[string]string{"X-Forwarded-For": "203.0.113.9"}))
+	clk.now = clk.now.Add(time.Hour)
+	if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("after the window: %d", rec.Code)
+	}
+}
+
+func TestPendingPerIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{PendingPerIP: 2, PendingTTL: store.PendingTTL})
+	// setupReady reserves and completes from the default httptest address,
+	// so completed reservations give their slot back.
+	for range 5 {
+		setupReady(t, clk, h, 1)
+	}
+	// Two abandoned reservations fill the quota for this IP.
+	for range 2 {
+		if rec := doFrom(h, "192.0.2.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+			t.Fatalf("reserve: %d", rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "192.0.2.1", http.MethodPost, "/api/secrets", `{}`, nil))
+	clk.now = clk.now.Add(store.PendingTTL)
+	if rec := doFrom(h, "192.0.2.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("after the pending window: %d", rec.Code)
+	}
+}
+
+func TestMetaAndStatusPerIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{MetaPerMinute: 2})
+	path := "/api/secrets/" + encode(randomID())
+	auth := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	doFrom(h, "198.51.100.3", http.MethodGet, path+"/meta", "", auth)
+	doFrom(h, "198.51.100.3", http.MethodGet, path+"/status", "", auth)
+	assert429(t, doFrom(h, "198.51.100.3", http.MethodGet, path+"/meta", "", auth))
+}
+
+func TestReadPerTokenAndIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{ReadPerMinute: 2})
+	path := "/api/secrets/" + encode(randomID()) + "/read"
+	auth := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	for range 2 {
+		if rec := doFrom(h, "198.51.100.4", http.MethodPost, path, "", auth); rec.Code != http.StatusNotFound {
+			t.Fatalf("read: %d", rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "198.51.100.4", http.MethodPost, path, "", auth))
+}
+
+// Only failed reads count, so a recipient reading a 3-view secret is never
+// locked out by its own successful reads (§5).
+func TestFailedReadsCountOnlyFailures(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 2})
+	sec := setupReady(t, clk, h, 3)
+	good := map[string]string{"Authorization": "Sealbox " + encode(sec.readToken)}
+	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	path := "/api/secrets/" + encode(sec.id) + "/read"
+
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("first good read: %d", rec.Code)
+	}
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("second good read: %d (successful reads must not count)", rec.Code)
+	}
+	for range 2 {
+		doFrom(h, "198.51.100.6", http.MethodPost, path, "", bad)
+	}
+	// The id is locked for everyone, the real holder included.
+	assert429(t, doFrom(h, "198.51.100.5", http.MethodPost, path, "", good))
+	clk.now = clk.now.Add(time.Minute)
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("good read after the window: %d", rec.Code)
+	}
+}
+
+// A 429 for an existing id is byte-identical to one for an unknown id, so the
+// limiter never reveals existence (§9).
+func TestRateLimit429ByteIdentical(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 1})
+	sec := setupReady(t, clk, h, 1)
+	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	lockAndRead := func(id []byte) *httptest.ResponseRecorder {
+		path := "/api/secrets/" + encode(id) + "/read"
+		doFrom(h, "198.51.100.7", http.MethodPost, path, "", bad)
+		return doFrom(h, "198.51.100.7", http.MethodPost, path, "", bad)
+	}
+	a, b := lockAndRead(sec.id), lockAndRead(randomID())
+	assert429(t, a)
+	assert429(t, b)
+	if a.Body.String() != b.Body.String() || a.Header().Get("Content-Type") != b.Header().Get("Content-Type") {
+		t.Fatalf("429 differs:\nexisting: %s\nunknown:  %s", a.Body.String(), b.Body.String())
+	}
+}
+
+// Retry-After is rounded up, never 0, even with less than a second left.
+func TestRetryAfterRoundsUp(t *testing.T) {
+	err := rateLimitError(300 * time.Millisecond)
+	var se huma.HeadersError
+	if !errors.As(err, &se) || se.GetHeaders().Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After for 300ms = %v, want 1", err)
+	}
+}
