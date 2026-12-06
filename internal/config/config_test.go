@@ -3,6 +3,7 @@ package config
 import (
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -358,7 +359,14 @@ func TestLoadFromEnvExample(t *testing.T) {
 		envMap[strings.TrimSpace(key)] = strings.TrimSpace(value)
 	}
 
-	got, err := Load(env(envMap))
+	// Replace the example's blob dir with a test-owned temp dir so Load's
+	// existence/writability check passes without touching the filesystem.
+	got, err := Load(func(k string) string {
+		if k == "SEALBOX_BLOB_DIR" {
+			return t.TempDir()
+		}
+		return envMap[k]
+	})
 	if err != nil {
 		t.Fatalf("Load(.env.example): %v", err)
 	}
@@ -367,5 +375,122 @@ func TestLoadFromEnvExample(t *testing.T) {
 	// overrides them to non-default values).
 	if diff := cmp.Diff(got.Secret, secretDefaults, cmpopts.IgnoreFields(SecretConfig{}, "MaxViews", "MaxExpiry")); diff != "" {
 		t.Errorf("Secret diff (-got +want):\n%s", diff)
+	}
+}
+
+// TestLoadBlobConfig exercises the blob store env validation (§6.2):
+// backend selection, SEALBOX_BLOB_DIR checks and the janitor interval.
+func TestLoadBlobConfig(t *testing.T) {
+	writableDir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr bool
+		check   func(t *testing.T, bc BlobConfig)
+	}{
+		{
+			name: "defaults",
+			env:  map[string]string{},
+			check: func(t *testing.T, bc BlobConfig) {
+				if bc.Backend != "fs" {
+					t.Errorf("Backend = %q, want fs", bc.Backend)
+				}
+				if bc.JanitorInterval != 5*time.Minute {
+					t.Errorf("JanitorInterval = %v, want 5m", bc.JanitorInterval)
+				}
+			},
+		},
+		{
+			name:    "unknown backend rejected",
+			env:     map[string]string{"SEALBOX_BLOB_BACKEND": "gcs"},
+			wantErr: true,
+		},
+		{
+			name:    "relative blob dir rejected",
+			env:     map[string]string{"SEALBOX_BLOB_DIR": "data/blobs"},
+			wantErr: true,
+		},
+		{
+			name:    "missing blob dir rejected",
+			env:     map[string]string{"SEALBOX_BLOB_DIR": "/nonexistent/path"},
+			wantErr: true,
+		},
+		{
+			name:    "blob dir that is a file rejected",
+			env:     map[string]string{"SEALBOX_BLOB_DIR": writableDir + "/afile"},
+			wantErr: true,
+		},
+		{
+			name: "valid blob dir accepted",
+			env:  map[string]string{"SEALBOX_BLOB_DIR": writableDir},
+			check: func(t *testing.T, bc BlobConfig) {
+				if bc.Dir != writableDir {
+					t.Errorf("Dir = %q, want %q", bc.Dir, writableDir)
+				}
+			},
+		},
+		{
+			name:    "s3 backend without endpoint rejected",
+			env:     map[string]string{"SEALBOX_BLOB_BACKEND": "s3"},
+			wantErr: true,
+		},
+		{
+			name:    "s3 backend without bucket rejected",
+			env:     map[string]string{"SEALBOX_BLOB_BACKEND": "s3", "SEALBOX_S3_ENDPOINT": "minio:9000"},
+			wantErr: true,
+		},
+		{
+			name: "s3 backend with endpoint and bucket accepted",
+			env:  map[string]string{"SEALBOX_BLOB_BACKEND": "s3", "SEALBOX_S3_ENDPOINT": "minio:9000", "SEALBOX_S3_BUCKET": "sealbox"},
+			check: func(t *testing.T, bc BlobConfig) {
+				if bc.Backend != "s3" || bc.S3.Endpoint != "minio:9000" || bc.S3.Bucket != "sealbox" {
+					t.Errorf("S3 config = %+v", bc.S3)
+				}
+			},
+		},
+		{
+			name: "janitor interval zero disables sweep",
+			env:  map[string]string{"SEALBOX_JANITOR_INTERVAL": "0s"},
+			check: func(t *testing.T, bc BlobConfig) {
+				if bc.JanitorInterval != 0 {
+					t.Errorf("JanitorInterval = %v, want 0", bc.JanitorInterval)
+				}
+			},
+		},
+		{
+			name:    "janitor interval over one hour rejected",
+			env:     map[string]string{"SEALBOX_JANITOR_INTERVAL": "2h"},
+			wantErr: true,
+		},
+		{
+			name:    "janitor interval negative rejected",
+			env:     map[string]string{"SEALBOX_JANITOR_INTERVAL": "-5m"},
+			wantErr: true,
+		},
+		{
+			name:    "janitor interval unparseable rejected",
+			env:     map[string]string{"SEALBOX_JANITOR_INTERVAL": "whenever"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			afile := filepath.Join(writableDir, "afile")
+			if tt.env["SEALBOX_BLOB_DIR"] == afile {
+				f, err := os.Create(afile) //nolint:gosec // path built from t.TempDir in the same function
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = f.Close()
+			}
+			got, err := Load(env(tt.env))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && tt.check != nil {
+				tt.check(t, got.Blob)
+			}
+		})
 	}
 }

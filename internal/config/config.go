@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -162,18 +164,48 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
-	loadBlobConfig(getenv, &cfg.Blob)
+	if err := loadBlobConfig(getenv, &cfg.Blob); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 
-// loadBlobConfig reads the blob store env vars (§6.2). Values are validated
-// at startup: SEALBOX_BLOB_BACKEND is "fs" or "s3" (default "fs").
-func loadBlobConfig(getenv func(string) string, bc *BlobConfig) {
+// loadBlobConfig reads the blob store env vars (§6.2) and validates them at
+// startup: SEALBOX_BLOB_BACKEND is "fs" or "s3" (default "fs"); a set
+// SEALBOX_BLOB_DIR must be an absolute path to an existing, writable
+// directory; the s3 backend requires endpoint and bucket;
+// SEALBOX_JANITOR_INTERVAL must parse and be within [0, 1h], where 0
+// disables the sweep.
+func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
 	bc.Backend = getenv("SEALBOX_BLOB_BACKEND")
 	if bc.Backend == "" {
 		bc.Backend = "fs"
 	}
+	if bc.Backend != "fs" && bc.Backend != "s3" {
+		return fmt.Errorf("SEALBOX_BLOB_BACKEND %q: want fs or s3", bc.Backend)
+	}
 	bc.Dir = getenv("SEALBOX_BLOB_DIR")
+	if bc.Dir != "" {
+		if !filepath.IsAbs(bc.Dir) {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: must be an absolute path", bc.Dir)
+		}
+		fi, err := os.Stat(bc.Dir)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: %w", bc.Dir, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: not a directory", bc.Dir)
+		}
+		// Probe writability: create and immediately remove a temp file.
+		// Opening the directory itself with O_WRONLY returns EISDIR.
+		probe, err := os.CreateTemp(bc.Dir, ".sealbox-writable-*")
+		if err != nil {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: not writable: %w", bc.Dir, err)
+		}
+		name := probe.Name()
+		_ = probe.Close()
+		_ = os.Remove(name)
+	}
 	bc.S3 = S3Config{
 		Endpoint:  getenv("SEALBOX_S3_ENDPOINT"),
 		Bucket:    getenv("SEALBOX_S3_BUCKET"),
@@ -182,16 +214,26 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) {
 		SecretKey: getenv("SEALBOX_S3_SECRET_KEY"),
 		UseSSL:    getenv("SEALBOX_S3_USE_SSL") != "false",
 	}
+	if bc.Backend == "s3" {
+		if bc.S3.Endpoint == "" {
+			return fmt.Errorf("SEALBOX_S3_ENDPOINT is required for the s3 backend")
+		}
+		if bc.S3.Bucket == "" {
+			return fmt.Errorf("SEALBOX_S3_BUCKET is required for the s3 backend")
+		}
+	}
 	bc.JanitorInterval = 5 * time.Minute
 	if v := getenv("SEALBOX_JANITOR_INTERVAL"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil {
-			return
+			return fmt.Errorf("SEALBOX_JANITOR_INTERVAL %q: %w", v, err)
 		}
-		if d >= 0 && d <= time.Hour {
-			bc.JanitorInterval = d
+		if d < 0 || d > time.Hour {
+			return fmt.Errorf("SEALBOX_JANITOR_INTERVAL %q: want 0s (disabled) to 1h", v)
 		}
+		bc.JanitorInterval = d
 	}
+	return nil
 }
 
 // loadSecretLimits reads the §9 secret-limit env vars and validates each one
