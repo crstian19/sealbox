@@ -1,0 +1,18 @@
+suite: ingress
+templates:
+  - ingress.yaml
+tests:
+  - it: should not render ingress by default
+    set:
+      valkey.bundled.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render ingress when enabled
+    set:
+      valkey.bundled.enabled: true
+      ingress.enabled: true
+    asserts:
+      - isKind:
+          of: Ingress

@@ -153,6 +153,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		SPA:             web.Handler(),
 		Store:           st,
 		SecretConfig:    &secCfg,
+		Brand:           cfg.Brand,
 		Ready:           readyFn,
 		RateLimiter:     rl,
 		RateLimitConfig: rlCfg,

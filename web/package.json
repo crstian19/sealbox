@@ -4,7 +4,7 @@
 	"version": "0.0.1",
 	"scripts": {
 		"dev": "vite dev",
-		"build": "vite build",
+		"build": "vite build && touch build/.gitkeep",
 		"lint": "biome check .",
 		"lint:fix": "biome check --fix .",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",

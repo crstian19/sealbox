@@ -6,6 +6,8 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
@@ -52,6 +55,8 @@ type Deps struct {
 	SPA          http.Handler
 	Store        store.Store
 	SecretConfig *secret.Config
+	// Brand holds the instance branding (always present, with defaults).
+	Brand config.BrandConfig
 	// Ready probes the backing store with a short timeout. A non-nil error
 	// makes /readyz answer 503. Never called after BeginShutdown.
 	Ready func(ctx context.Context) error
@@ -70,12 +75,21 @@ const readyTimeout = 2 * time.Second
 // the slog logger, spa serves every path that no API or health route matches,
 // so client-side routes such as /s/<id> reach the SPA.
 func New(dep Deps) Handlers {
-	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.Ready, dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore)
+	return newHandlers(dep, nil)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
-// behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, readyFn func(context.Context) error, rl ratelimit.Limiter, rlCfg secret.RateLimitConfig, bs blob.Store) Handlers {
+// behind the same middleware stack without shipping them. The branding gets
+// its defaults here, so a zero Deps serves a plain sealbox.
+func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
+	if dep.Brand.Name == "" {
+		dep.Brand.Name = "sealbox"
+	}
+	if dep.Brand.DefaultLang == "" {
+		dep.Brand.DefaultLang = "en"
+	}
+	logger, spa, st, secCfg, readyFn := dep.Logger, dep.SPA, dep.Store, dep.SecretConfig, dep.Ready
+	rl, rlCfg, bs, brand := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -154,6 +168,21 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 			secret.MountFileRoutes(api, st, bs, *secCfg, rl, rlCfg)
 		}
 	})
+
+	// Brand routes: serve branding assets from in-memory content read at startup.
+	r.Get("/branding.json", func(w http.ResponseWriter, r *http.Request) {
+		serveBrandingJSON(w, r, brand)
+	})
+	r.Get("/brand/logo", func(w http.ResponseWriter, r *http.Request) {
+		serveBrandImage(w, r, brand.Logo, brand.LogoType)
+	})
+	r.Get("/brand/favicon", func(w http.ResponseWriter, r *http.Request) {
+		serveBrandImage(w, r, brand.Favicon, brand.FaviconType)
+	})
+	r.Get("/brand.css", func(w http.ResponseWriter, r *http.Request) {
+		serveBrandCSS(w, r, brand.CSS)
+	})
+
 	if extra != nil {
 		extra(r)
 	}
@@ -163,7 +192,7 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 
 // NewHTTPServer wraps h in an http.Server with timeouts that bound slow
 // clients. Large uploads (phase 2) will need per-route deadlines instead of
-// the global WriteTimeout. The header limit follows the protocol spec §9: 16 KiB,
+// the global WriteTimeout. The header limit follows spec §9: 16 KiB,
 // so oversized request headers get a 431 instead of eating memory. Errors
 // from the server go through the caller's slog logger, not stderr.
 func NewHTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
@@ -273,4 +302,80 @@ func routeLabel(r *http.Request) string {
 		return rc.RoutePattern()
 	}
 	return "spa"
+}
+
+// --- Brand handlers ---
+
+// brandingJSON is the /branding.json response shape.
+type brandingJSON struct {
+	Name        string `json:"name"`
+	DefaultLang string `json:"defaultLang"`
+	HasLogo     bool   `json:"hasLogo"`
+	HasFavicon  bool   `json:"hasFavicon"`
+	FooterLinks []struct {
+		Label string `json:"label"`
+		URL   string `json:"url"`
+	} `json:"footerLinks"`
+}
+
+// serveBrandingJSON serves /branding.json: the branding metadata the UI needs
+// at startup (name, default language, whether a logo/favicon is set, footer links).
+// Cache-Control: no-cache so a client revalidates on every load.
+func serveBrandingJSON(w http.ResponseWriter, _ *http.Request, brand config.BrandConfig) {
+	out := brandingJSON{
+		Name:        brand.Name,
+		DefaultLang: brand.DefaultLang,
+		HasLogo:     len(brand.Logo) > 0,
+		HasFavicon:  len(brand.Favicon) > 0,
+	}
+	for _, fl := range brand.FooterLinks {
+		out.FooterLinks = append(out.FooterLinks, struct {
+			Label string `json:"label"`
+			URL   string `json:"url"`
+		}{Label: fl.Label, URL: fl.URL})
+	}
+	body, err := json.Marshal(out)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(body)
+}
+
+// serveBrandImage serves /brand/logo or /brand/favicon. When the content is
+// empty, returns 404 (the UI falls back to the embedded sealbox mark).
+// Content-Type comes from the stored type string; ETag is the content hash.
+func serveBrandImage(w http.ResponseWriter, _ *http.Request, content []byte, contentType string) {
+	if len(content) == 0 {
+		http.NotFound(w, nil)
+		return
+	}
+	hash := sha256.Sum256(content)
+	etag := `"` + hex.EncodeToString(hash[:]) + `"`
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("ETag", etag)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// SVG files can carry scripts; the sandbox CSP prevents that.
+	if contentType == "image/svg+xml" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; sandbox")
+	}
+	_, _ = w.Write(content)
+}
+
+// serveBrandCSS serves /brand.css. When the CSS content is empty, returns
+// 200 with an empty body (the UI links it unconditionally; an empty sheet
+// is harmless and avoids a 404 in the console).
+func serveBrandCSS(w http.ResponseWriter, _ *http.Request, content []byte) {
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if len(content) > 0 {
+		hash := sha256.Sum256(content)
+		w.Header().Set("ETag", `"`+hex.EncodeToString(hash[:])+`"`)
+	}
+	_, _ = w.Write(content)
 }
