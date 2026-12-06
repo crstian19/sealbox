@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
 	"github.com/crstian19/sealbox/internal/config"
@@ -766,4 +768,69 @@ func generateTestBlob(t *testing.T, secretID, fileID []byte, plainLen int64) ([]
 		t.Fatalf("blob size %d, want %d", buf.Len(), paddedSize)
 	}
 	return buf.Bytes(), paddedSize
+}
+
+// TestAuthGuardsCreation verifies that when auth is on, POST /api/secrets
+// without a valid session returns 401 problem+json, while read routes work.
+func TestAuthGuardsCreation(t *testing.T) {
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	key := make([]byte, 32)
+	rand.Read(key)
+	sessionStore := auth.NewMemStore(12*time.Hour, 0, time.Now)
+	authCfg := &auth.Auth{
+		Mode:         "oidc",
+		OidcIssuer:   "https://id.example.com",
+		OidcClient:   "client-id",
+		OidcSecret:   "secret",
+		OidcScopes:   "openid email profile",
+		PublicURL:    "https://sealbox.example.com",
+		SessionKey:   key,
+		SessionStore: sessionStore,
+	}
+	h := New(Deps{
+		Logger:       logger,
+		SPA:          spaStub,
+		Store:        store.NewMemory(storetestClock{}),
+		SecretConfig: &secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour},
+		Auth:         authCfg,
+	})
+
+	// POST /api/secrets without session → 401.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", nil)
+	h.Public.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /api/secrets without session: status = %d, want 401", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q, want application/problem+json", ct)
+	}
+
+	// Read route (GET /api/secrets/{id}/meta) works without session.
+	// It will 404 (unknown id) but not 401.
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/secrets/AAAAAA/meta", nil)
+	h.Public.ServeHTTP(rec2, req2)
+	if rec2.Code == http.StatusUnauthorized {
+		t.Fatal("read route should not require a session")
+	}
+
+	// Every reader route stays open: reading, the envelope, status, burn and
+	// file download answer without a session (404 for an unknown id, never 401).
+	id := "AAAAAAAAAAAAAAAAAAAAAA"
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodPost, "/api/secrets/" + id + "/read"},
+		{http.MethodGet, "/api/secrets/" + id + "/envelope"},
+		{http.MethodGet, "/api/secrets/" + id + "/status"},
+		{http.MethodDelete, "/api/secrets/" + id},
+		{http.MethodGet, "/api/secrets/" + id + "/files/" + id},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), rt.method, rt.path, nil)
+		h.Public.ServeHTTP(rec, req)
+		if rec.Code == http.StatusUnauthorized {
+			t.Errorf("%s %s: 401 without a session; reading must never need login", rt.method, rt.path)
+		}
+	}
 }
