@@ -19,6 +19,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 )
@@ -64,7 +65,7 @@ func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Han
 			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
 		})
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, s, cfg)
+		Register(apiHuma, s, cfg, nil, RateLimitConfig{})
 	})
 	return s, r
 }
@@ -93,7 +94,7 @@ func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config)
 			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
 		})
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, cfg)
+		Register(apiHuma, st, cfg, nil, RateLimitConfig{})
 	})
 	return r
 }
@@ -1134,5 +1135,172 @@ func TestReserveNilBodyUsesDefaults(t *testing.T) {
 	}
 	if body.Limits.DefaultExpirySec != int(cfg.DefaultExpiry.Seconds()) {
 		t.Errorf("nil body default_expiry_seconds = %d, want %d", body.Limits.DefaultExpirySec, int(cfg.DefaultExpiry.Seconds()))
+	}
+}
+
+// testServerWithLimiter builds the same stack as testServerWithStore plus the
+// client-IP middleware and a limiter, with the §9 secret defaults.
+func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
+	t.Helper()
+	st := store.NewMemory(clk)
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(WithRequest)
+		api.Use(WithClientIP(rlCfg.TrustedProxies))
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		Register(humachi.New(api, hc), st, defaultTestConfig, rl, rlCfg)
+	})
+	return r
+}
+
+func doFrom(h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), method, path, rd)
+	req.RemoteAddr = ip + ":40000"
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func assert429(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429; body %s", rec.Code, rec.Body.String())
+	}
+	if ra := rec.Header().Get("Retry-After"); ra == "" || ra == "0" {
+		t.Fatalf("Retry-After = %q, want a positive number of seconds", ra)
+	}
+}
+
+func TestCreatePerIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{CreatePerIP: 3, PendingTTL: store.PendingTTL})
+	for i := range 3 {
+		if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+			t.Fatalf("reserve %d: %d", i, rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil))
+	// Another IP has its own quota; a spoofed X-Forwarded-For changes nothing.
+	if rec := doFrom(h, "198.51.100.2", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("other IP: %d", rec.Code)
+	}
+	assert429(t, doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, map[string]string{"X-Forwarded-For": "203.0.113.9"}))
+	clk.now = clk.now.Add(time.Hour)
+	if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("after the window: %d", rec.Code)
+	}
+}
+
+func TestPendingPerIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{PendingPerIP: 2, PendingTTL: store.PendingTTL})
+	// setupReady reserves and completes from the default httptest address,
+	// so completed reservations give their slot back.
+	for range 5 {
+		setupReady(t, clk, h, 1)
+	}
+	// Two abandoned reservations fill the quota for this IP.
+	for range 2 {
+		if rec := doFrom(h, "192.0.2.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+			t.Fatalf("reserve: %d", rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "192.0.2.1", http.MethodPost, "/api/secrets", `{}`, nil))
+	clk.now = clk.now.Add(store.PendingTTL)
+	if rec := doFrom(h, "192.0.2.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("after the pending window: %d", rec.Code)
+	}
+}
+
+func TestMetaAndStatusPerIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{MetaPerMinute: 2})
+	path := "/api/secrets/" + encode(randomID())
+	auth := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	doFrom(h, "198.51.100.3", http.MethodGet, path+"/meta", "", auth)
+	doFrom(h, "198.51.100.3", http.MethodGet, path+"/status", "", auth)
+	assert429(t, doFrom(h, "198.51.100.3", http.MethodGet, path+"/meta", "", auth))
+}
+
+func TestReadPerTokenAndIP(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{ReadPerMinute: 2})
+	path := "/api/secrets/" + encode(randomID()) + "/read"
+	auth := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	for range 2 {
+		if rec := doFrom(h, "198.51.100.4", http.MethodPost, path, "", auth); rec.Code != http.StatusNotFound {
+			t.Fatalf("read: %d", rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "198.51.100.4", http.MethodPost, path, "", auth))
+}
+
+// Only failed reads count, so a recipient reading a 3-view secret is never
+// locked out by its own successful reads (§5).
+func TestFailedReadsCountOnlyFailures(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 2})
+	sec := setupReady(t, clk, h, 3)
+	good := map[string]string{"Authorization": "Sealbox " + encode(sec.readToken)}
+	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	path := "/api/secrets/" + encode(sec.id) + "/read"
+
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("first good read: %d", rec.Code)
+	}
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("second good read: %d (successful reads must not count)", rec.Code)
+	}
+	for range 2 {
+		doFrom(h, "198.51.100.6", http.MethodPost, path, "", bad)
+	}
+	// The id is locked for everyone, the real holder included.
+	assert429(t, doFrom(h, "198.51.100.5", http.MethodPost, path, "", good))
+	clk.now = clk.now.Add(time.Minute)
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("good read after the window: %d", rec.Code)
+	}
+}
+
+// A 429 for an existing id is byte-identical to one for an unknown id, so the
+// limiter never reveals existence (§9).
+func TestRateLimit429ByteIdentical(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 1})
+	sec := setupReady(t, clk, h, 1)
+	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	lockAndRead := func(id []byte) *httptest.ResponseRecorder {
+		path := "/api/secrets/" + encode(id) + "/read"
+		doFrom(h, "198.51.100.7", http.MethodPost, path, "", bad)
+		return doFrom(h, "198.51.100.7", http.MethodPost, path, "", bad)
+	}
+	a, b := lockAndRead(sec.id), lockAndRead(randomID())
+	assert429(t, a)
+	assert429(t, b)
+	if a.Body.String() != b.Body.String() || a.Header().Get("Content-Type") != b.Header().Get("Content-Type") {
+		t.Fatalf("429 differs:\nexisting: %s\nunknown:  %s", a.Body.String(), b.Body.String())
+	}
+}
+
+// Retry-After is rounded up, never 0, even with less than a second left.
+func TestRetryAfterRoundsUp(t *testing.T) {
+	err := rateLimitError(300 * time.Millisecond)
+	var se huma.HeadersError
+	if !errors.As(err, &se) || se.GetHeaders().Get("Retry-After") != "1" {
+		t.Fatalf("Retry-After for 300ms = %v, want 1", err)
 	}
 }
