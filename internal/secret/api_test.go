@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
@@ -1302,5 +1306,178 @@ func TestRetryAfterRoundsUp(t *testing.T) {
 	var se huma.HeadersError
 	if !errors.As(err, &se) || se.GetHeaders().Get("Retry-After") != "1" {
 		t.Fatalf("Retry-After for 300ms = %v, want 1", err)
+	}
+}
+
+// fileTestServer builds a router with the file upload/download routes mounted
+// alongside the secret routes, for file round-trip tests.
+func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) http.Handler {
+	t.Helper()
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
+		api.Use(WithRequest)
+		api.Use(WithClientIP(nil))
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
+		})
+		apiHuma := humachi.New(api, hc)
+		Register(apiHuma, st, bs, cfg, nil, RateLimitConfig{})
+		h := &handler{st: st, bs: bs, cfg: cfg}
+		api.Put("/secrets/{id}/files/{file_id}", h.Upload)
+		api.Get("/secrets/{id}/files/{file_id}", h.Download)
+	})
+	return r
+}
+
+// fileConfig returns a Config with file limits for testing.
+func fileConfig() Config {
+	c := defaultTestConfig
+	c.MaxFileBytes = 10 << 20
+	c.MaxFiles = 5
+	c.MaxUploadBytes = 128 << 20
+	return c
+}
+
+// TestFileRoundTrip is the full file round trip: reserve with a declared file,
+// upload the blob produced by suite1.NewFileEncryptor, complete, read (get
+// the download grant), download, and decrypt.
+func TestFileRoundTrip(t *testing.T) {
+	clk := &fakeClock{now: time.Now()}
+	st := store.NewMemory(clk)
+	tmpDir := t.TempDir()
+	bs := fsblob.New(tmpDir)
+	cfg := fileConfig()
+
+	r := fileTestServer(t, st, bs, cfg)
+	ctx := context.Background()
+
+	// 1. Reserve a secret with a declared file.
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	paddedSize := int64(16 + 256 + 16) // minimum: 16 nonce + 256 padded + 16 tag
+
+	reserveBodyMap := map[string]any{
+		"files": []map[string]any{
+			{"file_id": encode(fileID), "padded_size": int(paddedSize)},
+		},
+	}
+	body, _ := json.Marshal(reserveBodyMap)
+	rec := do(r, http.MethodPost, "/api/secrets", bytes.NewReader(body), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var reserveOut struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	decode(t, rec, &reserveOut)
+	secretIDBytes := decodeB64(reserveOut.ID)
+	creatorToken := decodeB64(reserveOut.CreatorToken)
+
+	// 2. Upload the file blob BEFORE completing (MarkFileUploaded only works
+	// while pending, §3.1 step 4).
+	root := bytes.Repeat([]byte{0x01}, 32)
+	srv := bytes.Repeat([]byte{0x02}, 32)
+	plainLen := int64(100)
+	var blobBuf bytes.Buffer
+	enc, err := suite1.NewFileEncryptor(root, srv, secretIDBytes, fileID, &blobBuf, plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := bytes.Repeat([]byte("X"), int(plainLen))
+	if _, err := enc.Write(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	blobBytes := blobBuf.Bytes()
+	if int64(len(blobBytes)) != paddedSize {
+		t.Fatalf("blob size %d, want %d", len(blobBytes), paddedSize)
+	}
+
+	uploadPath := "/api/secrets/" + encode(secretIDBytes) + "/files/" + encode(fileID)
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", paddedSize))
+	req.Header.Set("Authorization", "Sealbox "+encode(creatorToken))
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Complete the secret.
+	lookupHash := bytes.Repeat([]byte{0xBB}, 32)
+	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	readHash := sha256.Sum256(readToken)
+	env := bytes.Repeat([]byte{0xDD}, 48)
+	completeBodyMap := map[string]any{
+		"lookup_hash": encode(lookupHash),
+		"read_hash":   encode(readHash[:]),
+		"envelope":    encode(env),
+	}
+	body, _ = json.Marshal(completeBodyMap)
+	rec = do(r, http.MethodPut, "/api/secrets/"+encode(secretIDBytes), bytes.NewReader(body), map[string]string{
+		"Authorization": "Sealbox " + encode(creatorToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Read to get download grants.
+	rec = do(r, http.MethodPost, "/api/secrets/"+encode(secretIDBytes)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(readToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var readOut struct {
+		FileGrants []struct {
+			Token  string `json:"token"`
+			FileID string `json:"file_id"`
+		} `json:"file_grants"`
+	}
+	decode(t, rec, &readOut)
+	if len(readOut.FileGrants) == 0 {
+		t.Fatal("no file grants in read response")
+	}
+	downloadGrant := decodeB64(readOut.FileGrants[0].Token)
+
+	// 5. Download the file.
+	rec = do(r, http.MethodGet, uploadPath, nil, map[string]string{
+		"Authorization": "Sealbox " + encode(downloadGrant),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	gotBlob := rec.Body.Bytes()
+	if !bytes.Equal(gotBlob, blobBytes) {
+		t.Fatalf("downloaded blob mismatch: len %d vs %d", len(gotBlob), len(blobBytes))
+	}
+
+	// 6. Decrypt.
+	dec, err := suite1.NewFileDecryptor(root, srv, secretIDBytes, fileID, plainLen, bytes.NewReader(gotBlob))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPlain, err := io.ReadAll(dec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotPlain, plain) {
+		t.Fatalf("decrypted plaintext mismatch: %d bytes", len(gotPlain))
 	}
 }
