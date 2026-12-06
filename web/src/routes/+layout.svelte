@@ -1,6 +1,7 @@
 <script lang="ts">
 import '../app.css'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
+import Mark from '#lib/Mark.svelte'
 
 let { children } = $props()
 </script>
@@ -13,10 +14,7 @@ let { children } = $props()
 <div class="shell">
 	<header>
 		<a class="brand" href="/" aria-label={t('appName')}>
-			<svg class="mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-				<rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6" />
-				<path d="M3.8 6.5 12 13l8.2-6.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
-			</svg>
+			<span class="mark"><Mark /></span>
 			<span>{t('appName')}</span>
 		</a>
 		<label class="lang">
@@ -33,7 +31,8 @@ let { children } = $props()
 	</main>
 
 	<footer>
-		{t('footer')} · <a href="https://sealbox.fyi" rel="noopener noreferrer">sealbox</a>
+		<span>{t('footer')}</span>
+		<a class="sig" href="https://sealbox.fyi" rel="noopener noreferrer"><Mark size={14} />sealbox</a>
 	</footer>
 </div>
 
@@ -79,13 +78,28 @@ let { children } = $props()
 		padding: clamp(16px, 6vh, 64px) 16px 48px;
 	}
 	footer {
-		text-align: center;
+		display: flex;
+		justify-content: center;
+		align-items: center;
+		gap: 10px;
+		flex-wrap: wrap;
 		padding: 24px 16px 32px;
 		font-size: 13px;
 		color: var(--text-faint);
 	}
-	footer a {
-		color: inherit;
+	.sig {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		color: var(--text-muted);
+		text-decoration: none;
+		font-weight: 500;
+	}
+	.sig:hover {
+		color: var(--text);
+	}
+	.mark {
+		display: inline-flex;
 	}
 	.sr-only {
 		position: absolute;

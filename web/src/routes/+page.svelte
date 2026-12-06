@@ -18,7 +18,20 @@ let busy = $state(false)
 let error = $state('')
 let created = $state<Created | null>(null)
 
-let tooLong = $derived(new TextEncoder().encode(text).length > MAX_TEXT)
+let bytes = $derived(new TextEncoder().encode(text).length)
+let tooLong = $derived(bytes > MAX_TEXT)
+// Show what is left only near the limit, so the field stays quiet otherwise.
+let nearLimit = $derived(bytes > MAX_TEXT * 0.8)
+const isMac =
+	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const shortcutKeys = isMac ? '⌘ Enter' : 'Ctrl Enter'
+
+function onKeydown(e: KeyboardEvent) {
+	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+		e.preventDefault()
+		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
+	}
+}
 let canSubmit = $derived(
 	text.trim().length > 0 &&
 		!tooLong &&
@@ -63,7 +76,7 @@ const fmtWhen = (d: Date) =>
 </script>
 
 {#if created}
-	<section class="card stack" aria-labelledby="ready-title">
+	<section class="card stack appear" aria-labelledby="ready-title">
 		<div>
 			<h1 id="ready-title">{t('readyTitle')}</h1>
 			<p class="lead">
@@ -76,6 +89,11 @@ const fmtWhen = (d: Date) =>
 
 		<CopyField id="link" label={t('copyLink')} value={created.link} primary />
 
+		<div class="manage">
+			<CopyField id="manage" label={t('manageTitle')} value={created.manageLink} />
+			<p class="hint">{t('manageLead')}</p>
+		</div>
+
 		<details class="more">
 			<summary><Icon name="key" />{t('splitTitle')}</summary>
 			<div class="stack inner">
@@ -85,19 +103,11 @@ const fmtWhen = (d: Date) =>
 			</div>
 		</details>
 
-		<details class="more">
-			<summary><Icon name="eye" />{t('manageTitle')}</summary>
-			<div class="stack inner">
-				<p class="hint">{t('manageLead')}</p>
-				<CopyField id="manage" label={t('manageTitle')} value={created.manageLink} />
-			</div>
-		</details>
-
 		<hr class="divider" />
 		<button class="btn btn-secondary" type="button" onclick={reset}>{t('newSecret')}</button>
 	</section>
 {:else}
-	<form class="card stack" onsubmit={submit} aria-labelledby="create-title" novalidate>
+	<form class="card stack appear" onsubmit={submit} aria-labelledby="create-title" novalidate>
 		<div>
 			<h1 id="create-title">{t('createTitle')}</h1>
 			<p class="lead">{t('createLead')}</p>
@@ -114,11 +124,14 @@ const fmtWhen = (d: Date) =>
 				spellcheck="false"
 				autocomplete="off"
 				aria-invalid={tooLong}
-				aria-describedby={tooLong ? 'secret-error' : undefined}
+				aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
+				onkeydown={onKeydown}
 				required
 			></textarea>
 			{#if tooLong}
 				<p id="secret-error" class="hint danger">{t('tooLong', { n: MAX_TEXT })}</p>
+			{:else if nearLimit}
+				<p id="secret-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT - bytes })}</p>
 			{/if}
 		</div>
 
@@ -163,6 +176,7 @@ const fmtWhen = (d: Date) =>
 		<button class="btn btn-primary btn-block" type="submit" disabled={!canSubmit} aria-busy={busy}>
 			{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('createButton')}{/if}
 		</button>
+		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
 	</form>
 {/if}
 
@@ -237,14 +251,29 @@ const fmtWhen = (d: Date) =>
 		margin-top: 12px;
 	}
 	.more {
-		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
+		border-top: 1px solid var(--border);
+		margin: 0 calc(-1 * clamp(20px, 4vw, 32px));
+		padding: 0 clamp(20px, 4vw, 32px);
+	}
+	.manage .hint {
+		margin-top: 8px;
+	}
+	.shortcut {
+		margin-top: -10px;
+		text-align: center;
+		font-size: 12px;
+		color: var(--text-faint);
+	}
+	@media (hover: none) {
+		.shortcut {
+			display: none;
+		}
 	}
 	.more summary {
 		display: flex;
 		align-items: center;
 		gap: 10px;
-		padding: 12px 14px;
+		padding: 14px 0;
 		font-size: 14px;
 		font-weight: 500;
 		cursor: pointer;
@@ -268,7 +297,7 @@ const fmtWhen = (d: Date) =>
 		transform: rotate(-135deg);
 	}
 	.more .inner {
-		padding: 0 14px 14px;
+		padding: 0 0 16px;
 		gap: 14px;
 	}
 	.more .hint {

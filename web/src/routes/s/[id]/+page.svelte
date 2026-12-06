@@ -124,11 +124,11 @@ async function copySecret() {
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
-	<section class="card status" aria-live="polite">
+	<section class="card status appear" aria-live="polite">
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'needKey'}
-	<form class="card stack" onsubmit={submitKey} aria-labelledby="key-title" novalidate>
+	<form class="card stack appear" onsubmit={submitKey} aria-labelledby="key-title" novalidate>
 		<div>
 			<h1 id="key-title">{t('revealTitle')}</h1>
 			<p class="lead">{t('keyNeeded')}</p>
@@ -150,7 +150,7 @@ async function copySecret() {
 		<button class="btn btn-primary btn-block" type="submit" disabled={!keyInput.trim()}><Icon name="key" />{t('keyContinue')}</button>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card stack" onsubmit={reveal} aria-labelledby="reveal-title">
+	<form class="card stack appear" onsubmit={reveal} aria-labelledby="reveal-title">
 		<div>
 			<h1 id="reveal-title">{t('revealTitle')}</h1>
 			{#if meta}
@@ -185,17 +185,16 @@ async function copySecret() {
 		</button>
 	</form>
 {:else if phase === 'revealed'}
-	<section class="card stack" aria-labelledby="secret-title">
+	<section class="card stack appear" aria-labelledby="secret-title">
 		<h1 id="secret-title">{t('secretRevealed')}</h1>
-		<pre id="secret-text" class="secret mono" >{secret}</pre>
+		<pre id="secret-text" class="secret mono unveil">{secret}</pre>
 		<button class="btn btn-primary" type="button" onclick={copySecret}>
 			<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copySecret')}
 		</button>
-		<p class="hint" role="status">{viewsLeft === 0 ? t('revealedGone') : t('revealedLeft', { n: viewsLeft })}</p>
+		<p class="hint" role="status">{viewsLeft === 0 ? t('revealedGone') : viewsLeft === 1 ? t('revealedLeftOne') : t('revealedLeft', { n: viewsLeft })}</p>
 	</section>
 {:else}
-	<section class="card stack" aria-labelledby="gone-title">
-		<div class="gone-icon" aria-hidden="true"><Icon name="shield" size={20} /></div>
+	<section class="card stack appear" aria-labelledby="gone-title">
 		<div>
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
@@ -214,6 +213,16 @@ async function copySecret() {
 	.danger {
 		color: var(--danger);
 	}
+	/* The secret wipes in from the left once, then is plain selectable text. */
+	.unveil {
+		animation: unveil 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+	}
+	@keyframes unveil {
+		from {
+			clip-path: inset(0 100% 0 0);
+			filter: blur(3px);
+		}
+	}
 	.secret {
 		margin: 0;
 		padding: 16px;
@@ -225,15 +234,5 @@ async function copySecret() {
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
-	}
-	.gone-icon {
-		width: 40px;
-		height: 40px;
-		display: grid;
-		place-items: center;
-		border-radius: 10px;
-		background: var(--surface-sunken);
-		border: 1px solid var(--border);
-		color: var(--text-muted);
 	}
 </style>

@@ -85,29 +85,35 @@ const fmt = (d: Date | null) =>
 				timeStyle: 'short',
 			}).format(d)
 		: t('never')
+// A secret with no views left is already gone from the server (spec §6.1):
+// offering to delete it would contradict what the reader was told.
+let consumed = $derived(
+	status !== null && status.state === 'read' && status.viewsLeft === 0,
+)
 let canBurn = $derived(
 	status !== null &&
+		!consumed &&
 		(status.state === 'ready' ||
 			status.state === 'pending' ||
-			(status.state === 'read' && !status.burnedAt)),
+			status.state === 'read'),
 )
 </script>
 
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if gone}
-	<section class="card stack" aria-labelledby="gone-title">
+	<section class="card stack appear" aria-labelledby="gone-title">
 		<h1 id="gone-title">{t('goneTitle')}</h1>
 		<p class="lead">{t('manageGone')}</p>
 		<a class="btn btn-secondary" href="/">{t('createTitle')}</a>
 	</section>
 {:else if loading && !status}
-	<section class="card status" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>
+	<section class="card status appear" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>
 {:else if status}
-	<section class="card stack" aria-labelledby="manage-title">
+	<section class="card stack appear" aria-labelledby="manage-title">
 		<div class="head">
 			<h1 id="manage-title">{t('manageHeading')}</h1>
-			<span class="badge" data-state={status.state}>{stateLabel[status.state]()}</span>
+			<span class="badge" data-state={status.state}>{consumed ? t('stateReadGone') : stateLabel[status.state]()}</span>
 		</div>
 
 		<dl class="facts tabular">

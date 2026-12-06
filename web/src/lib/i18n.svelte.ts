@@ -17,6 +17,7 @@ const en = {
 	passwordOptional: 'optional',
 	passwordHint: 'The recipient will need it too. Send it another way.',
 	createButton: 'Create link',
+	shortcut: 'or press {keys}',
 	creating: 'Encrypting…',
 	tooLong: 'This secret is too long. The limit is {n} characters.',
 	createFailed: 'The secret could not be created. Try again in a moment.',
@@ -37,15 +38,15 @@ const en = {
 	readyTimes: '{n} times',
 	copy: 'Copy',
 	copied: 'Copied',
-	copyLink: 'Copy link',
+	copyLink: 'Link',
 	splitTitle: 'Send the link and the key separately',
 	splitLead:
 		'Safer: send each through a different channel, for example the link by email and the key by chat.',
 	linkNoKey: 'Link without key',
 	keyOnly: 'Key',
-	manageTitle: 'Check or delete it later',
+	manageTitle: 'Manage link',
 	manageLead:
-		'Keep this private link to see whether the secret was read, or delete it now.',
+		'Keep this private link to see whether the secret was read or to delete it. It is shown only once.',
 	newSecret: 'Share another secret',
 
 	revealTitle: 'Someone shared a secret with you',
@@ -65,7 +66,8 @@ const en = {
 	secretRevealed: 'Here is your secret',
 	revealedGone:
 		'This was the last view: the secret has been deleted from the server.',
-	revealedLeft: 'It can be opened {n} more time(s) until it expires.',
+	revealedLeftOne: 'It can be opened one more time until it expires.',
+	revealedLeft: 'It can be opened {n} more times until it expires.',
 	copySecret: 'Copy secret',
 	goneTitle: 'This secret is not available',
 	goneLead:
@@ -75,6 +77,8 @@ const en = {
 	manageHeading: 'Secret status',
 	stateReady: 'Not opened yet',
 	stateRead: 'Opened',
+	stateReadGone: 'Opened · deleted from the server',
+	charsLeft: '{n} characters left',
 	statePending: 'Being created',
 	stateBurned: 'Deleted',
 	stateExpired: 'Expired',
@@ -111,6 +115,7 @@ const es: Partial<Record<Key, string>> = {
 	passwordHint:
 		'Quien lo reciba también la necesitará. Envíasela por otra vía.',
 	createButton: 'Crear enlace',
+	shortcut: 'o pulsa {keys}',
 	creating: 'Cifrando…',
 	tooLong: 'El secreto es demasiado largo. El límite es de {n} caracteres.',
 	createFailed:
@@ -132,15 +137,15 @@ const es: Partial<Record<Key, string>> = {
 	readyTimes: '{n} veces',
 	copy: 'Copiar',
 	copied: 'Copiado',
-	copyLink: 'Copiar enlace',
+	copyLink: 'Enlace',
 	splitTitle: 'Envía el enlace y la clave por separado',
 	splitLead:
 		'Más seguro: manda cada uno por un canal distinto, por ejemplo el enlace por correo y la clave por chat.',
 	linkNoKey: 'Enlace sin clave',
 	keyOnly: 'Clave',
-	manageTitle: 'Consúltalo o bórralo después',
+	manageTitle: 'Enlace de gestión',
 	manageLead:
-		'Guarda este enlace privado para ver si se ha leído o borrarlo ya.',
+		'Guarda este enlace privado para ver si se ha leído o para borrarlo. Solo se muestra una vez.',
 	newSecret: 'Compartir otro secreto',
 
 	revealTitle: 'Alguien ha compartido un secreto contigo',
@@ -160,7 +165,8 @@ const es: Partial<Record<Key, string>> = {
 	keyInvalid: 'Eso no parece una clave de sealbox. Tiene 43 caracteres.',
 	secretRevealed: 'Aquí tienes tu secreto',
 	revealedGone: 'Era la última vista: el secreto se ha borrado del servidor.',
-	revealedLeft: 'Se puede abrir {n} vez/veces más hasta que caduque.',
+	revealedLeftOne: 'Se puede abrir una vez más hasta que caduque.',
+	revealedLeft: 'Se puede abrir {n} veces más hasta que caduque.',
 	copySecret: 'Copiar secreto',
 	goneTitle: 'Este secreto no está disponible',
 	goneLead:
@@ -170,6 +176,8 @@ const es: Partial<Record<Key, string>> = {
 	manageHeading: 'Estado del secreto',
 	stateReady: 'Aún sin abrir',
 	stateRead: 'Abierto',
+	stateReadGone: 'Abierto · borrado del servidor',
+	charsLeft: 'Quedan {n} caracteres',
 	statePending: 'Creándose',
 	stateBurned: 'Borrado',
 	stateExpired: 'Caducado',
