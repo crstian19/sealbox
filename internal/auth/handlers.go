@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -13,6 +14,19 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
 )
+
+// maxResponseSize is the limit for provider response bodies (1 MiB).
+const maxResponseSize = 1 * 1024 * 1024
+
+// httpClient is a shared HTTP client with a 10s timeout for all provider calls.
+var httpClient = &http.Client{
+	Timeout: 10 * time.Second,
+}
+
+// limitBody wraps resp.Body in io.LimitReader to prevent unbounded reads.
+func limitBody(resp *http.Response) io.Reader {
+	return io.LimitReader(resp.Body, maxResponseSize)
+}
 
 // Handlers registers the auth routes on the given mux. It must be called
 // after the session store and auth config are set. logger receives the debug
@@ -248,17 +262,20 @@ func (h *Handlers) exchangeGitHubCode(ctx context.Context, code string) (string,
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "sealbox")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("github: token exchange status %d", resp.StatusCode)
+	}
 
 	var result struct {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.NewDecoder(limitBody(resp)).Decode(&result); err != nil {
 		return "", err
 	}
 	if result.Error != "" {

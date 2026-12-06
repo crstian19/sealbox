@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -723,14 +724,14 @@ func (a *Auth) isGitHubOrgMember(ctx context.Context, token string) bool {
 // user's access token. GET /user/memberships/orgs/{org} returns 200 with
 // state=active for members, 404 for non-members.
 func (a *Auth) isGitHubMember(ctx context.Context, token, org string) bool {
-	url := fmt.Sprintf("https://api.github.com/user/memberships/orgs/%s", url.PathEscape(org))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	u := fmt.Sprintf("https://api.github.com/user/memberships/orgs/%s", url.PathEscape(org))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return false
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "sealbox")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return false
 	}
@@ -742,7 +743,7 @@ func (a *Auth) isGitHubMember(ctx context.Context, token, org string) bool {
 	var membership struct {
 		State string `json:"state"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&membership); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&membership); err != nil {
 		return false
 	}
 	return membership.State == "active"
@@ -771,13 +772,13 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "sealbox")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", false, 0, "", fmt.Errorf("github: user: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 	var ghUser GitHubUserInfo
-	if err := json.NewDecoder(resp.Body).Decode(&ghUser); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&ghUser); err != nil {
 		return "", false, 0, "", fmt.Errorf("github: parse user: %w", err)
 	}
 
@@ -788,14 +789,14 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 	}
 	emailsReq.Header.Set("Authorization", "Bearer "+token)
 	emailsReq.Header.Set("User-Agent", "sealbox")
-	emailsResp, err := http.DefaultClient.Do(emailsReq)
+	emailsResp, err := httpClient.Do(emailsReq)
 	if err != nil {
 		return "", false, 0, "", fmt.Errorf("github: emails: %w", err)
 	}
 	defer emailsResp.Body.Close() //nolint:errcheck
 
 	var emails []GitHubEmail
-	if err := json.NewDecoder(emailsResp.Body).Decode(&emails); err != nil {
+	if err := json.NewDecoder(io.LimitReader(emailsResp.Body, maxResponseSize)).Decode(&emails); err != nil {
 		return "", false, 0, "", fmt.Errorf("github: parse emails: %w", err)
 	}
 
