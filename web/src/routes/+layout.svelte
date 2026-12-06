@@ -16,7 +16,7 @@ loadBranding()
 	<title>{brandingData.name}</title>
 	<meta name="referrer" content="no-referrer" />
 	{#if brandingData.hasFavicon}
-		<link rel="icon" href="/brand/favicon" type="image/svg+xml" />
+		<link rel="icon" href="/brand/favicon" />
 	{/if}
 	<link rel="stylesheet" href="/brand.css" />
 </svelte:head>
@@ -44,7 +44,7 @@ loadBranding()
 	</main>
 
 	<footer>
-		{#each brandingData.footerLinks as link (link.url)}
+		{#each brandingData.footerLinks as link, i (i)}
 			<a href={link.url} rel="noopener noreferrer">{link.label}</a>
 		{/each}
 		<span>{t('footer')}</span>

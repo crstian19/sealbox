@@ -273,6 +273,11 @@ func TestLoadBrand(t *testing.T) {
 	if err := os.WriteFile(badSvgPath, []byte("<svg><broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Valid XML whose root is not <svg> (it only mentions <svg> inside).
+	htmlSvgPath := dir + "/html.svg"
+	if err := os.WriteFile(htmlSvgPath, []byte(`<html><body><svg/><script>alert(1)</script></body></html>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	// Over-limit files: 257 KiB PNG-shaped and 33 KiB CSS.
 	bigLogoPath := dir + "/big-logo.png"
 	if err := os.WriteFile(bigLogoPath, append(append([]byte{}, pngData...), make([]byte, 256*1024+1)...), 0o600); err != nil {
@@ -380,6 +385,12 @@ func TestLoadBrand(t *testing.T) {
 			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_FAVICON": badSvgPath},
 			wantErr: true,
 			errText: "valid XML",
+		},
+		{
+			name:    "xml with a non-svg root is rejected",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_LOGO": htmlSvgPath},
+			wantErr: true,
+			errText: "root element must be <svg>",
 		},
 		{
 			name:    "a file that is none of png webp svg is rejected",

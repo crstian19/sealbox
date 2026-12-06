@@ -444,10 +444,13 @@ func readBrandImage(path string, maxSize int) (brandImage, error) {
 		// SVG is text: parse it as XML so a PNG renamed .svg, or any other
 		// file that merely contains "<svg", fails at startup.
 		var probe struct {
-			Data []byte `xml:",any"`
+			XMLName xml.Name
 		}
 		if err := xml.Unmarshal(data, &probe); err != nil {
 			return brandImage{}, fmt.Errorf("SEALBOX brand file %s: svg must be valid XML: %w", path, err)
+		}
+		if probe.XMLName.Local != "svg" {
+			return brandImage{}, fmt.Errorf("SEALBOX brand file %s: svg root element must be <svg>", path)
 		}
 		return brandImage{contentType: "image/svg+xml", content: data}, nil
 	default:
