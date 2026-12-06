@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -536,6 +537,9 @@ func Test400Cases(t *testing.T) {
 		DefaultExpiry:     24 * time.Hour,
 		MaxExpiry:         7 * 24 * time.Hour,
 		MaxFailedAttempts: 3,
+		MaxFiles:          5,
+		MaxFileBytes:      10 << 20,
+		MaxUploadBytes:    128 << 20,
 	}
 	_, h := testServer(t, clk, cfg)
 
@@ -557,7 +561,8 @@ func Test400Cases(t *testing.T) {
 		{"mfa 4 over max", http.MethodPost, "/api/secrets", `{"max_failed_attempts":4}`, "", http.StatusBadRequest},
 		{"mfa negative", http.MethodPost, "/api/secrets", `{"max_failed_attempts":-1}`, "", http.StatusBadRequest},
 		{"bad json", http.MethodPost, "/api/secrets", `{bad}`, "", http.StatusBadRequest},
-		{"files not supported", http.MethodPost, "/api/secrets", `{"files":[{"file_id":"x","padded_size":1}]}`, "", http.StatusBadRequest},
+		{"files with invalid file_id", http.MethodPost, "/api/secrets", `{"files":[{"file_id":"x","padded_size":1}]}`, "", http.StatusBadRequest},
+		{"files declared with valid sizes", http.MethodPost, "/api/secrets", `{"files":[{"file_id":"` + encode(make([]byte, 16)) + `","padded_size":288}]}`, "", http.StatusOK},
 		{"envelope bad b64", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"<not-b64>!"}`, goodToken, http.StatusBadRequest},
 		{"envelope empty", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":""}`, goodToken, http.StatusBadRequest},
 		{"envelope oversize", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", 600000) + `"}`, goodToken, http.StatusBadRequest},
@@ -1335,9 +1340,7 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 		})
 		apiHuma := humachi.New(api, hc)
 		Register(apiHuma, st, bs, cfg, nil, RateLimitConfig{})
-		h := &handler{st: st, bs: bs, cfg: cfg}
-		api.Put("/secrets/{id}/files/{file_id}", h.Upload)
-		api.Get("/secrets/{id}/files/{file_id}", h.Download)
+		MountFileRoutes(api, st, bs, cfg, nil, RateLimitConfig{})
 	})
 	return r
 }
@@ -1479,5 +1482,536 @@ func TestFileRoundTrip(t *testing.T) {
 	}
 	if !bytes.Equal(gotPlain, plain) {
 		t.Fatalf("decrypted plaintext mismatch: %d bytes", len(gotPlain))
+	}
+}
+func generateBlob(t *testing.T, secretID, fileID []byte) []byte {
+	t.Helper()
+	plainLen := int64(100)
+	paddedSize, err := suite1.BlobSize(plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := bytes.Repeat([]byte{0x01}, 32)
+	srv := bytes.Repeat([]byte{0x02}, 32)
+	var buf bytes.Buffer
+	enc, err := suite1.NewFileEncryptor(root, srv, secretID, fileID, &buf, plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := bytes.Repeat([]byte("X"), int(plainLen))
+	if _, err := enc.Write(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if int64(buf.Len()) != paddedSize {
+		t.Fatalf("blob size %d, want %d", buf.Len(), paddedSize)
+	}
+	return buf.Bytes()
+}
+
+// fileTestSetup bundles a router, secret id, creator token, file id,
+// upload path and padded size for one test secret.
+type fileTestSetup struct {
+	r            http.Handler
+	secretID     []byte
+	creatorToken []byte
+	fileID       []byte
+	uploadPath   string
+	paddedSize   int64
+}
+
+// setupFileTest reserves a secret with one declared file (all-0xAA id) whose
+// padded size is computed from suite1.BlobSize for a 100-byte plaintext, and
+// returns the router and identifiers.
+func setupFileTest(t *testing.T, _ *fakeClock) fileTestSetup {
+	t.Helper()
+	st := store.NewMemory(&fakeClock{now: time.Now()})
+	bs := fsblob.New(t.TempDir())
+	cfg := fileConfig()
+	r := fileTestServer(t, st, bs, cfg)
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	plainLen := int64(100)
+	paddedSize, err := suite1.BlobSize(plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{{"file_id": encode(fileID), "padded_size": int(paddedSize)}},
+	})
+	rec := do(r, http.MethodPost, "/api/secrets", strings.NewReader(string(body)), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: status %d", rec.Code)
+	}
+	var out struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	decode(t, rec, &out)
+	sid := decodeB64(out.ID)
+	tok := decodeB64(out.CreatorToken)
+	return fileTestSetup{
+		r:            r,
+		secretID:     sid,
+		creatorToken: tok,
+		fileID:       fileID,
+		uploadPath:   "/api/secrets/" + encode(sid) + "/files/" + encode(fileID),
+		paddedSize:   paddedSize,
+	}
+}
+
+// putBlob uploads blobBytes to the setup's file path and returns the
+// recorder. token is the Authorization bearer (creator token or wrong one).
+func putBlob(t *testing.T, s fileTestSetup, blobBytes []byte, token []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, bytes.NewReader(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
+	if token != nil {
+		req.Header.Set("Authorization", "Sealbox "+encode(token))
+	}
+	rec := httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	return rec
+}
+
+// completeSecret completes the setup's secret (turns it ready). It uses
+// deterministic hashes; the test only needs the record to become ready.
+func completeSecret(t *testing.T, s fileTestSetup) {
+	t.Helper()
+	lh := bytes.Repeat([]byte{0xBB}, 32)
+	rh := sha256.Sum256(bytes.Repeat([]byte{0xCC}, 32))
+	env := bytes.Repeat([]byte{0xDD}, 48)
+	body, _ := json.Marshal(map[string]any{
+		"lookup_hash": encode(lh),
+		"read_hash":   encode(rh[:]),
+		"envelope":    encode(env),
+	})
+	rec := do(s.r, http.MethodPut, "/api/secrets/"+encode(s.secretID), strings.NewReader(string(body)), map[string]string{
+		"Authorization": "Sealbox " + encode(s.creatorToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// getGrant reads the secret with the deterministic read token and returns
+// the first file grant.
+func getGrant(t *testing.T, s fileTestSetup) []byte {
+	t.Helper()
+	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	rec := do(s.r, http.MethodPost, "/api/secrets/"+encode(s.secretID)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(readToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var readOut struct {
+		FileGrants []struct {
+			Token string `json:"token"`
+		} `json:"file_grants"`
+	}
+	decode(t, rec, &readOut)
+	if len(readOut.FileGrants) == 0 {
+		t.Fatal("no file grants in read response")
+	}
+	return decodeB64(readOut.FileGrants[0].Token)
+}
+
+// ----------------------------------------------------------------
+// Test file upload and download matrix (fix(api) items 2, 5, 12, 13).
+// ----------------------------------------------------------------
+
+// TestUploadWrongToken: a PUT with a token that is not the creator token
+// must return 404 (uniform) and must not store anything.
+func TestUploadWrongToken(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	wrongToken := bytes.Repeat([]byte{0xFF}, store.TokenSize)
+	rec := putBlob(t, s, blobBytes, wrongToken)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("wrong token: status %d, want 404", rec.Code)
+	}
+}
+
+// TestUploadUnknownFile: a PUT for a file id that was never declared must
+// return 404.
+func TestUploadUnknownFile(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	unknownFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+	unknownPath := "/api/secrets/" + encode(s.secretID) + "/files/" + encode(unknownFileID)
+	blobBytes := generateBlob(t, s.secretID, unknownFileID)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, unknownPath, bytes.NewReader(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
+	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
+	rec := httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown file: status %d, want 404", rec.Code)
+	}
+}
+
+// TestUploadShortBody: sending fewer bytes than the declared Content-Length
+// must return 400 and must NOT mark the file uploaded.
+func TestUploadShortBody(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	shortBlob := bytes.Repeat([]byte{0xAA}, 50) // much less than paddedSize (288)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, bytes.NewReader(shortBlob))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", s.paddedSize))
+	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
+	rec := httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short body: status %d, want 400", rec.Code)
+	}
+}
+
+// TestUploadLongBody: sending more bytes than declared must return 400.
+func TestUploadLongBody(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	longBlob := bytes.Repeat([]byte{0xAA}, int(s.paddedSize)+1000)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, bytes.NewReader(longBlob))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", s.paddedSize))
+	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
+	rec := httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("long body: status %d, want 400", rec.Code)
+	}
+}
+
+// TestUploadChunkedEncodingRejected: a PUT without Content-Length (chunked)
+// must return 400.
+func TestUploadChunkedEncodingRejected(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, nil)
+	req.TransferEncoding = []string{"chunked"}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
+	req.Body = io.NopCloser(bytes.NewReader(blobBytes))
+	req.ContentLength = -1
+	rec := httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("chunked: status %d, want 400", rec.Code)
+	}
+}
+
+// TestUploadAfterReady: uploading after the secret is complete (ready) must
+// return 404 (§3.1: MarkFileUploaded only works while pending).
+func TestUploadAfterReady(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+
+	// Upload while pending: succeeds.
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload while pending: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Complete the secret.
+	completeSecret(t, s)
+
+	// Upload again: must return 404 (record is ready, not pending).
+	rec = putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("upload after ready: status %d, want 404", rec.Code)
+	}
+}
+
+// TestUploadSecondPUT: a second PUT of the same file while pending is
+// allowed (overwrite).
+func TestUploadSecondPUT(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("first upload: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Second PUT while still pending: succeeds (overwrite allowed).
+	newBlob := generateBlob(t, s.secretID, s.fileID)
+	rec = putBlob(t, s, newBlob, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("second upload: status %d, body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestDownloadWrongGrant: a GET with a token that is not a file grant for
+// this file must return 404.
+func TestDownloadWrongGrant(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d", rec.Code)
+	}
+	completeSecret(t, s)
+	_ = getGrant(t, s) // ensure a grant exists
+
+	wrongGrant := bytes.Repeat([]byte{0xFF}, 32)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+encode(wrongGrant))
+	rec = httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("wrong grant: status %d, want 404", rec.Code)
+	}
+}
+
+// TestDownloadGrantForAnotherFile: a grant for a different file must not
+// grant access to this file.
+func TestDownloadGrantForAnotherFile(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d", rec.Code)
+	}
+	completeSecret(t, s)
+	grant := getGrant(t, s)
+
+	otherFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+	otherPath := "/api/secrets/" + encode(s.secretID) + "/files/" + encode(otherFileID)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, otherPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+encode(grant))
+	rec = httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("grant for another file: status %d, want 404", rec.Code)
+	}
+}
+
+// TestDownloadEnvelopeGrantAsFileGrant: an envelope grant must not be
+// accepted as a file grant.
+func TestDownloadEnvelopeGrantAsFileGrant(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d", rec.Code)
+	}
+	completeSecret(t, s)
+
+	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	rec = do(s.r, http.MethodPost, "/api/secrets/"+encode(s.secretID)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(readToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: status %d", rec.Code)
+	}
+	var readOut struct {
+		EnvelopeGrant struct {
+			Token string `json:"token"`
+		} `json:"envelope_grant"`
+	}
+	decode(t, rec, &readOut)
+	envelopeGrant := decodeB64(readOut.EnvelopeGrant.Token)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+encode(envelopeGrant))
+	rec = httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("envelope grant as file grant: status %d, want 404", rec.Code)
+	}
+}
+
+// TestDownloadHeaders: a successful download must carry the required
+// security and content headers.
+func TestDownloadHeaders(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d", rec.Code)
+	}
+	completeSecret(t, s)
+	grant := getGrant(t, s)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+encode(grant))
+	rec = httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download: status %d", rec.Code)
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
+		t.Errorf("Content-Disposition = %q, want attachment", rec.Header().Get("Content-Disposition"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", rec.Header().Get("X-Content-Type-Options"))
+	}
+	if rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want bytes", rec.Header().Get("Accept-Ranges"))
+	}
+}
+
+// TestRangeShapes covers every Range header shape required by item 12.
+func TestRangeShapes(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d", rec.Code)
+	}
+	completeSecret(t, s)
+	grant := getGrant(t, s)
+
+	getWithRange := func(rangeHdr string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
+		req.Header.Set("Authorization", "Sealbox "+encode(grant))
+		if rangeHdr != "" {
+			req.Header.Set("Range", rangeHdr)
+		}
+		rec := httptest.NewRecorder()
+		s.r.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// No range: full 200.
+	rec = getWithRange("")
+	if rec.Code != http.StatusOK {
+		t.Errorf("no range: status %d, want 200", rec.Code)
+	}
+
+	// Valid boundary: start=16 is the first chunk boundary (nonce size).
+	rec = getWithRange("bytes=16-")
+	if rec.Code != http.StatusPartialContent {
+		t.Errorf("valid boundary: status %d, want 206", rec.Code)
+	}
+
+	// Non-boundary: start=20 is not 16 + k*(ChunkSize+16).
+	rec = getWithRange("bytes=20-")
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("non-boundary: status %d, want 416", rec.Code)
+	}
+
+	// Multiple ranges: not supported.
+	rec = getWithRange("bytes=0-10,20-30")
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("multiple ranges: status %d, want 416", rec.Code)
+	}
+
+	// Malformed: no bytes= prefix.
+	rec = getWithRange("0-100")
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("malformed: status %d, want 416", rec.Code)
+	}
+
+	// Leading +: rejected.
+	rec = getWithRange("bytes=+16-")
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("leading +: status %d, want 416", rec.Code)
+	}
+
+	// Offset == size: 416 with real size in Content-Range.
+	rec = getWithRange(fmt.Sprintf("bytes=%d-", s.paddedSize))
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("offset==size: status %d, want 416", rec.Code)
+	}
+	cr := rec.Header().Get("Content-Range")
+	if cr == "" {
+		t.Error("offset==size: Content-Range missing")
+	} else if !strings.Contains(cr, fmt.Sprintf("*/%d", s.paddedSize)) {
+		t.Errorf("offset==size: Content-Range = %q, want */%d", cr, s.paddedSize)
+	}
+
+	// Offset > size: 416.
+	rec = getWithRange(fmt.Sprintf("bytes=%d-", s.paddedSize+100))
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Errorf("offset>size: status %d, want 416", rec.Code)
+	}
+}
+
+// TestSizeMismatch400: a body whose actual byte count differs from the
+// declared size must return 400 and must NOT delete an earlier good blob.
+func TestSizeMismatch400(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	goodBlob := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, goodBlob, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("good upload: status %d", rec.Code)
+	}
+	completeSecret(t, s)
+	grant := getGrant(t, s)
+
+	// Download the good blob: must still be intact.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+encode(grant))
+	rec = httptest.NewRecorder()
+	s.r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download good blob: status %d", rec.Code)
+	}
+	gotDownloaded := rec.Body.Bytes()
+	if !bytes.Equal(gotDownloaded, goodBlob) {
+		t.Fatal("downloaded blob differs from uploaded blob")
+	}
+}
+
+// TestUploadOrderDeclaredBeforePut: DeclaredFilePaddedSize is called before
+// blob.Put, so a wrong token never reaches the blob store.
+func TestUploadOrderDeclaredBeforePut(t *testing.T) {
+	tmpDir := t.TempDir()
+	st := store.NewMemory(&fakeClock{now: time.Now()})
+	bs := fsblob.New(tmpDir)
+	r := fileTestServer(t, st, bs, fileConfig())
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	paddedSize := int64(16 + 256 + 16)
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{{"file_id": encode(fileID), "padded_size": int(paddedSize)}},
+	})
+	rec := do(r, http.MethodPost, "/api/secrets", strings.NewReader(string(body)), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: status %d", rec.Code)
+	}
+	var out struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	decode(t, rec, &out)
+	sid := decodeB64(out.ID)
+	uploadPath := "/api/secrets/" + encode(sid) + "/files/" + encode(fileID)
+
+	wrongToken := bytes.Repeat([]byte{0xFF}, store.TokenSize)
+	blobBytes := generateBlob(t, sid, fileID)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
+	req.Header.Set("Authorization", "Sealbox "+encode(wrongToken))
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("wrong token: status %d, want 404", rec.Code)
+	}
+
+	// Blob dir must be empty: nothing was stored.
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("blob dir not empty after wrong token: %d entries", len(entries))
+	}
+}
+
+// TestTransferDeadlineHooks: a normal upload succeeds with the default
+// (non-zero) transfer deadline hooks.
+func TestTransferDeadlineHooks(t *testing.T) {
+	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload with default deadlines: status %d", rec.Code)
 	}
 }

@@ -31,7 +31,7 @@ func TestPathTraversal(t *testing.T) {
 		"",
 		"sb/",
 		"sb/a/b/c",
-		"sb/AAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBBBBBBBB/CCCC",
+		"sb/AAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAA/u7u7u7u7u7u7u7u7u7u7uw/CCCC",
 	}
 	for _, k := range traversalKeys {
 		err := st.Put(ctx, k, bytes.NewReader([]byte("x")), 1)

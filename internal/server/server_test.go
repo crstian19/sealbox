@@ -3,6 +3,8 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,8 +19,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // storetestClock is a minimal real clock for tests that do not need time control.
@@ -403,4 +408,184 @@ func TestSecretFullStack(t *testing.T) {
 	}
 
 	_ = s
+}
+
+// --- Item 1: File routes mounted in server.New (production stack) ---
+
+// newFileTestHandler builds the full stack with secret endpoints and a blob
+// store, so file upload/download routes are mounted via server.New.
+func newFileTestHandler(t *testing.T, clk *secretTestClock, bs blob.Store) (http.Handler, store.Store) {
+	t.Helper()
+	s := store.NewMemory(clk)
+	cfg := secretTestConfig
+	cfg.MaxFileBytes = 10 << 20
+	cfg.MaxFiles = 5
+	cfg.MaxUploadBytes = 128 << 20
+	h := New(Deps{
+		Logger:       slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		SPA:          spaStub,
+		Store:        s,
+		SecretConfig: &cfg,
+		BlobStore:    bs,
+	})
+	return h.Public, s
+}
+
+// TestFileRoutesMounted verifies the file upload and download routes are
+// reachable through server.New (not a hand-made router), inheriting the
+// /api middleware stack: no-store, request-id and the uniform 404.
+func TestFileRoutesMounted(t *testing.T) {
+	clk := &secretTestClock{now: time.Now()}
+	bs := fsblob.New(t.TempDir())
+	h, s := newFileTestHandler(t, clk, bs)
+
+	// Reserve a secret with one declared file.
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	paddedSize, err := suite1.BlobSize(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{{"file_id": base64.RawURLEncoding.EncodeToString(fileID), "padded_size": int(paddedSize)}},
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var reserveOut struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reserveOut); err != nil {
+		t.Fatal(err)
+	}
+	sid, err := base64.RawURLEncoding.DecodeString(reserveOut.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creatorToken, err := base64.RawURLEncoding.DecodeString(reserveOut.CreatorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Upload a blob: the route must be reachable and return 204.
+	blobBytes, _ := generateTestBlob(t, sid, fileID, 100)
+	uploadPath := "/api/secrets/" + base64.RawURLEncoding.EncodeToString(sid) + "/files/" + base64.RawURLEncoding.EncodeToString(fileID)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(creatorToken))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Complete the secret so a download grant can be obtained.
+	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	lh := bytes.Repeat([]byte{0xBB}, 32)
+	rh := sha256.Sum256(readToken)
+	env := bytes.Repeat([]byte{0xDD}, 48)
+	completeBody, _ := json.Marshal(map[string]any{
+		"lookup_hash": base64.RawURLEncoding.EncodeToString(lh),
+		"read_hash":   base64.RawURLEncoding.EncodeToString(rh[:]),
+		"envelope":    base64.RawURLEncoding.EncodeToString(env),
+	})
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/secrets/"+base64.RawURLEncoding.EncodeToString(sid), bytes.NewReader(completeBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(creatorToken))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Read to get a file grant.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets/"+base64.RawURLEncoding.EncodeToString(sid)+"/read", nil)
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(readToken))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var readOut struct {
+		FileGrants []struct {
+			Token string `json:"token"`
+		} `json:"file_grants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &readOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(readOut.FileGrants) == 0 {
+		t.Fatal("no file grants")
+	}
+	grant, err := base64.RawURLEncoding.DecodeString(readOut.FileGrants[0].Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Download: must return 200 with the required headers.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, uploadPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(grant))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+	if rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want bytes", rec.Header().Get("Accept-Ranges"))
+	}
+	if !bytes.Equal(rec.Body.Bytes(), blobBytes) {
+		t.Error("downloaded blob differs from uploaded blob")
+	}
+
+	// Uniform 404: unknown file id under the same route must be a JSON 404.
+	unknownFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+	unknownPath := "/api/secrets/" + base64.RawURLEncoding.EncodeToString(sid) + "/files/" + base64.RawURLEncoding.EncodeToString(unknownFileID)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, unknownPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(grant))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown file: status %d, want 404", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q, want application/problem+json", ct)
+	}
+
+	_ = s
+}
+
+// generateTestBlob produces encrypted blob bytes for a file of plainLen
+// plaintext bytes (server test helper).
+func generateTestBlob(t *testing.T, secretID, fileID []byte, plainLen int64) ([]byte, int64) {
+	t.Helper()
+	paddedSize, err := suite1.BlobSize(plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := bytes.Repeat([]byte{0x01}, 32)
+	srv := bytes.Repeat([]byte{0x02}, 32)
+	var buf bytes.Buffer
+	enc, err := suite1.NewFileEncryptor(root, srv, secretID, fileID, &buf, plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := bytes.Repeat([]byte("X"), int(plainLen))
+	if _, err := enc.Write(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if int64(buf.Len()) != paddedSize {
+		t.Fatalf("blob size %d, want %d", buf.Len(), paddedSize)
+	}
+	return buf.Bytes(), paddedSize
 }

@@ -32,8 +32,8 @@ func TestPutDoesNotHoldGlobalLock(t *testing.T) {
 	ctx := t.Context()
 
 	keyA := "sb/AAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAA"
-	keyB := "sb/BBBBBBBBBBBBBBBBBBBBBB/BBBBBBBBBBBBBBBBBBBBBB"
-	keyC := "sb/CCCCCCCCCCCCCCCCCCCCCC/CCCCCCCCCCCCCCCCCCCCCC"
+	keyB := "sb/u7u7u7u7u7u7u7u7u7u7uw/u7u7u7u7u7u7u7u7u7u7uw"
+	keyC := "sb/zMzMzMzMzMzMzMzMzMzMzA/zMzMzMzMzMzMzMzMzMzMzA"
 
 	// Store keyB first so Get(keyB) has something to read.
 	dataB := []byte("payload-b")

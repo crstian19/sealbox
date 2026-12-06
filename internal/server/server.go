@@ -132,9 +132,12 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 
 		if st != nil && secCfg != nil {
 			secret.Register(apiHuma, st, bs, *secCfg, rl, rlCfg)
+			// File routes must be registered on the same router so they
+			// inherit no-store, request-id and the 404 handler.
+			// Deadline helpers are applied per-route via middleware.
+			secret.MountFileRoutes(api, st, bs, *secCfg, rl, rlCfg)
 		}
 	})
-
 	if extra != nil {
 		extra(r)
 	}

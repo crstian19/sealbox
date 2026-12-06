@@ -41,7 +41,7 @@ func Run(t *testing.T, newStore func() blob.Store) {
 
 	t.Run("get missing key returns ErrNotFound", func(t *testing.T) {
 		st := newStore()
-		_, _, err := st.Get(t.Context(), blob.KeyPrefix+"/AAAAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBBBBBBBB", 0)
+		_, _, err := st.Get(t.Context(), blob.KeyPrefix+"/AAAAAAAAAAAAAAAAAAAAAA/u7u7u7u7u7u7u7u7u7u7uw", 0)
 		if !errors.Is(err, blob.ErrNotFound) {
 			t.Fatalf("want ErrNotFound, got %v", err)
 		}
@@ -49,7 +49,7 @@ func Run(t *testing.T, newStore func() blob.Store) {
 
 	t.Run("delete missing key is idempotent", func(t *testing.T) {
 		st := newStore()
-		err := st.Delete(t.Context(), blob.KeyPrefix+"/AAAAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBBBBBBBB")
+		err := st.Delete(t.Context(), blob.KeyPrefix+"/AAAAAAAAAAAAAAAAAAAAAA/u7u7u7u7u7u7u7u7u7u7uw")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,7 +131,7 @@ func Run(t *testing.T, newStore func() blob.Store) {
 		st := newStore()
 		ctx := t.Context()
 		k1 := blob.KeyPrefix + "/AAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAA"
-		k2 := blob.KeyPrefix + "/BBBBBBBBBBBBBBBBBBBBBB/AAAAAAAAAAAAAAAAAAAAAA"
+		k2 := blob.KeyPrefix + "/u7u7u7u7u7u7u7u7u7u7uw/AAAAAAAAAAAAAAAAAAAAAA"
 		if err := st.Put(ctx, k1, bytes.NewReader([]byte("a")), 1); err != nil {
 			t.Fatal(err)
 		}

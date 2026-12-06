@@ -183,7 +183,7 @@ func startMinIO(t *testing.T, ctx context.Context) (endpoint, bucket string, cle
 		}
 	}
 
-	ctr, err := tcminio.Run(ctx, "quay.io/minio/minio:RELEASE.2024-01-16T16-07-38Z")
+	ctr, err := tcminio.Run(ctx, "cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e")
 	if err != nil {
 		if os.Getenv("CI") == "true" {
 			t.Fatalf("start MinIO in CI: %v", err)

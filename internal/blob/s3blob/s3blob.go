@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"strings"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -77,6 +79,15 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, size int64) er
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return blob.ErrSizeMismatch
 		}
+		// Chainguard MinIO closes the connection when the stream is short,
+		// wrapping the error in a *url.Error with the text
+		// "Connection closed by foreign host". The server may have
+		// stored partial data before closing, so delete the object.
+		var ue *url.Error
+		if errors.As(err, &ue) && strings.Contains(ue.Err.Error(), "Connection closed by foreign host") {
+			_ = s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+			return blob.ErrSizeMismatch
+		}
 		return s3Err(ctx, err)
 	}
 
@@ -110,14 +121,16 @@ func (s *Store) Get(ctx context.Context, key string, offset int64) (io.ReadClose
 	if err != nil {
 		return nil, 0, s3Err(ctx, err)
 	}
-	if offset >= info.Size {
+	if offset > info.Size {
 		return nil, 0, blob.ErrInvalid
 	}
 
 	// Get the object with a range: bytes=offset-
 	opts := minio.GetObjectOptions{}
-	if err := opts.SetRange(offset, 0); err != nil {
-		return nil, 0, blob.ErrInvalid
+	if offset > 0 {
+		if err := opts.SetRange(offset, 0); err != nil {
+			return nil, 0, blob.ErrInvalid
+		}
 	}
 	obj, err := s.client.GetObject(ctx, s.bucket, key, opts)
 	if err != nil {
