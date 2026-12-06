@@ -54,6 +54,10 @@ web-lint:
 web-test:
     cd web && bun run test
 
+# End-to-end tests in a real browser against the built binary (run `just build` first)
+web-e2e:
+    cd web && bunx playwright test
+
 web-build:
     cd web && bun run build && touch build/.gitkeep
 
