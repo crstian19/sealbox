@@ -208,22 +208,27 @@ func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, _ *flowS
 		return "", "", fmt.Errorf("github: exchange: %w", err)
 	}
 
-	ghEmail, verified, login, err := h.auth.VerifyGitHub(ctx, tok)
+	ghEmail, verified, numericID, _, err := h.auth.VerifyGitHub(ctx, tok)
 	if err != nil {
 		return "", "", fmt.Errorf("github: verify: %w", err)
 	}
 
-	// Check domain allowlist if we have a verified email.
+	// Issue 4: When AllowedDomains is set, require a verified primary email matching it.
+	if h.auth.AllowedDomains != "" && !verified {
+		return "", "", fmt.Errorf("github: no verified email")
+	}
 	if verified && !h.auth.isAllowedDomain(ghEmail) {
 		return "", "", fmt.Errorf("github: domain not allowed")
 	}
 
 	// Check org membership (or allow-any).
-	if !h.auth.isGitHubOrgMember(ctx, login) {
+	if !h.auth.isGitHubOrgMember(ctx, tok) {
 		return "", "", fmt.Errorf("github: not a member of allowed orgs")
 	}
 
-	return login, ghEmail, nil
+	// Use the numeric GitHub user ID as the session subject.
+	subject = fmt.Sprintf("%d", numericID)
+	return subject, ghEmail, nil
 }
 
 func (h *Handlers) exchangeGitHubCode(ctx context.Context, code string) (string, error) {
@@ -344,12 +349,21 @@ func (h *Handlers) Middleware(next http.Handler) http.Handler {
 // middleware runs on the /api route, so it sees the full path including
 // the /api prefix: /api/secrets, /api/secrets/{id}, etc.
 func isCreationRoute(r *http.Request) bool {
-	// POST /api/secrets: reserve a new secret.
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/secrets") {
+	// Parse the path: /api/secrets → ["", "api", "secrets"]
+	//                  /api/secrets/{id} → ["", "api", "secrets", "{id}"]
+	//                  /api/secrets/{id}/read → ["", "api", "secrets", "{id}", "read"]
+	parts := strings.Split(r.URL.Path, "/")
+	// Must have at least ["", "api", "secrets"] = 3 elements.
+	if len(parts) < 3 || parts[0] != "" || parts[1] != "api" || parts[2] != "secrets" {
+		return false
+	}
+
+	// POST /api/secrets: exactly ["", "api", "secrets"] with no trailing slash.
+	if r.Method == http.MethodPost && len(parts) == 3 {
 		return true
 	}
-	// PUT /api/secrets/{id}: complete a pending secret.
-	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/secrets/") {
+	// PUT /api/secrets/{id}: exactly ["", "api", "secrets", "{id}"].
+	if r.Method == http.MethodPut && len(parts) == 4 && parts[3] != "" {
 		return true
 	}
 	return false

@@ -495,3 +495,89 @@ func TestExpiredSession(t *testing.T) {
 		t.Fatalf("expired session: expected ErrNoSession, got %v", err)
 	}
 }
+
+// TestMiddlewareAllowsRead verifies that the read flow (meta, read, envelope, status, burn) bypasses the creation gate.
+func TestMiddlewareAllowsRead(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	store := NewMemStore(12*time.Hour, 0, time.Now)
+	a := &Auth{Mode: "oidc", SessionStore: store, SessionKey: key}
+	h := NewHandlers(a, nil)
+
+	tests := []struct {
+		name, method, path string
+		wantCode           int
+	}{
+		// Creation routes → must 401 without session
+		{"POST create", http.MethodPost, "/api/secrets", http.StatusUnauthorized},
+		{"PUT complete", http.MethodPut, "/api/secrets/abc123", http.StatusUnauthorized},
+
+		// Read flow → must pass through (no 401)
+		{"GET meta", http.MethodGet, "/api/secrets/abc123/meta", http.StatusOK},
+		{"POST read", http.MethodPost, "/api/secrets/abc123/read", http.StatusOK},
+		{"GET envelope", http.MethodGet, "/api/secrets/abc123/envelope", http.StatusOK},
+		{"GET status", http.MethodGet, "/api/secrets/abc123/status", http.StatusOK},
+		{"DELETE burn", http.MethodDelete, "/api/secrets/abc123", http.StatusOK},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil)
+			rec := httptest.NewRecorder()
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("ok"))
+			})
+			h.Middleware(handler).ServeHTTP(rec, req)
+
+			got := rec.Code
+			if got != tt.wantCode {
+				t.Errorf("Middleware(%s %s) status = %d, want %d", tt.method, tt.path, got, tt.wantCode)
+			}
+		})
+	}
+}
+
+// TestSafeReturnToBackslashEscapes verifies that returnTo rejects paths with backslash sequences.
+func TestSafeReturnToBackslashEscapes(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{"backslash after slash", "/./\\evil.com", "/"},
+		{"double backslash", "/\\\\\\\\evil.com", "/"},
+		{"tab after dot", "/./\t\\evil", "/"},
+		{"newline control char", "/./\\evil\n", "/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := safeReturnTo(tt.input)
+			if got != tt.want {
+				t.Errorf("safeReturnTo(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestIsAllowedDomainRejectsBadEmail verifies strict email validation for domain checks.
+func TestIsAllowedDomainRejectsBadEmail(t *testing.T) {
+	a := &Auth{AllowedDomains: "example.com,test.org"}
+
+	tests := []struct {
+		name, email string
+		want        bool
+	}{
+		{"valid", "user@example.com", true},
+		{"no domain", "user", false},
+		{"double at", "user@@example.com", false},
+		{"empty domain", "user@", false},
+		{"space in email", "user @example.com", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := a.isAllowedDomain(tt.email)
+			if got != tt.want {
+				t.Errorf("isAllowedDomain(%q) = %v, want %v", tt.email, got, tt.want)
+			}
+		})
+	}
+}

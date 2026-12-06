@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -322,8 +323,12 @@ func safeReturnTo(raw string) string {
 	if raw == "" {
 		return "/"
 	}
+	// Reject backslash anywhere — it escapes the next character in Redirect.
+	if strings.Contains(raw, `\`) {
+		return "/"
+	}
 	// Must start with exactly one "/".
-	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") {
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
 		return "/"
 	}
 	// Reject control characters (0x00-0x1F, 0x7F).
@@ -341,12 +346,18 @@ func safeReturnTo(raw string) string {
 		// If decoding changed anything, it was encoded; reject.
 		return "/"
 	}
-	// Parse to ensure it's a valid relative path.
+	// Clean the path and re-validate: ./ or /./ sequences can produce //
+	// after path.Clean, which http.Redirect turns into an absolute URL.
+	cleaned := path.Clean(raw)
+	if !strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, "//") {
+		return "/"
+	}
+	// Parse to ensure it's a valid relative path (no scheme, no host).
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "" || u.Host != "" || u.Path == "" {
 		return "/"
 	}
-	return raw
+	return cleaned
 }
 
 // OIDCProvider provides a cached OIDC provider per issuer URL.
@@ -634,37 +645,40 @@ func (a *Auth) isAllowedDomain(email string) bool {
 	if a.AllowedDomains == "" {
 		return true
 	}
-	domain := strings.ToLower(email)
-	if idx := strings.LastIndex(domain, "@"); idx >= 0 {
-		domain = domain[idx+1:]
+	// Strict: exactly one "@", non-empty local and domain parts.
+	idx := strings.Index(email, "@")
+	if idx < 0 || strings.Contains(email[idx+1:], "@") {
+		return false
 	}
+	localPart := email[:idx]
+	domainPart := strings.ToLower(email[idx+1:])
+	if localPart == "" || domainPart == "" {
+		return false
+	}
+	// No whitespace allowed.
+	if strings.ContainsAny(email, " \t") {
+		return false
+	}
+	// Build cleaned domain list (drop empty entries).
+	var allowed []string
 	for _, d := range strings.Split(a.AllowedDomains, ",") {
-		if strings.TrimSpace(d) == domain {
+		d = strings.TrimSpace(d)
+		if d != "" {
+			allowed = append(allowed, d)
+		}
+	}
+	for _, d := range allowed {
+		if d == domainPart {
 			return true
 		}
 	}
 	return false
 }
 
-// isGitHubMember checks if the login is a member of the given org.
-func (a *Auth) isGitHubMember(ctx context.Context, login, org string) bool {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		fmt.Sprintf("https://api.github.com/orgs/%s/members/%s", org, login), nil)
-	if err != nil {
-		return false
-	}
-	req.Header.Set("Authorization", "Bearer "+a.GitHubSecret)
-	req.Header.Set("User-Agent", "sealbox")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close() //nolint:errcheck
-	return resp.StatusCode == http.StatusOK
-}
-
-// isGitHubOrgMember checks if user is a member of any of the allowed orgs.
-func (a *Auth) isGitHubOrgMember(ctx context.Context, login string) bool {
+// isGitHubOrgMember checks if user is a member of any of the allowed orgs
+// by calling GET /user/memberships/orgs/{org} with the user's access token
+// and requiring state == "active".
+func (a *Auth) isGitHubOrgMember(ctx context.Context, token string) bool {
 	if a.GitHubOrgs == "" {
 		return a.GitHubAllowAny
 	}
@@ -673,11 +687,40 @@ func (a *Auth) isGitHubOrgMember(ctx context.Context, login string) bool {
 		if org == "" {
 			continue
 		}
-		if a.isGitHubMember(ctx, login, org) {
+		if a.isGitHubMember(ctx, token, org) {
 			return true
 		}
 	}
 	return false
+}
+
+// isGitHubMember checks if the user is a member of the given org using the
+// user's access token. GET /user/memberships/orgs/{org} returns 200 with
+// state=active for members, 404 for non-members.
+func (a *Auth) isGitHubMember(ctx context.Context, token, org string) bool {
+	url := fmt.Sprintf("https://api.github.com/user/memberships/orgs/%s", url.PathEscape(org))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("User-Agent", "sealbox")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	// Parse the membership and verify state == "active".
+	var membership struct {
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&membership); err != nil {
+		return false
+	}
+	return membership.State == "active"
 }
 
 // GitHubEmail is the structure returned by /user/emails.
@@ -687,43 +730,48 @@ type GitHubEmail struct {
 	Verified bool   `json:"verified"`
 }
 
-// VerifyGitHub verifies a GitHub OAuth2 token, returning (email, emailVerified, login).
-func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, emailVerified bool, login string, err error) {
+// GitHubUserInfo is the user object returned by GET /user.
+type GitHubUserInfo struct {
+	Login string `json:"login"`
+	ID    int64  `json:"id"`
+}
+
+// VerifyGitHub verifies a GitHub OAuth2 token, returning (email, emailVerified, numericID, login).
+// The numeric ID is used as the session subject (stable, unique).
+func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, emailVerified bool, numericID int64, login string, err error) {
 	// Get user info.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user", nil)
 	if err != nil {
-		return "", false, "", fmt.Errorf("github: build user request: %w", err)
+		return "", false, 0, "", fmt.Errorf("github: build user request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "sealbox")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", false, "", fmt.Errorf("github: user: %w", err)
+		return "", false, 0, "", fmt.Errorf("github: user: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
-	var ghUser struct {
-		Login string `json:"login"`
-	}
+	var ghUser GitHubUserInfo
 	if err := json.NewDecoder(resp.Body).Decode(&ghUser); err != nil {
-		return "", false, "", fmt.Errorf("github: parse user: %w", err)
+		return "", false, 0, "", fmt.Errorf("github: parse user: %w", err)
 	}
 
 	// Get verified emails.
 	emailsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
 	if err != nil {
-		return "", false, "", fmt.Errorf("github: build emails request: %w", err)
+		return "", false, 0, "", fmt.Errorf("github: build emails request: %w", err)
 	}
 	emailsReq.Header.Set("Authorization", "Bearer "+token)
 	emailsReq.Header.Set("User-Agent", "sealbox")
 	emailsResp, err := http.DefaultClient.Do(emailsReq)
 	if err != nil {
-		return "", false, "", fmt.Errorf("github: emails: %w", err)
+		return "", false, 0, "", fmt.Errorf("github: emails: %w", err)
 	}
 	defer emailsResp.Body.Close() //nolint:errcheck
 
 	var emails []GitHubEmail
 	if err := json.NewDecoder(emailsResp.Body).Decode(&emails); err != nil {
-		return "", false, "", fmt.Errorf("github: parse emails: %w", err)
+		return "", false, 0, "", fmt.Errorf("github: parse emails: %w", err)
 	}
 
 	// Find a verified primary email.
@@ -735,7 +783,7 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 		}
 	}
 
-	return verifiedEmail, verifiedEmail != "", ghUser.Login, nil
+	return verifiedEmail, verifiedEmail != "", ghUser.ID, ghUser.Login, nil
 }
 
 // OIDCConfig builds the OAuth2 config for OIDC.
