@@ -1,0 +1,126 @@
+// Package janitor runs a periodic sweep of the blob store (§6.2), deleting
+// blobs whose secret record is gone and has no live tombstone.
+package janitor
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/store"
+)
+
+// Janitor sweeps the blob store periodically, deleting orphaned blobs.
+// A blob is orphaned if its secret record is gone and there is no live
+// tombstone. Blobs of live records or records with a tombstone are kept.
+type Janitor struct {
+	blobStore blob.Store
+	store     store.Store
+	interval  time.Duration
+	logger    *slog.Logger
+	quit      chan struct{}
+	wg        sync.WaitGroup
+}
+
+// New creates a Janitor that sweeps every interval. If interval is 0,
+// the default of 5 minutes is used.
+func New(blobStore blob.Store, store store.Store, interval time.Duration, logger *slog.Logger) *Janitor {
+	if interval == 0 {
+		interval = 5 * time.Minute
+	}
+	return &Janitor{
+		blobStore: blobStore,
+		store:     store,
+		interval:  interval,
+		logger:    logger,
+		quit:      make(chan struct{}),
+	}
+}
+
+// Start begins the periodic sweep. Call Stop to terminate it.
+func (j *Janitor) Start() {
+	j.wg.Add(1)
+	go j.run()
+}
+
+// Stop signals the sweeper to stop. It blocks until the goroutine exits.
+func (j *Janitor) Stop() {
+	close(j.quit)
+	j.wg.Wait()
+}
+
+func (j *Janitor) run() {
+	defer j.wg.Done()
+	ticker := time.NewTicker(j.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-j.quit:
+			return
+		case <-ticker.C:
+			j.sweep()
+		}
+	}
+}
+
+// sweep lists all blob keys and deletes those whose secret is gone.
+func (j *Janitor) sweep() {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	j.logger.Info("blob janitor: starting sweep")
+
+	var keys []string
+	if err := j.blobStore.List(ctx, "", func(key string) error {
+		keys = append(keys, key)
+		return nil
+	}); err != nil {
+		j.logger.Error("blob janitor: list failed", "error", err)
+		return
+	}
+
+	deleted := 0
+	kept := 0
+	for _, key := range keys {
+		if j.shouldDelete(ctx, key) {
+			if err := j.blobStore.Delete(ctx, key); err != nil {
+				j.logger.Error("blob janitor: delete failed", "key", key, "error", err)
+			} else {
+				deleted++
+			}
+		} else {
+			kept++
+		}
+	}
+	j.logger.Info("blob janitor: sweep done", "deleted", deleted, "kept", kept)
+}
+
+// shouldDelete returns true if the secret for key has no record and no
+// tombstone, meaning the blob is orphaned.
+func (j *Janitor) shouldDelete(ctx context.Context, key string) bool {
+	// Try to parse the key. Keys that don't match the expected shape
+	// are silently ignored (they may be from a different system).
+	k, err := blob.ParseKey(key)
+	if err != nil {
+		// Not our key shape, keep it.
+		return false
+	}
+	id := k.SecretID()
+
+	hasRec, err := j.store.Exists(ctx, id)
+	if err != nil {
+		// If we can't check, keep the blob to avoid data loss.
+		return false
+	}
+	if hasRec {
+		return false
+	}
+	hasTombstone, err := j.store.HasTombstone(ctx, id)
+	if err != nil {
+		return false
+	}
+	// Blob is orphaned if no record and no tombstone.
+	return !hasTombstone
+}

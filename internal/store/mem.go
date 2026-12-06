@@ -674,6 +674,20 @@ func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 	return ok, nil
 }
 
+// Exists reports whether the secret has a live record (§6.2).
+func (s *memStore) Exists(ctx context.Context, id ID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !validID(id) {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireDue(s.clock.Now())
+	return s.live(string(id), s.clock.Now()) != nil, nil
+}
+
 // burnLocked deletes the record, grants and tombstone, and marks the receipt
 // burned. The receipt lives until the original expiry (§3.7).
 func (s *memStore) burnLocked(rec *memRecord, now time.Time) {

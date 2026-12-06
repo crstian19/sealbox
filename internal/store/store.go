@@ -279,6 +279,10 @@ type Store interface {
 	// §6.2). The janitor uses it to keep blobs of a secret whose last view
 	// is still within the grant TTL.
 	HasTombstone(ctx context.Context, id ID) (bool, error)
+
+	// Exists reports whether the secret has a live record (§6.2). The
+	// janitor uses it to decide whether a blob is still needed.
+	Exists(ctx context.Context, id ID) (bool, error)
 }
 
 // Completion is the input of Complete (§3.1 step 3).
