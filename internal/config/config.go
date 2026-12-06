@@ -2,9 +2,12 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +40,64 @@ type SecretConfig struct {
 	MaxFailedAttempts int
 }
 
+// AuthConfig holds the optional "login to create" settings. Auth is off by
+// default (AuthMode "off"); reading never requires login. Values are validated
+// at startup so a misconfiguration fails fast, and no secret (client secret,
+// session key) ever appears in an error or log.
+type AuthConfig struct {
+	// AuthMode is from SEALBOX_AUTH: off, oidc or github (default off).
+	AuthMode string
+	// OIDCIssuer is the OIDC issuer URL (https), from SEALBOX_OIDC_ISSUER.
+	OIDCIssuer string
+	// OIDCClientID is the OIDC client id, from SEALBOX_OIDC_CLIENT_ID.
+	OIDCClientID string
+	// OIDCClientSecret is the OIDC client secret, from
+	// SEALBOX_OIDC_CLIENT_SECRET or SEALBOX_OIDC_CLIENT_SECRET_FILE.
+	OIDCClientSecret string
+	// OIDCScopes are the requested OIDC scopes (default "openid email profile"),
+	// from SEALBOX_OIDC_SCOPES.
+	OIDCScopes string
+	// GitHubClientID is the GitHub OAuth app id, from SEALBOX_GITHUB_CLIENT_ID.
+	GitHubClientID string
+	// GitHubClientSecret is the GitHub OAuth app secret, from
+	// SEALBOX_GITHUB_CLIENT_SECRET or SEALBOX_GITHUB_CLIENT_SECRET_FILE.
+	GitHubClientSecret string
+	// GitHubOrgs is the comma-separated list of allowed GitHub orgs, from
+	// SEALBOX_GITHUB_ORGS. Empty means "any GitHub user" only when
+	// GitHubAllowAny is true; otherwise it is a startup error.
+	GitHubOrgs string
+	// GitHubAllowAny allows any GitHub user when GitHubOrgs is empty, from
+	// SEALBOX_GITHUB_ALLOW_ANY (default false).
+	GitHubAllowAny bool
+	// AllowedDomains is the comma-separated list of allowed email domains
+	// (exact match, no wildcards, lowercase), from SEALBOX_AUTH_ALLOWED_DOMAINS.
+	AllowedDomains string
+	// PublicURL is the https public URL of the instance, from SEALBOX_PUBLIC_URL.
+	// Required when auth is on; used to build the redirect_uri.
+	PublicURL string
+	// SessionKey is the base64-encoded key (>= 32 bytes) that signs the session
+	// cookie, from SEALBOX_SESSION_KEY or SEALBOX_SESSION_KEY_FILE.
+	SessionKey []byte
+	// SessionTTL is the absolute session lifetime (default 12h, max 7d), from
+	// SEALBOX_SESSION_TTL.
+	SessionTTL time.Duration
+	// SessionIdle is the idle timeout after which a session expires (2h, fixed).
+	SessionIdle time.Duration
+}
+
+// SessionIdleTimeout is the fixed idle timeout of a session: a session not
+// used for this long expires even within its absolute lifetime.
+const SessionIdleTimeout = 2 * time.Hour
+
+// DefaultSessionTTL is the default absolute session lifetime.
+const DefaultSessionTTL = 12 * time.Hour
+
+// MaxSessionTTL is the maximum absolute session lifetime.
+const MaxSessionTTL = 7 * 24 * time.Hour
+
+// DefaultOIDCScopes is the default set of requested OIDC scopes.
+const DefaultOIDCScopes = "openid email profile"
+
 // Config holds every runtime setting. Values come from env vars only.
 type Config struct {
 	// Addr is the listen address, from SEALBOX_ADDR (default ":8080").
@@ -61,6 +122,9 @@ type Config struct {
 	Dev bool
 	// Secret holds the secret limits (§9). Always populated with defaults.
 	Secret SecretConfig
+	// Auth holds the optional "login to create" settings. AuthMode is "off"
+	// unless SEALBOX_AUTH says otherwise.
+	Auth AuthConfig
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
@@ -70,6 +134,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
 	// §9 defaults: one view out of at most 100, 24 h out of at most 7 days.
 	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0}
+	cfg.Auth = AuthConfig{AuthMode: "off", OIDCScopes: DefaultOIDCScopes, SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -145,6 +210,12 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if err := validateSecretConfig(cfg.Secret); err != nil {
+		return Config{}, err
+	}
+	if err := loadAuth(getenv, &cfg.Auth); err != nil {
+		return Config{}, err
+	}
+	if err := validateAuthConfig(cfg.Auth); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
@@ -224,6 +295,151 @@ func validateSecretConfig(sc SecretConfig) error {
 	}
 	if sc.DefaultExpiry > sc.MaxExpiry {
 		return fmt.Errorf("SEALBOX_DEFAULT_EXPIRY (%s) must not exceed SEALBOX_MAX_EXPIRY (%s)", sc.DefaultExpiry, sc.MaxExpiry)
+	}
+	return nil
+}
+
+// loadAuth reads the login-to-create env vars into ac and validates them.
+// Secret values (client secrets, session key) never appear in errors; when a
+// _FILE variant is set it wins over the inline value and the file content is
+// read here so the caller only ever sees the config struct.
+func loadAuth(getenv func(string) string, ac *AuthConfig) error {
+	if v := getenv("SEALBOX_AUTH"); v != "" {
+		switch strings.ToLower(v) {
+		case "off", "oidc", "github":
+			ac.AuthMode = strings.ToLower(v)
+		default:
+			return fmt.Errorf("SEALBOX_AUTH %q: want off, oidc or github", v)
+		}
+	}
+
+	if v := getenv("SEALBOX_OIDC_ISSUER"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("SEALBOX_OIDC_ISSUER must be an https URL")
+		}
+		ac.OIDCIssuer = v
+	}
+	if v := getenv("SEALBOX_OIDC_CLIENT_ID"); v != "" {
+		ac.OIDCClientID = v
+	}
+	if v, err := readSecret(getenv, "SEALBOX_OIDC_CLIENT_SECRET", "SEALBOX_OIDC_CLIENT_SECRET_FILE"); err != nil {
+		return err
+	} else if v != "" {
+		ac.OIDCClientSecret = v
+	}
+	if v := getenv("SEALBOX_OIDC_SCOPES"); v != "" {
+		ac.OIDCScopes = v
+	}
+
+	if v := getenv("SEALBOX_GITHUB_CLIENT_ID"); v != "" {
+		ac.GitHubClientID = v
+	}
+	if v, err := readSecret(getenv, "SEALBOX_GITHUB_CLIENT_SECRET", "SEALBOX_GITHUB_CLIENT_SECRET_FILE"); err != nil {
+		return err
+	} else if v != "" {
+		ac.GitHubClientSecret = v
+	}
+	if v := getenv("SEALBOX_GITHUB_ORGS"); v != "" {
+		ac.GitHubOrgs = v
+	}
+	if v := getenv("SEALBOX_GITHUB_ALLOW_ANY"); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			ac.GitHubAllowAny = true
+		case "0", "false", "no", "off":
+			ac.GitHubAllowAny = false
+		default:
+			return fmt.Errorf("SEALBOX_GITHUB_ALLOW_ANY %q: want a boolean", v)
+		}
+	}
+
+	if v := getenv("SEALBOX_AUTH_ALLOWED_DOMAINS"); v != "" {
+		ac.AllowedDomains = strings.ToLower(v)
+	}
+
+	if v := getenv("SEALBOX_PUBLIC_URL"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("SEALBOX_PUBLIC_URL must be an https URL")
+		}
+		ac.PublicURL = v
+	}
+
+	if v, err := readSecret(getenv, "SEALBOX_SESSION_KEY", "SEALBOX_SESSION_KEY_FILE"); err != nil {
+		return err
+	} else if v != "" {
+		key, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_SESSION_KEY must be base64")
+		}
+		ac.SessionKey = key
+	}
+
+	if v := getenv("SEALBOX_SESSION_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_SESSION_TTL %q: not a duration", v)
+		}
+		if d <= 0 || d > MaxSessionTTL {
+			return fmt.Errorf("SEALBOX_SESSION_TTL %q: want 0s to %s", v, MaxSessionTTL)
+		}
+		ac.SessionTTL = d
+	}
+
+	return nil
+}
+
+// readSecret reads a secret from either its inline env var or its _FILE
+// variant (the file wins). The value is trimmed of surrounding whitespace and
+// a trailing newline; it never appears in any error text.
+func readSecret(getenv func(string) string, inline, fileVar string) (string, error) {
+	if fv := getenv(fileVar); fv != "" {
+		b, err := os.ReadFile(fv) //nolint:gosec
+		if err != nil {
+			return "", fmt.Errorf("%s: cannot read file", fileVar)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return strings.TrimSpace(getenv(inline)), nil
+}
+
+// validateAuthConfig enforces the cross-field rules of the auth settings:
+// every mode needs its provider credentials, the session key and the public
+// URL, and GitHub needs either an org list or the explicit allow-any switch.
+func validateAuthConfig(ac AuthConfig) error {
+	if ac.AuthMode == "off" {
+		return nil
+	}
+
+	switch ac.AuthMode {
+	case "oidc":
+		if ac.OIDCIssuer == "" {
+			return fmt.Errorf("SEALBOX_AUTH=oidc requires SEALBOX_OIDC_ISSUER")
+		}
+		if ac.OIDCClientID == "" {
+			return fmt.Errorf("SEALBOX_AUTH=oidc requires SEALBOX_OIDC_CLIENT_ID")
+		}
+		if ac.OIDCClientSecret == "" {
+			return fmt.Errorf("SEALBOX_AUTH=oidc requires SEALBOX_OIDC_CLIENT_SECRET (or _FILE)")
+		}
+	case "github":
+		if ac.GitHubClientID == "" {
+			return fmt.Errorf("SEALBOX_AUTH=github requires SEALBOX_GITHUB_CLIENT_ID")
+		}
+		if ac.GitHubClientSecret == "" {
+			return fmt.Errorf("SEALBOX_AUTH=github requires SEALBOX_GITHUB_CLIENT_SECRET (or _FILE)")
+		}
+		if ac.GitHubOrgs == "" && !ac.GitHubAllowAny {
+			return fmt.Errorf("SEALBOX_AUTH=github requires SEALBOX_GITHUB_ORGS or SEALBOX_GITHUB_ALLOW_ANY=true")
+		}
+	}
+
+	if len(ac.SessionKey) < 32 {
+		return fmt.Errorf("SEALBOX_SESSION_KEY must be at least 32 bytes (base64)")
+	}
+	if ac.PublicURL == "" {
+		return fmt.Errorf("SEALBOX_AUTH requires SEALBOX_PUBLIC_URL")
 	}
 	return nil
 }
