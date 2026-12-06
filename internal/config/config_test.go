@@ -882,13 +882,23 @@ func TestLoadAuth(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "oidc issuer must be https",
-			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "https://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			name: "oidc issuer http is valid in dev",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout},
+		},
+		{
+			name:    "oidc issuer http without dev is invalid",
+			env:     map[string]string{"SEALBOX_DEV": "false", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
 			wantErr: true,
 		},
 		{
-			name:    "public url must be https",
-			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "https://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			name: "public url http is valid in dev",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout},
+		},
+		{
+			name:    "public url http without dev is invalid",
+			env:     map[string]string{"SEALBOX_DEV": "false", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "https://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
 			wantErr: true,
 		},
 		{
