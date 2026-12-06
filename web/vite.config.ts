@@ -45,6 +45,9 @@ export default defineConfig({
 			'/api': 'http://127.0.0.1:8080',
 			'/healthz': 'http://127.0.0.1:8080',
 			'/readyz': 'http://127.0.0.1:8080',
+			'/brand': 'http://127.0.0.1:8080',
+			'/brand.css': 'http://127.0.0.1:8080',
+			'/branding.json': 'http://127.0.0.1:8080',
 		},
 	},
 })

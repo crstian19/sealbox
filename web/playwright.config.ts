@@ -26,6 +26,11 @@ export default defineConfig({
 			SEALBOX_SHUTDOWN_DRAIN: '0s',
 			SEALBOX_CREATE_PER_IP: '1000',
 			SEALBOX_PENDING_PER_IP: '100',
+			// Branded instance for branding e2e tests
+			SEALBOX_BRAND_NAME: 'Acme Corp',
+			SEALBOX_BRAND_CSS: '../testdata/brand.css',
+			SEALBOX_FOOTER_LINKS:
+				'Privacy|https://acme.example/legal,Status|https://status.acme.example',
 		},
 	},
 })
