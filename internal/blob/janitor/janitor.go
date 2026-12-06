@@ -4,6 +4,7 @@ package janitor
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -24,12 +25,9 @@ type Janitor struct {
 	wg        sync.WaitGroup
 }
 
-// New creates a Janitor that sweeps every interval. If interval is 0,
-// the default of 5 minutes is used.
+// New creates a Janitor that sweeps every interval. Interval 0 disables the
+// sweep: Start returns without a goroutine and Stop is a no-op.
 func New(blobStore blob.Store, store store.Store, interval time.Duration, logger *slog.Logger) *Janitor {
-	if interval == 0 {
-		interval = 5 * time.Minute
-	}
 	return &Janitor{
 		blobStore: blobStore,
 		store:     store,
@@ -39,14 +37,21 @@ func New(blobStore blob.Store, store store.Store, interval time.Duration, logger
 	}
 }
 
-// Start begins the periodic sweep. Call Stop to terminate it.
+// Start begins the periodic sweep. If interval is 0 the janitor is disabled
+// (New does not set a default), so Start and Stop are no-ops.
 func (j *Janitor) Start() {
+	if j.interval == 0 {
+		return
+	}
 	j.wg.Add(1)
 	go j.run()
 }
 
-// Stop signals the sweeper to stop. It blocks until the goroutine exits.
+// Stop signals the sweeper to stop. If Start was a no-op it returns immediately.
 func (j *Janitor) Stop() {
+	if j.interval == 0 {
+		return
+	}
 	close(j.quit)
 	j.wg.Wait()
 }
@@ -65,7 +70,9 @@ func (j *Janitor) run() {
 	}
 }
 
-// sweep lists all blob keys and deletes those whose secret is gone.
+// sweep lists all blob keys under the "sb/" prefix and deletes those whose
+// secret is gone. It logs only counts and error types, never blob keys
+// (which carry secret ids).
 func (j *Janitor) sweep() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
@@ -73,11 +80,11 @@ func (j *Janitor) sweep() {
 	j.logger.Info("blob janitor: starting sweep")
 
 	var keys []string
-	if err := j.blobStore.List(ctx, "", func(key string) error {
+	if err := j.blobStore.List(ctx, blob.KeyPrefix+"/", func(key string) error {
 		keys = append(keys, key)
 		return nil
 	}); err != nil {
-		j.logger.Error("blob janitor: list failed", "error", err)
+		j.logger.Error("blob janitor: list failed", "error_type", fmt.Sprintf("%T", err))
 		return
 	}
 
@@ -86,7 +93,7 @@ func (j *Janitor) sweep() {
 	for _, key := range keys {
 		if j.shouldDelete(ctx, key) {
 			if err := j.blobStore.Delete(ctx, key); err != nil {
-				j.logger.Error("blob janitor: delete failed", "key", key, "error", err)
+				j.logger.Error("blob janitor: delete failed", "error_type", fmt.Sprintf("%T", err))
 			} else {
 				deleted++
 			}
