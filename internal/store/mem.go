@@ -645,6 +645,47 @@ func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 	return ok, nil
 }
 
+// Exists reports whether the secret has a live record (§6.2).
+func (s *memStore) Exists(ctx context.Context, id ID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !validID(id) {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireDue(s.clock.Now())
+	return s.live(string(id), s.clock.Now()) != nil, nil
+}
+
+// DeclaredFilePaddedSize returns the declared padded blob size for one file id
+// of this secret, authorised by the creator token, while pending (§3.1 step 4).
+func (s *memStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !validID(id) {
+		return 0, ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.expireDue(s.clock.Now())
+	rec := s.live(string(id), s.clock.Now())
+	if rec == nil || rec.state != StatePending {
+		return 0, ErrNotFound
+	}
+	if !hashEq(creatorToken, rec.creatorHash) {
+		return 0, ErrNotFound
+	}
+	for i := range rec.files {
+		if equalBytes(rec.files[i].fileID, fileID) {
+			return rec.files[i].paddedSize, nil
+		}
+	}
+	return 0, ErrNotFound
+}
+
 // burnLocked deletes the record, grants and tombstone, and marks the receipt
 // burned. The receipt lives until the original expiry (§3.7).
 func (s *memStore) burnLocked(rec *memRecord, now time.Time) {

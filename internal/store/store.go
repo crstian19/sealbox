@@ -49,7 +49,7 @@ const (
 	// MaxDeclaredSize bounds one declared padded blob size (§9): 1 GiB of
 	// content plus the padding overhead the client adds (16-byte block
 	// alignment plus a 16 KiB chunk framing). The exact bound is
-	// 1<<30 + 16 + 16*1024; document it in the protocol spec §9.
+	// 1<<30 + 16 + 16*1024; document it in spec §9.
 	MaxDeclaredSize uint64 = 1<<30 + 16 + 16*1024
 	// MaxTotalDeclaredSize bounds the total declared padded size per secret
 	// (§9: SEALBOX_MAX_UPLOAD_BYTES hard max 2 GiB).
@@ -279,6 +279,16 @@ type Store interface {
 	// §6.2). The janitor uses it to keep blobs of a secret whose last view
 	// is still within the grant TTL.
 	HasTombstone(ctx context.Context, id ID) (bool, error)
+
+	// Exists reports whether the secret has a live record (§6.2). The
+	// janitor uses it to decide whether a blob is still needed.
+	Exists(ctx context.Context, id ID) (bool, error)
+
+	// DeclaredFilePaddedSize returns the declared padded blob size for one
+	// file id of this secret, authorised by the creator token, while the
+	// record is pending (§3.1 step 4). Returns ErrNotFound for unknown id,
+	// wrong token, not pending or unknown file id.
+	DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error)
 }
 
 // ValidateReservation is the shared input validation used by every Reserve

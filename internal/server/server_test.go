@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,8 +22,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/crstian19/sealbox/internal/auth"
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
+	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // storetestClock is a minimal real clock for tests that do not need time control.
@@ -207,9 +213,9 @@ func TestRequestID(t *testing.T) {
 func TestObservePanicIsLoggedAs500(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	h := newHandlers(logger, spaStub, func(r chi.Router) {
+	h := newHandlers(Deps{Logger: logger, SPA: spaStub}, func(r chi.Router) {
 		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("boom") })
-	}, nil, nil, nil, nil)
+	})
 
 	rec := get(t, h.Public, "/boom")
 	if rec.Code != http.StatusInternalServerError {
@@ -338,6 +344,136 @@ func TestReadinessReadyHookTimeout(t *testing.T) {
 	}
 }
 
+func TestBrandRoutes(t *testing.T) {
+	// PNG data: a valid 1×1 PNG.
+	pngData := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB\x60\x82")
+	// Valid SVG.
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32"/></svg>`)
+	// Brand CSS.
+	cssData := []byte(`:root { --brand: oklch(0.5 0.2 200); }`)
+
+	h, _ := newSecretTestHandler(t, &secretTestClock{})
+
+	// Branding JSON: defaults (no logo, no favicon, no footer links).
+	rec := get(t, h, "/branding.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("branding.json status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("branding.json cache-control = %q, want no-cache", rec.Header().Get("Cache-Control"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("branding.json nosniff missing")
+	}
+	var bmap map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &bmap); err != nil {
+		t.Fatalf("branding.json unmarshal: %v", err)
+	}
+	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil {
+		t.Errorf("branding.json body = %v", bmap)
+	}
+
+	// Logo/favicon not set: 404.
+	for _, path := range []string{"/brand/logo", "/brand/favicon"} {
+		rec := get(t, h, path)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s status = %d, want 404", path, rec.Code)
+		}
+	}
+
+	// CSS not set: 200 with empty body.
+	rec = get(t, h, "/brand.css")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand.css status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Errorf("brand.css content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if len(rec.Body.Bytes()) != 0 {
+		t.Errorf("brand.css body should be empty, got %d bytes", len(rec.Body.Bytes()))
+	}
+
+	// Serve with a custom brand (logo PNG, favicon SVG, CSS, footer links).
+	h2 := New(Deps{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SPA:    spaStub,
+		Store:  store.NewMemory(storetestClock{}),
+		Brand: config.BrandConfig{
+			Name:        "Acme",
+			Logo:        pngData,
+			LogoType:    "image/png",
+			Favicon:     svgData,
+			FaviconType: "image/svg+xml",
+			CSS:         cssData,
+			FooterLinks: []config.FooterLink{
+				{Label: "Acme", URL: "https://acme.example"},
+			},
+		},
+	})
+
+	// branding.json with brand set.
+	rec = get(t, h2.Public, "/branding.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("branding.json status = %d, want 200", rec.Code)
+	}
+	var brandOut brandingJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &brandOut); err != nil {
+		t.Fatalf("branding.json unmarshal: %v", err)
+	}
+	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || !brandOut.HasLogo || !brandOut.HasFavicon || len(brandOut.FooterLinks) != 1 {
+		t.Errorf("branding.json = %+v", brandOut)
+	}
+
+	// Logo: 200, correct type, ETag, nosniff.
+	rec = get(t, h2.Public, "/brand/logo")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand/logo status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "image/png" {
+		t.Errorf("brand/logo content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Error("brand/logo missing ETag")
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("brand/logo missing nosniff")
+	}
+	if !bytes.Equal(rec.Body.Bytes(), pngData) {
+		t.Error("brand/logo body mismatch")
+	}
+
+	// Favicon SVG: 200, content-type, nosniff, CSP.
+	rec = get(t, h2.Public, "/brand/favicon")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand/favicon status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("brand/favicon content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("brand/favicon missing nosniff")
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("brand/favicon CSP missing sandbox: %q", csp)
+	}
+
+	// CSS: 200, correct type, ETag.
+	rec = get(t, h2.Public, "/brand.css")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand.css status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Errorf("brand.css content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Error("brand.css missing ETag")
+	}
+	if !bytes.Equal(rec.Body.Bytes(), cssData) {
+		t.Error("brand.css body mismatch")
+	}
+}
+
 // --- Item 7: Tests on the real stack (server.New with SecretConfig) ---
 
 // secretTestClock is a minimal injectable clock for tests.
@@ -357,7 +493,7 @@ var secretTestConfig = secret.Config{
 }
 
 // newSecretTestHandler builds the full stack with secret endpoints.
-func newSecretTestHandler(t *testing.T, clk *secretTestClock) (http.Handler, store.Store) {
+func newSecretTestHandler(t *testing.T, clk *secretTestClock) (http.Handler, store.Store) { //nolint:unparam // store is used by reserveForTest callers
 	t.Helper()
 	s := store.NewMemory(clk)
 	h := New(Deps{
@@ -454,6 +590,186 @@ func TestSecretFullStack(t *testing.T) {
 	_ = s
 }
 
+// --- Item 1: File routes mounted in server.New (production stack) ---
+
+// newFileTestHandler builds the full stack with secret endpoints and a blob
+// store, so file upload/download routes are mounted via server.New.
+func newFileTestHandler(t *testing.T, clk *secretTestClock, bs blob.Store) (http.Handler, store.Store) {
+	t.Helper()
+	s := store.NewMemory(clk)
+	cfg := secretTestConfig
+	cfg.MaxFileBytes = 10 << 20
+	cfg.MaxFiles = 5
+	cfg.MaxUploadBytes = 128 << 20
+	h := New(Deps{
+		Logger:       slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		SPA:          spaStub,
+		Store:        s,
+		SecretConfig: &cfg,
+		BlobStore:    bs,
+	})
+	return h.Public, s
+}
+
+// TestFileRoutesMounted verifies the file upload and download routes are
+// reachable through server.New (not a hand-made router), inheriting the
+// /api middleware stack: no-store, request-id and the uniform 404.
+func TestFileRoutesMounted(t *testing.T) {
+	clk := &secretTestClock{now: time.Now()}
+	bs := fsblob.New(t.TempDir())
+	h, s := newFileTestHandler(t, clk, bs)
+
+	// Reserve a secret with one declared file.
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	paddedSize, err := suite1.BlobSize(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{{"file_id": base64.RawURLEncoding.EncodeToString(fileID), "padded_size": int(paddedSize)}},
+	})
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var reserveOut struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reserveOut); err != nil {
+		t.Fatal(err)
+	}
+	sid, err := base64.RawURLEncoding.DecodeString(reserveOut.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creatorToken, err := base64.RawURLEncoding.DecodeString(reserveOut.CreatorToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Upload a blob: the route must be reachable and return 204.
+	blobBytes, _ := generateTestBlob(t, sid, fileID, 100)
+	uploadPath := "/api/secrets/" + base64.RawURLEncoding.EncodeToString(sid) + "/files/" + base64.RawURLEncoding.EncodeToString(fileID)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(creatorToken))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Complete the secret so a download grant can be obtained.
+	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	lh := bytes.Repeat([]byte{0xBB}, 32)
+	rh := sha256.Sum256(readToken)
+	env := bytes.Repeat([]byte{0xDD}, 48)
+	completeBody, _ := json.Marshal(map[string]any{
+		"lookup_hash": base64.RawURLEncoding.EncodeToString(lh),
+		"read_hash":   base64.RawURLEncoding.EncodeToString(rh[:]),
+		"envelope":    base64.RawURLEncoding.EncodeToString(env),
+	})
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/secrets/"+base64.RawURLEncoding.EncodeToString(sid), bytes.NewReader(completeBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(creatorToken))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// Read to get a file grant.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets/"+base64.RawURLEncoding.EncodeToString(sid)+"/read", nil)
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(readToken))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var readOut struct {
+		FileGrants []struct {
+			Token string `json:"token"`
+		} `json:"file_grants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &readOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(readOut.FileGrants) == 0 {
+		t.Fatal("no file grants")
+	}
+	grant, err := base64.RawURLEncoding.DecodeString(readOut.FileGrants[0].Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Download: must return 200 with the required headers.
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, uploadPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(grant))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+	if rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Errorf("Accept-Ranges = %q, want bytes", rec.Header().Get("Accept-Ranges"))
+	}
+	if !bytes.Equal(rec.Body.Bytes(), blobBytes) {
+		t.Error("downloaded blob differs from uploaded blob")
+	}
+
+	// Uniform 404: unknown file id under the same route must be a JSON 404.
+	unknownFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+	unknownPath := "/api/secrets/" + base64.RawURLEncoding.EncodeToString(sid) + "/files/" + base64.RawURLEncoding.EncodeToString(unknownFileID)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, unknownPath, nil)
+	req.Header.Set("Authorization", "Sealbox "+base64.RawURLEncoding.EncodeToString(grant))
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown file: status %d, want 404", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Errorf("Content-Type = %q, want application/problem+json", ct)
+	}
+
+	_ = s
+}
+
+// generateTestBlob produces encrypted blob bytes for a file of plainLen
+// plaintext bytes (server test helper).
+func generateTestBlob(t *testing.T, secretID, fileID []byte, plainLen int64) ([]byte, int64) {
+	t.Helper()
+	paddedSize, err := suite1.BlobSize(plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := bytes.Repeat([]byte{0x01}, 32)
+	srv := bytes.Repeat([]byte{0x02}, 32)
+	var buf bytes.Buffer
+	enc, err := suite1.NewFileEncryptor(root, srv, secretID, fileID, &buf, plainLen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := bytes.Repeat([]byte("X"), int(plainLen))
+	if _, err := enc.Write(plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if int64(buf.Len()) != paddedSize {
+		t.Fatalf("blob size %d, want %d", buf.Len(), paddedSize)
+	}
+	return buf.Bytes(), paddedSize
+}
+
 // TestAuthGuardsCreation verifies that when auth is on, POST /api/secrets
 // without a valid session returns 401 problem+json, while read routes work.
 func TestAuthGuardsCreation(t *testing.T) {
@@ -498,5 +814,23 @@ func TestAuthGuardsCreation(t *testing.T) {
 	h.Public.ServeHTTP(rec2, req2)
 	if rec2.Code == http.StatusUnauthorized {
 		t.Fatal("read route should not require a session")
+	}
+
+	// Every reader route stays open: reading, the envelope, status, burn and
+	// file download answer without a session (404 for an unknown id, never 401).
+	id := "AAAAAAAAAAAAAAAAAAAAAA"
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodPost, "/api/secrets/" + id + "/read"},
+		{http.MethodGet, "/api/secrets/" + id + "/envelope"},
+		{http.MethodGet, "/api/secrets/" + id + "/status"},
+		{http.MethodDelete, "/api/secrets/" + id},
+		{http.MethodGet, "/api/secrets/" + id + "/files/" + id},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), rt.method, rt.path, nil)
+		h.Public.ServeHTTP(rec, req)
+		if rec.Code == http.StatusUnauthorized {
+			t.Errorf("%s %s: 401 without a session; reading must never need login", rt.method, rt.path)
+		}
 	}
 }

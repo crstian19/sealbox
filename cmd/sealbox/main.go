@@ -18,7 +18,12 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/crstian19/sealbox/internal/auth"
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
+	"github.com/crstian19/sealbox/internal/blob/janitor"
+	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
@@ -65,7 +70,6 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	// only its scheme and host are logged, never the URL itself.
 	var vkClient valkey.Client
 	var readyFn func(context.Context) error
-	memStore := store.NewMemory(realClock{})
 
 	if cfg.ValkeyURL != "" {
 		opt, err := valkey.ParseURL(cfg.ValkeyURL)
@@ -100,13 +104,51 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		DefaultExpiry:     cfg.Secret.DefaultExpiry,
 		MaxExpiry:         cfg.Secret.MaxExpiry,
 		MaxFailedAttempts: cfg.Secret.MaxFailedAttempts,
+		MaxFileBytes:      cfg.Secret.MaxFileBytes,
+		MaxUploadBytes:    cfg.Secret.MaxUploadBytes,
+		MaxFiles:          cfg.Secret.MaxFiles,
 	}
 
-	chosenStore := memStore
+	// One store serves the API and the janitor: the janitor deletes every blob
+	// whose secret this store does not know, so they must never differ.
+	st := store.NewMemory(realClock{})
 	if vkClient != nil {
-		chosenStore = valkeystore.New(vkClient, realClock{})
+		st = valkeystore.New(vkClient, realClock{})
 	}
 
+	// Request limits (§9). In memory for now: each replica counts on its
+	// own, so the effective limit grows with the replica count.
+	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
+	rlCfg := secret.RateLimitConfig{
+		CreatePerIP:          cfg.RateLimit.CreatePerIP,
+		PendingPerIP:         cfg.RateLimit.PendingPerIP,
+		ReadPerMinute:        cfg.RateLimit.ReadPerMinute,
+		FailedReadsPerMinute: cfg.RateLimit.FailedReadsPerMinute,
+		MetaPerMinute:        cfg.RateLimit.MetaPerMinute,
+		PendingTTL:           store.PendingTTL,
+		TrustedProxies:       cfg.RateLimit.TrustedProxies,
+	}
+
+	// Blob store (§6.2): use the configured backend.
+	var blobStore blob.Store
+	switch cfg.Blob.Backend {
+	case "fs":
+		blobStore = fsblob.New(cfg.Blob.Dir)
+	case "s3":
+		blobStore, err = s3blob.New(s3blob.Config{
+			Endpoint:  cfg.Blob.S3.Endpoint,
+			Bucket:    cfg.Blob.S3.Bucket,
+			Region:    cfg.Blob.S3.Region,
+			AccessKey: cfg.Blob.S3.AccessKey,
+			SecretKey: cfg.Blob.S3.SecretKey,
+			UseSSL:    cfg.Blob.S3.UseSSL,
+		})
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown blob backend: %s", cfg.Blob.Backend)
+	}
 	// Auth: build the session store (Valkey in production, memory in dev) and
 	// the auth config. Auth is off by default.
 	var authCfg *auth.Auth
@@ -138,12 +180,16 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 
 	h := server.New(server.Deps{
-		Logger:       logger,
-		SPA:          web.Handler(),
-		Store:        chosenStore,
-		SecretConfig: &secCfg,
-		Ready:        readyFn,
-		Auth:         authCfg,
+		Logger:          logger,
+		SPA:             web.Handler(),
+		Store:           st,
+		SecretConfig:    &secCfg,
+		Brand:           cfg.Brand,
+		Ready:           readyFn,
+		RateLimiter:     rl,
+		RateLimitConfig: rlCfg,
+		BlobStore:       blobStore,
+		Auth:            authCfg,
 	})
 
 	servers := []*http.Server{
@@ -167,6 +213,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
+
+	// janitor sweep (§6.2): starts with the errgroup, stops when the context
+	// is cancelled. Interval from SEALBOX_JANITOR_INTERVAL (default 5 min).
+	jan := janitor.New(blobStore, st, cfg.Blob.JanitorInterval, logger)
+	jan.Start()
+	defer jan.Stop()
+
 	for i, srv := range servers {
 		ln := listeners[i]
 		logger.Info("listening", "addr", ln.Addr().String())

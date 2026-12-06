@@ -65,6 +65,19 @@ jobs:
           persist-credentials: false
       - run: docker build --pull -t sealbox:ci .
 
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.3
+      - run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.3.0 --verify=false
+      - run: just chart
+
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -123,3 +136,17 @@ jobs:
           fi
           rm -f "$tmp"
           exit "$fail"
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.3
+      - run: just web-install build
+      - run: cd web && bunx playwright install --with-deps chromium
+      - run: just web-e2e

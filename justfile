@@ -54,6 +54,10 @@ web-lint:
 web-test:
     cd web && bun run test
 
+# End-to-end tests in a real browser against the built binary (run `just build` first)
+web-e2e:
+    cd web && bunx playwright test
+
 web-build:
     cd web && bun run build && touch build/.gitkeep
 
@@ -65,3 +69,10 @@ dev:
     trap 'kill 0' EXIT
     go run ./cmd/sealbox &
     cd web && bun run dev
+
+
+# Validate the Helm chart: lint, unittest, kubeconform
+chart:
+    helm lint --strict charts/sealbox
+    helm unittest charts/sealbox
+    ./scripts/kubeconform-chart.sh

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -705,4 +706,78 @@ func (b *Backend) HasTombstone(ctx context.Context, id store.ID) (bool, error) {
 		return false, fmt.Errorf("valkeystore: hasTombstone: %w", err)
 	}
 	return count > 0, nil
+}
+
+// Exists reports whether the secret has a live record (§6.2). The janitor
+// uses it to decide whether a blob is still needed. Single-key read: no script.
+func (b *Backend) Exists(ctx context.Context, id store.ID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if len(id) != store.IDSize {
+		return false, nil
+	}
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(recordKey(id)).Field(
+		"state", "expiresAt", "pendingUntil",
+	).Build()).AsStrSlice()
+	if err != nil {
+		return false, fmt.Errorf("valkeystore: exists: %w", err)
+	}
+	if len(res) < 3 || res[0] == "" {
+		return false, nil
+	}
+	return liveRecord(res[0], atoi64(res[1]), atoi64(res[2]), nowMs(b.clock)), nil
+}
+
+// DeclaredFilePaddedSize returns the declared padded blob size of one file of
+// a pending secret, authorised by the creator token (§3.1 step 4). Unknown id,
+// wrong token, a record that is not pending and an unknown file id all return
+// ErrNotFound. Single-key read: no script.
+func (b *Backend) DeclaredFilePaddedSize(ctx context.Context, id store.ID, creatorToken []byte, fileID []byte) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(id) != store.IDSize || len(fileID) != store.IDSize {
+		return 0, store.ErrNotFound
+	}
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(recordKey(id)).Field(
+		"state", "expiresAt", "pendingUntil", "ch", "f:"+base64.RawURLEncoding.EncodeToString(fileID),
+	).Build()).AsStrSlice()
+	if err != nil {
+		return 0, fmt.Errorf("valkeystore: declaredFilePaddedSize: %w", err)
+	}
+	if len(res) < 5 || res[0] != string(store.StatePending) {
+		return 0, store.ErrNotFound
+	}
+	if !liveRecord(res[0], atoi64(res[1]), atoi64(res[2]), nowMs(b.clock)) {
+		return 0, store.ErrNotFound
+	}
+	want := hashHex(hashToken(creatorToken))
+	if subtle.ConstantTimeCompare([]byte(res[3]), []byte(want)) != 1 {
+		return 0, store.ErrNotFound
+	}
+	// The file field is "<padded size>:<uploaded flag>".
+	size, _, ok := strings.Cut(res[4], ":")
+	if !ok {
+		return 0, store.ErrNotFound
+	}
+	n, err := strconv.ParseUint(size, 10, 64)
+	if err != nil || n == 0 {
+		return 0, store.ErrNotFound
+	}
+	return n, nil
+}
+
+// liveRecord mirrors live() in mem.go: a record is gone once it expires, and
+// a pending record is gone once its pending window closes (§6.1).
+func liveRecord(state string, expiresAt, pendingUntil, now int64) bool {
+	switch store.State(state) {
+	case store.StateBurned, store.StateExpired:
+		return false
+	case store.StatePending:
+		if now >= pendingUntil {
+			return false
+		}
+	}
+	return now < expiresAt
 }

@@ -1,0 +1,18 @@
+suite: servicemonitor
+templates:
+  - servicemonitor.yaml
+tests:
+  - it: should not render servicemonitor by default
+    set:
+      valkey.bundled.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render servicemonitor when enabled
+    set:
+      valkey.bundled.enabled: true
+      serviceMonitor.enabled: true
+    asserts:
+      - isKind:
+          of: ServiceMonitor
