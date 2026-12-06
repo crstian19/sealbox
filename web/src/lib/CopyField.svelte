@@ -86,16 +86,20 @@ async function copy() {
 		cursor: pointer;
 		transition: background-color 0.15s ease;
 	}
-	button:hover {
-		background: var(--surface-sunken);
+	@media (hover: hover) {
+		button:hover {
+			background: var(--surface-sunken);
+		}
 	}
 	.primary button {
 		background: var(--brand);
 		color: var(--brand-contrast);
 		border-left-color: var(--brand);
 	}
-	.primary button:hover {
-		background: var(--brand-hover);
+	@media (hover: hover) {
+		.primary button:hover {
+			background: var(--brand-hover);
+		}
 	}
 	.sr-only {
 		position: absolute;

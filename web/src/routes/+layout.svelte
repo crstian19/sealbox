@@ -75,7 +75,7 @@ let { children } = $props()
 		display: flex;
 		justify-content: center;
 		align-items: flex-start;
-		padding: clamp(16px, 6vh, 64px) 16px 48px;
+		padding: clamp(16px, 4vh, 40px) 16px 32px;
 	}
 	footer {
 		display: flex;
@@ -83,7 +83,7 @@ let { children } = $props()
 		align-items: center;
 		gap: 10px;
 		flex-wrap: wrap;
-		padding: 24px 16px 32px;
+		padding: 16px 16px 24px;
 		font-size: 13px;
 		color: var(--text-faint);
 	}
@@ -95,8 +95,10 @@ let { children } = $props()
 		text-decoration: none;
 		font-weight: 500;
 	}
-	.sig:hover {
-		color: var(--text);
+	@media (hover: hover) {
+		.sig:hover {
+			color: var(--text);
+		}
 	}
 	.mark {
 		display: inline-flex;

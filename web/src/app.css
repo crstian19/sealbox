@@ -200,10 +200,7 @@ button {
 		border-color 0.15s ease,
 		box-shadow 0.15s ease;
 }
-.input:hover,
-.select:hover {
-	border-color: var(--border-strong);
-}
+
 .input:focus-visible,
 .select:focus-visible {
 	outline: none;
@@ -270,18 +267,13 @@ button {
 	background: var(--brand);
 	color: var(--brand-contrast);
 }
-.btn-primary:hover:not(:disabled) {
-	background: var(--brand-hover);
-}
+
 .btn-secondary {
 	background: var(--surface);
 	border-color: var(--border);
 	color: var(--text);
 }
-.btn-secondary:hover:not(:disabled) {
-	background: var(--surface-sunken);
-	border-color: var(--border-strong);
-}
+
 .btn-danger {
 	background: var(--danger);
 	color: oklch(0.99 0 0);
@@ -336,5 +328,22 @@ button {
 		opacity: 0.4;
 		transform: translateY(6px) scale(0.995);
 		filter: blur(2px);
+	}
+}
+
+/* Hover only where a pointer can hover: a tap must not leave a fill behind. */
+@media (hover: hover) {
+	.input:hover:not(:focus-visible),
+	.select:hover:not(:focus-visible) {
+		border-color: var(--border-strong);
+	}
+
+	.btn-primary:hover:not(:disabled) {
+		background: var(--brand-hover);
+	}
+
+	.btn-secondary:hover:not(:disabled) {
+		background: var(--surface-sunken);
+		border-color: var(--border-strong);
 	}
 }
