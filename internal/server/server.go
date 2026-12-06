@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
@@ -53,18 +54,20 @@ type Deps struct {
 	// RateLimiter enforces spec §9; nil disables rate limiting (tests).
 	RateLimiter     ratelimit.Limiter
 	RateLimitConfig secret.RateLimitConfig
+	// BlobStore is the blob store for file attachments; nil for tests.
+	BlobStore blob.Store
 }
 
 // New builds the handlers. dep is the collection of dependencies; logger is
 // the slog logger, spa serves every path that no API or health route matches,
 // so client-side routes such as /s/<id> reach the SPA.
 func New(dep Deps) Handlers {
-	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.RateLimiter, dep.RateLimitConfig)
+	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
 // behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, rl ratelimit.Limiter, rlCfg secret.RateLimitConfig) Handlers {
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, rl ratelimit.Limiter, rlCfg secret.RateLimitConfig, bs blob.Store) Handlers {
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -128,7 +131,7 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 		registerAPI(apiHuma)
 
 		if st != nil && secCfg != nil {
-			secret.Register(apiHuma, st, *secCfg, rl, rlCfg)
+			secret.Register(apiHuma, st, bs, *secCfg, rl, rlCfg)
 		}
 	})
 

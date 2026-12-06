@@ -15,6 +15,11 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"fmt"
+
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
+	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
@@ -69,6 +74,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		DefaultExpiry:     cfg.Secret.DefaultExpiry,
 		MaxExpiry:         cfg.Secret.MaxExpiry,
 		MaxFailedAttempts: cfg.Secret.MaxFailedAttempts,
+		MaxFileBytes:      cfg.Secret.MaxFileBytes,
+		MaxUploadBytes:    cfg.Secret.MaxUploadBytes,
+		MaxFiles:          cfg.Secret.MaxFiles,
 	}
 
 	// Log a startup warning: the in-memory store loses data on restart.
@@ -88,6 +96,26 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		TrustedProxies:       cfg.RateLimit.TrustedProxies,
 	}
 
+	// Blob store (§6.2): use the configured backend.
+	var blobStore blob.Store
+	switch cfg.Blob.Backend {
+	case "fs":
+		blobStore = fsblob.New(cfg.Blob.Dir)
+	case "s3":
+		blobStore, err = s3blob.New(s3blob.Config{
+			Endpoint:  cfg.Blob.S3.Endpoint,
+			Bucket:    cfg.Blob.S3.Bucket,
+			Region:    cfg.Blob.S3.Region,
+			AccessKey: cfg.Blob.S3.AccessKey,
+			SecretKey: cfg.Blob.S3.SecretKey,
+			UseSSL:    cfg.Blob.S3.UseSSL,
+		})
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown blob backend: %s", cfg.Blob.Backend)
+	}
 	h := server.New(server.Deps{
 		Logger:          logger,
 		SPA:             web.Handler(),
@@ -95,6 +123,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		SecretConfig:    &secCfg,
 		RateLimiter:     rl,
 		RateLimitConfig: rlCfg,
+		BlobStore:       blobStore,
 	})
 
 	servers := []*http.Server{

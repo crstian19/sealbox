@@ -283,6 +283,12 @@ type Store interface {
 	// Exists reports whether the secret has a live record (§6.2). The
 	// janitor uses it to decide whether a blob is still needed.
 	Exists(ctx context.Context, id ID) (bool, error)
+
+	// DeclaredFilePaddedSize returns the declared padded blob size for one
+	// file id of this secret, authorised by the creator token, while the
+	// record is pending (§3.1 step 4). Returns ErrNotFound for unknown id,
+	// wrong token, not pending or unknown file id.
+	DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error)
 }
 
 // Completion is the input of Complete (§3.1 step 3).

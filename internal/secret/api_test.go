@@ -65,7 +65,7 @@ func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Han
 			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
 		})
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, s, cfg, nil, RateLimitConfig{})
+		Register(apiHuma, s, nil, cfg, nil, RateLimitConfig{})
 	})
 	return s, r
 }
@@ -94,7 +94,7 @@ func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config)
 			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
 		})
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, cfg, nil, RateLimitConfig{})
+		Register(apiHuma, st, nil, cfg, nil, RateLimitConfig{})
 	})
 	return r
 }
@@ -1152,7 +1152,7 @@ func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, r
 		hc.DocsPath = ""
 		hc.SchemasPath = ""
 		hc.CreateHooks = nil
-		Register(humachi.New(api, hc), st, defaultTestConfig, rl, rlCfg)
+		Register(humachi.New(api, hc), st, nil, defaultTestConfig, rl, rlCfg)
 	})
 	return r
 }
