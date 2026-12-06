@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,20 @@ type Config struct {
 	ShutdownDrain time.Duration
 	// Secret holds the secret limits (§9). Always populated with defaults.
 	Secret SecretConfig
+	// RateLimit holds the request limits (§9). Always populated with defaults.
+	RateLimit RateLimitConfig
+}
+
+// RateLimitConfig holds the §9 request limits. Each value is validated
+// against [1, hard max] at startup.
+type RateLimitConfig struct {
+	CreatePerIP          int            // SEALBOX_CREATE_PER_IP, per hour (default 30, max 1000)
+	PendingPerIP         int            // SEALBOX_PENDING_PER_IP, concurrent (default 5, max 100)
+	ReadPerMinute        int            // SEALBOX_READ_PER_MINUTE, per token and IP (default 10, max 1000)
+	FailedReadsPerMinute int            // SEALBOX_FAILED_READS_PER_MINUTE, per id (default 5, max 100)
+	MetaPerMinute        int            // SEALBOX_META_PER_MINUTE, per IP (default 60, max 10000)
+	MaxKeys              int            // SEALBOX_RATELIMIT_MAX_KEYS, in-memory cap (default 100000)
+	TrustedProxies       []netip.Prefix // SEALBOX_TRUSTED_PROXIES, CIDRs allowed to set X-Forwarded-For
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
@@ -103,6 +118,10 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000}
+	if err := loadRateLimits(getenv, &cfg.RateLimit); err != nil {
+		return Config{}, err
+	}
 	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
 		return Config{}, err
 	}
@@ -186,6 +205,45 @@ func validateSecretConfig(sc SecretConfig) error {
 	}
 	if sc.DefaultExpiry > sc.MaxExpiry {
 		return fmt.Errorf("SEALBOX_DEFAULT_EXPIRY (%s) must not exceed SEALBOX_MAX_EXPIRY (%s)", sc.DefaultExpiry, sc.MaxExpiry)
+	}
+	return nil
+}
+
+// loadRateLimits reads the §9 request limits.
+func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
+	limits := []struct {
+		name     string
+		min, max int
+		dst      *int
+	}{
+		{"SEALBOX_CREATE_PER_IP", 1, 1000, &rl.CreatePerIP},
+		{"SEALBOX_PENDING_PER_IP", 1, 100, &rl.PendingPerIP},
+		{"SEALBOX_READ_PER_MINUTE", 1, 1000, &rl.ReadPerMinute},
+		{"SEALBOX_FAILED_READS_PER_MINUTE", 1, 100, &rl.FailedReadsPerMinute},
+		{"SEALBOX_META_PER_MINUTE", 1, 10000, &rl.MetaPerMinute},
+		{"SEALBOX_RATELIMIT_MAX_KEYS", 1000, 10_000_000, &rl.MaxKeys},
+	}
+	for _, l := range limits {
+		v := getenv(l.name)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n < l.min || n > l.max {
+			return fmt.Errorf("%s %q: want an integer from %d to %d", l.name, v, l.min, l.max)
+		}
+		*l.dst = n
+	}
+	for _, part := range strings.Split(getenv("SEALBOX_TRUSTED_PROXIES"), ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(part)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_TRUSTED_PROXIES %q: invalid CIDR: %w", part, err)
+		}
+		rl.TrustedProxies = append(rl.TrustedProxies, p.Masked())
 	}
 	return nil
 }
