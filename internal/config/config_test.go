@@ -39,7 +39,8 @@ var rateLimitDefaults = RateLimitConfig{
 }
 
 var blobDefaults = BlobConfig{
-	Backend: "fs",
+	JanitorInterval: 5 * time.Minute,
+	Backend:         "fs",
 	S3: S3Config{
 		UseSSL: true,
 	},

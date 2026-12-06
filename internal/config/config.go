@@ -53,6 +53,8 @@ type BlobConfig struct {
 	Dir string
 	// S3 holds the S3 backend parameters.
 	S3 S3Config
+	// JanitorInterval is the sweep interval (default 5 minutes, 0 = disabled).
+	JanitorInterval time.Duration
 }
 
 // S3Config holds the S3 connection parameters (§6.2). Never log keys.
@@ -179,6 +181,16 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) {
 		AccessKey: getenv("SEALBOX_S3_ACCESS_KEY"),
 		SecretKey: getenv("SEALBOX_S3_SECRET_KEY"),
 		UseSSL:    getenv("SEALBOX_S3_USE_SSL") != "false",
+	}
+	bc.JanitorInterval = 5 * time.Minute
+	if v := getenv("SEALBOX_JANITOR_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return
+		}
+		if d >= 0 && d <= time.Hour {
+			bc.JanitorInterval = d
+		}
 	}
 }
 

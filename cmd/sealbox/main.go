@@ -19,6 +19,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
+	"github.com/crstian19/sealbox/internal/blob/janitor"
 	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
@@ -147,6 +148,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
+
+	// janitor sweep (§6.2): starts with the errgroup, stops when the context
+	// is cancelled. Interval from SEALBOX_JANITOR_INTERVAL (default 5 min).
+	jan := janitor.New(blobStore, memStore, cfg.Blob.JanitorInterval, logger)
+	jan.Start()
+	defer jan.Stop()
+
 	for i, srv := range servers {
 		ln := listeners[i]
 		logger.Info("listening", "addr", ln.Addr().String())
