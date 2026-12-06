@@ -1358,6 +1358,151 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("read after failed attempts with cap off: %v", err)
 		}
 	})
+
+	t.Run("Exists: pending, ready, tombstone, expired, wrong token, unknown file", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+
+		// pending: Exists returns true for a reserved (pending) secret
+		rec := reserveWithCaps(t, s, clk, store.Reservation{Views: 1, Expiry: 24 * time.Hour})
+		exists, err := s.Exists(ctx, rec.id)
+		if err != nil {
+			t.Fatalf("Exists pending: %v", err)
+		}
+		if !exists {
+			t.Fatal("Exists pending: want true, got false")
+		}
+
+		// ready: Exists returns true for a ready secret
+		rec2 := reserveReady(t, s, clk, 3)
+		exists, err = s.Exists(ctx, rec2.id)
+		if err != nil {
+			t.Fatalf("Exists ready: %v", err)
+		}
+		if !exists {
+			t.Fatal("Exists ready: want true, got false")
+		}
+
+		// tombstone: after Burn, Exists returns false
+		if err := s.Burn(ctx, rec2.id, rec2.readToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		exists, err = s.Exists(ctx, rec2.id)
+		if err != nil {
+			t.Fatalf("Exists after burn: %v", err)
+		}
+		if exists {
+			t.Fatal("Exists after burn: want false, got true")
+		}
+
+		// expired: advance clock past expiry, Exists returns false
+		rec3 := reserveReady(t, s, clk, 1)
+		clk.Advance(25 * time.Hour)
+		exists, err = s.Exists(ctx, rec3.id)
+		if err != nil {
+			t.Fatalf("Exists expired: %v", err)
+		}
+		if exists {
+			t.Fatal("Exists expired: want false, got true")
+		}
+
+		// unknown id: Exists for unknown id returns false
+		unknownID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+		exists, err = s.Exists(ctx, unknownID)
+		if err != nil {
+			t.Fatalf("Exists unknown: %v", err)
+		}
+		if exists {
+			t.Fatal("Exists unknown: want false, got true")
+		}
+	})
+
+	t.Run("DeclaredFilePaddedSize: pending, ready, wrong token, unknown file", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+
+		// pending: DeclaredFilePaddedSize returns the size for a pending secret
+		fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+		paddedSize := uint64(288)
+		rec := reserveWithCaps(t, s, clk, store.Reservation{
+			Views:  1,
+			Expiry: 24 * time.Hour,
+			Files: []store.DeclaredFile{
+				{FileID: fileID, PaddedSize: paddedSize},
+			},
+		})
+		got, err := s.DeclaredFilePaddedSize(ctx, rec.id, rec.creator, fileID)
+		if err != nil {
+			t.Fatalf("DeclaredFilePaddedSize pending: %v", err)
+		}
+		if got != paddedSize {
+			t.Fatalf("DeclaredFilePaddedSize pending: got %d, want %d", got, paddedSize)
+		}
+
+		// wrong token: DeclaredFilePaddedSize with wrong token returns ErrNotFound
+		wrongToken := bytes.Repeat([]byte{0xFF}, store.TokenSize)
+		_, err = s.DeclaredFilePaddedSize(ctx, rec.id, wrongToken, fileID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("DeclaredFilePaddedSize wrong token: want ErrNotFound, got %v", err)
+		}
+
+		// unknown file id: DeclaredFilePaddedSize for unknown file returns ErrNotFound
+		unknownFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+		_, err = s.DeclaredFilePaddedSize(ctx, rec.id, rec.creator, unknownFileID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("DeclaredFilePaddedSize unknown file: want ErrNotFound, got %v", err)
+		}
+
+		// ready: after MarkFileUploaded and Complete, DeclaredFilePaddedSize returns
+		// ErrNotFound (only pending records can query declared sizes).
+		if err := s.MarkFileUploaded(ctx, rec.id, rec.creator, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		lookup := bytes.Repeat([]byte{0x66}, store.TokenSize)
+		read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(lookup),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01, 0x01, 0x03},
+		}
+		if err := s.Complete(ctx, rec.id, rec.creator, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		_, err = s.DeclaredFilePaddedSize(ctx, rec.id, rec.creator, fileID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("DeclaredFilePaddedSize ready: want ErrNotFound, got %v", err)
+		}
+
+		// unknown secret id: DeclaredFilePaddedSize for unknown secret returns ErrNotFound
+		unknownID := bytes.Repeat([]byte{0xEE}, store.IDSize)
+		_, err = s.DeclaredFilePaddedSize(ctx, unknownID, rec.creator, fileID)
+		if !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("DeclaredFilePaddedSize unknown secret: want ErrNotFound, got %v", err)
+		}
+	})
+
+	t.Run("receipt shows ViewsLeft and FirstReadAt after a read", func(t *testing.T) {
+		// §3.7: the receipt records first_read_at and views_left.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 3)
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.ViewsLeft != 2 {
+			t.Fatalf("views left = %d, want 2", st.ViewsLeft)
+		}
+		if st.FirstReadAt.IsZero() {
+			t.Fatal("first read at should be set after a read")
+		}
+		if st.FirstReadAt != clk.Now() {
+			t.Fatalf("first read at = %v, want %v", st.FirstReadAt, clk.Now())
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.

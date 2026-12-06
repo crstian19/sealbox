@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
@@ -62,6 +63,8 @@ type Deps struct {
 	// RateLimiter enforces spec §9; nil disables rate limiting (tests).
 	RateLimiter     ratelimit.Limiter
 	RateLimitConfig secret.RateLimitConfig
+	// BlobStore is the blob store for file attachments; nil for tests.
+	BlobStore blob.Store
 }
 
 // readyTimeout bounds the store probe in /readyz, so a slow or dead store
@@ -72,20 +75,21 @@ const readyTimeout = 2 * time.Second
 // the slog logger, spa serves every path that no API or health route matches,
 // so client-side routes such as /s/<id> reach the SPA.
 func New(dep Deps) Handlers {
+	return newHandlers(dep, nil)
+}
+
+// newHandlers lets tests mount extra routes (for example one that panics)
+// behind the same middleware stack without shipping them. The branding gets
+// its defaults here, so a zero Deps serves a plain sealbox.
+func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	if dep.Brand.Name == "" {
 		dep.Brand.Name = "sealbox"
 	}
 	if dep.Brand.DefaultLang == "" {
 		dep.Brand.DefaultLang = "en"
 	}
-	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.Ready, dep.RateLimiter, dep.RateLimitConfig, dep.Brand)
-}
-
-// newHandlers lets tests mount extra routes (for example one that panics)
-// behind the same middleware stack without shipping them. brand is the
-// instance branding, always present (with defaults) from config.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, readyFn func(context.Context) error, rl ratelimit.Limiter, rlCfg secret.RateLimitConfig, brand config.BrandConfig) Handlers {
-
+	logger, spa, st, secCfg, readyFn := dep.Logger, dep.SPA, dep.Store, dep.SecretConfig, dep.Ready
+	rl, rlCfg, bs, brand := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -157,7 +161,11 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 		registerAPI(apiHuma)
 
 		if st != nil && secCfg != nil {
-			secret.Register(apiHuma, st, *secCfg, rl, rlCfg)
+			secret.Register(apiHuma, st, bs, *secCfg, rl, rlCfg)
+			// File routes must be registered on the same router so they
+			// inherit no-store, request-id and the 404 handler.
+			// Deadline helpers are applied per-route via middleware.
+			secret.MountFileRoutes(api, st, bs, *secCfg, rl, rlCfg)
 		}
 	})
 

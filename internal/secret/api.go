@@ -5,10 +5,12 @@
 package secret
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -17,7 +19,9 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
 
+	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
@@ -45,6 +49,19 @@ type Config struct {
 	MaxExpiry time.Duration
 	// MaxFailedAttempts is the burn threshold for wrong read tokens (§9, 0 = off).
 	MaxFailedAttempts int
+	// MaxFileBytes bounds the plaintext size of one file (§9, default 100 MiB).
+	MaxFileBytes int64
+	// MaxUploadBytes bounds the total declared padded size per secret (§9,
+	// default 128 MiB).
+	MaxUploadBytes int64
+	// MaxFiles bounds the declared file count (§9, default 10).
+	MaxFiles int
+	// TransferTimeout is the read+write deadline of one file transfer
+	// (§9, 0 means the default of 10 minutes).
+	TransferTimeout time.Duration
+	// FirstByteTimeout is how long an upload may wait for its first byte
+	// (§9, 0 means the default of 60 seconds).
+	FirstByteTimeout time.Duration
 }
 
 // RateLimitConfig holds the §9 limits each handler enforces.
@@ -62,8 +79,8 @@ type RateLimitConfig struct {
 // Register adds every text-secret endpoint to api, backed by st. Call it
 // after the huma API is built; the chi middleware that stores the request in
 // the context is installed by the caller (server.New).
-func Register(api huma.API, st store.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
-	h := &handler{st: st, cfg: cfg, rl: rl, rlCfg: rlCfg}
+func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
+	h := &handler{st: st, bs: bs, cfg: cfg, rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveSecret"
 		o.Summary = "Reserve a secret record"
@@ -92,6 +109,27 @@ func Register(api huma.API, st store.Store, cfg Config, rl ratelimit.Limiter, rl
 		o.OperationID = "burnSecret"
 		o.Summary = "Burn the secret"
 	})
+	// File blob routes are mounted by the caller on the chi router
+	// (MountFileRoutes) so they inherit the /api middleware stack.
+}
+
+// MountFileRoutes registers the raw file upload/download routes on the chi
+// router. It must be called after Register and after the /api middleware
+// (WithRequest, WithClientIP) is installed, so the routes inherit no-store,
+// request-id and the uniform 404. The transfer deadlines follow §9:
+// 10-minute read+write deadline per transfer, first upload byte within 60 s.
+func MountFileRoutes(api chi.Router, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
+	h := &handler{
+		st:               st,
+		bs:               bs,
+		cfg:              cfg,
+		rl:               rl,
+		rlCfg:            rlCfg,
+		TransferTimeout:  cmp.Or(cfg.TransferTimeout, 10*time.Minute),
+		FirstByteTimeout: cmp.Or(cfg.FirstByteTimeout, 60*time.Second),
+	}
+	api.Put("/secrets/{id}/files/{file_id}", h.Upload)
+	api.Get("/secrets/{id}/files/{file_id}", h.Download)
 }
 
 // WithRequest is a chi middleware that stores the *http.Request in the
@@ -125,9 +163,14 @@ func ipFromCtx(ctx context.Context) string {
 
 type handler struct {
 	st    store.Store
+	bs    blob.Store
 	cfg   Config
 	rl    ratelimit.Limiter
 	rlCfg RateLimitConfig
+	// Transfer deadlines for the file routes (§9). Overridable in tests so
+	// a slow-transfer test runs in milliseconds.
+	TransferTimeout  time.Duration // read+write deadline per file transfer
+	FirstByteTimeout time.Duration // upload: first byte within this window
 }
 
 // maxEnvelopeLen computes the exact maximum decoded envelope length for a
@@ -289,6 +332,30 @@ func rateLimitError(retryAfter time.Duration) error {
 }
 
 // allow counts one request against a limit; nil when allowed or when rate
+
+// writeUniform404 writes a uniform 404 JSON response (§5). It is the same
+// helper the huma 404 path uses, so every 404 is byte-identical.
+func writeUniform404(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(`{"status":404,"title":"Not Found","detail":"Not Found"}`))
+}
+
+// writeUniform400 writes a uniform 400 JSON response for the raw file
+// routes. The detail carries no id, token or envelope bytes.
+func writeUniform400(w http.ResponseWriter, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusBadRequest)
+	_, _ = w.Write([]byte(`{"status":400,"title":"Bad Request","detail":` + strconv.Quote(detail) + `}`))
+}
+
+// writeUniform503 writes a uniform 503 JSON response for backend faults.
+func writeUniform503(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"status":503,"title":"Service Unavailable","detail":"Service Unavailable"}`))
+}
+
 // limiting is off. A limiter fault is a backend fault (generic 503).
 func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
 	if h.rl == nil || limit <= 0 {
@@ -350,21 +417,45 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		return nil, huma.Error400BadRequest(fmt.Sprintf("max_failed_attempts must be between 0 and %d", h.cfg.MaxFailedAttempts))
 	}
 
-	// Text secrets only in this task: files are empty for now.
-	if len(in.Body.Files) != 0 {
-		return nil, huma.Error400BadRequest("files are not supported yet for text secrets")
+	// Validate declared files (§3.1, §9): count, id shape, padded size.
+	if len(in.Body.Files) > h.cfg.MaxFiles {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("too many files: max %d", h.cfg.MaxFiles))
 	}
 
 	files := make([]store.DeclaredFile, len(in.Body.Files))
+	var total uint64
+	seen := make(map[string]bool)
 	for i, f := range in.Body.Files {
 		fid, err := b64u(f.FileID)
 		if err != nil || len(fid) != store.IDSize {
 			return nil, huma.Error400BadRequest(fmt.Sprintf("file_id must be base64url of %d bytes", store.IDSize))
 		}
+		key := string(fid)
+		if seen[key] {
+			return nil, huma.Error400BadRequest("duplicate file id")
+		}
+		seen[key] = true
+
+		// The declared padded size must equal suite1.BlobSize for some file
+		// length <= maxFileBytes. Accept any value <= BlobSize(maxFileBytes).
+		maxBlob, _ := suite1.BlobSize(h.cfg.MaxFileBytes)
+		if f.PaddedSize < 0 || int64(f.PaddedSize) > maxBlob {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("padded_size out of range: max %d", maxBlob))
+		}
+		// The minimum padded size for a valid file is BlobSize(0) = 256 + 16 + 16 = 288.
+		minBlob, _ := suite1.BlobSize(0)
+		if int64(f.PaddedSize) < minBlob {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("padded_size too small: min %d", minBlob))
+		}
+
+		total += uint64(f.PaddedSize)
 		files[i] = store.DeclaredFile{
 			FileID:     fid,
-			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated in handler
+			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated above
 		}
+	}
+	if total > uint64(h.cfg.MaxUploadBytes) { //nolint:gosec // maxUploadBytes is int64, total is uint64, both bounded by spec
+		return nil, huma.Error400BadRequest(fmt.Sprintf("total padded size exceeds %d bytes", h.cfg.MaxUploadBytes))
 	}
 
 	res, err := h.st.Reserve(ctx, store.Reservation{
@@ -746,4 +837,320 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 		return nil, storeError(err)
 	}
 	return nil, nil
+}
+
+// upload handles PUT /api/secrets/{id}/files/{file_id}. It is mounted on the
+// chi router under /api and receives the security headers and request-middleware
+// via the same stack. The response is raw (not huma) because we stream
+// the blob body directly.
+//
+// Spec order (§3.1 steps 3-4):
+//  1. DeclaredFilePaddedSize (checks pending + creator token + file id)
+//  2. Content-Type: application/octet-stream and Content-Length == declared
+//  3. blob.Put (stream the body)
+//  4. store.MarkFileUploaded; if (4) fails, delete the blob
+//
+// Transfer deadlines (§9): 10-minute read+write deadline via
+// http.ResponseController; first upload byte within 60 s.
+func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+
+	// Parse path ids.
+	sid, err := parseID(req.PathValue("id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	fid, err := parseID(req.PathValue("file_id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// Auth: creator token.
+	tok, err := tokenFromRequest(req)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// (1) DeclaredFilePaddedSize: checks pending, creator token and file id.
+	declaredSize, err := h.st.DeclaredFilePaddedSize(ctx, sid, tok, fid)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// (2) Content-Type must be application/octet-stream.
+	if req.Header.Get("Content-Type") != "application/octet-stream" {
+		writeUniform400(w, "unsupported media type")
+		return
+	}
+
+	// Content-Length must match the declared size. A negative or missing
+	// Content-Length is rejected: chunked uploads of an exact-size blob are
+	// not supported (§9).
+	if req.ContentLength != int64(declaredSize) { //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
+		writeUniform400(w, "content-length mismatch")
+		return
+	}
+
+	// Key validation before reaching the blob store.
+	key, err := blob.NewKey(sid, fid)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// (4) Transfer deadlines (§9): 10-minute read+write deadline via
+	// http.ResponseController; first upload byte within 60 s. Both durations
+	// are hooks so tests run fast.
+	rc := http.NewResponseController(w)
+	var transferEnd time.Time
+	if h.TransferTimeout > 0 {
+		transferEnd = time.Now().Add(h.TransferTimeout)
+		_ = rc.SetReadDeadline(transferEnd)
+		_ = rc.SetWriteDeadline(transferEnd)
+	}
+	body := io.Reader(req.Body)
+	if h.FirstByteTimeout > 0 {
+		// The first byte must arrive soon; after it, the whole-transfer
+		// deadline applies again. The short deadline must never outlive
+		// the first read, or every upload over a minute would be cut.
+		first := time.Now().Add(h.FirstByteTimeout)
+		if transferEnd.IsZero() || first.Before(transferEnd) {
+			_ = rc.SetReadDeadline(first)
+			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
+		}
+	}
+
+	// (3) Stream to blob store. A size mismatch does NOT delete an earlier
+	// good blob: Put is atomic per key and only writes on success, so the
+	// previous value is untouched (fix(api) item 5).
+	err = h.bs.Put(ctx, key.String(), body, int64(declaredSize)) //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
+	if err != nil {
+		if errors.Is(err, blob.ErrSizeMismatch) {
+			writeUniform400(w, "size does not match the declared size")
+			return
+		}
+		if errors.Is(err, blob.ErrNotFound) || errors.Is(err, blob.ErrInvalid) {
+			writeUniform400(w, "invalid blob input")
+			return
+		}
+		// Backend fault: log once at error level with only the error type
+		// (no ids, no tokens), then a uniform 503.
+		slog.Error("secret: blob put failed", "error_type", fmt.Sprintf("%T", err))
+		writeUniform503(w)
+		return
+	}
+
+	// (4) Mark the file as uploaded. If this fails, delete the blob so a
+	// ready record never points at a blob that was never committed.
+	err = h.st.MarkFileUploaded(ctx, sid, tok, fid)
+	if err != nil {
+		_ = h.bs.Delete(ctx, key.String())
+		writeUniform404(w)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// download handles GET /api/secrets/{id}/files/{file_id}.
+func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+
+	sid, err := parseID(req.PathValue("id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	fid, err := parseID(req.PathValue("file_id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// Auth: download grant in Authorization.
+	grant, err := tokenFromRequest(req)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// Verify the grant is valid for this file.
+	err = h.st.FileGrant(ctx, sid, fid, grant)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// Key validation.
+	key, err := blob.NewKey(sid, fid)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	// Check for Range header.
+	rangeHdr := req.Header.Get("Range")
+	if rangeHdr != "" {
+		h.handleRange(w, req, key, rangeHdr)
+		return
+	}
+
+	// No range: stream the whole file.
+	r, size, err := h.bs.Get(ctx, key.String(), 0)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			writeUniform404(w)
+			return
+		}
+		// Backend fault: log once at error level with only the error type.
+		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))
+		writeUniform503(w)
+		return
+	}
+	defer func() { _ = r.Close() }()
+
+	// Transfer deadline (§9): 10-minute write deadline via ResponseController.
+	rc := http.NewResponseController(w)
+	if h.TransferTimeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(h.TransferTimeout))
+	}
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''")
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", size))
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, r)
+}
+
+// handleRange serves a partial range request for a blob (§3.6). The Range
+// must be a single open-ended range on a chunk boundary:
+// "bytes=<start>-" where start-16 is divisible by ChunkSize+16. A start
+// equal to the blob size returns 416 with "Content-Range: bytes */<size>"
+// carrying the real size; a leading "+" is rejected; the meaningless
+// maxBlob+16 bound is gone.
+func (h *handler) handleRange(w http.ResponseWriter, req *http.Request, key blob.Key, rangeHdr string) {
+	ctx := req.Context()
+
+	// Parse Range: bytes=<start>-. Only open-ended single ranges are
+	// supported (resume); "bytes=a-b" and multiple ranges are rejected.
+	if !strings.HasPrefix(rangeHdr, "bytes=") {
+		writeRange416(w, 0)
+		return
+	}
+	rangeSpec := strings.TrimPrefix(rangeHdr, "bytes=")
+	parts := strings.SplitN(rangeSpec, "-", 2)
+	if len(parts) != 2 || parts[1] != "" {
+		writeRange416(w, 0)
+		return
+	}
+
+	startStr := parts[0]
+	// Reject a leading "+": RFC 9110 allows it in a suffix range, but a
+	// resume range never has one, so it is a client bug.
+	if strings.HasPrefix(startStr, "+") {
+		writeRange416(w, 0)
+		return
+	}
+	start, err := strconv.ParseInt(startStr, 10, 64)
+	if err != nil || start < 0 {
+		writeRange416(w, 0)
+		return
+	}
+
+	// Get the blob and the total size first: the 416 body must carry the
+	// real size, and the boundary check compares against the chunk layout.
+	r, totalSize, err := h.bs.Get(ctx, key.String(), 0)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			writeUniform404(w)
+			return
+		}
+		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))
+		writeUniform503(w)
+		return
+	}
+	defer func() { _ = r.Close() }()
+
+	// Offset == size: 416 with the real size.
+	if start == totalSize {
+		writeRange416(w, totalSize)
+		return
+	}
+	// Offset beyond the end: 416.
+	if start > totalSize {
+		writeRange416(w, totalSize)
+		return
+	}
+
+	// Chunk boundary (§3.6): start must be 16 + k*(ChunkSize+16).
+	if start < 16 {
+		writeRange416(w, totalSize)
+		return
+	}
+	offset := start - 16
+	chunkSizeWithTag := suite1.ChunkSize + 16
+	if offset%chunkSizeWithTag != 0 {
+		writeRange416(w, totalSize)
+		return
+	}
+
+	// Re-open at the requested offset for the actual range read.
+	if err := r.Close(); err != nil {
+		slog.Error("secret: blob close failed", "error_type", fmt.Sprintf("%T", err))
+	}
+	r, _, err = h.bs.Get(ctx, key.String(), start)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			writeUniform404(w)
+			return
+		}
+		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))
+		writeUniform503(w)
+		return
+	}
+	defer func() { _ = r.Close() }()
+
+	// Transfer deadline (§9): 10-minute write deadline via ResponseController.
+	rc := http.NewResponseController(w)
+	if h.TransferTimeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(h.TransferTimeout))
+	}
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, totalSize-1, totalSize))
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", totalSize-start))
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''")
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusPartialContent)
+	_, _ = io.Copy(w, r)
+}
+
+// writeRange416 writes a 416 response with the real blob size in the
+// Content-Range header. size is 0 when the blob size is unknown.
+func writeRange416(w http.ResponseWriter, size int64) {
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
+	w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+}
+
+// firstByteReader calls onFirst once, after the first read that returns data.
+type firstByteReader struct {
+	r       io.Reader
+	onFirst func()
+	done    bool
+}
+
+func (f *firstByteReader) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if n > 0 && !f.done {
+		f.done = true
+		f.onFirst()
+	}
+	return n, err
 }

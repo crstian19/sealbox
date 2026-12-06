@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +43,37 @@ type SecretConfig struct {
 	// MaxFailedAttempts is the maximum failed read attempts before burn
 	// (0 = off, hard max 20). SEALBOX_MAX_FAILED_ATTEMPTS.
 	MaxFailedAttempts int
+	// MaxFileBytes bounds the plaintext size of one file (§9, default 100 MiB,
+	// hard max 1 GiB). SEALBOX_MAX_FILE_BYTES.
+	MaxFileBytes int64
+	// MaxUploadBytes bounds the total declared padded size per secret
+	// (§9, default 128 MiB, hard max 2 GiB). SEALBOX_MAX_UPLOAD_BYTES.
+	MaxUploadBytes int64
+	// MaxFiles bounds the declared file count (§9, default 10, hard max 50).
+	// SEALBOX_MAX_FILES.
+	MaxFiles int
+}
+
+// BlobConfig holds the blob store settings (§6.2), loaded from env vars.
+type BlobConfig struct {
+	// Backend is the blob store backend: "fs" or "s3".
+	Backend string
+	// Dir is the root directory for the fs backend.
+	Dir string
+	// S3 holds the S3 backend parameters.
+	S3 S3Config
+	// JanitorInterval is the sweep interval (default 5 minutes, 0 = disabled).
+	JanitorInterval time.Duration
+}
+
+// S3Config holds the S3 connection parameters (§6.2). Never log keys.
+type S3Config struct {
+	Endpoint  string
+	Bucket    string
+	Region    string
+	AccessKey string
+	SecretKey string
+	UseSSL    bool
 }
 
 // Config holds every runtime setting. Values come from env vars only.
@@ -70,13 +102,15 @@ type Config struct {
 	Secret SecretConfig
 	// RateLimit holds the request limits (§9). Always populated with defaults.
 	RateLimit RateLimitConfig
+	// Blob holds the blob store settings (§6.2). Always populated with defaults.
+	Blob BlobConfig
 	// Brand holds the instance branding. Always populated with defaults.
 	Brand BrandConfig
 }
 
 // BrandConfig holds the instance branding.
 // A company brands its sealbox by configuration only; the sealbox mark in the
-// footer stays visible always (PRODUCT.md brand commitments).
+// footer stays visible always.
 type BrandConfig struct {
 	// Name is the instance name (1-40 chars, no control characters),
 	// from SEALBOX_BRAND_NAME (default "sealbox").
@@ -96,8 +130,7 @@ type BrandConfig struct {
 	FaviconType string
 	// CSS is the mounted brand stylesheet content (at most 32 KiB), read once
 	// at startup from the SEALBOX_BRAND_CSS path. It may override the --brand*
-	// custom properties (DESIGN.md Brand Surface Rule). Empty means no extra
-	// CSS.
+	// custom properties. Empty means no extra CSS.
 	CSS []byte
 	// DefaultLang is the instance default language: "en" or "es" (default
 	// "en"), from SEALBOX_DEFAULT_LANG.
@@ -131,7 +164,7 @@ type RateLimitConfig struct {
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
 	// §9 defaults: one view out of at most 100, 24 h out of at most 7 days.
-	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0}
+	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -220,7 +253,76 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
+	if err := loadBlobConfig(getenv, &cfg.Blob); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// loadBlobConfig reads the blob store env vars (§6.2) and validates them at
+// startup: SEALBOX_BLOB_BACKEND is "fs" or "s3" (default "fs"); a set
+// SEALBOX_BLOB_DIR must be an absolute path to an existing, writable
+// directory; the s3 backend requires endpoint and bucket;
+// SEALBOX_JANITOR_INTERVAL must parse and be within [0, 1h], where 0
+// disables the sweep.
+func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
+	bc.Backend = getenv("SEALBOX_BLOB_BACKEND")
+	if bc.Backend == "" {
+		bc.Backend = "fs"
+	}
+	if bc.Backend != "fs" && bc.Backend != "s3" {
+		return fmt.Errorf("SEALBOX_BLOB_BACKEND %q: want fs or s3", bc.Backend)
+	}
+	bc.Dir = getenv("SEALBOX_BLOB_DIR")
+	if bc.Dir != "" {
+		if !filepath.IsAbs(bc.Dir) {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: must be an absolute path", bc.Dir)
+		}
+		fi, err := os.Stat(bc.Dir)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: %w", bc.Dir, err)
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: not a directory", bc.Dir)
+		}
+		// Probe writability: create and immediately remove a temp file.
+		// Opening the directory itself with O_WRONLY returns EISDIR.
+		probe, err := os.CreateTemp(bc.Dir, ".sealbox-writable-*")
+		if err != nil {
+			return fmt.Errorf("SEALBOX_BLOB_DIR %q: not writable: %w", bc.Dir, err)
+		}
+		name := probe.Name()
+		_ = probe.Close()
+		_ = os.Remove(name)
+	}
+	bc.S3 = S3Config{
+		Endpoint:  getenv("SEALBOX_S3_ENDPOINT"),
+		Bucket:    getenv("SEALBOX_S3_BUCKET"),
+		Region:    getenv("SEALBOX_S3_REGION"),
+		AccessKey: getenv("SEALBOX_S3_ACCESS_KEY"),
+		SecretKey: getenv("SEALBOX_S3_SECRET_KEY"),
+		UseSSL:    getenv("SEALBOX_S3_USE_SSL") != "false",
+	}
+	if bc.Backend == "s3" {
+		if bc.S3.Endpoint == "" {
+			return fmt.Errorf("SEALBOX_S3_ENDPOINT is required for the s3 backend")
+		}
+		if bc.S3.Bucket == "" {
+			return fmt.Errorf("SEALBOX_S3_BUCKET is required for the s3 backend")
+		}
+	}
+	bc.JanitorInterval = 5 * time.Minute
+	if v := getenv("SEALBOX_JANITOR_INTERVAL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_JANITOR_INTERVAL %q: %w", v, err)
+		}
+		if d < 0 || d > time.Hour {
+			return fmt.Errorf("SEALBOX_JANITOR_INTERVAL %q: want 0s (disabled) to 1h", v)
+		}
+		bc.JanitorInterval = d
+	}
+	return nil
 }
 
 // loadSecretLimits reads the §9 secret-limit env vars and validates each one
@@ -284,6 +386,37 @@ func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
 			}
 			*l.dst = d
 		}
+	}
+	int64Limits := []struct {
+		name string
+		min  int64
+		max  int64
+		dst  *int64
+	}{
+		{"SEALBOX_MAX_FILE_BYTES", 1, 1 << 30, &sc.MaxFileBytes},
+		{"SEALBOX_MAX_UPLOAD_BYTES", 1, 2 << 30, &sc.MaxUploadBytes},
+	}
+	for _, l := range int64Limits {
+		if v := getenv(l.name); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return fmt.Errorf("%s %q: not an integer", l.name, v)
+			}
+			if n < l.min || n > l.max {
+				return fmt.Errorf("%s %q: want %d to %d", l.name, v, l.min, l.max)
+			}
+			*l.dst = n
+		}
+	}
+	if v := getenv("SEALBOX_MAX_FILES"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_MAX_FILES %q: not an integer", v)
+		}
+		if n < 1 || n > store.MaxFiles {
+			return fmt.Errorf("SEALBOX_MAX_FILES %q: want 1 to %d", v, store.MaxFiles)
+		}
+		sc.MaxFiles = n
 	}
 
 	return nil
