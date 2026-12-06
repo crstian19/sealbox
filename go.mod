@@ -5,8 +5,10 @@ go 1.27.4
 ignore ./web/node_modules
 
 require (
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/google/go-cmp v0.7.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/prometheus/client_golang v1.25.0
@@ -14,6 +16,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/minio v0.45.0
 	github.com/valkey-io/valkey-go v1.0.80
 	golang.org/x/crypto v0.60.0
+	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
 	pgregory.net/rapid v1.3.0
 )
