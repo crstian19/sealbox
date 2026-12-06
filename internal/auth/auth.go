@@ -288,8 +288,12 @@ func setFlowCookie(w http.ResponseWriter, key []byte, fs *flowState, secure bool
 	if err != nil {
 		return err
 	}
+	name := flowCookieName
+	if !secure {
+		name = "sealbox_flow"
+	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     flowCookieName,
+		Name:     name,
 		Value:    val,
 		Path:     "/",
 		HttpOnly: true,
@@ -301,14 +305,17 @@ func setFlowCookie(w http.ResponseWriter, key []byte, fs *flowState, secure bool
 	return nil
 }
 
-// clearFlowCookie removes the flow cookie.
-func clearFlowCookie(w http.ResponseWriter) {
+func clearFlowCookie(w http.ResponseWriter, secure bool) {
+	name := flowCookieName
+	if !secure {
+		name = "sealbox_flow"
+	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     flowCookieName,
+		Name:     name,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -316,7 +323,11 @@ func clearFlowCookie(w http.ResponseWriter) {
 
 // readFlowCookie reads and verifies the flow cookie from the request.
 func readFlowCookie(r *http.Request, key []byte) (*flowState, error) {
-	c, err := r.Cookie(flowCookieName)
+	var c *http.Cookie
+	var err error
+	if c, err = r.Cookie(flowCookieName); err != nil {
+		c, err = r.Cookie("sealbox_flow")
+	}
 	if err != nil {
 		return nil, ErrNoSession
 	}
@@ -444,8 +455,13 @@ func setSessionCookie(w http.ResponseWriter, key []byte, id []byte, dev bool) {
 	sig := signCookie(key, []byte(b64id))
 	b64sig := base64.RawURLEncoding.EncodeToString(sig)
 	val := b64id + "." + b64sig
+	name := cookieName
+	if dev {
+		// __Host- prefix requires Secure; in dev use names without the prefix
+		name = "sealbox_session"
+	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     cookieName,
+		Name:     name,
 		Value:    val,
 		Path:     "/",
 		HttpOnly: true,
@@ -454,14 +470,17 @@ func setSessionCookie(w http.ResponseWriter, key []byte, id []byte, dev bool) {
 	})
 }
 
-// clearSessionCookie removes the session cookie.
-func clearSessionCookie(w http.ResponseWriter) {
+func clearSessionCookie(w http.ResponseWriter, dev bool) {
+	name := cookieName
+	if dev {
+		name = "sealbox_session"
+	}
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     cookieName,
+		Name:     name,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   !dev,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -469,7 +488,12 @@ func clearSessionCookie(w http.ResponseWriter) {
 
 // readSessionID reads and verifies the session cookie, returning the raw id.
 func readSessionID(r *http.Request, key []byte) ([]byte, error) {
-	c, err := r.Cookie(cookieName)
+	// Try both cookie names (dev and production).
+	var c *http.Cookie
+	var err error
+	if c, err = r.Cookie(cookieName); err != nil {
+		c, err = r.Cookie("sealbox_session")
+	}
 	if err != nil {
 		return nil, ErrNoSession
 	}
@@ -654,6 +678,10 @@ type Auth struct {
 	GitHubAllowAny bool
 	AllowedDomains string
 	Dev            bool
+
+	// oidcProviderCache caches the discovered OIDC provider per issuer.
+	// It is built once at startup, not per request.
+	oidcProviderCache map[string]*oidc.Provider
 }
 
 // flowKey returns the purpose-specific key for flow cookies.

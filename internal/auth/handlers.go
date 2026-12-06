@@ -112,19 +112,19 @@ func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 	// Check the state parameter (constant time).
 	stateParam := r.URL.Query().Get("state")
 	if !verifyState(fs.State, stateParam) {
-		clearFlowCookie(w)
+		clearFlowCookie(w, !h.auth.Dev)
 		h.deny(w, r, "state mismatch")
 		return
 	}
 
 	// Check flow age (10-minute window).
 	if time.Since(fs.Created) > flowTTL {
-		clearFlowCookie(w)
+		clearFlowCookie(w, !h.auth.Dev)
 		h.deny(w, r, "flow expired")
 		return
 	}
 
-	clearFlowCookie(w)
+	clearFlowCookie(w, !h.auth.Dev)
 
 	var subject, email string
 	if fs.Mode == "oidc" {
@@ -297,7 +297,7 @@ func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_ = h.auth.SessionStore.Delete(id)
 	}
-	clearSessionCookie(w)
+	clearSessionCookie(w, h.auth.Dev)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -412,8 +412,19 @@ func (h *Handlers) deny(w http.ResponseWriter, _ *http.Request, reason string) {
 
 // oidcProvider returns the OIDC provider for the configured issuer.
 func (h *Handlers) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
-	p := NewOIDCProvider(ctx)
-	return p.GetProvider(h.auth.OidcIssuer)
+	// Use the cached provider from Auth. Initialize on first call.
+	if h.auth.oidcProviderCache == nil {
+		h.auth.oidcProviderCache = make(map[string]*oidc.Provider)
+	}
+	if p, ok := h.auth.oidcProviderCache[h.auth.OidcIssuer]; ok {
+		return p, nil
+	}
+	prov, err := oidc.NewProvider(ctx, h.auth.OidcIssuer)
+	if err != nil {
+		return nil, fmt.Errorf("oidc: discover issuer: %w", err)
+	}
+	h.auth.oidcProviderCache[h.auth.OidcIssuer] = prov
+	return prov, nil
 }
 
 // toJSON converts a map to JSON string (simple helper for GitHub token exchange).
