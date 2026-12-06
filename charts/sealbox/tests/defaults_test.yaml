@@ -1,0 +1,22 @@
+suite: defaults
+templates:
+  - deployment.yaml
+tests:
+  - it: should render deployment
+    set:
+      valkey.bundled.enabled: true
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/crstian19/sealbox:0.1.0
+
+  - it: should use image digest when set
+    set:
+      valkey.bundled.enabled: true
+      image.digest: sha256:abc123
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/crstian19/sealbox:0.1.0@sha256:abc123

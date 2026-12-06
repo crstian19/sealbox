@@ -1,0 +1,16 @@
+suite: valkey bundled
+templates:
+  - valkey-statefulset.yaml
+tests:
+  - it: should render valkey statefulset and service when bundled enabled
+    set:
+      valkey.bundled.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: StatefulSet
+        documentIndex: 0
+      - isKind:
+          of: Service
+        documentIndex: 1
