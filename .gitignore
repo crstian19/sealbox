@@ -24,3 +24,7 @@ web/.svelte-kit/
 .DS_Store
 
 
+
+# Playwright output
+web/test-results/
+web/playwright-report/

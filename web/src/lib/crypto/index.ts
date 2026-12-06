@@ -28,6 +28,7 @@ export {
 // ── key schedule (keys.ts) ───────────────────────────────────────────────────
 export type { KDFDesc, Keys } from './keys'
 export {
+	defaultKDF,
 	deriveKeys,
 	encKey,
 	fileKey,

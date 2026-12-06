@@ -18,7 +18,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/ratelimit"
+	"github.com/crstian19/sealbox/internal/secret"
+	"github.com/crstian19/sealbox/internal/store"
 )
 
 // Version is reported in the OpenAPI document. Release builds set it with
@@ -40,15 +42,38 @@ func (h Handlers) BeginShutdown() {
 	h.ready.Store(false)
 }
 
-// New builds the handlers. spa serves every path that no API or health route
-// matches, so client-side routes such as /s/<id> reach the SPA.
-func New(_ config.Config, logger *slog.Logger, spa http.Handler) Handlers {
-	return newHandlers(logger, spa, nil)
+// Deps is the set of dependencies for server.New. Logger and SPA are mandatory;
+// Store and SecretConfig are optional (nil means the secret endpoints are not
+// registered). Ready is an optional probe run on every /readyz request; when
+// nil, /readyz only checks the shutdown flag.
+type Deps struct {
+	Logger       *slog.Logger
+	SPA          http.Handler
+	Store        store.Store
+	SecretConfig *secret.Config
+	// Ready probes the backing store with a short timeout. A non-nil error
+	// makes /readyz answer 503. Never called after BeginShutdown.
+	Ready func(ctx context.Context) error
+	// RateLimiter enforces spec §9; nil disables rate limiting (tests).
+	RateLimiter     ratelimit.Limiter
+	RateLimitConfig secret.RateLimitConfig
+}
+
+// readyTimeout bounds the store probe in /readyz, so a slow or dead store
+// cannot hold an HTTP request open.
+const readyTimeout = 2 * time.Second
+
+// New builds the handlers. dep is the collection of dependencies; logger is
+// the slog logger, spa serves every path that no API or health route matches,
+// so client-side routes such as /s/<id> reach the SPA.
+func New(dep Deps) Handlers {
+	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.Ready, dep.RateLimiter, dep.RateLimitConfig)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
 // behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) Handlers {
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, readyFn func(context.Context) error, rl ratelimit.Limiter, rlCfg secret.RateLimitConfig) Handlers {
+
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -65,6 +90,14 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) 
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
+		if readyFn != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+			defer cancel()
+			if err := readyFn(ctx); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		}
 		ok(w, r)
 	})
 
@@ -80,6 +113,11 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) 
 			})
 		})
 
+		// Store the *http.Request in the context so secret handlers can read
+		// the Authorization header and the client IP.
+		api.Use(secret.WithRequest)
+		api.Use(secret.WithClientIP(rlCfg.TrustedProxies))
+
 		hc := huma.DefaultConfig("sealbox", Version)
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -88,7 +126,27 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router)) 
 		hc.CreateHooks = nil
 		// The router is mounted under /api, so the document must say so.
 		hc.Servers = []*huma.Server{{URL: "/api"}}
-		registerAPI(humachi.New(api, hc))
+		// Strip the `value` field from validation errors so the client never
+		// sees back the raw request body (which may contain secret data).
+		// The transformer runs on every response; only error bodies carry
+		// ErrorDetail values, so success bodies pass through untouched.
+		hc.Transformers = []huma.Transformer{func(_ huma.Context, _ string, v any) (any, error) {
+			em, ok := v.(*huma.ErrorModel)
+			if !ok {
+				return v, nil
+			}
+			for _, d := range em.Errors {
+				d.Value = nil
+			}
+			return em, nil
+		}}
+
+		apiHuma := humachi.New(api, hc)
+		registerAPI(apiHuma)
+
+		if st != nil && secCfg != nil {
+			secret.Register(apiHuma, st, *secCfg, rl, rlCfg)
+		}
 	})
 
 	if extra != nil {

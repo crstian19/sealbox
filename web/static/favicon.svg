@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><title>sealbox</title>
+<style>.s{stroke:#4e56d3}.f{fill:#4e56d3}.h{fill:#fff}@media (prefers-color-scheme:dark){.s{stroke:#8b97ff}.f{fill:#8b97ff}.h{fill:#16161d}}</style>
+<rect class="s" x="4" y="9" width="24" height="18" rx="3.5" fill="none" stroke-width="2.6"/>
+<path class="s" d="M4 15h24" stroke-width="2.6"/>
+<circle class="f" cx="16" cy="15" r="5"/>
+<circle class="h" cx="16" cy="15" r="1.7"/>
+</svg>
