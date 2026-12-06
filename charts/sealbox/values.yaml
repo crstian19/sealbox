@@ -40,6 +40,21 @@ config:
   maxExpiry: 168h
   # Failed read attempts before burn; 0 disables (0 to 20).
   maxFailedAttempts: 0
+  # -- CIDRs of the reverse proxies allowed to set X-Forwarded-For. Set this to
+  # the ingress controller's pod or node range, or every client shares one
+  # rate limit bucket (the proxy's address).
+  trustedProxies: []
+  # -- Per-IP rate limits. Unset keys keep the server defaults.
+  rateLimit: {}
+    # createPerIP: 30
+    # pendingPerIP: 20
+    # readPerMinute: 60
+    # failedReadsPerMinute: 10
+    # metaPerMinute: 60
+    # maxKeys: 100000
+
+# -- Extra environment variables for the sealbox container (list of EnvVar).
+extraEnv: []
 
 valkey:
   # Bundled Valkey StatefulSet, used unless an existing secret is given.

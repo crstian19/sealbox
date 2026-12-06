@@ -56,6 +56,9 @@ spec:
                 resourceFieldRef:
                   containerName: sealbox
                   resource: limits.memory
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           livenessProbe:
             httpGet:
               path: /healthz

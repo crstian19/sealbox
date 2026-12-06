@@ -16,4 +16,12 @@ data:
   SEALBOX_MAX_EXPIRY: {{ .Values.config.maxExpiry | quote }}
   {{- if .Values.config.maxFailedAttempts }}
   SEALBOX_MAX_FAILED_ATTEMPTS: {{ .Values.config.maxFailedAttempts | quote }}
+  {{- end }}  {{- with .Values.config.trustedProxies }}
+  SEALBOX_TRUSTED_PROXIES: {{ join "," . | quote }}
+  {{- end }}
+  {{- $rl := .Values.config.rateLimit | default dict }}
+  {{- range $key, $env := dict "createPerIP" "SEALBOX_CREATE_PER_IP" "pendingPerIP" "SEALBOX_PENDING_PER_IP" "readPerMinute" "SEALBOX_READ_PER_MINUTE" "failedReadsPerMinute" "SEALBOX_FAILED_READS_PER_MINUTE" "metaPerMinute" "SEALBOX_META_PER_MINUTE" "maxKeys" "SEALBOX_RATELIMIT_MAX_KEYS" }}
+  {{- if hasKey $rl $key }}
+  {{ $env }}: {{ get $rl $key | quote }}
+  {{- end }}
   {{- end }}

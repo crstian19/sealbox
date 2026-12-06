@@ -76,7 +76,6 @@ jobs:
         with:
           version: 2026.12.3
       - run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.3.0 --verify=false
-      - run: curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xzf - kubeconform && sudo mv kubeconform /usr/local/bin/
       - run: just chart
 
   secrets:
