@@ -47,6 +47,12 @@ func ParseKey(key string) (Key, error) {
 	if strings.HasPrefix(key, "/") {
 		return Key{}, errors.New("blob: absolute path")
 	}
+	// Go's base64 decoders skip \r and \n per RFC 4648 §3.2, so a key
+	// with embedded whitespace would decode. Reject any control or space
+	// character explicitly.
+	if strings.ContainsAny(key, " \t\r\n") {
+		return Key{}, errors.New("blob: key must not contain whitespace")
+	}
 	parts := strings.Split(key, "/")
 	if len(parts) != 3 || parts[0] != KeyPrefix {
 		return Key{}, errors.New("blob: key must be sb/<secret-id>/<file-id>")
@@ -68,7 +74,7 @@ func decodeID(s string) (store.ID, error) {
 	if s == "" {
 		return nil, errors.New("empty part")
 	}
-	b, err := base64.RawURLEncoding.DecodeString(s)
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
 	if err != nil {
 		return nil, err
 	}
