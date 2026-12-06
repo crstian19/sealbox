@@ -24,6 +24,9 @@ var secretDefaults = SecretConfig{
 	DefaultExpiry:     24 * time.Hour,
 	MaxExpiry:         7 * 24 * time.Hour,
 	MaxFailedAttempts: 0,
+	MaxFileBytes:      100 << 20,
+	MaxUploadBytes:    128 << 20,
+	MaxFiles:          10,
 }
 
 var rateLimitDefaults = RateLimitConfig{
@@ -33,6 +36,13 @@ var rateLimitDefaults = RateLimitConfig{
 	FailedReadsPerMinute: 5,
 	MetaPerMinute:        60,
 	MaxKeys:              100000,
+}
+
+var blobDefaults = BlobConfig{
+	Backend: "fs",
+	S3: S3Config{
+		UseSSL: true,
+	},
 }
 
 func TestLoadRateLimits(t *testing.T) {
@@ -80,17 +90,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "custom addr",
 			env:  map[string]string{"SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "custom metrics addr",
 			env:  map[string]string{"SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
@@ -100,12 +110,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "drain as a duration",
 			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "250ms"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "zero drain",
 			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "0s"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "drain without unit is invalid",
@@ -125,7 +135,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "both on port 0 is allowed",
 			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
-			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "metrics addr without port is invalid",
@@ -135,7 +145,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "host port addr",
 			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "addr without port is invalid",
@@ -150,17 +160,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "debug log level",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "warn log level",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "log level is case insensitive",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "unknown log level is an error",
@@ -170,7 +180,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "empty log level falls back to info",
 			env:  map[string]string{"SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 	}
 	for _, tt := range tests {
@@ -204,7 +214,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max text bytes",
 			env:  map[string]string{"SEALBOX_MAX_TEXT_BYTES": "32768"},
-			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max text bytes zero is invalid",
@@ -224,7 +234,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default views",
 			env:  map[string]string{"SEALBOX_DEFAULT_VIEWS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "default views zero is invalid",
@@ -239,7 +249,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max views",
 			env:  map[string]string{"SEALBOX_MAX_VIEWS": "500", "SEALBOX_DEFAULT_VIEWS": "50"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max views zero is invalid",
@@ -249,7 +259,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default expiry",
 			env:  map[string]string{"SEALBOX_DEFAULT_EXPIRY": "12h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 12 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 12 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "default expiry too short is invalid",
@@ -264,7 +274,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max expiry",
 			env:  map[string]string{"SEALBOX_MAX_EXPIRY": "168h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max expiry zero is invalid",
@@ -274,7 +284,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max failed attempts",
 			env:  map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 5},
+			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 5, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name: "zero max failed attempts means off",
