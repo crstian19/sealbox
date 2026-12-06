@@ -26,6 +26,54 @@ var secretDefaults = SecretConfig{
 	MaxFailedAttempts: 0,
 }
 
+var rateLimitDefaults = RateLimitConfig{
+	CreatePerIP:          30,
+	PendingPerIP:         5,
+	ReadPerMinute:        10,
+	FailedReadsPerMinute: 5,
+	MetaPerMinute:        60,
+	MaxKeys:              100000,
+}
+
+func TestLoadRateLimits(t *testing.T) {
+	tests := []struct {
+		name    string
+		env     map[string]string
+		wantErr bool
+		check   func(t *testing.T, rl RateLimitConfig)
+	}{
+		{"create per IP", map[string]string{"SEALBOX_CREATE_PER_IP": "7"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.CreatePerIP != 7 {
+				t.Errorf("CreatePerIP = %d", rl.CreatePerIP)
+			}
+		}},
+		{"zero is rejected", map[string]string{"SEALBOX_META_PER_MINUTE": "0"}, true, nil},
+		{"above max is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "101"}, true, nil},
+		{"not a number", map[string]string{"SEALBOX_READ_PER_MINUTE": "ten"}, true, nil},
+		{"trusted proxies", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.1.2.3/8, 2001:db8::/32"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if len(rl.TrustedProxies) != 2 || rl.TrustedProxies[0].String() != "10.0.0.0/8" {
+				t.Errorf("TrustedProxies = %v", rl.TrustedProxies)
+			}
+		}},
+		{"bad trusted proxy", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.0.0.0/8,proxy"}, true, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			for k, v := range tt.env {
+				e[k] = v
+			}
+			cfg, err := Load(env(e))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && tt.check != nil {
+				tt.check(t, cfg.RateLimit)
+			}
+		})
+	}
+}
+
 func TestLoad(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -36,17 +84,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name: "custom addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name: "custom metrics addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
@@ -56,12 +104,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "drain as a duration",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "250ms"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name: "zero drain",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "0s"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "drain without unit is invalid",
@@ -81,7 +129,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "both on port 0 is allowed",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
-			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "metrics addr without port is invalid",
@@ -91,7 +139,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "host port addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "addr without port is invalid",
@@ -106,17 +154,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "debug log level",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name: "warn log level",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name: "log level is case insensitive",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "unknown log level is an error",
@@ -126,7 +174,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "empty log level falls back to info",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "no Valkey URL and no DEV is invalid",
@@ -136,7 +184,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "Valkey URL without DEV is valid",
 			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "Valkey URL with a bad scheme is invalid",
@@ -150,18 +198,18 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "Valkey URL with credentials is valid",
-			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                  //nolint:gosec // test fixture, not a real credential
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults}, //nolint:gosec // test fixture, not a real credential
+			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                                                //nolint:gosec // test fixture, not a real credential
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults, RateLimit: rateLimitDefaults}, //nolint:gosec // test fixture, not a real credential
 		},
 		{
 			name: "SEALBOX_DEV is case-insensitive true",
 			env:  map[string]string{"SEALBOX_DEV": "TRUE"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name: "SEALBOX_DEV false is valid",
 			env:  map[string]string{"SEALBOX_DEV": "false", "SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, RateLimit: rateLimitDefaults},
 		},
 		{
 			name:    "SEALBOX_DEV invalid value is invalid",

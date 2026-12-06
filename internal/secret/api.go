@@ -11,11 +11,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 )
@@ -44,11 +47,23 @@ type Config struct {
 	MaxFailedAttempts int
 }
 
+// RateLimitConfig holds the §9 limits each handler enforces.
+type RateLimitConfig struct {
+	CreatePerIP          int // reservations per IP per hour
+	PendingPerIP         int // concurrent pending reservations per IP
+	ReadPerMinute        int // reads per (token, IP) per minute
+	FailedReadsPerMinute int // failed reads per secret id per minute
+	MetaPerMinute        int // meta and status calls per IP per minute
+	PendingTTL           time.Duration
+	// TrustedProxies may set X-Forwarded-For; empty means the TCP peer.
+	TrustedProxies []netip.Prefix
+}
+
 // Register adds every text-secret endpoint to api, backed by st. Call it
 // after the huma API is built; the chi middleware that stores the request in
 // the context is installed by the caller (server.New).
-func Register(api huma.API, st store.Store, cfg Config) {
-	h := &handler{st: st, cfg: cfg}
+func Register(api huma.API, st store.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
+	h := &handler{st: st, cfg: cfg, rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveSecret"
 		o.Summary = "Reserve a secret record"
@@ -89,9 +104,30 @@ func WithRequest(next http.Handler) http.Handler {
 	})
 }
 
+// ctxKeyIP carries the client IP resolved by WithClientIP.
+type ctxKeyIP struct{}
+
+// WithClientIP resolves the client IP once per request (honouring only
+// trusted proxies) for the per-IP limits. The IP is never logged.
+func WithClientIP(trusted []netip.Prefix) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := context.WithValue(r.Context(), ctxKeyIP{}, ratelimit.ClientIP(r, trusted))
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func ipFromCtx(ctx context.Context) string {
+	ip, _ := ctx.Value(ctxKeyIP{}).(string)
+	return ip
+}
+
 type handler struct {
-	st  store.Store
-	cfg Config
+	st    store.Store
+	cfg   Config
+	rl    ratelimit.Limiter
+	rlCfg RateLimitConfig
 }
 
 // maxEnvelopeLen computes the exact maximum decoded envelope length for a
@@ -239,8 +275,52 @@ type reserveOutput struct {
 	}
 }
 
+// rateLimitError is the one 429 every limit returns, the same whether or
+// not the secret exists (§9). Retry-After is rounded up, never 0.
+func rateLimitError(retryAfter time.Duration) error {
+	secs := int((retryAfter + time.Second - 1) / time.Second)
+	if secs < 1 {
+		secs = 1
+	}
+	return huma.ErrorWithHeaders(
+		huma.Error429TooManyRequests("Too Many Requests"),
+		http.Header{"Retry-After": []string{strconv.Itoa(secs)}},
+	)
+}
+
+// allow counts one request against a limit; nil when allowed or when rate
+// limiting is off. A limiter fault is a backend fault (generic 503).
+func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
+	if h.rl == nil || limit <= 0 {
+		return nil
+	}
+	ok, retry, err := h.rl.Allow(ctx, key, limit, window)
+	if err != nil {
+		return storeError(err)
+	}
+	if !ok {
+		return rateLimitError(retry)
+	}
+	return nil
+}
+
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
+
+	// Per-IP create limit and concurrent pending quota (§9).
+	ip := ratelimit.IPKey(ipFromCtx(ctx))
+	if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), h.rlCfg.CreatePerIP, time.Hour); err != nil {
+		return nil, err
+	}
+	if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
+		ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if !ok {
+			return nil, rateLimitError(retry)
+		}
+	}
 
 	// A nil body means "use all defaults".
 	if in.Body == nil {
@@ -393,6 +473,12 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 	if err != nil {
 		return nil, storeError(err)
 	}
+	// The reservation is no longer pending: free its slot in the per-IP
+	// quota. A reservation completed from another address keeps its slot
+	// until the pending window ends, which only errs on the strict side.
+	if h.rl != nil {
+		_ = h.rl.Release(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx))))
+	}
 	return nil, nil
 }
 
@@ -419,6 +505,11 @@ type kdfOutput struct {
 }
 
 func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) {
+	// Per-IP meta/status limit (§9).
+	if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+		return nil, err
+	}
+
 	id, err := parseID(in.ID)
 	if err != nil {
 		return nil, storeError(err)
@@ -479,7 +570,6 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	if err != nil {
 		return nil, storeError(err)
 	}
-
 	r := requestFromCtx(ctx)
 	if r == nil {
 		return nil, storeError(store.ErrNotFound)
@@ -489,8 +579,32 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 		return nil, storeError(err)
 	}
 
+	// Per-(token, IP) read limit (§9).
+	readKey := ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx)))
+	if err := h.allow(ctx, readKey, h.rlCfg.ReadPerMinute, time.Minute); err != nil {
+		return nil, err
+	}
+
+	// Failed reads per id (§5, §9): checked before the store and counted
+	// only when the read fails, so a link holder's correct reads never lock
+	// out the recipient. The counter is keyed by the id hash whether or not
+	// the secret exists, so a 429 here reveals nothing.
+	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
+	if h.rl != nil && h.rlCfg.FailedReadsPerMinute > 0 {
+		ok, retry, err := h.rl.Peek(ctx, failedKey, h.rlCfg.FailedReadsPerMinute, time.Minute)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if !ok {
+			return nil, rateLimitError(retry)
+		}
+	}
+
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
+		if h.rl != nil && errors.Is(err, store.ErrNotFound) {
+			_ = h.rl.Hit(ctx, failedKey, time.Minute)
+		}
 		return nil, storeError(err)
 	}
 
@@ -569,6 +683,11 @@ type statusOutput struct {
 }
 
 func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, error) {
+	// Per-IP meta/status limit (§9).
+	if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+		return nil, err
+	}
+
 	id, err := parseID(in.ID)
 	if err != nil {
 		return nil, storeError(err)

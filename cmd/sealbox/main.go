@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
@@ -106,12 +107,27 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		chosenStore = valkeystore.New(vkClient, realClock{})
 	}
 
+	// Request limits (§9). In memory for now: each replica counts on its
+	// own, so the effective limit grows with the replica count.
+	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
+	rlCfg := secret.RateLimitConfig{
+		CreatePerIP:          cfg.RateLimit.CreatePerIP,
+		PendingPerIP:         cfg.RateLimit.PendingPerIP,
+		ReadPerMinute:        cfg.RateLimit.ReadPerMinute,
+		FailedReadsPerMinute: cfg.RateLimit.FailedReadsPerMinute,
+		MetaPerMinute:        cfg.RateLimit.MetaPerMinute,
+		PendingTTL:           store.PendingTTL,
+		TrustedProxies:       cfg.RateLimit.TrustedProxies,
+	}
+
 	h := server.New(server.Deps{
-		Logger:       logger,
-		SPA:          web.Handler(),
-		Store:        chosenStore,
-		SecretConfig: &secCfg,
-		Ready:        readyFn,
+		Logger:          logger,
+		SPA:             web.Handler(),
+		Store:           chosenStore,
+		SecretConfig:    &secCfg,
+		Ready:           readyFn,
+		RateLimiter:     rl,
+		RateLimitConfig: rlCfg,
 	})
 
 	servers := []*http.Server{
