@@ -298,23 +298,53 @@ func TestSafeReturnTo(t *testing.T) {
 // ── property test for safeReturnTo (rapid) ───────────────────────────
 
 func TestPropertySafeReturnTo(t *testing.T) {
+	// Biased generator: heavy weight on the sequences that historically
+	// broke path guards ("//", "/\\", "%2F", "..", control chars, schemes).
+	// Build strings from a mix of random runes and dangerous literals.
+	dangerLiterals := []string{
+		"/", "//", "/\\", "\\", ".", "..", "/.", "/./", "%", "%2F", "%2f",
+		"\t", "\n", "\x00", ":", "http://evil.com", "https://evil.com",
+		"javascript:alert(1)", "/a", "/a/b", "//evil.com/x",
+	}
+
 	rapid.Check(t, func(rt *rapid.T) {
-		raw := rapid.String().Draw(rt, "raw")
+		// Draw a random string, then optionally splice in dangerous literals.
+		base := rapid.String().Draw(rt, "raw")
+		raw := base
+		// With 50% probability, inject a dangerous literal.
+		if rapid.Bool().Draw(rt, "inject") {
+			lit := dangerLiterals[rapid.IntRange(0, len(dangerLiterals)-1).Draw(rt, "litIdx")]
+			pos := rapid.IntRange(0, len(raw)).Draw(rt, "pos")
+			raw = raw[:pos] + lit + raw[pos:]
+		}
+
 		safe := safeReturnTo(raw)
-		// Result must always be a valid path starting with "/".
+
+		// Result must always start with "/".
 		if !strings.HasPrefix(safe, "/") {
-			rt.Fatalf("safeReturnTo(%q) does not start with /", raw)
+			rt.Fatalf("safeReturnTo(%q) does not start with /: got %q", raw, safe)
 		}
 		// Re-running on a safe value is idempotent.
 		safe2 := safeReturnTo(safe)
 		if safe2 != safe {
-			rt.Fatalf("not idempotent: %s != %s", safe, safe2)
+			t.Fatalf("not idempotent: %q -> %q -> %q", raw, safe, safe2)
 		}
 		// If the value starts with "//" it must be rejected.
-		if strings.HasPrefix(raw, "//") {
-			if safe != "/" {
-				rt.Fatalf("// prefix not rejected: got %q", safe)
-			}
+		if strings.HasPrefix(raw, "//") && safe != "/" {
+			rt.Fatalf("// prefix not rejected: %q -> %q", raw, safe)
+		}
+		// The returned value must never contain a backslash.
+		if strings.Contains(safe, `\`) {
+			rt.Fatalf("safeReturnTo(%q) returned %q which contains backslash", raw, safe)
+		}
+		// The Location header http.Redirect emits must be a same-origin
+		// path: never "//host" or "/\host" (protocol-relative URLs).
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(rt.Context(), http.MethodGet, "/login", nil)
+		http.Redirect(rec, req, safe, http.StatusFound)
+		loc := rec.Header().Get("Location")
+		if strings.HasPrefix(loc, "//") || strings.HasPrefix(loc, "/\\") {
+			rt.Fatalf("http.Redirect emits open-redirect Location %q for input %q", loc, raw)
 		}
 	})
 }
