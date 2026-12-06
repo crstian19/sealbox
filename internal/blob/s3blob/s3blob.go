@@ -9,6 +9,7 @@ package s3blob
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 
@@ -52,9 +53,11 @@ func New(cfg Config) (*Store, error) {
 }
 
 // Put stores the contents of r under key as exactly size bytes. It streams
-// with PutObject and wraps the reader in an exact-length reader so a short
-// stream is caught before the upload starts. On error the multipart upload
-// is aborted by the SDK, so nothing partial is stored.
+// with PutObject and wraps the reader in an exact-length reader: the reader
+// returns io.EOF exactly at the declared size and io.ErrUnexpectedEOF when
+// the source ends early. A size mismatch (short source or extra bytes) is
+// ErrSizeMismatch and nothing is stored; S3 and network faults surface
+// through s3Err, never as a size mismatch.
 func (s *Store) Put(ctx context.Context, key string, r io.Reader, size int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -66,17 +69,25 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, size int64) er
 		return blob.ErrInvalid
 	}
 
-	// Wrap r to enforce exact size: the reader is sized to exactly size,
-	// so the SDK will not consume more (and a too-short stream fails).
 	limited := &exactReader{Reader: r, remaining: size}
 	_, err := s.client.PutObject(ctx, s.bucket, key, limited, size, minio.PutObjectOptions{})
 	if err != nil {
-		// The exactReader limits r to `size` bytes. If the upload failed
-		// and the reader was drained short, it's a size mismatch.
-		if limited.remaining > 0 {
+		// A short source surfaces as ErrUnexpectedEOF from the exactReader;
+		// everything else is an S3 or network fault, never a size mismatch.
+		if errors.Is(err, io.ErrUnexpectedEOF) {
 			return blob.ErrSizeMismatch
 		}
 		return s3Err(ctx, err)
+	}
+
+	// The upload succeeded: check for extra bytes after the declared size.
+	// One extra byte means the stream did not match the declared size; the
+	// stored object is deleted so nothing partial remains.
+	var probe [1]byte
+	n, perr := r.Read(probe[:])
+	if n > 0 || (perr == nil && n == 0) {
+		_ = s.client.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+		return blob.ErrSizeMismatch
 	}
 	return nil
 }
@@ -166,9 +177,10 @@ func s3Err(ctx context.Context, err error) error {
 	return fmt.Errorf("s3blob: %w", err)
 }
 
-// exactReader wraps an io.Reader and limits it to exactly n bytes.
-// It ensures that the upload is not started until the full size is available,
-// and that a too-short stream is caught before any bytes reach the backend.
+// exactReader wraps an io.Reader and limits it to exactly n bytes: Read
+// returns io.EOF exactly at the limit and io.ErrUnexpectedEOF when the
+// source ends before the limit. Network faults from the underlying reader
+// pass through untouched, so callers never mistake them for a size mismatch.
 type exactReader struct {
 	io.Reader
 	remaining int64
@@ -176,13 +188,16 @@ type exactReader struct {
 
 func (r *exactReader) Read(p []byte) (int, error) {
 	if r.remaining <= 0 {
-		return 0, io.ErrUnexpectedEOF
+		return 0, io.EOF
 	}
 	if int64(len(p)) > r.remaining {
 		p = p[:r.remaining]
 	}
 	n, err := r.Reader.Read(p)
 	r.remaining -= int64(n)
+	if errors.Is(err, io.EOF) && r.remaining > 0 {
+		return n, io.ErrUnexpectedEOF
+	}
 	return n, err
 }
 
