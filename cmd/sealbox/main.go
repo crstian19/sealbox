@@ -17,6 +17,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
@@ -106,12 +107,43 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		chosenStore = valkeystore.New(vkClient, realClock{})
 	}
 
+	// Auth: build the session store (Valkey in production, memory in dev) and
+	// the auth config. Auth is off by default.
+	var authCfg *auth.Auth
+	if cfg.Auth.AuthMode != "off" {
+		var sessionStore auth.SessionStore
+		if vkClient != nil {
+			sessionStore = auth.NewValkeyStore(vkClient, cfg.Auth.SessionTTL, cfg.Auth.SessionIdle, realClock{}.Now)
+		} else {
+			sessionStore = auth.NewMemStore(cfg.Auth.SessionTTL, cfg.Auth.SessionIdle, realClock{}.Now)
+		}
+		authCfg = &auth.Auth{
+			Mode:           cfg.Auth.AuthMode,
+			OidcIssuer:     cfg.Auth.OIDCIssuer,
+			OidcClient:     cfg.Auth.OIDCClientID,
+			OidcSecret:     cfg.Auth.OIDCClientSecret,
+			OidcScopes:     cfg.Auth.OIDCScopes,
+			PublicURL:      cfg.Auth.PublicURL,
+			SessionKey:     cfg.Auth.SessionKey,
+			SessionTTL:     cfg.Auth.SessionTTL,
+			SessionIdle:    cfg.Auth.SessionIdle,
+			SessionStore:   sessionStore,
+			GitHubID:       cfg.Auth.GitHubClientID,
+			GitHubSecret:   cfg.Auth.GitHubClientSecret,
+			GitHubOrgs:     cfg.Auth.GitHubOrgs,
+			GitHubAllowAny: cfg.Auth.GitHubAllowAny,
+			AllowedDomains: cfg.Auth.AllowedDomains,
+			Dev:            cfg.Dev,
+		}
+	}
+
 	h := server.New(server.Deps{
 		Logger:       logger,
 		SPA:          web.Handler(),
 		Store:        chosenStore,
 		SecretConfig: &secCfg,
 		Ready:        readyFn,
+		Auth:         authCfg,
 	})
 
 	servers := []*http.Server{

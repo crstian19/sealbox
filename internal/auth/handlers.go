@@ -1,0 +1,392 @@
+package auth
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+)
+
+// Handlers registers the auth routes on the given mux. It must be called
+// after the session store and auth config are set. logger receives the debug
+// lines that explain a 403 without tokens or emails.
+type Handlers struct {
+	auth   *Auth
+	logger *slog.Logger
+}
+
+// NewHandlers returns the HTTP handlers for the auth routes. logger may be
+// nil; when nil, debug reasons are dropped.
+func NewHandlers(a *Auth, logger *slog.Logger) *Handlers {
+	return &Handlers{auth: a, logger: logger}
+}
+
+// Login handles GET /auth/login?return_to=<path>. It redirects to the
+// provider's authorization URL after storing the flow state in a signed cookie.
+func (h *Handlers) Login(w http.ResponseWriter, r *http.Request) {
+	returnTo := safeReturnTo(r.URL.Query().Get("return_to"))
+
+	if h.auth.Mode == "oidc" {
+		h.loginOIDC(w, r, returnTo)
+	} else {
+		h.loginGitHub(w, r, returnTo)
+	}
+}
+
+func (h *Handlers) loginOIDC(w http.ResponseWriter, r *http.Request, returnTo string) {
+	ctx := r.Context()
+	prov, err := h.oidcProvider(ctx)
+	if err != nil {
+		http.Error(w, "OIDC configuration error", http.StatusInternalServerError)
+		return
+	}
+
+	fs, err := newFlowState("oidc", returnTo)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if err := setFlowCookie(w, h.auth.SessionKey, fs, !h.auth.Dev); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	cfg := h.auth.OIDCConfig(prov)
+	url := cfg.AuthCodeURL(fs.State, oauth2.S256ChallengeOption(fs.Verifier), oidc.Nonce(fs.Nonce))
+	http.Redirect(w, r, url, http.StatusFound)
+}
+
+func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo string) {
+	fs, err := newFlowState("github", returnTo)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if err := setFlowCookie(w, h.auth.SessionKey, fs, !h.auth.Dev); err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	state := fs.State
+	url := fmt.Sprintf("https://github.com/login/oauth/authorize?client_id=%s&redirect_uri=%s&state=%s&scope=read:org+user:email",
+		h.auth.GitHubID,
+		redirectURL(h.auth.PublicURL),
+		state,
+	)
+	http.Redirect(w, r, url, http.StatusFound)
+}
+
+// Callback handles GET /auth/callback. It exchanges the authorization code,
+// verifies the ID token (OIDC) or GitHub profile (GitHub), checks the domain
+// allowlist and org membership, then creates a session.
+func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	fs, err := readFlowCookie(r, h.auth.SessionKey)
+	if err != nil {
+		h.deny(w, r, "missing or invalid flow cookie")
+		return
+	}
+
+	// Check the state parameter (constant time).
+	stateParam := r.URL.Query().Get("state")
+	if !verifyState(fs.State, stateParam) {
+		clearFlowCookie(w)
+		h.deny(w, r, "state mismatch")
+		return
+	}
+
+	// Check flow age (10-minute window).
+	if time.Since(fs.Created) > flowTTL {
+		clearFlowCookie(w)
+		h.deny(w, r, "flow expired")
+		return
+	}
+
+	clearFlowCookie(w)
+
+	var subject, email string
+	if fs.Mode == "oidc" {
+		subject, email, err = h.callbackOIDC(ctx, r, fs)
+	} else {
+		subject, email, err = h.callbackGitHub(ctx, r, fs)
+	}
+	if err != nil {
+		h.deny(w, r, err.Error())
+		return
+	}
+
+	// Create session (rotate id: no fixation).
+	now := time.Now()
+	sess := Session{
+		Subject:  subject,
+		Email:    email,
+		Created:  now,
+		LastSeen: now,
+	}
+	id, err := h.auth.SessionStore.Create(sess)
+	if err != nil {
+		h.deny(w, r, "session store error")
+		return
+	}
+
+	setSessionCookie(w, h.auth.SessionKey, id, h.auth.Dev)
+	http.Redirect(w, r, fs.ReturnTo, http.StatusFound)
+}
+
+func (h *Handlers) callbackOIDC(ctx context.Context, r *http.Request, fs *flowState) (subject, email string, err error) {
+	prov, err := h.oidcProvider(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("oidc: provider: %w", err)
+	}
+
+	cfg := h.auth.OIDCConfig(prov)
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		return "", "", fmt.Errorf("oidc: missing code")
+	}
+
+	tok, err := cfg.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", fs.Verifier))
+	if err != nil {
+		return "", "", fmt.Errorf("oidc: exchange: %w", err)
+	}
+
+	rawIDToken, ok := tok.Extra("id_token").(string)
+	if !ok {
+		return "", "", fmt.Errorf("oidc: no id_token")
+	}
+
+	verifier := prov.Verifier(&oidc.Config{ClientID: h.auth.OidcClient})
+	idToken, err := verifier.Verify(ctx, rawIDToken)
+	if err != nil {
+		return "", "", fmt.Errorf("oidc: verify: %w", err)
+	}
+
+	var claims struct {
+		Sub           string `json:"sub"`
+		Email         string `json:"email"`
+		EmailVerified bool   `json:"email_verified"`
+		Nonce         string `json:"nonce"`
+	}
+	if err := idToken.Claims(&claims); err != nil {
+		return "", "", fmt.Errorf("oidc: claims: %w", err)
+	}
+
+	// Verify nonce.
+	if subtle.ConstantTimeCompare([]byte(fs.Nonce), []byte(claims.Nonce)) != 1 {
+		return "", "", fmt.Errorf("oidc: nonce mismatch")
+	}
+
+	// Require verified email.
+	if !claims.EmailVerified {
+		return "", "", fmt.Errorf("oidc: email not verified")
+	}
+
+	// Check domain allowlist.
+	if !h.auth.isAllowedDomain(claims.Email) {
+		return "", "", fmt.Errorf("oidc: domain not allowed")
+	}
+
+	return claims.Sub, claims.Email, nil
+}
+
+func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, _ *flowState) (subject, email string, err error) {
+	code := r.URL.Query().Get("code")
+	if code == "" {
+		return "", "", fmt.Errorf("github: missing code")
+	}
+
+	tok, err := h.exchangeGitHubCode(ctx, code)
+	if err != nil {
+		return "", "", fmt.Errorf("github: exchange: %w", err)
+	}
+
+	ghEmail, verified, login, err := h.auth.VerifyGitHub(ctx, tok)
+	if err != nil {
+		return "", "", fmt.Errorf("github: verify: %w", err)
+	}
+
+	// Check domain allowlist if we have a verified email.
+	if verified && !h.auth.isAllowedDomain(ghEmail) {
+		return "", "", fmt.Errorf("github: domain not allowed")
+	}
+
+	// Check org membership (or allow-any).
+	if !h.auth.isGitHubOrgMember(ctx, login) {
+		return "", "", fmt.Errorf("github: not a member of allowed orgs")
+	}
+
+	return login, ghEmail, nil
+}
+
+func (h *Handlers) exchangeGitHubCode(ctx context.Context, code string) (string, error) {
+	values := map[string]string{
+		"client_id":     h.auth.GitHubID,
+		"client_secret": h.auth.GitHubSecret,
+		"code":          code,
+		"redirect_uri":  redirectURL(h.auth.PublicURL),
+	}
+
+	body := strings.NewReader(toJSON(values))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://github.com/login/oauth/access_token", body)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "sealbox")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+
+	var result struct {
+		AccessToken string `json:"access_token"`
+		Error       string `json:"error"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return "", err
+	}
+	if result.Error != "" {
+		return "", fmt.Errorf("github: %s", result.Error)
+	}
+	return result.AccessToken, nil
+}
+
+// Logout handles POST /auth/logout. It requires a same-origin Origin header
+// (or Sec-Fetch-Site: same-origin), deletes the server session and clears the
+// cookie, then 303 redirects to "/".
+func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
+	if !checkOrigin(r, h.auth.PublicURL) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	id, err := readSessionID(r, h.auth.SessionKey)
+	if err == nil {
+		_ = h.auth.SessionStore.Delete(id)
+	}
+	clearSessionCookie(w)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+// Me handles GET /api/v1/me. It always returns 200 with {authenticated,
+// email, authMode}; when no valid session, authenticated is false.
+func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+
+	out := MeOutput{AuthMode: h.auth.Mode}
+
+	id, err := readSessionID(r, h.auth.SessionKey)
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+
+	sess, err := h.auth.SessionStore.Get(id)
+	if err != nil {
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
+
+	// Touch to refresh idle timeout.
+	_ = h.auth.SessionStore.Touch(id)
+
+	out.Authenticated = true
+	out.Email = sess.Email
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+// Middleware returns a chi middleware that guards secret creation. When auth
+// is on, POST /api/v1/secrets (and file upload creation) without a valid
+// session returns 401 problem+json. All other routes pass through unchanged.
+func (h *Handlers) Middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Only guard creation routes when auth is on.
+		if h.auth.Mode == "off" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Check if this is a creation route.
+		if !isCreationRoute(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Check for valid session.
+		id, err := readSessionID(r, h.auth.SessionKey)
+		if err != nil {
+			unauthorized(w)
+			return
+		}
+
+		if _, err := h.auth.SessionStore.Get(id); err != nil {
+			unauthorized(w)
+			return
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isCreationRoute checks if the request is for creating secrets. The
+// middleware runs on the /api route, so it sees the full path including
+// the /api prefix: /api/secrets, /api/secrets/{id}, etc.
+func isCreationRoute(r *http.Request) bool {
+	// POST /api/secrets: reserve a new secret.
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/secrets") {
+		return true
+	}
+	// PUT /api/secrets/{id}: complete a pending secret.
+	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/secrets/") {
+		return true
+	}
+	return false
+}
+
+// unauthorized writes a 401 problem+json response.
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(http.StatusUnauthorized)
+	body := map[string]any{
+		"type":   "about:blank",
+		"title":  "Unauthorized",
+		"status": 401,
+		"detail": "login required to create secrets",
+	}
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// deny writes the generic 403 page and logs the real reason at debug level
+// (without tokens or emails).
+func (h *Handlers) deny(w http.ResponseWriter, _ *http.Request, reason string) {
+	// The real reason goes to the debug log only, never to the client and
+	// never with tokens or emails.
+	if h.logger != nil {
+		h.logger.Debug("auth: login denied", "reason", reason)
+	}
+	http.Error(w, "forbidden", http.StatusForbidden)
+}
+
+// oidcProvider returns the OIDC provider for the configured issuer.
+func (h *Handlers) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
+	p := NewOIDCProvider(ctx)
+	return p.GetProvider(h.auth.OidcIssuer)
+}
+
+// toJSON converts a map to JSON string (simple helper for GitHub token exchange).
+func toJSON(m map[string]string) string {
+	b, _ := json.Marshal(m)
+	return string(b)
+}

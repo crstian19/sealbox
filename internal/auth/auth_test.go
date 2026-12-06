@@ -1,0 +1,497 @@
+package auth
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
+	"pgregory.net/rapid"
+)
+
+// ── MemStore CRUD ────────────────────────────────────────────────────
+
+func TestMemStoreCRUD(t *testing.T) {
+	now := time.Now()
+	nowF := func() time.Time { return now }
+	store := NewMemStore(12*time.Hour, 0, nowF)
+
+	sess := Session{Subject: "user1", Email: "user1@example.com", Created: now, LastSeen: now}
+	id, err := store.Create(sess)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if len(id) != 32 {
+		t.Fatalf("id length = %d, want 32", len(id))
+	}
+
+	got, err := store.Get(id)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Subject != "user1" || got.Email != "user1@example.com" {
+		t.Errorf("got %+v, want Subject=user1", got)
+	}
+}
+
+func TestMemStoreNotFound(t *testing.T) {
+	store := NewMemStore(12*time.Hour, 0, time.Now)
+	_, err := store.Get(make([]byte, 32))
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("want ErrNoSession, got %v", err)
+	}
+}
+
+func TestMemStoreAbsoluteTTL(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	nowF := func() time.Time { return now }
+	store := NewMemStore(1*time.Hour, 0, nowF)
+
+	id, err := store.Create(Session{Subject: "u", Email: "u@e.com", Created: now, LastSeen: now})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// Within TTL.
+	now = now.Add(30 * time.Minute)
+	got, err := store.Get(id)
+	if err != nil {
+		t.Fatalf("within TTL: %v", err)
+	}
+	if got.Subject == "" {
+		t.Fatal("expected session")
+	}
+
+	// Past TTL.
+	now = now.Add(2 * time.Hour)
+	_, err = store.Get(id)
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("past TTL: want ErrNoSession, got %v", err)
+	}
+}
+
+func TestMemStoreIdleTimeout(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	nowF := func() time.Time { return now }
+	store := NewMemStore(12*time.Hour, 2*time.Hour, nowF)
+
+	id, err := store.Create(Session{Subject: "u", Email: "u@e.com", Created: now, LastSeen: now})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	// Within idle window.
+	now = now.Add(30 * time.Minute)
+	_, err = store.Get(id)
+	if err != nil {
+		t.Fatalf("within idle: %v", err)
+	}
+
+	// Past idle.
+	now = now.Add(3 * time.Hour)
+	_, err = store.Get(id)
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("past idle: want ErrNoSession, got %v", err)
+	}
+}
+
+func TestMemStoreTouch(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	nowF := func() time.Time { return now }
+	store := NewMemStore(12*time.Hour, 2*time.Hour, nowF)
+
+	id, _ := store.Create(Session{Subject: "u", Created: now, LastSeen: now})
+
+	// Touch and retrieve within idle.
+	now = now.Add(30 * time.Minute)
+	if err := store.Touch(id); err != nil {
+		t.Fatalf("Touch: %v", err)
+	}
+	now = now.Add(30 * time.Minute)
+	got, err := store.Get(id)
+	if err != nil {
+		t.Fatalf("after touch: %v", err)
+	}
+	if got.Subject != "u" {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestMemStoreDelete(t *testing.T) {
+	store := NewMemStore(12*time.Hour, 0, time.Now)
+	id, _ := store.Create(Session{Subject: "u"})
+	if err := store.Delete(id); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	_, err := store.Get(id)
+	if !errors.Is(err, ErrNoSession) {
+		t.Fatalf("after delete: %v", err)
+	}
+}
+
+func TestMemStoreConcurrent(t *testing.T) {
+	store := NewMemStore(12*time.Hour, 0, time.Now)
+	done := make(chan struct{})
+	for range 10 {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			id, err := store.Create(Session{Subject: "u"})
+			if err != nil {
+				t.Errorf("concurrent Create: %v", err)
+				return
+			}
+			_, _ = store.Get(id)
+			_ = store.Delete(id)
+		}()
+	}
+	for range 10 {
+		<-done
+	}
+}
+
+// ── Cookie helpers ───────────────────────────────────────────────────
+
+func TestSignAndVerifyCookie(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	val := []byte("hello")
+	sig := signCookie(key, val)
+	if len(sig) != sha256.Size {
+		t.Fatalf("sig len = %d, want %d", len(sig), sha256.Size)
+	}
+	if !verifyCookie(key, val, sig) {
+		t.Fatal("valid cookie should verify")
+	}
+	// Tampered value.
+	if verifyCookie(key, []byte("world"), sig) {
+		t.Fatal("tampered cookie should not verify")
+	}
+	// Wrong key.
+	wrongKey := make([]byte, 32)
+	rand.Read(wrongKey)
+	if verifyCookie(wrongKey, val, sig) {
+		t.Fatal("wrong key should not verify")
+	}
+}
+
+func TestSessionCookieRoundTrip(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	id := make([]byte, 32)
+	rand.Read(id)
+
+	w := httptest.NewRecorder()
+	setSessionCookie(w, key, id, false)
+
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("got %d cookies", len(cookies))
+	}
+	c := cookies[0]
+	if c.Name != cookieName {
+		t.Fatalf("cookie name = %q", c.Name)
+	}
+	if !c.HttpOnly {
+		t.Fatal("cookie should be HttpOnly")
+	}
+	if !c.Secure {
+		t.Fatal("cookie should be Secure when dev=false")
+	}
+}
+
+// ── Flow helpers ─────────────────────────────────────────────────────
+
+func TestFlowRoundTrip(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	fs, err := newFlowState("oidc", "/dashboard")
+	if err != nil {
+		t.Fatalf("newFlowState: %v", err)
+	}
+
+	val, err := encodeFlow(key, fs)
+	if err != nil {
+		t.Fatalf("encodeFlow: %v", err)
+	}
+
+	dec, err := decodeFlow(key, val)
+	if err != nil {
+		t.Fatalf("decodeFlow: %v", err)
+	}
+	if diff := cmp.Diff(fs, dec, cmpopts.IgnoreFields(flowState{}, "Created")); diff != "" {
+		t.Errorf("diff: %s", diff)
+	}
+}
+
+func TestFlowBadSignature(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	badKey := make([]byte, 32)
+	rand.Read(badKey)
+
+	fs, _ := newFlowState("oidc", "/")
+	val, _ := encodeFlow(key, fs)
+
+	_, err := decodeFlow(badKey, val)
+	if err == nil {
+		t.Fatal("bad key should not verify")
+	}
+}
+
+func TestFlowEmptyValue(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	_, err := decodeFlow(key, "")
+	if err == nil {
+		t.Fatal("empty should fail")
+	}
+}
+
+func TestFlowMissingDot(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	_, err := decodeFlow(key, "payload")
+	if err == nil {
+		t.Fatal("no dot should fail")
+	}
+}
+
+// ── safeReturnTo ─────────────────────────────────────────────────────
+
+func TestSafeReturnTo(t *testing.T) {
+	tests := []struct {
+		name, input, want string
+	}{
+		{"empty is /", "", "/"},
+		{"simple path", "/dashboard", "/dashboard"},
+		{"nested path", "/secret/123/edit", "/secret/123/edit"},
+		{"double slash rejected", "//evil.com", "/"},
+		{"backslash after slash rejected", "/\\", "/"},
+		{"scheme rejected", "http://evil.com", "/"},
+		{"encoded slashes rejected", "/%2F%2F", "/"},
+		{"percent-encoded control", "/%00", "/"},
+		{"control chars rejected", "/page\n", "/"},
+		{"query params allowed", "/search?q=test", "/search?q=test"},
+		{"fragment allowed", "/page#section", "/page#section"},
+		{"URL encoded forward slash rejected", "/%2Fdashboard", "/"},
+		{"double-encoded rejected", "/%252F", "/"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := safeReturnTo(tt.input)
+			if got != tt.want {
+				t.Errorf("safeReturnTo(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+// ── property test for safeReturnTo (rapid) ───────────────────────────
+
+func TestPropertySafeReturnTo(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		raw := rapid.String().Draw(rt, "raw")
+		safe := safeReturnTo(raw)
+		// Result must always be a valid path starting with "/".
+		if !strings.HasPrefix(safe, "/") {
+			rt.Fatalf("safeReturnTo(%q) does not start with /", raw)
+		}
+		// Re-running on a safe value is idempotent.
+		safe2 := safeReturnTo(safe)
+		if safe2 != safe {
+			rt.Fatalf("not idempotent: %s != %s", safe, safe2)
+		}
+		// If the value starts with "//" it must be rejected.
+		if strings.HasPrefix(raw, "//") {
+			if safe != "/" {
+				rt.Fatalf("// prefix not rejected: got %q", safe)
+			}
+		}
+	})
+}
+
+// ── Me handler ───────────────────────────────────────────────────────
+
+func TestMeHandler(t *testing.T) {
+	now := time.Now()
+	store := NewMemStore(12*time.Hour, 0, func() time.Time { return now })
+	key := make([]byte, 32)
+	rand.Read(key)
+
+	auth := &Auth{
+		Mode:         "oidc",
+		SessionStore: store,
+		SessionKey:   key,
+	}
+	h := NewHandlers(auth, nil)
+
+	ts := httptest.NewServer(http.HandlerFunc(h.Me))
+	defer ts.Close()
+
+	// No session → authenticated=false.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, ts.URL+"/api/v1/me", nil)
+	if err != nil {
+		t.Fatalf("NewRequestWithContext: %v", err)
+	}
+	rec, err := ts.Client().Do(req) //nolint:bodyclose
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if rec.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.StatusCode)
+	}
+	var out MeOutput
+	if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if out.Authenticated {
+		t.Fatal("expected authenticated=false")
+	}
+
+	// With valid session.
+	id, err := store.Create(Session{Subject: "u", Email: "u@e.com", Created: now, LastSeen: now})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	w := httptest.NewRecorder()
+	setSessionCookie(w, key, id, true)
+
+	req2 := httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/me", nil)
+	for _, c := range w.Result().Cookies() {
+		req2.AddCookie(c)
+	}
+	rec2 := httptest.NewRecorder()
+	h.Me(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("me with session: status = %d", rec2.Code)
+	}
+	out = MeOutput{}
+	if err := json.NewDecoder(rec2.Body).Decode(&out); err != nil {
+		t.Fatalf("decode2: %v", err)
+	}
+	if !out.Authenticated {
+		t.Fatal("expected authenticated=true")
+	}
+	if out.Email != "u@e.com" {
+		t.Fatalf("email = %q, want u@e.com", out.Email)
+	}
+}
+
+// ── Logout handler ───────────────────────────────────────────────────
+
+func TestLogoutHandler(t *testing.T) {
+	now := time.Now()
+	store := NewMemStore(12*time.Hour, 0, func() time.Time { return now })
+	key := make([]byte, 32)
+	rand.Read(key)
+
+	auth := &Auth{
+		Mode:         "oidc",
+		SessionStore: store,
+		SessionKey:   key,
+		PublicURL:    "https://sealbox.example.com",
+	}
+	h := NewHandlers(auth, nil)
+
+	id, _ := store.Create(Session{Subject: "u", Email: "u@e.com", Created: now, LastSeen: now})
+
+	w := httptest.NewRecorder()
+	setSessionCookie(w, key, id, true)
+
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/auth/logout", nil)
+	req.Header.Set("Origin", "https://sealbox.example.com")
+	for _, c := range w.Result().Cookies() {
+		req.AddCookie(c)
+	}
+
+	h.Logout(w, req)
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("logout: status = %d, want 303", w.Code)
+	}
+}
+
+func TestLogoutWithoutOrigin(t *testing.T) {
+	store := NewMemStore(12*time.Hour, 0, time.Now)
+	key := make([]byte, 32)
+	rand.Read(key)
+
+	auth := &Auth{
+		Mode:         "oidc",
+		SessionStore: store,
+		SessionKey:   key,
+		PublicURL:    "https://sealbox.example.com",
+	}
+	h := NewHandlers(auth, nil)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/auth/logout", nil)
+	// No Origin, no Sec-Fetch-Site.
+	h.Logout(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("logout without origin: status = %d, want 403", w.Code)
+	}
+}
+
+func TestSessionStoreConformanceMem(t *testing.T) {
+	SessionStoreConformance(t, func(ttl, idle time.Duration, now func() time.Time) SessionStore {
+		return NewMemStore(ttl, idle, now)
+	})
+}
+
+func TestSessionCookieTampered(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	id := make([]byte, 32)
+	rand.Read(id)
+
+	// Forge a session cookie with a wrong signature.
+	b64id := base64.RawURLEncoding.EncodeToString(id)
+	fakeSig := base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))
+	_ = b64id + "." + fakeSig
+
+	_, err := readSessionID(&http.Request{Header: make(http.Header)}, key)
+	if err == nil {
+		t.Fatal("forged session cookie should not verify")
+	}
+
+	// Verify the legitimate cookie works.
+	w := httptest.NewRecorder()
+	setSessionCookie(w, key, id, true)
+	cookies := w.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("no cookie set")
+	}
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+	req.AddCookie(cookies[0])
+	gotID, err := readSessionID(req, key)
+	if err != nil {
+		t.Fatalf("legitimate cookie: %v", err)
+	}
+	if !bytes.Equal(gotID, id) {
+		t.Fatal("cookie id mismatch")
+	}
+}
+
+func TestExpiredSession(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	store := NewMemStore(1*time.Hour, 0, func() time.Time { return now })
+
+	id, err := store.Create(Session{Subject: "u", Created: now, LastSeen: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now = now.Add(2 * time.Hour)
+	if _, err := store.Get(id); !errors.Is(err, ErrNoSession) {
+		t.Fatalf("expired session: expected ErrNoSession, got %v", err)
+	}
+}

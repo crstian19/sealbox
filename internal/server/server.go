@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
 )
@@ -53,6 +54,10 @@ type Deps struct {
 	// Ready probes the backing store with a short timeout. A non-nil error
 	// makes /readyz answer 503. Never called after BeginShutdown.
 	Ready func(ctx context.Context) error
+	// Auth, when non-nil and with Mode != "off", registers /auth/login,
+	// /auth/callback, /auth/logout and /api/v1/me, and guards secret creation
+	// behind a valid session.
+	Auth *auth.Auth
 }
 
 // readyTimeout bounds the store probe in /readyz, so a slow or dead store
@@ -63,12 +68,12 @@ const readyTimeout = 2 * time.Second
 // the slog logger, spa serves every path that no API or health route matches,
 // so client-side routes such as /s/<id> reach the SPA.
 func New(dep Deps) Handlers {
-	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.Ready)
+	return newHandlers(dep.Logger, dep.SPA, nil, dep.Store, dep.SecretConfig, dep.Ready, dep.Auth)
 }
 
 // newHandlers lets tests mount extra routes (for example one that panics)
 // behind the same middleware stack without shipping them.
-func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, readyFn func(context.Context) error) Handlers {
+func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), st store.Store, secCfg *secret.Config, readyFn func(context.Context) error, authCfg *auth.Auth) Handlers {
 
 	m := newMetrics()
 	ready := &atomic.Bool{}
@@ -136,6 +141,15 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 			return em, nil
 		}}
 
+		// Auth: when on, guard secret creation behind a valid session and
+		// serve /api/v1/me. The middleware must be registered before any
+		// routes on this mux (chi requirement).
+		if authCfg != nil && authCfg.Mode != "off" {
+			handlers := auth.NewHandlers(authCfg, logger)
+			api.Use(handlers.Middleware)
+			api.Get("/v1/me", handlers.Me)
+		}
+
 		apiHuma := humachi.New(api, hc)
 		registerAPI(apiHuma)
 
@@ -143,6 +157,16 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 			secret.Register(apiHuma, st, *secCfg)
 		}
 	})
+
+	// Auth routes: login, callback, logout (outside /api).
+	if authCfg != nil && authCfg.Mode != "off" {
+		handlers := auth.NewHandlers(authCfg, logger)
+		r.Route("/auth", func(ar chi.Router) {
+			ar.Get("/login", handlers.Login)
+			ar.Get("/callback", handlers.Callback)
+			ar.Post("/logout", handlers.Logout)
+		})
+	}
 
 	if extra != nil {
 		extra(r)
