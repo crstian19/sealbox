@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sealbox.fullname" . }}
+  labels:
+    {{- include "sealbox.commonLabels" . | nindent 4 }}
+data:
+  SEALBOX_ADDR: {{ printf ":%d" (int .Values.service.port) | quote }}
+  SEALBOX_METRICS_ADDR: {{ printf ":%d" (int .Values.metrics.port) | quote }}
+  SEALBOX_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  SEALBOX_SHUTDOWN_DRAIN: {{ .Values.config.shutdownDrain | quote }}
+  SEALBOX_MAX_TEXT_BYTES: {{ .Values.config.maxTextBytes | quote }}
+  SEALBOX_DEFAULT_VIEWS: {{ .Values.config.defaultViews | quote }}
+  SEALBOX_MAX_VIEWS: {{ .Values.config.maxViews | quote }}
+  SEALBOX_DEFAULT_EXPIRY: {{ .Values.config.defaultExpiry | quote }}
+  SEALBOX_MAX_EXPIRY: {{ .Values.config.maxExpiry | quote }}
+  {{- if .Values.config.maxFailedAttempts }}
+  SEALBOX_MAX_FAILED_ATTEMPTS: {{ .Values.config.maxFailedAttempts | quote }}
+  {{- end }}

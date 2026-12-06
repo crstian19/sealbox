@@ -1,0 +1,182 @@
+# Default values for sealbox.
+
+# -- Override the chart name used in resource names.
+nameOverride: ""
+# -- Override the full resource name (bypasses release-name prefixing).
+fullnameOverride: ""
+
+image:
+  # -- Container image for sealbox.
+  repository: ghcr.io/crstian19/sealbox
+  # -- Image tag. Defaults to the chart's appVersion.
+  tag: ""
+  # -- Image digest (sha256:...). When set, the tag is ignored by the
+  # reference and the digest is used instead.
+  digest: ""
+# -- Image pull policy.
+pullPolicy: IfNotPresent
+# -- Secrets for private registries, e.g. ghcr pull tokens.
+imagePullSecrets: []
+
+# -- Number of sealbox replicas. The app is stateless; all state lives in
+# Valkey and the blob store.
+replicas: 1
+
+config:
+  # -- Log level: debug, info, warn or error.
+  logLevel: info
+  # -- How long /readyz answers 503 before the listeners close, so the load
+  # balancer stops routing to this replica first. 0s to 60s.
+  shutdownDrain: 5s
+  # Maximum plaintext text size in bytes (default 65536, hard max 87377).
+  maxTextBytes: 65536
+  # Default view count for new secrets (1 to 1000).
+  defaultViews: 1
+  # Maximum view count for new secrets (1 to 1000).
+  maxViews: 100
+  # Default secret lifetime as a Go duration (1s to 720h).
+  defaultExpiry: 24h
+  # Maximum secret lifetime as a Go duration (1s to 720h).
+  maxExpiry: 168h
+  # Failed read attempts before burn; 0 disables (0 to 20).
+  maxFailedAttempts: 0
+
+valkey:
+  # Bundled Valkey StatefulSet, used unless an existing secret is given.
+  bundled:
+    enabled: true
+    image:
+      # -- Valkey image repository.
+      repository: valkey/valkey
+      # -- Valkey image tag.
+      tag: "9.1"
+      # -- Valkey image digest, pinned like the test suite.
+      digest: sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
+    # -- Number of Valkey replicas (single replica expected).
+    replicas: 1
+    # -- Password for the bundled Valkey, generated into a Secret on first
+    # install and kept stable across upgrades via the lookup strategy.
+    # Only used when bundled is enabled.
+    password: ""
+    # -- Persist Valkey data on a PVC. When false Valkey runs with
+    # --save "" --appendonly no (cache mode, data lost on restart).
+    persistence:
+      enabled: false
+      # -- PVC storage request when persistence is enabled.
+      size: 1Gi
+      # -- Storage class for the PVC; empty uses the cluster default.
+      storageClass: ""
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  # -- Existing Secret holding the Valkey URL under `valkey.urlKey`, e.g.
+  # redis://:password@host:6379/0. Required when bundled is disabled.
+  # When set, the bundled StatefulSet is not deployed.
+  existingSecret: ""
+  # -- Key inside the existing Secret that holds the Valkey URL.
+  urlKey: url
+
+service:
+  # -- Main HTTP service type.
+  type: ClusterIP
+  # -- Port the main service exposes.
+  port: 8080
+  # -- Annotations for the main HTTP service.
+  annotations: {}
+
+metrics:
+  # -- Create a separate Service for the /metrics listener.
+  enabled: true
+  # -- Metrics listener port (must differ from the HTTP port).
+  port: 9090
+  # -- Annotations for the metrics service.
+  annotations: {}
+
+serviceMonitor:
+  # -- Create a Prometheus Operator ServiceMonitor.
+  enabled: false
+  # -- Namespace where Prometheus lives, empty uses the release namespace.
+  namespace: ""
+  # -- Scrape interval.
+  interval: 30s
+  # -- Labels for the ServiceMonitor (selector for the Prometheus rule).
+  labels: {}
+
+ingress:
+  # -- Create an Ingress for the main HTTP service.
+  enabled: false
+  # -- Ingress class name.
+  className: ""
+  # -- Host rules; a list of {host, paths}.
+  hosts: []
+  # -- Extra annotations, e.g. cert-manager.io/cluster-issuer.
+  annotations: {}
+  # -- TLS block, e.g. [{secretName: sealbox-tls, hosts: [sealbox.example.com]}].
+  tls: []
+
+gatewayRoute:
+  # -- Create a Gateway API HTTPRoute. Requires the Gateway API CRDs.
+  enabled: false
+  # -- Parent refs, e.g. [{group: gateway.networking.k8s.io, kind: Gateway, name: default}].
+  parentRefs: []
+  # -- Hostnames to attach the route to.
+  hostnames: []
+  # -- Extra annotations for the HTTPRoute.
+  annotations: {}
+
+networkPolicy:
+  # -- Create NetworkPolicy objects: ingress to the HTTP port only, metrics
+  # from a configurable namespace, egress to Valkey and DNS.
+  enabled: false
+  # -- Namespace allowed to scrape /metrics; empty allows only the release
+  # namespace.
+  metricsNamespace: ""
+  # -- Extra podSelector labels for the ingress rule (e.g. the ingress
+  # controller).
+  ingressSelector: {}
+
+# -- PodDisruptionBudget, rendered only when replicas > 1.
+podDisruptionBudget:
+  # -- Minimum available replicas; null defaults to 50% (or maxUnavailable 1).
+  minAvailable: null
+  # -- Maximum unavailable replicas.
+  maxUnavailable: 1
+
+# -- Node selector for sealbox pods.
+nodeSelector: {}
+# -- Tolerations for sealbox pods.
+tolerations: []
+# -- Affinity rules for sealbox pods.
+affinity: {}
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# -- Service account for sealbox pods. Tokens are never mounted.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
