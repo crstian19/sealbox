@@ -1,21 +1,34 @@
 <script lang="ts">
 import '../app.css'
+import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
 
 let { children } = $props()
+
+// Start the branding fetch as soon as the layout module runs, before the
+// first paint: fire-and-forget, brandingData updates reactively when it
+// arrives, and the defaults keep the page correct if it fails.
+loadBranding()
 </script>
 
 <svelte:head>
-	<title>{t('appName')}</title>
+	<title>{brandingData.name}</title>
 	<meta name="referrer" content="no-referrer" />
+	{#if brandingData.hasFavicon}
+		<link rel="icon" href="/brand/favicon" type="image/svg+xml" />
+	{/if}
+	<link rel="stylesheet" href="/brand.css" />
 </svelte:head>
-
 <div class="shell">
 	<header>
-		<a class="brand" href="/" aria-label={t('appName')}>
-			<span class="mark"><Mark /></span>
-			<span>{t('appName')}</span>
+		<a class="brand" href="/" aria-label={brandingData.name}>
+			{#if brandingData.hasLogo}
+				<img src="/brand/logo" alt={brandingData.name} width="22" height="22" />
+			{:else}
+				<span class="mark"><Mark /></span>
+			{/if}
+			<span>{brandingData.name}</span>
 		</a>
 		<label class="lang">
 			<span class="sr-only">{t('language')}</span>
@@ -31,6 +44,9 @@ let { children } = $props()
 	</main>
 
 	<footer>
+		{#each brandingData.footerLinks as link (link.url)}
+			<a href={link.url} rel="noopener noreferrer">{link.label}</a>
+		{/each}
 		<span>{t('footer')}</span>
 		<a class="sig" href="https://sealbox.fyi" rel="noopener noreferrer"><Mark size={14} />sealbox</a>
 	</footer>
