@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/valkey-io/valkey-go"
+
 	"github.com/crstian19/sealbox/internal/store"
 )
 
@@ -82,6 +84,15 @@ type Config struct {
 	// close, so the load balancer stops routing to this replica first. From
 	// SEALBOX_SHUTDOWN_DRAIN as a Go duration (default 5s, at most 60s).
 	ShutdownDrain time.Duration
+	// ValkeyURL is the Valkey connection URL, from SEALBOX_VALKEY_URL
+	// (redis://, rediss://, valkey:// or valkeys://; may carry user,
+	// password and database). When empty the store must be the in-memory one,
+	// which main only allows with Dev set. Never logged: it can carry a password.
+	ValkeyURL string
+	// Dev allows the in-memory store without Valkey, from SEALBOX_DEV
+	// (default false). The in-memory store loses data on restart, so it is a
+	// development and test switch only.
+	Dev bool
 	// Secret holds the secret limits (§9). Always populated with defaults.
 	Secret SecretConfig
 	// RateLimit holds the request limits (§9). Always populated with defaults.
@@ -152,6 +163,32 @@ func Load(getenv func(string) string) (Config, error) {
 		default:
 			return Config{}, fmt.Errorf("SEALBOX_LOG_LEVEL %q: want debug, info, warn or error", v)
 		}
+	}
+
+	if v := getenv("SEALBOX_VALKEY_URL"); v != "" {
+		// Parse the URL with the Valkey client's own parser so the accepted
+		// schemes (redis, rediss, valkey, valkeys, unix), credentials and
+		// database number are exactly the ones the client understands.
+		// The error text never echoes the URL, which can carry a password.
+		if _, err := valkey.ParseURL(v); err != nil {
+			return Config{}, fmt.Errorf("SEALBOX_VALKEY_URL is invalid: %w", err)
+		}
+		cfg.ValkeyURL = v
+	}
+
+	if v := getenv("SEALBOX_DEV"); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			cfg.Dev = true
+		case "0", "false", "no", "off":
+			cfg.Dev = false
+		default:
+			return Config{}, fmt.Errorf("SEALBOX_DEV %q: want a boolean", v)
+		}
+	}
+
+	if cfg.ValkeyURL == "" && !cfg.Dev {
+		return Config{}, fmt.Errorf("set SEALBOX_VALKEY_URL, or SEALBOX_DEV=true for the in-memory store")
 	}
 
 	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000}

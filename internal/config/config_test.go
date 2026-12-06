@@ -2,6 +2,7 @@ package config
 
 import (
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,7 +72,11 @@ func TestLoadRateLimits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := Load(env(tt.env))
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			for k, v := range tt.env {
+				e[k] = v
+			}
+			cfg, err := Load(env(e))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -91,98 +96,138 @@ func TestLoad(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			env:  map[string]string{},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "custom addr",
-			env:  map[string]string{"SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": ":9000"},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "custom metrics addr",
-			env:  map[string]string{"SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
-			env:     map[string]string{"SEALBOX_ADDR": ":9090"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": ":9090"},
 			wantErr: true,
 		},
 		{
 			name: "drain as a duration",
-			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "250ms"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "250ms"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "zero drain",
-			env:  map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "0s"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "0s"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "drain without unit is invalid",
-			env:     map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "100"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "100"},
 			wantErr: true,
 		},
 		{
 			name:    "negative drain is invalid",
-			env:     map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "-1s"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "-1s"},
 			wantErr: true,
 		},
 		{
 			name:    "drain over a minute is invalid",
-			env:     map[string]string{"SEALBOX_SHUTDOWN_DRAIN": "2m"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "2m"},
 			wantErr: true,
 		},
 		{
 			name: "both on port 0 is allowed",
-			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
-			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "metrics addr without port is invalid",
-			env:     map[string]string{"SEALBOX_METRICS_ADDR": "localhost"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_METRICS_ADDR": "localhost"},
 			wantErr: true,
 		},
 		{
 			name: "host port addr",
-			env:  map[string]string{"SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:8080"},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "addr without port is invalid",
-			env:     map[string]string{"SEALBOX_ADDR": "localhost"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "localhost"},
 			wantErr: true,
 		},
 		{
 			name:    "addr with two ports is invalid",
-			env:     map[string]string{"SEALBOX_ADDR": ":8080:9090"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": ":8080:9090"},
 			wantErr: true,
 		},
 		{
 			name: "debug log level",
-			env:  map[string]string{"SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "debug"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "warn log level",
-			env:  map[string]string{"SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "warn"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name: "log level is case insensitive",
-			env:  map[string]string{"SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "ERROR"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
 		},
 		{
 			name:    "unknown log level is an error",
-			env:     map[string]string{"SEALBOX_LOG_LEVEL": "loud"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "loud"},
 			wantErr: true,
 		},
 		{
 			name: "empty log level falls back to info",
-			env:  map[string]string{"SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": ""},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+		},
+		{
+			name:    "no Valkey URL and no DEV is invalid",
+			env:     map[string]string{},
+			wantErr: true,
+		},
+		{
+			name: "Valkey URL without DEV is valid",
+			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+		},
+		{
+			name:    "Valkey URL with a bad scheme is invalid",
+			env:     map[string]string{"SEALBOX_VALKEY_URL": "http://localhost:6379/0"},
+			wantErr: true,
+		},
+		{
+			name:    "Valkey URL with a bad database number is invalid",
+			env:     map[string]string{"SEALBOX_VALKEY_URL": "redis://localhost:6379/abc"},
+			wantErr: true,
+		},
+		{
+			name: "Valkey URL with credentials is valid",
+			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                                                                    //nolint:gosec // test fixture, not a real credential
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults}, //nolint:gosec // test fixture, not a real credential
+		},
+		{
+			name: "SEALBOX_DEV is case-insensitive true",
+			env:  map[string]string{"SEALBOX_DEV": "TRUE"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+		},
+		{
+			name: "SEALBOX_DEV false is valid",
+			env:  map[string]string{"SEALBOX_DEV": "false", "SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults},
+		},
+		{
+			name:    "SEALBOX_DEV invalid value is invalid",
+			env:     map[string]string{"SEALBOX_DEV": "maybe"},
+			wantErr: true,
 		},
 	}
 	for _, tt := range tests {
@@ -210,97 +255,97 @@ func TestLoadSecretLimits(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			env:  map[string]string{},
+			env:  map[string]string{"SEALBOX_DEV": "true"},
 			want: secretDefaults,
 		},
 		{
 			name: "custom max text bytes",
-			env:  map[string]string{"SEALBOX_MAX_TEXT_BYTES": "32768"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_TEXT_BYTES": "32768"},
 			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max text bytes zero is invalid",
-			env:     map[string]string{"SEALBOX_MAX_TEXT_BYTES": "0"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_TEXT_BYTES": "0"},
 			wantErr: true,
 		},
 		{
 			name:    "max text bytes over hard max is invalid",
-			env:     map[string]string{"SEALBOX_MAX_TEXT_BYTES": "2097153"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_TEXT_BYTES": "2097153"},
 			wantErr: true,
 		},
 		{
 			name:    "max text bytes not integer is invalid",
-			env:     map[string]string{"SEALBOX_MAX_TEXT_BYTES": "abc"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_TEXT_BYTES": "abc"},
 			wantErr: true,
 		},
 		{
 			name: "custom default views",
-			env:  map[string]string{"SEALBOX_DEFAULT_VIEWS": "5"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_VIEWS": "5"},
 			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "default views zero is invalid",
-			env:     map[string]string{"SEALBOX_DEFAULT_VIEWS": "0"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_VIEWS": "0"},
 			wantErr: true,
 		},
 		{
 			name:    "default views over max is invalid",
-			env:     map[string]string{"SEALBOX_DEFAULT_VIEWS": "1001"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_VIEWS": "1001"},
 			wantErr: true,
 		},
 		{
 			name: "custom max views",
-			env:  map[string]string{"SEALBOX_MAX_VIEWS": "500", "SEALBOX_DEFAULT_VIEWS": "50"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_VIEWS": "500", "SEALBOX_DEFAULT_VIEWS": "50"},
 			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max views zero is invalid",
-			env:     map[string]string{"SEALBOX_MAX_VIEWS": "0"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_VIEWS": "0"},
 			wantErr: true,
 		},
 		{
 			name: "custom default expiry",
-			env:  map[string]string{"SEALBOX_DEFAULT_EXPIRY": "12h"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_EXPIRY": "12h"},
 			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 12 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "default expiry too short is invalid",
-			env:     map[string]string{"SEALBOX_DEFAULT_EXPIRY": "500ms"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_EXPIRY": "500ms"},
 			wantErr: true,
 		},
 		{
 			name:    "default expiry over max is invalid",
-			env:     map[string]string{"SEALBOX_DEFAULT_EXPIRY": "721h"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_EXPIRY": "721h"},
 			wantErr: true,
 		},
 		{
 			name: "custom max expiry",
-			env:  map[string]string{"SEALBOX_MAX_EXPIRY": "168h"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_EXPIRY": "168h"},
 			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max expiry zero is invalid",
-			env:     map[string]string{"SEALBOX_MAX_EXPIRY": "0s"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_EXPIRY": "0s"},
 			wantErr: true,
 		},
 		{
 			name: "custom max failed attempts",
-			env:  map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
 			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 5, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name: "zero max failed attempts means off",
-			env:  map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "0"},
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FAILED_ATTEMPTS": "0"},
 			want: secretDefaults,
 		},
 		{
 			name:    "negative max failed attempts is invalid",
-			env:     map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "-1"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FAILED_ATTEMPTS": "-1"},
 			wantErr: true,
 		},
 		{
 			name:    "max failed attempts over hard max is invalid",
-			env:     map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "21"},
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FAILED_ATTEMPTS": "21"},
 			wantErr: true,
 		},
 	}
@@ -325,7 +370,7 @@ func TestLoadSecretLimits(t *testing.T) {
 // in TestLoad uses a Config literal without Secret, so this checks the
 // cmpopts-free path works).
 func TestLoadSecretLimitsAlwaysPopulated(t *testing.T) {
-	got, err := Load(env(map[string]string{}))
+	got, err := Load(env(map[string]string{"SEALBOX_DEV": "true"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,7 +529,11 @@ func TestLoadBlobConfig(t *testing.T) {
 				}
 				_ = f.Close()
 			}
-			got, err := Load(env(tt.env))
+			// The blob settings are independent of the store: run on the
+			// in-memory store so a missing Valkey URL is not the error.
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			maps.Copy(e, tt.env)
+			got, err := Load(env(e))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
 			}

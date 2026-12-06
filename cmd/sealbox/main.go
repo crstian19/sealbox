@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -13,9 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
-
-	"fmt"
 
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
@@ -26,6 +26,7 @@ import (
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/store/valkeystore"
 	"github.com/crstian19/sealbox/web"
 )
 
@@ -64,9 +65,36 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 
-	// In-memory store: fine for development and tests, but data is lost
-	// on restart. The Valkey backend (§6.1) is required for production.
-	memStore := store.NewMemory(realClock{})
+	// Valkey is the production store (§6.1). The URL may carry credentials;
+	// only its scheme and host are logged, never the URL itself.
+	var vkClient valkey.Client
+	var readyFn func(context.Context) error
+
+	if cfg.ValkeyURL != "" {
+		opt, err := valkey.ParseURL(cfg.ValkeyURL)
+		if err != nil {
+			// config.Load already rejected invalid URLs; this is unreachable.
+			return err
+		}
+		// Use every option the URL carries (TLS for rediss://, user,
+		// password, database). NewClient dials at once and discovers
+		// Cluster mode by itself, so an unreachable Valkey fails here and
+		// the orchestrator restarts the pod instead of serving 503s.
+		vkClient, err = valkey.NewClient(opt)
+		if err != nil {
+			return fmt.Errorf("valkey: cannot connect to %s: %w", opt.InitAddress[0], err)
+		}
+		client := vkClient // pinned for the closure below
+		readyFn = func(ctx context.Context) error {
+			return client.Do(ctx, client.B().Ping().Build()).Error()
+		}
+		logger.Info("store: valkey", "host", opt.InitAddress[0])
+	} else {
+		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
+		// rejects the combination otherwise). Data is lost on restart.
+		logger.Warn("store: in-memory (SEALBOX_DEV), data is lost on restart")
+		readyFn = func(context.Context) error { return nil }
+	}
 
 	secCfg := secret.Config{
 		MaxTextBytes:      cfg.Secret.MaxTextBytes,
@@ -80,9 +108,12 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		MaxFiles:          cfg.Secret.MaxFiles,
 	}
 
-	// Log a startup warning: the in-memory store loses data on restart.
-	// No store id, secret id or token appears in this log.
-	logger.Warn("in-memory store: data is lost on restart, use Valkey for production", "addr", cfg.Addr)
+	// One store serves the API and the janitor: the janitor deletes every blob
+	// whose secret this store does not know, so they must never differ.
+	st := store.NewMemory(realClock{})
+	if vkClient != nil {
+		st = valkeystore.New(vkClient, realClock{})
+	}
 
 	// Request limits (§9). In memory for now: each replica counts on its
 	// own, so the effective limit grows with the replica count.
@@ -120,8 +151,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	h := server.New(server.Deps{
 		Logger:          logger,
 		SPA:             web.Handler(),
-		Store:           memStore,
+		Store:           st,
 		SecretConfig:    &secCfg,
+		Ready:           readyFn,
 		RateLimiter:     rl,
 		RateLimitConfig: rlCfg,
 		BlobStore:       blobStore,
@@ -151,7 +183,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 	// janitor sweep (§6.2): starts with the errgroup, stops when the context
 	// is cancelled. Interval from SEALBOX_JANITOR_INTERVAL (default 5 min).
-	jan := janitor.New(blobStore, memStore, cfg.Blob.JanitorInterval, logger)
+	jan := janitor.New(blobStore, st, cfg.Blob.JanitorInterval, logger)
 	jan.Start()
 	defer jan.Stop()
 
@@ -179,6 +211,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		errs := make([]error, 0, len(servers))
 		for _, srv := range servers {
 			errs = append(errs, srv.Shutdown(shutdownCtx))
+		}
+		// Close the Valkey client only after the HTTP servers are stopped:
+		// a pending request may still reach the store while they serve.
+		if vkClient != nil {
+			vkClient.Close()
 		}
 		return errors.Join(errs...)
 	})

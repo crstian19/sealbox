@@ -5,6 +5,7 @@
 package secret
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -55,6 +56,12 @@ type Config struct {
 	MaxUploadBytes int64
 	// MaxFiles bounds the declared file count (§9, default 10).
 	MaxFiles int
+	// TransferTimeout is the read+write deadline of one file transfer
+	// (§9, 0 means the default of 10 minutes).
+	TransferTimeout time.Duration
+	// FirstByteTimeout is how long an upload may wait for its first byte
+	// (§9, 0 means the default of 60 seconds).
+	FirstByteTimeout time.Duration
 }
 
 // RateLimitConfig holds the §9 limits each handler enforces.
@@ -118,8 +125,8 @@ func MountFileRoutes(api chi.Router, st store.Store, bs blob.Store, cfg Config, 
 		cfg:              cfg,
 		rl:               rl,
 		rlCfg:            rlCfg,
-		TransferTimeout:  10 * time.Minute,
-		FirstByteTimeout: 60 * time.Second,
+		TransferTimeout:  cmp.Or(cfg.TransferTimeout, 10*time.Minute),
+		FirstByteTimeout: cmp.Or(cfg.FirstByteTimeout, 60*time.Second),
 	}
 	api.Put("/secrets/{id}/files/{file_id}", h.Upload)
 	api.Get("/secrets/{id}/files/{file_id}", h.Download)
@@ -899,19 +906,28 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	// http.ResponseController; first upload byte within 60 s. Both durations
 	// are hooks so tests run fast.
 	rc := http.NewResponseController(w)
+	var transferEnd time.Time
 	if h.TransferTimeout > 0 {
-		_ = rc.SetReadDeadline(time.Now().Add(h.TransferTimeout))
-		_ = rc.SetWriteDeadline(time.Now().Add(h.TransferTimeout))
+		transferEnd = time.Now().Add(h.TransferTimeout)
+		_ = rc.SetReadDeadline(transferEnd)
+		_ = rc.SetWriteDeadline(transferEnd)
 	}
+	body := io.Reader(req.Body)
 	if h.FirstByteTimeout > 0 {
-		fbt := time.Now().Add(h.FirstByteTimeout)
-		_ = rc.SetReadDeadline(fbt)
+		// The first byte must arrive soon; after it, the whole-transfer
+		// deadline applies again. The short deadline must never outlive
+		// the first read, or every upload over a minute would be cut.
+		first := time.Now().Add(h.FirstByteTimeout)
+		if transferEnd.IsZero() || first.Before(transferEnd) {
+			_ = rc.SetReadDeadline(first)
+			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
+		}
 	}
 
 	// (3) Stream to blob store. A size mismatch does NOT delete an earlier
 	// good blob: Put is atomic per key and only writes on success, so the
 	// previous value is untouched (fix(api) item 5).
-	err = h.bs.Put(ctx, key.String(), req.Body, int64(declaredSize)) //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
+	err = h.bs.Put(ctx, key.String(), body, int64(declaredSize)) //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
 	if err != nil {
 		if errors.Is(err, blob.ErrSizeMismatch) {
 			writeUniform400(w, "size does not match the declared size")
@@ -1121,4 +1137,20 @@ func (h *handler) handleRange(w http.ResponseWriter, req *http.Request, key blob
 func writeRange416(w http.ResponseWriter, size int64) {
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 	w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+}
+
+// firstByteReader calls onFirst once, after the first read that returns data.
+type firstByteReader struct {
+	r       io.Reader
+	onFirst func()
+	done    bool
+}
+
+func (f *firstByteReader) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if n > 0 && !f.done {
+		f.done = true
+		f.onFirst()
+	}
+	return n, err
 }

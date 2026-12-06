@@ -1,0 +1,23 @@
+services:
+  sealbox:
+    build: .
+    ports:
+      - "8080:8080"
+      - "9090:9090"
+    depends_on:
+      valkey:
+        condition: service_healthy
+    environment:
+      - SEALBOX_VALKEY_URL=redis://valkey:6379/0
+    restart: unless-stopped
+
+  valkey:
+    image: valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
+    command: --save "" --appendonly no
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: valkey-cli ping
+      interval: 2s
+      timeout: 3s
+      retries: 5

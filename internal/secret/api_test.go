@@ -1529,8 +1529,12 @@ func setupFileTest(t *testing.T, _ *fakeClock) fileTestSetup {
 	t.Helper()
 	st := store.NewMemory(&fakeClock{now: time.Now()})
 	bs := fsblob.New(t.TempDir())
-	cfg := fileConfig()
-	r := fileTestServer(t, st, bs, cfg)
+	return reserveFile(t, fileTestServer(t, st, bs, fileConfig()))
+}
+
+// reserveFile reserves a secret with one declared 100-byte file on r.
+func reserveFile(t *testing.T, r http.Handler) fileTestSetup {
+	t.Helper()
 	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
 	plainLen := int64(100)
 	paddedSize, err := suite1.BlobSize(plainLen)
@@ -2013,5 +2017,52 @@ func TestTransferDeadlineHooks(t *testing.T) {
 	rec := putBlob(t, s, blobBytes, s.creatorToken)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("upload with default deadlines: status %d", rec.Code)
+	}
+}
+
+// TestUploadSlowBodyAfterFirstByte is the regression test for the first-byte
+// deadline: once the first byte arrives, the whole-transfer deadline applies,
+// so an upload that takes longer than the first-byte window still succeeds.
+// It needs a real connection, because deadlines act on the net.Conn.
+func TestUploadSlowBodyAfterFirstByte(t *testing.T) {
+	st := store.NewMemory(&fakeClock{now: time.Now()})
+	bs := fsblob.New(t.TempDir())
+	cfg := fileConfig()
+	cfg.FirstByteTimeout = 150 * time.Millisecond
+	cfg.TransferTimeout = 10 * time.Second
+	srv := httptest.NewServer(fileTestServer(t, st, bs, cfg))
+	defer srv.Close()
+	s := reserveFile(t, srv.Config.Handler)
+
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	pr, pw := io.Pipe()
+	go func() {
+		// First byte at once, then the rest slowly: three times the
+		// first-byte window in total.
+		_, _ = pw.Write(blobBytes[:1])
+		rest := blobBytes[1:]
+		step := len(rest)/3 + 1
+		for len(rest) > 0 {
+			time.Sleep(150 * time.Millisecond)
+			n := min(step, len(rest))
+			_, _ = pw.Write(rest[:n])
+			rest = rest[n:]
+		}
+		_ = pw.Close()
+	}()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, srv.URL+s.uploadPath, pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = int64(len(blobBytes))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("upload status %d, want 204", resp.StatusCode)
 	}
 }

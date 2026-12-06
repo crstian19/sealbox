@@ -1,1 +1,349 @@
 @import "tailwindcss";
+
+/* Self-hosted variable fonts: one file per subset serves every weight. */
+@font-face {
+	font-family: "Geist";
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url("/fonts/geist-latin.woff2") format("woff2");
+	unicode-range:
+		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+	font-family: "Geist";
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url("/fonts/geist-latin-ext.woff2") format("woff2");
+	unicode-range:
+		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+	font-family: "Geist Mono";
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+	unicode-range:
+		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+	font-family: "Geist Mono";
+	font-style: normal;
+	font-weight: 100 900;
+	font-display: swap;
+	src: url("/fonts/geist-mono-latin-ext.woff2") format("woff2");
+	unicode-range:
+		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/*
+ * Design tokens. A company brands its instance by overriding these custom
+ * properties in a mounted stylesheet; only --brand* are expected to change.
+ */
+:root {
+	color-scheme: light dark;
+
+	--brand: oklch(0.52 0.19 275);
+	--brand-hover: oklch(0.47 0.2 275);
+	--brand-contrast: oklch(0.99 0 0);
+	--brand-soft: oklch(0.52 0.19 275 / 0.1);
+
+	--bg: oklch(0.985 0.002 275);
+	--surface: oklch(1 0 0);
+	--surface-sunken: oklch(0.97 0.003 275);
+	--border: oklch(0.91 0.005 275);
+	--border-strong: oklch(0.84 0.008 275);
+	--text: oklch(0.21 0.01 275);
+	--text-muted: oklch(0.46 0.012 275);
+	--text-faint: oklch(0.56 0.01 275);
+	--danger: oklch(0.55 0.2 25);
+	--danger-soft: oklch(0.55 0.2 25 / 0.1);
+	--success: oklch(0.55 0.14 155);
+
+	--shadow-card:
+		0 1px 2px oklch(0.2 0.02 275 / 0.06),
+		0 8px 24px -8px oklch(0.2 0.02 275 / 0.12);
+	--radius: 12px;
+	--radius-sm: 8px;
+
+	--font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--brand: oklch(0.68 0.16 275);
+		--brand-hover: oklch(0.73 0.15 275);
+		--brand-contrast: oklch(0.16 0.02 275);
+		--brand-soft: oklch(0.68 0.16 275 / 0.14);
+
+		--bg: oklch(0.15 0.006 275);
+		--surface: oklch(0.19 0.007 275);
+		--surface-sunken: oklch(0.165 0.006 275);
+		--border: oklch(0.27 0.008 275);
+		--border-strong: oklch(0.34 0.01 275);
+		--text: oklch(0.95 0.004 275);
+		--text-muted: oklch(0.74 0.01 275);
+		--text-faint: oklch(0.64 0.01 275);
+		--danger: oklch(0.7 0.17 25);
+		--danger-soft: oklch(0.7 0.17 25 / 0.14);
+		--success: oklch(0.74 0.14 155);
+
+		--shadow-card:
+			0 1px 2px oklch(0 0 0 / 0.4), 0 12px 32px -12px oklch(0 0 0 / 0.6);
+	}
+}
+
+html {
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font-sans);
+	font-size: 15px;
+	line-height: 1.55;
+	-webkit-font-smoothing: antialiased;
+	text-rendering: optimizeLegibility;
+	scrollbar-color: var(--border-strong) transparent;
+}
+
+body {
+	min-height: 100dvh;
+}
+
+::selection {
+	background: var(--brand-soft);
+	color: var(--text);
+}
+
+:focus-visible {
+	outline: 2px solid var(--brand);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+a {
+	color: var(--brand);
+	text-underline-offset: 3px;
+}
+
+input,
+textarea,
+select,
+button {
+	font: inherit;
+	color: inherit;
+	caret-color: var(--brand);
+}
+
+.tabular {
+	font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		transition-duration: 0.01ms !important;
+	}
+}
+
+/* Shared building blocks for the three screens. */
+.card {
+	width: 100%;
+	max-width: 640px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	box-shadow: var(--shadow-card);
+	padding: clamp(20px, 4vw, 32px);
+}
+.card h1 {
+	font-size: 22px;
+	line-height: 1.25;
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	text-wrap: balance;
+}
+.card .lead {
+	margin-top: 8px;
+	color: var(--text-muted);
+	max-width: 60ch;
+	text-wrap: pretty;
+}
+.stack {
+	display: grid;
+	gap: 20px;
+}
+.label {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--text-muted);
+	margin-bottom: 6px;
+}
+.label .opt {
+	font-weight: 400;
+	color: var(--text-faint);
+}
+.input,
+.select {
+	width: 100%;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	background: var(--surface);
+	padding: 9px 12px;
+	transition:
+		border-color 0.15s ease,
+		box-shadow 0.15s ease;
+}
+
+.input:focus-visible,
+.select:focus-visible {
+	outline: none;
+	border-color: var(--brand);
+	box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.input::placeholder {
+	color: var(--text-faint);
+}
+.select {
+	appearance: none;
+	padding-right: 34px;
+	background: var(--surface)
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E")
+		no-repeat right 12px center;
+	cursor: pointer;
+}
+.mono {
+	font-family: var(--font-mono);
+	font-size: 14px;
+	line-height: 1.6;
+}
+.hint {
+	margin-top: 6px;
+	font-size: 13px;
+	color: var(--text-faint);
+}
+.error {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	padding: 10px 12px;
+	border-radius: var(--radius-sm);
+	background: var(--danger-soft);
+	color: var(--danger);
+	font-size: 14px;
+}
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	min-height: 42px;
+	padding: 0 18px;
+	border-radius: var(--radius-sm);
+	border: 1px solid transparent;
+	font-weight: 550;
+	cursor: pointer;
+	text-decoration: none;
+	transition:
+		background-color 0.15s ease,
+		border-color 0.15s ease,
+		transform 0.15s ease;
+}
+.btn:active:not(:disabled) {
+	transform: translateY(1px);
+}
+.btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+.btn-primary {
+	background: var(--brand);
+	color: var(--brand-contrast);
+}
+
+.btn-secondary {
+	background: var(--surface);
+	border-color: var(--border);
+	color: var(--text);
+}
+
+.btn-danger {
+	background: var(--danger);
+	color: oklch(0.99 0 0);
+}
+.btn-block {
+	width: 100%;
+}
+.divider {
+	height: 1px;
+	background: var(--border);
+	border: 0;
+	margin: 4px 0;
+}
+.spinner {
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	border: 2px solid currentColor;
+	border-right-color: transparent;
+	animation: spin 0.7s linear infinite;
+}
+@keyframes spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+/* An invalid field stays red while hovered or focused (WCAG: state not by colour of text alone). */
+.input[aria-invalid="true"],
+.input[aria-invalid="true"]:hover,
+.input[aria-invalid="true"]:focus-visible {
+	border-color: var(--danger);
+}
+.input[aria-invalid="true"]:focus-visible {
+	box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+/* The one authored moment: each new state of the card settles in. */
+.appear {
+	animation: appear 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes appear {
+	from {
+		opacity: 0.4;
+		transform: translateY(6px) scale(0.995);
+		filter: blur(2px);
+	}
+}
+
+/* Hover only where a pointer can hover: a tap must not leave a fill behind. */
+@media (hover: hover) {
+	.input:hover:not(:focus-visible),
+	.select:hover:not(:focus-visible) {
+		border-color: var(--border-strong);
+	}
+
+	.btn-primary:hover:not(:disabled) {
+		background: var(--brand-hover);
+	}
+
+	.btn-secondary:hover:not(:disabled) {
+		background: var(--surface-sunken);
+		border-color: var(--border-strong);
+	}
+}
