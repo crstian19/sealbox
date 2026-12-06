@@ -1,0 +1,6 @@
+apiVersion: v2
+name: sealbox
+description: Helm chart for sealbox — self-hosted secret sharing with end-to-end encryption
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

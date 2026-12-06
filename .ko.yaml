@@ -1,0 +1,13 @@
+defaultBaseImage: cgr.dev/chainguard/static@sha256:218b3cb8fca3cd3a092905bf31228eaa4f1f9e5c3034ebfb3939e2661b2fec44
+builds:
+  - id: sealbox
+    dir: .
+    main: ./cmd/sealbox
+    flags:
+      - -trimpath
+    ldflags:
+      - "-s"
+      - "-w"
+      - "-X github.com/crstian19/sealbox/internal/server.Version={{.Env.VERSION}}"
+    env:
+      - CGO_ENABLED=0

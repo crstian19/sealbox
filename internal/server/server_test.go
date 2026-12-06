@@ -18,6 +18,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/go-cmp/cmp"
 
+	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
 )
@@ -207,7 +208,7 @@ func TestObservePanicIsLoggedAs500(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 	h := newHandlers(logger, spaStub, func(r chi.Router) {
 		r.Get("/boom", func(http.ResponseWriter, *http.Request) { panic("boom") })
-	}, nil, nil, nil, nil, secret.RateLimitConfig{})
+	}, nil, nil, nil, nil, secret.RateLimitConfig{}, config.BrandConfig{})
 
 	rec := get(t, h.Public, "/boom")
 	if rec.Code != http.StatusInternalServerError {
@@ -336,6 +337,136 @@ func TestReadinessReadyHookTimeout(t *testing.T) {
 	}
 }
 
+func TestBrandRoutes(t *testing.T) {
+	// PNG data: a valid 1×1 PNG.
+	pngData := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB\x60\x82")
+	// Valid SVG.
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32"/></svg>`)
+	// Brand CSS.
+	cssData := []byte(`:root { --brand: oklch(0.5 0.2 200); }`)
+
+	h, _ := newSecretTestHandler(t, &secretTestClock{})
+
+	// Branding JSON: defaults (no logo, no favicon, no footer links).
+	rec := get(t, h, "/branding.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("branding.json status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("branding.json cache-control = %q, want no-cache", rec.Header().Get("Cache-Control"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("branding.json nosniff missing")
+	}
+	var bmap map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &bmap); err != nil {
+		t.Fatalf("branding.json unmarshal: %v", err)
+	}
+	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil {
+		t.Errorf("branding.json body = %v", bmap)
+	}
+
+	// Logo/favicon not set: 404.
+	for _, path := range []string{"/brand/logo", "/brand/favicon"} {
+		rec := get(t, h, path)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s status = %d, want 404", path, rec.Code)
+		}
+	}
+
+	// CSS not set: 200 with empty body.
+	rec = get(t, h, "/brand.css")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand.css status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Errorf("brand.css content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if len(rec.Body.Bytes()) != 0 {
+		t.Errorf("brand.css body should be empty, got %d bytes", len(rec.Body.Bytes()))
+	}
+
+	// Serve with a custom brand (logo PNG, favicon SVG, CSS, footer links).
+	h2 := New(Deps{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SPA:    spaStub,
+		Store:  store.NewMemory(storetestClock{}),
+		Brand: config.BrandConfig{
+			Name:        "Acme",
+			Logo:        pngData,
+			LogoType:    "image/png",
+			Favicon:     svgData,
+			FaviconType: "image/svg+xml",
+			CSS:         cssData,
+			FooterLinks: []config.FooterLink{
+				{Label: "Acme", URL: "https://acme.example"},
+			},
+		},
+	})
+
+	// branding.json with brand set.
+	rec = get(t, h2.Public, "/branding.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("branding.json status = %d, want 200", rec.Code)
+	}
+	var brandOut brandingJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &brandOut); err != nil {
+		t.Fatalf("branding.json unmarshal: %v", err)
+	}
+	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || !brandOut.HasLogo || !brandOut.HasFavicon || len(brandOut.FooterLinks) != 1 {
+		t.Errorf("branding.json = %+v", brandOut)
+	}
+
+	// Logo: 200, correct type, ETag, nosniff.
+	rec = get(t, h2.Public, "/brand/logo")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand/logo status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "image/png" {
+		t.Errorf("brand/logo content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Error("brand/logo missing ETag")
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("brand/logo missing nosniff")
+	}
+	if !bytes.Equal(rec.Body.Bytes(), pngData) {
+		t.Error("brand/logo body mismatch")
+	}
+
+	// Favicon SVG: 200, content-type, nosniff, CSP.
+	rec = get(t, h2.Public, "/brand/favicon")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand/favicon status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("brand/favicon content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("brand/favicon missing nosniff")
+	}
+	csp := rec.Header().Get("Content-Security-Policy")
+	if !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("brand/favicon CSP missing sandbox: %q", csp)
+	}
+
+	// CSS: 200, correct type, ETag.
+	rec = get(t, h2.Public, "/brand.css")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("brand.css status = %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "text/css; charset=utf-8" {
+		t.Errorf("brand.css content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if rec.Header().Get("ETag") == "" {
+		t.Error("brand.css missing ETag")
+	}
+	if !bytes.Equal(rec.Body.Bytes(), cssData) {
+		t.Error("brand.css body mismatch")
+	}
+}
+
 // --- Item 7: Tests on the real stack (server.New with SecretConfig) ---
 
 // secretTestClock is a minimal injectable clock for tests.
@@ -355,7 +486,7 @@ var secretTestConfig = secret.Config{
 }
 
 // newSecretTestHandler builds the full stack with secret endpoints.
-func newSecretTestHandler(t *testing.T, clk *secretTestClock) (http.Handler, store.Store) {
+func newSecretTestHandler(t *testing.T, clk *secretTestClock) (http.Handler, store.Store) { //nolint:unparam // store is used by reserveForTest callers
 	t.Helper()
 	s := store.NewMemory(clk)
 	h := New(Deps{

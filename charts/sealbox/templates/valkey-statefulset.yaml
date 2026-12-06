@@ -1,0 +1,107 @@
+{{- if .Values.valkey.bundled.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "sealbox.valkey.name" . }}
+  labels:
+    {{- include "sealbox.valkey.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "sealbox.valkey.name" . }}
+  replicas: {{ .Values.valkey.bundled.replicas }}
+  selector:
+    matchLabels:
+      {{- include "sealbox.valkey.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sealbox.valkey.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          image: {{ include "sealbox.valkey.image" . }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          args:
+            - valkey-server
+            {{- if not .Values.valkey.bundled.persistence.enabled }}
+            - "--save"
+            - ""
+            - "--appendonly"
+            - "no"
+            {{- end }}
+          ports:
+            - name: valkey
+              containerPort: 6379
+              protocol: TCP
+          env:
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sealbox.valkey.name" . }}
+                  key: password
+          livenessProbe:
+            exec:
+              command:
+                - valkey-cli
+                - ping
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          readinessProbe:
+            exec:
+              command:
+                - valkey-cli
+                - ping
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.valkey.bundled.resources | nindent 12 }}
+          {{- if .Values.valkey.bundled.persistence.enabled }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          {{- end }}
+  {{- if .Values.valkey.bundled.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.valkey.bundled.persistence.storageClass }}
+        storageClassName: {{ .Values.valkey.bundled.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.valkey.bundled.persistence.size }}
+  {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sealbox.valkey.name" . }}
+  labels:
+    {{- include "sealbox.valkey.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: valkey
+      protocol: TCP
+  selector:
+    {{- include "sealbox.valkey.selectorLabels" . | nindent 4 }}
+{{- end }}

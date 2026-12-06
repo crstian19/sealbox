@@ -1,0 +1,40 @@
+// Runtime branding metadata, loaded from /branding.json at app startup.
+// Falls back to defaults when the server is unreachable.
+
+export interface BrandConfig {
+	name: string
+	defaultLang: string
+	hasLogo: boolean
+	hasFavicon: boolean
+	footerLinks: { label: string; url: string }[]
+}
+
+// Exported directly: $state allows mutating properties but not reassigning
+// the whole object when exported. The layout reads from this object.
+export const brandingData = $state<BrandConfig>({
+	name: 'sealbox',
+	defaultLang: 'en',
+	hasLogo: false,
+	hasFavicon: false,
+	footerLinks: [],
+})
+
+/** Fetch /branding.json and update brandingData. Fire-and-forget. */
+export async function loadBranding(): Promise<void> {
+	try {
+		const res = await fetch('/branding.json', { cache: 'no-store' })
+		if (!res.ok) return
+		const data = await res.json()
+		if (typeof data !== 'object' || data === null) return
+		if (typeof data.name === 'string' && data.name)
+			brandingData.name = data.name
+		if (data.defaultLang === 'es' || data.defaultLang === 'en')
+			brandingData.defaultLang = data.defaultLang
+		brandingData.hasLogo = Boolean(data.hasLogo)
+		brandingData.hasFavicon = Boolean(data.hasFavicon)
+		if (Array.isArray(data.footerLinks))
+			brandingData.footerLinks = data.footerLinks
+	} catch {
+		// Network error — keep defaults; the SPA still renders fine.
+	}
+}
