@@ -1,0 +1,32 @@
+suite: config
+templates:
+  - configmap.yaml
+tests:
+  - it: leaves rate limits and trusted proxies at the server defaults
+    asserts:
+      - notExists:
+          path: data.SEALBOX_TRUSTED_PROXIES
+      - notExists:
+          path: data.SEALBOX_CREATE_PER_IP
+  - it: renders trusted proxies and only the rate limits that are set
+    set:
+      config.trustedProxies: ["10.0.0.0/8", "fd00::/8"]
+      config.rateLimit.createPerIP: 5
+      config.rateLimit.maxKeys: 5000
+    asserts:
+      - equal:
+          path: data.SEALBOX_TRUSTED_PROXIES
+          value: "10.0.0.0/8,fd00::/8"
+      - equal:
+          path: data.SEALBOX_CREATE_PER_IP
+          value: "5"
+      - equal:
+          path: data.SEALBOX_RATELIMIT_MAX_KEYS
+          value: "5000"
+      - notExists:
+          path: data.SEALBOX_READ_PER_MINUTE
+  - it: rejects an unknown rate limit key
+    set:
+      config.rateLimit.perHour: 5
+    asserts:
+      - failedTemplate: {}

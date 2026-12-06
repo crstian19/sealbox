@@ -1,0 +1,11 @@
+**sealbox** is deployed.
+
+HTTP service: `{{ include "sealbox.fullname" . }}:{{ .Values.service.port }}`
+
+{{- if .Values.metrics.enabled }}
+Metrics: `{{ include "sealbox.fullname" . }}-metrics:{{ .Values.metrics.port }}`
+{{- end }}
+
+{{- if .Values.valkey.bundled.enabled }}
+Bundled Valkey: `{{ include "sealbox.valkey.name" . }}:6379`
+{{- end }}
