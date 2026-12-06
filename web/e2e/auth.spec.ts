@@ -1,0 +1,94 @@
+import { expect, test } from '@playwright/test'
+
+// Auth e2e: the instance runs with SEALBOX_AUTH=oidc against the fake OIDC
+// provider (web/e2e/oidc-provider.ts, port 18092). This project's baseURL is
+// the auth-on sealbox on port 18093 (see playwright.config.ts).
+
+// The provider signs the ID token with this email; it must match what the
+// header shows after sign-in.
+const EMAIL = 'user@acme.example'
+
+test('signed out: the create page shows the sign-in gate', async ({ page }) => {
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Sign in to create a secret' }),
+	).toBeVisible()
+	await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+	// The secret form is not shown while signed out.
+	await expect(page.getByLabel('Secret', { exact: true })).not.toBeVisible()
+})
+
+test('sign in lands back on / signed in with the email in the header', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.getByRole('button', { name: 'Sign in' }).click()
+	// Back on / with the session cookie set.
+	await expect(page).toHaveURL(/\/$/)
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await expect(page.getByText(EMAIL)).toBeVisible()
+})
+
+test('create and reveal a secret while signed in', async ({ page }) => {
+	await page.goto('/')
+	await page.getByRole('button', { name: 'Sign in' }).click()
+	await expect(page.getByLabel('Secret', { exact: true })).toBeVisible()
+
+	const secret = 'db-prod admin: Hk7!vR2#pLq9'
+	await page.getByLabel('Secret', { exact: true }).fill(secret)
+	await page.getByRole('button', { name: 'Create link' }).click()
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	const link = await page.locator('#link').inputValue()
+	expect(link).toMatch(/\/s\/[A-Za-z0-9_-]{22}#1\.[A-Za-z0-9_-]{43}$/)
+
+	await page.goto(link)
+	await expect(page).not.toHaveURL(/#/)
+	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await expect(page.locator('#secret-text')).toHaveText(secret)
+})
+
+test('reveal in a fresh context without login works', async ({
+	page,
+	context,
+}) => {
+	// Create a secret in this context (signed in), then open it in a fresh
+	// context with no cookies: reading never needs an account.
+	await page.goto('/')
+	await page.getByRole('button', { name: 'Sign in' }).click()
+	await expect(page.getByLabel('Secret', { exact: true })).toBeVisible()
+	await page.getByLabel('Secret', { exact: true }).fill('fresh-context secret')
+	await page.getByRole('button', { name: 'Create link' }).click()
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	const link = await page.locator('#link').inputValue()
+
+	const fresh = await context.browser()?.newContext()
+	const anon = await fresh?.newPage()
+	await anon?.goto(link)
+	await expect(
+		anon?.getByRole('button', { name: 'Reveal secret' }),
+	).toBeVisible()
+	await anon?.getByRole('button', { name: 'Reveal secret' }).click()
+	await expect(anon?.locator('#secret-text')).toHaveText('fresh-context secret')
+	await fresh?.close()
+})
+
+test('sign out clears the header and gates creation again', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.getByRole('button', { name: 'Sign in' }).click()
+	await expect(page.getByText(EMAIL)).toBeVisible()
+
+	await page.getByRole('button', { name: 'Sign out' }).click()
+	await expect(page).toHaveURL(/\/$/)
+	await expect(
+		page.getByRole('heading', { name: 'Sign in to create a secret' }),
+	).toBeVisible()
+	await expect(page.getByRole('button', { name: 'Sign out' })).not.toBeVisible()
+})
