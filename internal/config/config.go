@@ -15,7 +15,7 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
-// SecretConfig holds the secret limits from the protocol spec §9, loaded from env
+// SecretConfig holds the secret limits from spec §9, loaded from env
 // vars. Values are validated to [1, hard max] at startup.
 type SecretConfig struct {
 	// MaxTextBytes is the maximum plaintext text size in bytes

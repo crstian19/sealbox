@@ -158,7 +158,7 @@ func newHandlers(logger *slog.Logger, spa http.Handler, extra func(chi.Router), 
 
 // NewHTTPServer wraps h in an http.Server with timeouts that bound slow
 // clients. Large uploads (phase 2) will need per-route deadlines instead of
-// the global WriteTimeout. The header limit follows the protocol spec §9: 16 KiB,
+// the global WriteTimeout. The header limit follows spec §9: 16 KiB,
 // so oversized request headers get a 431 instead of eating memory. Errors
 // from the server go through the caller's slog logger, not stderr.
 func NewHTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
@@ -193,7 +193,7 @@ func ok(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// securityHeaders sets the baseline from the design notes on every response.
+// securityHeaders sets the baseline of the security baseline on every response.
 // API responses are never cached; Cache-Control is set
 // per-route under /api instead.
 func securityHeaders(next http.Handler) http.Handler {
