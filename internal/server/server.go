@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
@@ -65,6 +66,10 @@ type Deps struct {
 	RateLimitConfig secret.RateLimitConfig
 	// BlobStore is the blob store for file attachments; nil for tests.
 	BlobStore blob.Store
+	// Auth, when non-nil and with Mode != "off", registers /auth/login,
+	// /auth/callback, /auth/logout and /api/v1/me, and guards secret creation
+	// behind a valid session.
+	Auth *auth.Auth
 }
 
 // readyTimeout bounds the store probe in /readyz, so a slow or dead store
@@ -89,7 +94,7 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		dep.Brand.DefaultLang = "en"
 	}
 	logger, spa, st, secCfg, readyFn := dep.Logger, dep.SPA, dep.Store, dep.SecretConfig, dep.Ready
-	rl, rlCfg, bs, brand := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand
+	rl, rlCfg, bs, brand, authCfg := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand, dep.Auth
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -116,6 +121,13 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		}
 		ok(w, r)
 	})
+
+	// One set of auth handlers (and one OIDC provider) serves /auth and the
+	// /api gate.
+	var authHandlers *auth.Handlers
+	if authCfg != nil && authCfg.Mode != "off" {
+		authHandlers = auth.NewHandlers(authCfg, logger)
+	}
 
 	r.Route("/api", func(api chi.Router) {
 		// Unknown API paths get a JSON 404, never the SPA shell.
@@ -157,6 +169,14 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 			return em, nil
 		}}
 
+		// Auth: when on, guard secret creation behind a valid session and
+		// serve /api/v1/me. The middleware must be registered before any
+		// routes on this mux (chi requirement).
+		if authHandlers != nil {
+			api.Use(authHandlers.Middleware)
+			api.Get("/v1/me", authHandlers.Me)
+		}
+
 		apiHuma := humachi.New(api, hc)
 		registerAPI(apiHuma)
 
@@ -168,6 +188,15 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 			secret.MountFileRoutes(api, st, bs, *secCfg, rl, rlCfg)
 		}
 	})
+
+	// Auth routes: login, callback, logout (outside /api).
+	if authHandlers != nil {
+		r.Route("/auth", func(ar chi.Router) {
+			ar.Get("/login", authHandlers.Login)
+			ar.Get("/callback", authHandlers.Callback)
+			ar.Post("/logout", authHandlers.Logout)
+		})
+	}
 
 	// Brand routes: serve branding assets from in-memory content read at startup.
 	r.Get("/branding.json", func(w http.ResponseWriter, r *http.Request) {
