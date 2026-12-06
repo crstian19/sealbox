@@ -75,6 +75,21 @@ const flowCookieName = "__Host-sealbox_flow"
 // flowTTL is how long the login flow cookie lives: ten minutes.
 const flowTTL = 10 * time.Minute
 
+// deriveKey derives a purpose-specific key from the master session key by
+// computing HMAC(master, purpose). Flow and session cookies sign with
+// different keys, so a valid flow cookie value can never pass as a session
+// cookie (cross-protocol reuse is impossible even with the same master key).
+func deriveKey(master []byte, purpose string) []byte {
+	mac := hmac.New(sha256.New, master)
+	mac.Write([]byte(purpose))
+	return mac.Sum(nil)
+}
+
+const (
+	flowPurpose    = "sealbox flow cookie"
+	sessionPurpose = "sealbox session cookie"
+)
+
 // signCookie computes the HMAC-SHA256 of value with key and returns the
 // signature as raw bytes. The cookie value is base64url(value) + "." + base64url(sig).
 func signCookie(key, value []byte) []byte {
@@ -638,6 +653,16 @@ type Auth struct {
 	GitHubAllowAny bool
 	AllowedDomains string
 	Dev            bool
+}
+
+// flowKey returns the purpose-specific key for flow cookies.
+func (a *Auth) flowKey() []byte {
+	return deriveKey(a.SessionKey, flowPurpose)
+}
+
+// sessionKey returns the purpose-specific key for session cookies.
+func (a *Auth) sessionKey() []byte {
+	return deriveKey(a.SessionKey, sessionPurpose)
 }
 
 // isAllowedDomain checks whether email's domain is in the allowlist.

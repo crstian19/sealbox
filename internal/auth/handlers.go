@@ -53,7 +53,7 @@ func (h *Handlers) loginOIDC(w http.ResponseWriter, r *http.Request, returnTo st
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if err := setFlowCookie(w, h.auth.SessionKey, fs, !h.auth.Dev); err != nil {
+	if err := setFlowCookie(w, h.auth.flowKey(), fs, !h.auth.Dev); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -69,7 +69,7 @@ func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo 
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if err := setFlowCookie(w, h.auth.SessionKey, fs, !h.auth.Dev); err != nil {
+	if err := setFlowCookie(w, h.auth.flowKey(), fs, !h.auth.Dev); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -89,7 +89,7 @@ func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo 
 func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
-	fs, err := readFlowCookie(r, h.auth.SessionKey)
+	fs, err := readFlowCookie(r, h.auth.flowKey())
 	if err != nil {
 		h.deny(w, r, "missing or invalid flow cookie")
 		return
@@ -137,7 +137,7 @@ func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setSessionCookie(w, h.auth.SessionKey, id, h.auth.Dev)
+	setSessionCookie(w, h.auth.sessionKey(), id, h.auth.Dev)
 	http.Redirect(w, r, fs.ReturnTo, http.StatusFound)
 }
 
@@ -276,7 +276,7 @@ func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := readSessionID(r, h.auth.SessionKey)
+	id, err := readSessionID(r, h.auth.sessionKey())
 	if err == nil {
 		_ = h.auth.SessionStore.Delete(id)
 	}
@@ -292,7 +292,7 @@ func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
 
 	out := MeOutput{AuthMode: h.auth.Mode}
 
-	id, err := readSessionID(r, h.auth.SessionKey)
+	id, err := readSessionID(r, h.auth.sessionKey())
 	if err != nil {
 		_ = json.NewEncoder(w).Encode(out)
 		return
@@ -330,7 +330,7 @@ func (h *Handlers) Middleware(next http.Handler) http.Handler {
 		}
 
 		// Check for valid session.
-		id, err := readSessionID(r, h.auth.SessionKey)
+		id, err := readSessionID(r, h.auth.sessionKey())
 		if err != nil {
 			unauthorized(w)
 			return

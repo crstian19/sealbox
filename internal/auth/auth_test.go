@@ -363,7 +363,7 @@ func TestMeHandler(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	w := httptest.NewRecorder()
-	setSessionCookie(w, key, id, true)
+	setSessionCookie(w, auth.sessionKey(), id, true)
 
 	req2 := httptest.NewRequestWithContext(t.Context(), "GET", "/api/v1/me", nil)
 	for _, c := range w.Result().Cookies() {
@@ -405,7 +405,7 @@ func TestLogoutHandler(t *testing.T) {
 	id, _ := store.Create(Session{Subject: "u", Email: "u@e.com", Created: now, LastSeen: now})
 
 	w := httptest.NewRecorder()
-	setSessionCookie(w, key, id, true)
+	setSessionCookie(w, auth.sessionKey(), id, true)
 
 	req := httptest.NewRequestWithContext(t.Context(), "POST", "/auth/logout", nil)
 	req.Header.Set("Origin", "https://sealbox.example.com")
@@ -579,5 +579,40 @@ func TestIsAllowedDomainRejectsBadEmail(t *testing.T) {
 				t.Errorf("isAllowedDomain(%q) = %v, want %v", tt.email, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestSessionRejectsFlowCookie verifies that a valid flow cookie value cannot be used as a session cookie.
+func TestSessionRejectsFlowCookie(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+
+	// Create a valid flow cookie.
+	fs, err := newFlowState("oidc", "/dashboard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flowKey := deriveKey(key, flowPurpose)
+	flowCookie, err := encodeFlow(flowKey, fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Try to use the flow cookie value as a session cookie.
+	sessionKey := deriveKey(key, sessionPurpose)
+	req := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: flowCookie, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}) //nolint:gosec // test cookie
+
+	_, err = readSessionID(req, sessionKey)
+	if err == nil {
+		t.Fatal("flow cookie should not be accepted as session cookie")
+	}
+
+	// Verify the flow cookie itself is valid with the flow key.
+	req2 := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
+	req2.AddCookie(&http.Cookie{Name: flowCookieName, Value: flowCookie, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode}) //nolint:gosec // test cookie
+	_, err = readFlowCookie(req2, flowKey)
+	if err != nil {
+		t.Fatalf("flow cookie should be valid with flow key: %v", err)
 	}
 }
