@@ -963,6 +963,16 @@ func TestLoadAuth(t *testing.T) {
 			}(),
 		},
 		{
+			name: "github base URLs drop a trailing slash",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "https://gh.example.com/", "SEALBOX_GITHUB_API_URL": "https://api.gh.example.com/", "SEALBOX_PUBLIC_URL": "https://sealbox.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			want: func() AuthConfig {
+				a := wantGitHub
+				a.GitHubURL = "https://gh.example.com"
+				a.GitHubAPIURL = "https://api.gh.example.com"
+				return a
+			}(),
+		},
+		{
 			name: "github base URLs http accepted in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "http://127.0.0.1:18094", "SEALBOX_GITHUB_API_URL": "http://127.0.0.1:18094", "SEALBOX_PUBLIC_URL": "http://127.0.0.1:18095", "SEALBOX_SESSION_KEY": sessionKey},
 			want: func() AuthConfig {

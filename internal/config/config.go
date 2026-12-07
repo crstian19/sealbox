@@ -641,7 +641,8 @@ func loadGitHubBaseURL(getenv func(string) string, name string, dst *string, dev
 	if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
 		return fmt.Errorf("%s must be an https URL", name)
 	}
-	*dst = v
+	// The handlers append paths that start with "/".
+	*dst = strings.TrimRight(v, "/")
 	return nil
 }
 
