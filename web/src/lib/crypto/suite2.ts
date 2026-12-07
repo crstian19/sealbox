@@ -28,6 +28,13 @@ import { XWing } from '@hpke/hybridkem-x-wing'
 
 import { decode as b64uDecode, encode as b64uEncode } from './b64u'
 import { pad, unpad } from './padding'
+import {
+	decryptStream,
+	encryptStream,
+	type FileEncryptor,
+	newStreamEncryptor,
+	type StreamParams,
+} from './stream'
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
@@ -422,12 +429,29 @@ function xWing(): XWing {
  * The HPKE encapsulation is drawn by the KEM, so the envelope bytes differ
  * on every call; open verdicts never depend on that.
  */
-export async function seal(
+/**
+ * SenderContext is everything one response needs from the HPKE sender side:
+ * the encapsulation that travels in the envelope and the root key from which
+ * the envelope key and every file key derive (§4.3). Both are computed once
+ * per response, so the envelope and its files share one root.
+ */
+export interface SenderContext {
+	/** X-Wing encapsulation, exactly ENC_SIZE bytes. */
+	enc: Uint8Array
+	/** Responder root key (§4.3). */
+	root: Uint8Array
+}
+
+/**
+ * senderContext runs HPKE SetupBaseS with the request key and derives the
+ * responder root (§4.3). The X-Wing encapsulation is randomized by the KEM;
+ * enc travels verbatim in both the envelope and the AAD.
+ */
+export async function senderContext(
 	pk: Uint8Array,
 	r: Uint8Array,
 	requestId: Uint8Array,
-	payload: Uint8Array,
-): Promise<Uint8Array> {
+): Promise<SenderContext> {
 	if (pk.length !== PK_SIZE) {
 		throw new ErrInvalidKey(
 			`suite2: public key ${pk.length} bytes, want ${PK_SIZE}`,
@@ -439,8 +463,6 @@ export async function seal(
 	const suite = requestSuite()
 	const pkKey = await kem.deserializePublicKey(pk)
 	const info = await requestInfo(requestId, pk)
-	// X-Wing encapsulation is randomized by the KEM; enc travels verbatim
-	// in both the envelope and the AAD.
 	const senderCtx = await suite.createSenderContext({
 		recipientPublicKey: pkKey,
 		info,
@@ -449,11 +471,26 @@ export async function seal(
 	const exp = new Uint8Array(
 		await senderCtx.export(new TextEncoder().encode(INFO_EXPORT), KEY_SIZE),
 	)
-	const root = await rootKey(exp, r, requestId)
-	const eKey = await encKey(root)
+	return { enc, root: await rootKey(exp, r, requestId) }
+}
+
+/**
+ * sealWithSender seals the payload under a sender context already set up, so
+ * a response with files uses the same root for the envelope and every file.
+ * The HPKE encapsulation comes from ctx; nothing is randomized here.
+ */
+export async function sealWithSender(
+	ctx: SenderContext,
+	requestId: Uint8Array,
+	payload: Uint8Array,
+): Promise<Uint8Array> {
+	checkSize(requestId.length, ID_SIZE)
+	checkSize(ctx.enc.length, ENC_SIZE)
+	checkSize(ctx.root.length, KEY_SIZE)
+	const eKey = await encKey(ctx.root)
 	const padded = pad(payload)
 	const nonce = crypto.getRandomValues(new Uint8Array(NONCE_SIZE))
-	const aad = requestAAD(requestId, enc)
+	const aad = requestAAD(requestId, ctx.enc)
 	const key = await crypto.subtle.importKey(
 		'raw',
 		eKey as BufferSource,
@@ -472,29 +509,70 @@ export async function seal(
 	)
 	return concat(
 		new Uint8Array([VERSION, SUITE]),
-		enc,
+		ctx.enc,
 		nonce,
 		new Uint8Array(ciphertext),
 	)
 }
 
+/**
+ * seal encrypts and pads payload into a suite 2 envelope (§4.3) addressed to
+ * the X-Wing public key pk with the respond secret R. It is the one-shot form
+ * of senderContext + sealWithSender for a response without files.
+ */
+export async function seal(
+	pk: Uint8Array,
+	r: Uint8Array,
+	requestId: Uint8Array,
+	payload: Uint8Array,
+): Promise<Uint8Array> {
+	const ctx = await senderContext(pk, r, requestId)
+	return sealWithSender(ctx, requestId, payload)
+}
+
 // ── Open (§4.3) ────────────────────────────────────────────────────────────
 
 /**
- * open decrypts and unpads a suite 2 envelope (§4.3) with the request
- * master M and the request id: the requester recomputes the seed, the key
- * pair and R from M, decapsulates, exports and derives the root key. Every
- * failure mode (wrong version, wrong suite, wrong M, wrong request id,
- * tampered enc, nonce, ciphertext or tag, too short, bad padding) returns
- * the same ErrInvalidEnvelope value.
- *
- * On error no partial plaintext is returned.
+ * OpenResult is the decrypted payload and the responder root key (§4.3) from
+ * which every file key of the response derives.
+ */
+export interface OpenResult {
+	/** The unpadded payload bytes. */
+	payload: Uint8Array
+	/** The responder root key, needed to decrypt response files. */
+	root: Uint8Array
+}
+
+/**
+ * open decrypts and unpads a suite 2 envelope (§4.3) and returns only the
+ * payload. It is openWithRoot without the file key material.
  */
 export async function open(
 	m: Uint8Array,
 	requestId: Uint8Array,
 	envelope: Uint8Array,
 ): Promise<Uint8Array> {
+	return (await openWithRoot(m, requestId, envelope)).payload
+}
+
+/**
+ * openWithRoot decrypts and unpads a suite 2 envelope (§4.3) with the request
+ * master M and the request id: the requester recomputes the seed, the key
+ * pair and R from M, decapsulates, exports and derives the root key. Every
+ * failure mode (wrong version, wrong suite, wrong M, wrong request id,
+ * tampered enc, nonce, ciphertext or tag, too short, bad padding) returns
+ * the same ErrInvalidEnvelope value.
+ *
+ * The root is what the response files derive their keys from (§4.3), so a
+ * response with attachments needs it after the read.
+ *
+ * On error no partial plaintext is returned.
+ */
+export async function openWithRoot(
+	m: Uint8Array,
+	requestId: Uint8Array,
+	envelope: Uint8Array,
+): Promise<OpenResult> {
 	const n = envelope.length
 	if (n < MIN_ENVELOPE_LEN) {
 		throw new ErrInvalidEnvelope(
@@ -571,7 +649,7 @@ export async function open(
 		// Bad padding opens no partial plaintext, exactly like Go (§4.3).
 		throw new ErrInvalidEnvelope('suite2: invalid envelope')
 	}
-	return payload
+	return { payload, root }
 }
 
 // ── File key (§4.3) ────────────────────────────────────────────────────────
@@ -595,4 +673,97 @@ export async function fileKey(
 	info.set(infoPrefixBytes)
 	info.set(fileId, infoPrefixBytes.length)
 	return derive(root, fileNonce, info)
+}
+
+// ── File streams (§4.3) ────────────────────────────────────────────────────
+
+/**
+ * requestFileAAD builds the per-chunk AAD of a response file (§4.3): the same
+ * shape as §3.6 with the request AAD prefix and the request id:
+ *
+ *	"sealbox/v1/request/file" || request_id || file_id
+ */
+function requestFileAAD(requestId: Uint8Array, fileId: Uint8Array): Uint8Array {
+	checkSize(requestId.length, ID_SIZE)
+	checkSize(fileId.length, ID_SIZE)
+	const prefix = new TextEncoder().encode(INFO_FILE)
+	const aad = new Uint8Array(prefix.length + requestId.length + fileId.length)
+	aad.set(prefix)
+	aad.set(requestId, prefix.length)
+	aad.set(fileId, prefix.length + requestId.length)
+	return aad
+}
+
+/**
+ * requestStreamParams builds the STREAM parameters of one response file
+ * (§4.3): the file key from root, and the request AAD. Shared by the
+ * encryptor and the decryptor so both sides always agree.
+ */
+async function requestStreamParams(
+	root: Uint8Array,
+	requestId: Uint8Array,
+	fileId: Uint8Array,
+): Promise<StreamParams> {
+	checkSize(root.length, KEY_SIZE)
+	return {
+		fileKey: (fileNonce: Uint8Array) => fileKey(root, fileNonce, fileId),
+		aad: requestFileAAD(requestId, fileId),
+	}
+}
+
+/**
+ * encryptRequestFile encrypts one response file into a STREAM blob (§3.6) with
+ * the suite 2 file key and AAD (§4.3) and returns a ReadableStream of the blob
+ * bytes. fileLen is the plaintext length; the file nonce is drawn fresh.
+ */
+export async function encryptRequestFile(
+	root: Uint8Array,
+	requestId: Uint8Array,
+	fileId: Uint8Array,
+	fileLen: number,
+	plaintext: Uint8Array,
+): Promise<ReadableStream<Uint8Array>> {
+	return encryptStream(
+		await requestStreamParams(root, requestId, fileId),
+		fileLen,
+		plaintext,
+	)
+}
+
+/**
+ * decryptRequestFile decrypts one response file (§3.6) with the suite 2 file
+ * key and AAD (§4.3). fileLen is the plaintext length from the decrypted
+ * manifest; the output is untrusted until the stream ends.
+ */
+export async function decryptRequestFile(
+	root: Uint8Array,
+	requestId: Uint8Array,
+	fileId: Uint8Array,
+	fileLen: number,
+	source: ReadableStream<Uint8Array>,
+): Promise<AsyncIterable<Uint8Array>> {
+	return decryptStream(
+		await requestStreamParams(root, requestId, fileId),
+		fileLen,
+		source,
+	)
+}
+
+/**
+ * newRequestFileEncryptor is the deterministic core used by the vector tests:
+ * the file nonce is caller-provided so the blob is reproducible. Production
+ * code must use encryptRequestFile, which draws the nonce itself.
+ */
+export async function newRequestFileEncryptor(
+	root: Uint8Array,
+	requestId: Uint8Array,
+	fileId: Uint8Array,
+	fileNonce: Uint8Array,
+	fileLen: number,
+): Promise<FileEncryptor> {
+	return newStreamEncryptor(
+		await requestStreamParams(root, requestId, fileId),
+		fileNonce,
+		fileLen,
+	)
 }

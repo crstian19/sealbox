@@ -166,6 +166,34 @@ function fileAAD(secretId: Uint8Array, fileId: Uint8Array): Uint8Array {
 }
 
 /**
+ * StreamParams carries the two per-file inputs of a STREAM blob (spec §3.6):
+ * how the AES-256 key follows from the 16-byte file nonce, and the constant
+ * AAD. Suite 1 builds it from deriveFileKey and the secret AAD; suite 2 builds
+ * it from its own fileKey and the request AAD (§4.3). The chunk rules live
+ * here once for both suites.
+ */
+export interface StreamParams {
+	/** Derives the 32-byte AES-256-GCM key from the 16-byte file nonce. */
+	fileKey: (fileNonce: Uint8Array) => Promise<Uint8Array>
+	/** Constant per-file AAD of every chunk. Must not be empty. */
+	aad: Uint8Array
+}
+
+/** suite1StreamParams builds the STREAM parameters of one suite 1 file (§3.3). */
+async function suite1StreamParams(
+	root: Uint8Array,
+	srv: Uint8Array,
+	secretId: Uint8Array,
+	fileId: Uint8Array,
+): Promise<StreamParams> {
+	return {
+		fileKey: (fileNonce: Uint8Array) =>
+			deriveFileKey(root, srv, fileNonce, fileId),
+		aad: fileAAD(secretId, fileId),
+	}
+}
+
+/**
  * encryptChunk encrypts plaintext as one STREAM chunk: ciphertext || tag.
  */
 async function encryptChunk(
@@ -410,12 +438,34 @@ class FileEncryptorImpl implements FileEncryptor {
 }
 
 /**
- * newFileEncryptor is the deterministic core of the file encryptor: the file
- * nonce is caller-provided so test vectors are reproducible. Production code
- * must use encryptFile, which draws the nonce itself.
+ * newStreamEncryptor is the deterministic core of the STREAM encryptor: the
+ * file nonce is caller-provided so test vectors are reproducible. Production
+ * code must draw a fresh nonce (encryptStream) or use encryptFile.
  *
  * fileLen is the length of the plaintext the caller will write; it must be
  * declared up front because the padding (§3.4) depends on it.
+ */
+export async function newStreamEncryptor(
+	params: StreamParams,
+	fileNonce: Uint8Array,
+	fileLen: number,
+): Promise<FileEncryptor> {
+	if (fileLen < 0) {
+		throw new RangeError('suite1: file length out of range')
+	}
+	if (fileNonce.length !== FILE_NONCE_SIZE) {
+		throw new RangeError('suite1: invalid file nonce')
+	}
+	if (params.aad.length === 0) {
+		throw new RangeError('suite1: empty stream aad')
+	}
+	const key = await params.fileKey(fileNonce)
+	return new FileEncryptorImpl(key, params.aad, fileLen, fileNonce)
+}
+
+/**
+ * newFileEncryptor is the deterministic suite 1 core: the file nonce is
+ * caller-provided so test vectors are reproducible.
  */
 export async function newFileEncryptor(
 	root: Uint8Array,
@@ -425,15 +475,10 @@ export async function newFileEncryptor(
 	fileNonce: Uint8Array,
 	fileLen: number,
 ): Promise<FileEncryptor> {
-	if (fileLen < 0) {
-		throw new RangeError('suite1: file length out of range')
-	}
-	const key = await deriveFileKey(root, srv, fileNonce, fileId)
-	return new FileEncryptorImpl(
-		key,
-		fileAAD(secretId, fileId),
-		fileLen,
+	return newStreamEncryptor(
+		await suite1StreamParams(root, srv, secretId, fileId),
 		fileNonce,
+		fileLen,
 	)
 }
 
@@ -455,12 +500,33 @@ export async function encryptFile(
 	fileLen: number,
 	plaintext: Uint8Array,
 ): Promise<ReadableStream<Uint8Array>> {
+	return encryptStream(
+		await suite1StreamParams(root, srv, secretId, fileId),
+		fileLen,
+		plaintext,
+	)
+}
+
+/**
+ * encryptStream encrypts the plaintext into a STREAM blob (spec §3.6) with
+ * caller-supplied per-file parameters and returns a ReadableStream of the blob
+ * bytes. The file nonce is drawn from crypto.getRandomValues and written as
+ * the 16-byte blob header.
+ */
+export async function encryptStream(
+	params: StreamParams,
+	fileLen: number,
+	plaintext: Uint8Array,
+): Promise<ReadableStream<Uint8Array>> {
 	if (plaintext.length !== fileLen) {
 		throw ErrFileLengthMismatch
 	}
+	if (params.aad.length === 0) {
+		throw new RangeError('suite1: empty stream aad')
+	}
 	const fileNonce = crypto.getRandomValues(new Uint8Array(FILE_NONCE_SIZE))
-	const fileKey = await deriveFileKey(root, srv, fileNonce, fileId)
-	const aad = fileAAD(secretId, fileId)
+	const fileKey = await params.fileKey(fileNonce)
+	const aad = params.aad
 
 	return new ReadableStream<Uint8Array>({
 		async start(controller) {
@@ -521,16 +587,38 @@ export async function decryptFile(
 	fileLen: number,
 	source: ReadableStream<Uint8Array>,
 ): Promise<AsyncIterable<Uint8Array>> {
+	return decryptStream(
+		await suite1StreamParams(root, srv, secretId, fileId),
+		fileLen,
+		source,
+	)
+}
+
+/**
+ * decryptStream reads a STREAM blob from the given byte stream, decrypts chunk
+ * by chunk with caller-supplied per-file parameters and returns an async
+ * iterable of plaintext chunks. The rules are exactly those of decryptFile:
+ * chunk j is released only after it verifies, the output is untrusted until
+ * the stream ends, and every structural or authentication error throws.
+ */
+export async function decryptStream(
+	params: StreamParams,
+	fileLen: number,
+	source: ReadableStream<Uint8Array>,
+): Promise<AsyncIterable<Uint8Array>> {
 	if (fileLen < 0) {
 		throw new RangeError('suite1: file length out of range')
 	}
-	const aad = fileAAD(secretId, fileId)
+	if (params.aad.length === 0) {
+		throw new RangeError('suite1: empty stream aad')
+	}
+	const aad = params.aad
 	const acc = new StreamAccumulator(source.getReader())
 
 	// Read the 16-byte file nonce header (§3.6).
 	const header = await acc.readExact(FILE_NONCE_SIZE)
 
-	const fileKey = await deriveFileKey(root, srv, header, fileId)
+	const fileKey = await params.fileKey(header)
 	const pl = paddedLen(fileLen)
 	const chunkCount = Math.ceil(pl / chunkSize)
 
