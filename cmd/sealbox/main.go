@@ -172,6 +172,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			SessionStore:   sessionStore,
 			GitHubID:       cfg.Auth.GitHubClientID,
 			GitHubSecret:   cfg.Auth.GitHubClientSecret,
+			GitHubURL:      cfg.Auth.GitHubURL,
+			GitHubAPIURL:   cfg.Auth.GitHubAPIURL,
 			GitHubOrgs:     cfg.Auth.GitHubOrgs,
 			GitHubAllowAny: cfg.Auth.GitHubAllowAny,
 			AllowedDomains: cfg.Auth.AllowedDomains,

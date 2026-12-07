@@ -694,18 +694,25 @@ func unmarshalSession(val string) (Session, error) {
 
 // Auth holds the runtime auth configuration and dependencies.
 type Auth struct {
-	Mode           string
-	OidcIssuer     string
-	OidcClient     string
-	OidcSecret     string
-	OidcScopes     string
-	PublicURL      string
-	SessionKey     []byte
-	SessionTTL     time.Duration
-	SessionIdle    time.Duration
-	SessionStore   SessionStore
-	GitHubID       string
-	GitHubSecret   string
+	Mode         string
+	OidcIssuer   string
+	OidcClient   string
+	OidcSecret   string
+	OidcScopes   string
+	PublicURL    string
+	SessionKey   []byte
+	SessionTTL   time.Duration
+	SessionIdle  time.Duration
+	SessionStore SessionStore
+	GitHubID     string
+	GitHubSecret string
+	// GitHubURL is the base URL of the GitHub web service (authorize and
+	// token exchange endpoints, default https://github.com). Dev-only
+	// override, fed from config.GitHubURL.
+	GitHubURL string
+	// GitHubAPIURL is the base URL of the GitHub REST API (/user, /user/emails,
+	// /user/memberships/orgs/{org}, default https://api.github.com).
+	GitHubAPIURL   string
 	GitHubOrgs     string
 	GitHubAllowAny bool
 	AllowedDomains string
@@ -784,7 +791,7 @@ func (a *Auth) isGitHubOrgMember(ctx context.Context, token string) bool {
 // user's access token. GET /user/memberships/orgs/{org} returns 200 with
 // state=active for members, 404 for non-members.
 func (a *Auth) isGitHubMember(ctx context.Context, token, org string) bool {
-	u := fmt.Sprintf("https://api.github.com/user/memberships/orgs/%s", url.PathEscape(org))
+	u := fmt.Sprintf("%s/user/memberships/orgs/%s", a.GitHubAPIURL, url.PathEscape(org))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return false
@@ -826,7 +833,7 @@ type GitHubUserInfo struct {
 // The numeric ID is used as the session subject (stable, unique).
 func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, emailVerified bool, numericID int64, login string, err error) {
 	// Get user info.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.GitHubAPIURL+"/user", nil)
 	if err != nil {
 		return "", false, 0, "", fmt.Errorf("github: build user request: %w", err)
 	}
@@ -843,7 +850,7 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 	}
 
 	// Get verified emails.
-	emailsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user/emails", nil)
+	emailsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, a.GitHubAPIURL+"/user/emails", nil)
 	if err != nil {
 		return "", false, 0, "", fmt.Errorf("github: build emails request: %w", err)
 	}
