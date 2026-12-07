@@ -337,9 +337,10 @@ func (h *Handlers) Me(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// Middleware returns a chi middleware that guards secret creation. When auth
-// is on, POST /api/v1/secrets (and file upload creation) without a valid
-// session returns 401 problem+json. All other routes pass through unchanged.
+// Middleware returns a chi middleware that guards creation. When auth is on,
+// POST /api/secrets and POST /api/requests (and their PUT completion) without
+// a valid session return 401 problem+json. All other routes pass through
+// unchanged: reading never requires login.
 func (h *Handlers) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Only guard creation routes when auth is on.
@@ -373,24 +374,27 @@ func (h *Handlers) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-// isCreationRoute checks if the request is for creating secrets. The
+// isCreationRoute checks if the request creates a secret or a request. The
 // middleware runs on the /api route, so it sees the full path including
-// the /api prefix: /api/secrets, /api/secrets/{id}, etc.
+// the /api prefix: /api/secrets, /api/secrets/{id}, /api/requests, etc.
 func isCreationRoute(r *http.Request) bool {
 	// Parse the path: /api/secrets → ["", "api", "secrets"]
 	//                  /api/secrets/{id} → ["", "api", "secrets", "{id}"]
 	//                  /api/secrets/{id}/read → ["", "api", "secrets", "{id}", "read"]
 	parts := strings.Split(r.URL.Path, "/")
-	// Must have at least ["", "api", "secrets"] = 3 elements.
-	if len(parts) < 3 || parts[0] != "" || parts[1] != "api" || parts[2] != "secrets" {
+	// Must have at least ["", "api", "<surface>"] = 3 elements.
+	if len(parts) < 3 || parts[0] != "" || parts[1] != "api" {
+		return false
+	}
+	if parts[2] != "secrets" && parts[2] != "requests" {
 		return false
 	}
 
-	// POST /api/secrets: exactly ["", "api", "secrets"] with no trailing slash.
+	// POST /api/<surface>: exactly ["", "api", "<surface>"] with no trailing slash.
 	if r.Method == http.MethodPost && len(parts) == 3 {
 		return true
 	}
-	// PUT /api/secrets/{id}: exactly ["", "api", "secrets", "{id}"].
+	// PUT /api/<surface>/{id}: exactly ["", "api", "<surface>", "{id}"].
 	if r.Method == http.MethodPut && len(parts) == 4 && parts[3] != "" {
 		return true
 	}

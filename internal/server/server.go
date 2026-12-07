@@ -56,6 +56,11 @@ type Deps struct {
 	SPA          http.Handler
 	Store        store.Store
 	SecretConfig *secret.Config
+	// RequestStore backs the request-a-secret endpoints (§4); nil disables
+	// them. RequestConfig must be set too.
+	RequestStore store.RequestStore
+	// RequestConfig holds the request limits (§4.3, §9).
+	RequestConfig *secret.RequestConfig
 	// Brand holds the instance branding (always present, with defaults).
 	Brand config.BrandConfig
 	// Ready probes the backing store with a short timeout. A non-nil error
@@ -95,6 +100,7 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	}
 	logger, spa, st, secCfg, readyFn := dep.Logger, dep.SPA, dep.Store, dep.SecretConfig, dep.Ready
 	rl, rlCfg, bs, brand, authCfg := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand, dep.Auth
+	reqStore, reqCfg := dep.RequestStore, dep.RequestConfig
 	m := newMetrics()
 	ready := &atomic.Bool{}
 	ready.Store(true)
@@ -186,6 +192,9 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 			// inherit no-store, request-id and the 404 handler.
 			// Deadline helpers are applied per-route via middleware.
 			secret.MountFileRoutes(api, st, bs, *secCfg, rl, rlCfg)
+		}
+		if reqStore != nil && reqCfg != nil {
+			secret.RegisterRequests(apiHuma, reqStore, *reqCfg, rl, rlCfg)
 		}
 	})
 

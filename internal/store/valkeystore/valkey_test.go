@@ -83,6 +83,79 @@ func TestValkeyStore(t *testing.T) {
 	})
 }
 
+// TestValkeyRequestStore runs the request-a-secret conformance suite against
+// a real Valkey container.
+func TestValkeyRequestStore(t *testing.T) {
+	client, _, _ := newTestValkey(t)
+	storetest.RunRequests(t, func(t *testing.T, clock store.Clock) store.RequestStore {
+		return valkeystore.NewRequests(client, clock)
+	})
+}
+
+// TestValkeyRequestTTL verifies the request record's physical TTL: the
+// pending window at reserve, the request TTL at complete (not refreshed by a
+// response) and key deletion on read.
+func TestValkeyRequestTTL(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	reqs := valkeystore.NewRequests(client, clk)
+	ctx := t.Context()
+	key := func(id store.ID) string { return "sb:{" + id.String() + "}:q" }
+
+	res, err := reqs.ReserveRequest(ctx)
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	pendingMs := store.PendingTTL.Milliseconds()
+	pttl, err := client.Do(ctx, client.B().Pttl().Key(key(res.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("pttl after reserve: %v", err)
+	}
+	if pttl < pendingMs-5000 || pttl > pendingMs+5000 {
+		t.Errorf("record PTTL after reserve = %dms, want ~%dms", pttl, pendingMs)
+	}
+
+	pk := bytes.Repeat([]byte{0x42}, store.XWingPublicKeySize)
+	read := bytes.Repeat([]byte{0x11}, store.TokenSize)
+	respond := bytes.Repeat([]byte{0x22}, store.TokenSize)
+	if err := reqs.CompleteRequest(ctx, res.ID, res.CreatorToken, store.RequestCompletion{
+		PK:          pk,
+		ReadHash:    hashOf(read),
+		RespondHash: hashOf(respond),
+		TTL:         time.Hour,
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	pttl, err = client.Do(ctx, client.B().Pttl().Key(key(res.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("pttl after complete: %v", err)
+	}
+	if pttl < 59*60*1000 || pttl > 61*60*1000 {
+		t.Errorf("record PTTL after complete = %dms, want ~1h", pttl)
+	}
+
+	if err := reqs.Respond(ctx, res.ID, respond, []byte{0x01, 0x02}); err != nil {
+		t.Fatalf("respond: %v", err)
+	}
+	pttl, err = client.Do(ctx, client.B().Pttl().Key(key(res.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("pttl after respond: %v", err)
+	}
+	if pttl > 61*60*1000 {
+		t.Errorf("respond extended the TTL to %dms; it must not", pttl)
+	}
+
+	if _, err := reqs.ReadResponse(ctx, res.ID, read); err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	exists, err := client.Do(ctx, client.B().Exists().Key(key(res.ID)).Build()).AsInt64()
+	if err != nil {
+		t.Fatalf("exists after read: %v", err)
+	}
+	if exists != 0 {
+		t.Errorf("record still exists after read")
+	}
+}
+
 // recordKey builds the record key for an id.
 func hashOf(b []byte) []byte {
 	h := sha256.Sum256(b)

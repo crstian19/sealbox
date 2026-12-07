@@ -1,6 +1,7 @@
 // Package valkeystore provides a Valkey-backed implementation of the sealbox
-// secrets store. Every multi-key state change runs as one Lua script (§6.1).
-// Single-key reads (Meta, Envelope, FileGrant) use plain commands.
+// secrets and request stores. Every multi-key state change runs as one Lua
+// script (§6.1). Single-key reads (Meta, Envelope, FileGrant, RequestKey) use
+// plain commands.
 package valkeystore
 
 import "github.com/valkey-io/valkey-go"

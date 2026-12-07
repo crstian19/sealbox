@@ -112,8 +112,20 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	// One store serves the API and the janitor: the janitor deletes every blob
 	// whose secret this store does not know, so they must never differ.
 	st := store.NewMemory(realClock{})
+	reqStore := store.NewRequestMemory(realClock{})
 	if vkClient != nil {
 		st = valkeystore.New(vkClient, realClock{})
+		reqStore = valkeystore.NewRequests(vkClient, realClock{})
+	}
+
+	// Request-a-secret limits (§4.3, §9). The response cap is derived from
+	// the secret text limit: the padded worst-case text payload plus the
+	// X-Wing encapsulation, nonce and tag.
+	reqCfg := secret.RequestConfig{
+		MaxTextBytes:     cfg.Secret.MaxTextBytes,
+		MaxResponseBytes: secret.MaxResponseEnvelopeBytes(cfg.Secret.MaxTextBytes),
+		DefaultTTL:       cfg.Request.DefaultTTL,
+		MaxTTL:           cfg.Request.MaxTTL,
 	}
 
 	// Request limits (§9). In memory for now: each replica counts on its
@@ -186,6 +198,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		SPA:             web.Handler(),
 		Store:           st,
 		SecretConfig:    &secCfg,
+		RequestStore:    reqStore,
+		RequestConfig:   &reqCfg,
 		Brand:           cfg.Brand,
 		Ready:           readyFn,
 		RateLimiter:     rl,

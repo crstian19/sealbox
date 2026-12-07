@@ -367,12 +367,14 @@ func writeUniform503(w http.ResponseWriter) {
 	_, _ = w.Write([]byte(`{"status":503,"title":"Service Unavailable","detail":"Service Unavailable"}`))
 }
 
-// limiting is off. A limiter fault is a backend fault (generic 503).
-func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
-	if h.rl == nil || limit <= 0 {
+// allowLimit counts one request against a limit; nil when allowed, when the
+// limiter is off or when the limit is disabled. A limiter fault is a backend
+// fault (generic 503).
+func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int, window time.Duration) error {
+	if rl == nil || limit <= 0 {
 		return nil
 	}
-	ok, retry, err := h.rl.Allow(ctx, key, limit, window)
+	ok, retry, err := rl.Allow(ctx, key, limit, window)
 	if err != nil {
 		return storeError(err)
 	}
@@ -380,6 +382,11 @@ func (h *handler) allow(ctx context.Context, key string, limit int, window time.
 		return rateLimitError(retry)
 	}
 	return nil
+}
+
+// allow counts one secret request against a limit, using the shared helper.
+func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
+	return allowLimit(ctx, h.rl, key, limit, window)
 }
 
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
