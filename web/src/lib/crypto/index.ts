@@ -68,40 +68,8 @@ export {
 	encryptFile,
 	FILE_NONCE_SIZE,
 } from './stream'
-// ── request flow / suite 2 (suite2.ts) ──────────────────────────────────────
-// Suite 2 mirrors the Go internal/suite2 package; here its exports carry a
-// Request prefix so both suites can share this public API without collisions.
-export type { RequestKeys } from './suite2'
-export {
-	AAD_PREFIX as REQUEST_AAD_PREFIX,
-	checkKey,
-	deriveKeys as deriveRequestKeys,
-	ENC_SIZE as REQUEST_ENC_SIZE,
-	ErrInvalidEnvelope as ErrRequestInvalidEnvelope,
-	ErrInvalidFragment as ErrRequestInvalidFragment,
-	ErrInvalidKey as ErrRequestInvalidKey,
-	ErrInvalidLength as ErrRequestInvalidLength,
-	fileKey as requestFileKey,
-	HPK_SIZE as REQUEST_HPK_SIZE,
-	ID_SIZE as REQUEST_ID_SIZE,
-	INFO_ENC as REQUEST_INFO_ENC,
-	INFO_EXPORT as REQUEST_INFO_EXPORT,
-	INFO_FILE as REQUEST_INFO_FILE,
-	INFO_KEM as REQUEST_INFO_KEM,
-	INFO_READ as REQUEST_INFO_READ,
-	INFO_RESPOND as REQUEST_INFO_RESPOND,
-	INFO_RESPOND_SECRET as REQUEST_INFO_RESPOND_SECRET,
-	INFO_ROOT as REQUEST_INFO_ROOT,
-	KEY_SIZE as REQUEST_KEY_SIZE,
-	NONCE_SIZE as REQUEST_NONCE_SIZE,
-	open as openRequest,
-	PK_SIZE as REQUEST_PK_SIZE,
-	parsePrivateFragment,
-	parsePublicFragment,
-	privateFragment,
-	publicFragment,
-	SUITE as REQUEST_SUITE,
-	seal as sealRequest,
-	TAG_SIZE as REQUEST_TAG_SIZE,
-	VERSION as REQUEST_VERSION,
-} from './suite2'
+// ── request flow / suite 2 ───────────────────────────────────────────────────
+// Suite 2 (suite2.ts) is intentionally NOT re-exported here: @hpke/core is a
+// large dependency and the share pages must never load it. The request pages
+// import it lazily instead: `await import('#lib/crypto/suite2.ts')`. Suite 2
+// mirrors the Go internal/suite2 package.

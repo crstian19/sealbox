@@ -1,0 +1,202 @@
+<script lang="ts">
+import { getMe } from '#lib/auth.svelte.ts'
+import CopyField from '#lib/CopyField.svelte'
+import { decode } from '#lib/crypto/index.ts'
+import Icon from '#lib/Icon.svelte'
+import { duration, t } from '#lib/i18n.svelte.ts'
+import {
+	completeRequest,
+	type RequestReservation,
+	requestLinks,
+	reserveRequest,
+	ttlChoices,
+} from '#lib/requests.ts'
+import SignIn from '#lib/SignIn.svelte'
+import { RateLimited, Unauthorized } from '#lib/sealbox.ts'
+
+// Auth state: the layout calls me() on mount and populates the exported
+// state, like the create page does.
+let meState = $derived.by(() => getMe())
+let authMode = $derived(meState?.authMode ?? '')
+
+type Step = 'form' | 'ttl' | 'ready'
+
+let step = $state<Step>('form')
+// The reservation is not secret material, but its creator token can
+// still complete a pending record: it is dropped once the links exist.
+let reserved = $state<RequestReservation | null>(null)
+let ttl = $state(0)
+let choices = $state<number[]>([])
+let links = $state<{ publicLink: string; privateLink: string } | null>(null)
+let busy = $state(false)
+let error = $state('')
+// True when a create attempt got a 401: the session expired while the
+// user was on the page, same handling as the create page.
+let sessionExpired = $state(false)
+
+/** begin reserves a record; the second card then asks for the TTL (the
+ * cap and the default only become known here, §4.3). */
+async function begin(e: SubmitEvent) {
+	e.preventDefault()
+	if (busy) return
+	busy = true
+	error = ''
+	sessionExpired = false
+	try {
+		reserved = await reserveRequest()
+		ttl = Math.min(
+			reserved.limits.defaultTtlSeconds,
+			reserved.limits.maxTtlSeconds,
+		)
+		choices = ttlChoices(reserved.limits.maxTtlSeconds)
+		step = 'ttl'
+	} catch (err) {
+		if (err instanceof Unauthorized) {
+			sessionExpired = true
+			error = t('sessionExpired')
+		} else {
+			error =
+				err instanceof RateLimited
+					? t('tooMany', { s: err.retryAfter })
+					: t('requestFailed')
+		}
+	} finally {
+		busy = false
+	}
+}
+
+/** finish derives M and the whole requester key schedule in the browser
+ * (§4.2) and completes the pending record (§4.1). */
+async function finish(e: SubmitEvent) {
+	e.preventDefault()
+	if (busy || !reserved || !ttl) return
+	busy = true
+	error = ''
+	sessionExpired = false
+	try {
+		// Lazy import: the HPKE library stays out of the share pages.
+		const s2 = await import('#lib/crypto/suite2.ts')
+		const id = decode(reserved.idText)
+		// M stays in memory only; everything (R, tokens, the key pair)
+		// derives from it (§4.2).
+		const m = crypto.getRandomValues(new Uint8Array(32))
+		const keys = await s2.deriveKeys(m, id)
+		await completeRequest(reserved.idText, reserved.creatorToken, {
+			pk: keys.pk,
+			readToken: keys.readToken,
+			respondToken: keys.respondToken,
+			ttlSeconds: ttl,
+		})
+		links = requestLinks(
+			location.origin,
+			reserved.idText,
+			s2.publicFragment(keys.hpk, keys.r),
+			s2.privateFragment(m),
+		)
+		// The creator token is useless from here on: drop it.
+		reserved = null
+		step = 'ready'
+	} catch (err) {
+		if (err instanceof Unauthorized) {
+			sessionExpired = true
+			error = t('sessionExpired')
+		} else {
+			error =
+				err instanceof RateLimited
+					? t('tooMany', { s: err.retryAfter })
+					: t('requestFailed')
+		}
+	} finally {
+		busy = false
+	}
+}
+</script>
+
+<svelte:head><meta name="robots" content="noindex" /></svelte:head>
+
+{#if step === 'ready' && links}
+	<section class="card stack appear" aria-labelledby="req-ready-title">
+		<div>
+			<h1 id="req-ready-title">{t('requestReadyTitle')}</h1>
+			<p class="lead">{t('requestReadyLead')}</p>
+		</div>
+
+		<CopyField id="req-public" label={t('copyPublicLink')} value={links.publicLink} primary />
+		<p class="hint">{t('publicLinkLead')}</p>
+
+		<div class="private">
+			<CopyField id="req-private" label={t('copyPrivateLink')} value={links.privateLink} />
+			<p class="hint">{t('privateLinkLead')}</p>
+		</div>
+
+		<hr class="divider" />
+		<a class="quiet" href="/">{t('shareInstead')}</a>
+	</section>
+{:else if step === 'form' && authMode && !sessionExpired && !meState?.authenticated}
+	<SignIn authMode={authMode} />
+{:else if step === 'ttl' && reserved}
+	<form class="card stack appear" onsubmit={finish} aria-labelledby="req-ttl-title" novalidate>
+		<div>
+			<h1 id="req-ttl-title">{t('requestTtlTitle')}</h1>
+			<p class="lead">{t('requestTtlLead')}</p>
+		</div>
+
+		<div>
+			<label class="label" for="req-ttl">{t('expiresLabel')}</label>
+			<select id="req-ttl" class="select" bind:value={ttl} disabled={busy}>
+				{#each choices as s (s)}
+					<option value={s}>{duration(s)}</option>
+				{/each}
+			</select>
+		</div>
+
+		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+
+		{#if sessionExpired}
+			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/request">
+				<Icon name="shield" />{t('signInButton')}
+			</a>
+		{:else}
+			<button class="btn btn-primary btn-block" type="submit" disabled={busy} aria-busy={busy}>
+				{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="link" />{t('requestTtlButton')}{/if}
+			</button>
+		{/if}
+	</form>
+{:else}
+	<form class="card stack appear" onsubmit={begin} aria-labelledby="req-title" novalidate>
+		<div>
+			<h1 id="req-title">{t('requestTitle')}</h1>
+			<p class="lead">{t('requestLead')}</p>
+		</div>
+
+		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+
+		{#if sessionExpired}
+			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/request">
+				<Icon name="shield" />{t('signInButton')}
+			</a>
+		{:else}
+			<button class="btn btn-primary btn-block" type="submit" disabled={busy} aria-busy={busy}>
+				{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="link" />{t('createRequestButton')}{/if}
+			</button>
+		{/if}
+
+		<a class="quiet" href="/">{t('shareInstead')}</a>
+	</form>
+{/if}
+
+<style>
+	.private .hint {
+		margin-top: 8px;
+	}
+	.quiet {
+		font-size: 13px;
+		color: var(--text-faint);
+		text-decoration: none;
+	}
+	@media (hover: hover) {
+		.quiet:hover {
+			color: var(--text-muted);
+		}
+	}
+</style>
