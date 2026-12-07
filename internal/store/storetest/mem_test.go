@@ -19,3 +19,10 @@ func TestRequestConformance(t *testing.T) {
 		return store.NewRequestMemory(clock)
 	})
 }
+
+func TestRequestFilesConformance(t *testing.T) {
+	RunRequestsFiles(t, func(t *testing.T, clock store.Clock) store.RequestStore {
+		t.Helper()
+		return store.NewRequestMemory(clock)
+	})
+}

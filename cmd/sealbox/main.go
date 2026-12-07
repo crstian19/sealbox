@@ -140,6 +140,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		MaxResponseBytes: secret.MaxResponseEnvelopeBytes(cfg.Secret.MaxTextBytes),
 		DefaultTTL:       cfg.Request.DefaultTTL,
 		MaxTTL:           cfg.Request.MaxTTL,
+		// Response files reuse the §9 file limits of secrets: the same
+		// variables bound both flows.
+		MaxFileBytes:   cfg.Secret.MaxFileBytes,
+		MaxUploadBytes: cfg.Secret.MaxUploadBytes,
+		MaxFiles:       cfg.Secret.MaxFiles,
 	}
 
 	// Request limits (§9). In memory for now: each replica counts on its
@@ -247,7 +252,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 	// janitor sweep (§6.2): starts with the errgroup, stops when the context
 	// is cancelled. Interval from SEALBOX_JANITOR_INTERVAL (default 5 min).
-	jan := janitor.New(blobStore, st, cfg.Blob.JanitorInterval, logger)
+	jan := janitor.New(blobStore, st, cfg.Blob.JanitorInterval, logger).WithRequests(reqStore)
 	jan.Start()
 	defer jan.Stop()
 

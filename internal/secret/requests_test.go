@@ -17,6 +17,8 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 )
@@ -34,7 +36,16 @@ var defaultRequestTestConfig = RequestConfig{
 // router, huma, request routes. It mirrors server.New's /api middleware.
 func testRequestServer(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
 	t.Helper()
+	_, h, _ := testRequestServerStore(t, clk, cfg, rl, rlCfg)
+	return h
+}
+
+// testRequestServerStore builds the same stack and also returns the store and
+// the blob store, for tests that inspect or fill them directly.
+func testRequestServerStore(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) (store.RequestStore, http.Handler, blob.Store) {
+	t.Helper()
 	st := store.NewRequestMemory(clk)
+	bs := fsblob.New(t.TempDir())
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(func(next http.Handler) http.Handler {
@@ -57,8 +68,9 @@ func testRequestServer(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratel
 		})
 		apiHuma := humachi.New(api, hc)
 		RegisterRequests(apiHuma, st, cfg, rl, rlCfg)
+		MountRequestFileRoutes(api, st, bs, cfg, rl, rlCfg)
 	})
-	return r
+	return st, r, bs
 }
 
 // newXWingPK returns a fresh, valid X-Wing public key: ML-KEM-768

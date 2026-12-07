@@ -13,11 +13,16 @@ import (
 	"crypto/mlkem"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/go-chi/chi/v5"
 
 	"github.com/crstian19/sealbox/internal/audit"
+	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
@@ -50,6 +55,23 @@ type RequestConfig struct {
 	// Auditor records the content-free audit events of this surface (§10).
 	// Nil means the events are dropped (audit.Nop).
 	Auditor audit.Auditor
+	// MaxFileBytes bounds the plaintext size of one response file (§9, same
+	// variable as for secrets: default 100 MiB).
+	MaxFileBytes int64
+	// MaxUploadBytes bounds the total declared padded size of one response
+	// (§9, default 128 MiB).
+	MaxUploadBytes int64
+	// MaxFiles bounds the declared response file count (§9, default 10).
+	MaxFiles int
+	// ResponseWindow is how long a sender's response reservation holds the
+	// request while its files are uploaded (§4.3, default 15 minutes).
+	ResponseWindow time.Duration
+	// TransferTimeout is the read+write deadline of one file transfer
+	// (§9, 0 means the default of 10 minutes).
+	TransferTimeout time.Duration
+	// FirstByteTimeout is how long an upload may wait for its first byte
+	// (§9, 0 means the default of 60 seconds).
+	FirstByteTimeout time.Duration
 }
 
 // withDefaults fills the zero values so a partial RequestConfig in a test or
@@ -66,6 +88,24 @@ func (c RequestConfig) withDefaults() RequestConfig {
 	}
 	if c.MaxResponseBytes <= 0 {
 		c.MaxResponseBytes = MaxResponseEnvelopeBytes(c.MaxTextBytes)
+	}
+	if c.MaxFileBytes <= 0 {
+		c.MaxFileBytes = 100 << 20
+	}
+	if c.MaxUploadBytes <= 0 {
+		c.MaxUploadBytes = 128 << 20
+	}
+	if c.MaxFiles <= 0 {
+		c.MaxFiles = 10
+	}
+	if c.ResponseWindow <= 0 {
+		c.ResponseWindow = store.PendingTTL
+	}
+	if c.TransferTimeout <= 0 {
+		c.TransferTimeout = 10 * time.Minute
+	}
+	if c.FirstByteTimeout <= 0 {
+		c.FirstByteTimeout = 60 * time.Second
 	}
 	return c
 }
@@ -146,15 +186,35 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 		o.OperationID = "readRequestResponse"
 		o.Summary = "Read and burn the response"
 	})
+	// File responses (§4.3): declare the files, upload each blob on the chi
+	// routes (MountRequestFileRoutes), then complete. The declaration is the
+	// first write of the response and returns the upload token.
+	huma.Post(api, "/requests/{id}/response", h.reserveResponse, func(o *huma.Operation) {
+		o.OperationID = "reserveRequestResponse"
+		o.Summary = "Declare the files of a response and claim it"
+	})
+	huma.Get(api, "/requests/{id}/response/meta", h.responseMeta, func(o *huma.Operation) {
+		o.OperationID = "requestResponseMeta"
+		o.Summary = "Read the declared response file sizes before reading"
+	})
+	huma.Put(api, "/requests/{id}/response/complete", h.completeResponse, func(o *huma.Operation) {
+		o.OperationID = "completeRequestResponse"
+		o.Summary = "Complete a file response"
+	})
 }
 
 // requestHandler holds the request endpoints' dependencies.
 type requestHandler struct {
 	st    store.RequestStore
+	bs    blob.Store
 	cfg   RequestConfig
 	aud   audit.Auditor
 	rl    ratelimit.Limiter
 	rlCfg RateLimitConfig
+	// Transfer deadlines of the request file routes (§9). Overridable in
+	// tests so a slow-transfer test runs in milliseconds.
+	TransferTimeout  time.Duration
+	FirstByteTimeout time.Duration
 }
 
 // emit records one audit event (§10). A request event never carries an id, a
@@ -361,6 +421,9 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 type requestReadOutput struct {
 	Body struct {
 		Envelope string `json:"envelope"`
+		// FileGrants carries one download grant per declared file, in
+		// declaration order (§4.3). Empty for a text-only response.
+		FileGrants []grantOutput `json:"file_grants"`
 	}
 }
 
@@ -387,7 +450,7 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 		return nil, err
 	}
 
-	envelope, err := h.st.ReadResponse(ctx, id, tok)
+	res, err := h.st.ReadResponse(ctx, id, tok)
 	if err != nil {
 		h.countFailed(ctx, failedKey, err)
 		// §10: one event per read that reached the store, with the uniform
@@ -400,7 +463,14 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 	}
 	h.emit(ctx, audit.EventRequestRead, audit.OutcomeSuccess)
 	out := &requestReadOutput{}
-	out.Body.Envelope = b64uEnc(envelope)
+	out.Body.Envelope = b64uEnc(res.Envelope)
+	for _, fg := range res.FileGrants {
+		out.Body.FileGrants = append(out.Body.FileGrants, grantOutput{
+			Token:     b64uEnc(fg.Grant.Token),
+			ExpiresAt: fg.Grant.ExpiresAt.UTC().Format(time.RFC3339),
+			FileID:    b64uEnc(fg.FileID),
+		})
+	}
 	return out, nil
 }
 
@@ -443,4 +513,314 @@ func (h *requestHandler) countFailed(ctx context.Context, key string, err error)
 		return
 	}
 	_ = h.rl.Hit(ctx, key, time.Minute)
+}
+
+// requestDeclaredFile is one file of a response declaration (§4.3, §9).
+type requestDeclaredFile struct {
+	FileID     string `json:"file_id"`
+	PaddedSize int    `json:"padded_size"`
+}
+
+// declaredFiles validates the files a response declares with the same §9
+// bounds a secret reserve uses: count, per-file padded size and the total.
+// A file response declares at least one file; a text-only response uses the
+// one-call PUT instead.
+func (h *requestHandler) declaredFiles(in []requestDeclaredFile) ([]store.DeclaredFile, error) {
+	if len(in) == 0 {
+		return nil, huma.Error400BadRequest("files must declare at least one file")
+	}
+	if len(in) > h.cfg.MaxFiles {
+		return nil, huma.Error400BadRequest(fmt.Sprintf("too many files: max %d", h.cfg.MaxFiles))
+	}
+	maxBlob, err := suite1.BlobSize(h.cfg.MaxFileBytes)
+	if err != nil {
+		return nil, huma.Error400BadRequest("file limit out of range")
+	}
+	minBlob, err := suite1.BlobSize(0)
+	if err != nil {
+		return nil, huma.Error400BadRequest("file limit out of range")
+	}
+	files := make([]store.DeclaredFile, len(in))
+	var total uint64
+	seen := make(map[string]bool)
+	for i, f := range in {
+		fid, err := b64u(f.FileID)
+		if err != nil || len(fid) != store.IDSize {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("file_id must be base64url of %d bytes", store.IDSize))
+		}
+		if seen[string(fid)] {
+			return nil, huma.Error400BadRequest("duplicate file id")
+		}
+		seen[string(fid)] = true
+		if int64(f.PaddedSize) < minBlob || int64(f.PaddedSize) > maxBlob {
+			return nil, huma.Error400BadRequest(fmt.Sprintf("padded_size out of range: %d to %d", minBlob, maxBlob))
+		}
+		total += uint64(f.PaddedSize) //nolint:gosec // PaddedSize >= minBlob > 0
+		files[i] = store.DeclaredFile{
+			FileID:     fid,
+			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated above
+		}
+	}
+	if total > uint64(h.cfg.MaxUploadBytes) { //nolint:gosec // MaxUploadBytes is int64 and positive
+		return nil, huma.Error400BadRequest(fmt.Sprintf("total padded size exceeds %d bytes", h.cfg.MaxUploadBytes))
+	}
+	return files, nil
+}
+
+// requestReserveResponseInput is the JSON body of POST /api/requests/{id}/response.
+type requestReserveResponseInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		Files []requestDeclaredFile `json:"files"`
+	}
+}
+
+// requestReserveResponseOutput is the JSON body of a successful declaration.
+type requestReserveResponseOutput struct {
+	Body struct {
+		UploadToken string `json:"upload_token"`
+		ExpiresAt   string `json:"expires_at"`
+	}
+}
+
+// reserveResponse handles POST /api/requests/{id}/response: it claims the
+// response for the sender, declares the files and returns the upload token
+// that authorises the blobs and the completion (§4.3). One reservation at a
+// time: a second sender gets the uniform 404 until the window lapses.
+func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserveResponseInput) (*requestReserveResponseOutput, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	tok, err := h.requestToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files, err := h.declaredFiles(in.Body.Files)
+	if err != nil {
+		return nil, err
+	}
+
+	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
+	if err := h.checkFailed(ctx, failedKey); err != nil {
+		return nil, err
+	}
+	res, err := h.st.ReserveResponse(ctx, id, tok, files, h.cfg.ResponseWindow)
+	if err != nil {
+		h.countFailed(ctx, failedKey, err)
+		return nil, storeError(err)
+	}
+	out := &requestReserveResponseOutput{}
+	out.Body.UploadToken = b64uEnc(res.UploadToken)
+	out.Body.ExpiresAt = res.ExpiresAt.UTC().Format(time.RFC3339)
+	return out, nil
+}
+
+// requestResponseMetaOutput is the JSON body of
+// GET /api/requests/{id}/response/meta (§3.6, §4.3). It carries the declared
+// padded sizes so the reader can pick a sink before spending its view.
+type requestResponseMetaOutput struct {
+	Body struct {
+		ExpiresAt string           `json:"expires_at"`
+		Files     []metaFileOutput `json:"files"`
+	}
+}
+
+// responseMeta handles GET /api/requests/{id}/response/meta: the read token,
+// only after the response is complete. It never burns and never returns the
+// envelope, a file name or a blob.
+func (h *requestHandler) responseMeta(ctx context.Context, in *readInput) (*requestResponseMetaOutput, error) {
+	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+		return nil, err
+	}
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	tok, err := h.requestToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := h.st.ResponseMeta(ctx, id, tok)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	out := &requestResponseMetaOutput{}
+	out.Body.ExpiresAt = meta.ExpiresAt.UTC().Format(time.RFC3339)
+	out.Body.Files = make([]metaFileOutput, len(meta.Files))
+	for i, f := range meta.Files {
+		out.Body.Files[i] = metaFileOutput{PaddedSize: int64(f.PaddedSize)} //nolint:gosec // bounded by MaxDeclaredSize
+	}
+	return out, nil
+}
+
+// requestCompleteResponseInput is the JSON body of
+// PUT /api/requests/{id}/response/complete.
+type requestCompleteResponseInput struct {
+	ID   string `path:"id"`
+	Body struct {
+		Envelope string `json:"envelope"`
+	}
+}
+
+// completeResponse handles PUT /api/requests/{id}/response/complete: the
+// upload token of the reservation and every declared blob present (§4.3).
+func (h *requestHandler) completeResponse(ctx context.Context, in *requestCompleteResponseInput) (*struct{}, error) {
+	id, err := parseID(in.ID)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	tok, err := h.requestToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	envelope, err := b64u(in.Body.Envelope)
+	if err != nil {
+		return nil, huma.Error400BadRequest("envelope must be base64url")
+	}
+	if err := validRequestEnvelope(envelope, h.cfg.MaxResponseBytes); err != nil {
+		return nil, huma.Error400BadRequest(err.Error())
+	}
+
+	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
+	if err := h.checkFailed(ctx, failedKey); err != nil {
+		return nil, err
+	}
+	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
+		h.countFailed(ctx, failedKey, err)
+		return nil, storeError(err)
+	}
+	// A response with files is answered here, like a text-only PUT (§10).
+	h.emit(ctx, audit.EventRequestAnswered, audit.OutcomeSuccess)
+	return nil, nil
+}
+
+// MountRequestFileRoutes registers the raw response file routes on the chi
+// router (§4.3). It must be called after RegisterRequests and after the /api
+// middleware (WithRequest, WithClientIP) is installed, so the routes inherit
+// no-store, request-id and the uniform 404. Uploads use the response upload
+// token while the response is in progress; downloads use the grants a read
+// returns.
+func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
+	defaults := cfg.withDefaults()
+	h := &requestHandler{
+		st:               st,
+		bs:               bs,
+		cfg:              defaults,
+		rl:               rl,
+		rlCfg:            rlCfg,
+		TransferTimeout:  defaults.TransferTimeout,
+		FirstByteTimeout: defaults.FirstByteTimeout,
+	}
+	api.Put("/requests/{id}/response/files/{file_id}", h.UploadResponseFile)
+	api.Get("/requests/{id}/response/files/{file_id}", h.DownloadResponseFile)
+}
+
+// UploadResponseFile handles PUT
+// /api/requests/{id}/response/files/{file_id}: one blob of the in-progress
+// response, exact declared size, authorised by the response upload token
+// (§4.3). The order of the checks matches the secret upload route.
+func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+
+	sid, err := parseID(req.PathValue("id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	fid, err := parseID(req.PathValue("file_id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	tok, err := tokenFromRequest(req)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	declaredSize, err := h.st.DeclaredResponseFilePaddedSize(ctx, sid, tok, fid)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	if req.Header.Get("Content-Type") != "application/octet-stream" {
+		writeUniform400(w, "unsupported media type")
+		return
+	}
+	if req.ContentLength != int64(declaredSize) { //nolint:gosec // declaredSize is bounded by MaxUploadBytes
+		writeUniform400(w, "content-length mismatch")
+		return
+	}
+	key, err := blob.NewKey(sid, fid)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+
+	rc := http.NewResponseController(w)
+	var transferEnd time.Time
+	if h.TransferTimeout > 0 {
+		transferEnd = time.Now().Add(h.TransferTimeout)
+		_ = rc.SetReadDeadline(transferEnd)
+		_ = rc.SetWriteDeadline(transferEnd)
+	}
+	body := io.Reader(req.Body)
+	if h.FirstByteTimeout > 0 {
+		first := time.Now().Add(h.FirstByteTimeout)
+		if transferEnd.IsZero() || first.Before(transferEnd) {
+			_ = rc.SetReadDeadline(first)
+			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
+		}
+	}
+
+	if err := h.bs.Put(ctx, key.String(), body, int64(declaredSize)); err != nil { //nolint:gosec // declaredSize bounded
+		if errors.Is(err, blob.ErrSizeMismatch) {
+			writeUniform400(w, "size does not match the declared size")
+			return
+		}
+		if errors.Is(err, blob.ErrNotFound) || errors.Is(err, blob.ErrInvalid) {
+			writeUniform400(w, "invalid blob input")
+			return
+		}
+		slog.Error("request: blob put failed", "error_type", fmt.Sprintf("%T", err))
+		writeUniform503(w)
+		return
+	}
+
+	if err := h.st.MarkResponseFileUploaded(ctx, sid, tok, fid); err != nil {
+		_ = h.bs.Delete(ctx, key.String())
+		writeUniform404(w)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// DownloadResponseFile handles GET
+// /api/requests/{id}/response/files/{file_id}: one response blob, authorised
+// by a download grant from the read (§4.3). Range resumes follow the secret
+// rules (§3.6).
+func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+
+	sid, err := parseID(req.PathValue("id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	fid, err := parseID(req.PathValue("file_id"))
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	grant, err := tokenFromRequest(req)
+	if err != nil {
+		writeUniform404(w)
+		return
+	}
+	if err := h.st.RequestFileGrant(ctx, sid, fid, grant); err != nil {
+		writeUniform404(w)
+		return
+	}
+	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)
 }

@@ -92,6 +92,15 @@ func TestValkeyRequestStore(t *testing.T) {
 	})
 }
 
+// TestValkeyRequestFiles runs the file-response conformance suite against a
+// real Valkey container: reservation, uploads, grants and expiry.
+func TestValkeyRequestFiles(t *testing.T) {
+	client, _, _ := newTestValkey(t)
+	storetest.RunRequestsFiles(t, func(t *testing.T, clock store.Clock) store.RequestStore {
+		return valkeystore.NewRequests(client, clock)
+	})
+}
+
 // TestValkeyRequestTTL verifies the request record's physical TTL: the
 // pending window at reserve, the request TTL at complete (not refreshed by a
 // response) and key deletion on read.
