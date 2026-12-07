@@ -48,6 +48,21 @@ const (
 // store checks only the total length.
 const XWingPublicKeySize = 1184 + 32
 
+// LapseGrace is how long the blobs of a lapsed response reservation stay
+// protected before the janitor may delete them (§6.2). A sender's upload can
+// still be streaming when its reservation lapses, so the grace covers the
+// longest transfer a route admits (TransferTimeout, 10 minutes): a sweep
+// never races an upload that started while the reservation was live.
+const LapseGrace = 10 * time.Minute
+
+// LapseHold is how long the store remembers which response files a lapsed
+// reservation declared, counted from the lapse. It is twice the largest
+// janitor interval (SEALBOX_JANITOR_INTERVAL, at most 1 hour), so a sweep
+// always lands after the grace while the entry is still there, and it bounds
+// what a request that keeps being claimed can add: at most ten file ids every
+// reservation window, for two hours.
+const LapseHold = 2 * time.Hour
+
 // RequestReserved is the output of ReserveRequest. The creator token is
 // returned exactly once; only its SHA-256 hash is stored (§2).
 type RequestReserved struct {
@@ -147,6 +162,14 @@ type RequestStore interface {
 	// (§6.1, §6.2). The janitor uses it to keep blobs of a response that was
 	// read less than GrantTTL ago, so the downloads can finish.
 	HasRequestTombstone(ctx context.Context, id ID) (bool, error)
+
+	// AbandonedResponseFile reports whether the file id was declared by a
+	// response reservation that lapsed without completing and the lapse grace
+	// window (LapseGrace) has passed, so the janitor may delete its blob
+	// (§4.3, §6.2). It returns false for a file a live or a completed
+	// response declares, and false for an unknown id or file id: the janitor
+	// only deletes what it knows to be abandoned.
+	AbandonedResponseFile(ctx context.Context, id ID, fileID []byte) (bool, error)
 }
 
 // ResponseReserved is the output of ReserveResponse (§4.3). The upload token

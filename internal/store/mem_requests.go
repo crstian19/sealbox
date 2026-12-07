@@ -38,6 +38,13 @@ type memRequest struct {
 	expiresAt     time.Time
 	respondingEnd time.Time
 	files         []memFile
+	// lapsed holds the file ids of response reservations that ended without
+	// completing, mapped to the moment their blob becomes collectable
+	// (§6.2). lapseHoldUntil mirrors the physical TTL of the Valkey lapsed
+	// hash, so both backends forget the same entries at the same logical
+	// time.
+	lapsed         map[[IDSize]byte]time.Time
+	lapseHoldUntil time.Time
 }
 
 // reqMemGrant is one request download grant (§4.3): the file it unlocks and
@@ -266,6 +273,11 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 	rec.hasUpload = true
 	rec.respondingEnd = end
 	rec.files = declared
+	// A file this claim declares is live again: its blob must not be treated
+	// as the leftovers of an earlier lapsed reservation (§6.2).
+	for _, f := range declared {
+		delete(rec.lapsed, lapsedKey(f.fileID))
+	}
 	return ResponseReserved{UploadToken: upload, ExpiresAt: end}, nil
 }
 
@@ -509,6 +521,36 @@ func (s *reqMemStore) HasRequestTombstone(ctx context.Context, id ID) (bool, err
 	return ok && exp.After(now), nil
 }
 
+// AbandonedResponseFile reports whether the file id belongs to a lapsed
+// response reservation and the grace window has passed (§6.2). Asking lapses
+// a reservation whose window ended, so the record is up to date whichever
+// call arrives first.
+func (s *reqMemStore) AbandonedResponseFile(ctx context.Context, id ID, fileID []byte) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !validID(id) || len(fileID) != IDSize {
+		return false, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	s.expireDue(now)
+	rec := s.live(string(id), now)
+	if rec == nil {
+		return false, nil
+	}
+	collectAt, ok := rec.lapsed[lapsedKey(fileID)]
+	return ok && !now.Before(collectAt), nil
+}
+
+// lapsedKey is the map key of one abandoned response file id.
+func lapsedKey(fileID []byte) [IDSize]byte {
+	var k [IDSize]byte
+	copy(k[:], fileID)
+	return k
+}
+
 // live returns the record if it exists and has not passed its deadline, and
 // lapses a response reservation whose window ended back to open. Expired
 // records are deleted here so every entry point sees the same state.
@@ -523,14 +565,35 @@ func (s *reqMemStore) live(key string, now time.Time) *memRequest {
 	}
 	if rec.state == RequestStateResponding && !now.Before(rec.respondingEnd) {
 		// The reservation lapsed without completing: reopen the request so
-		// an abandoned upload cannot lock it until the request TTL (§4.3).
-		rec.state = RequestStateOpen
-		rec.files = nil
-		rec.hasUpload = false
-		rec.uploadHash = [sha256.Size]byte{}
-		rec.respondingEnd = time.Time{}
+		// an abandoned upload cannot lock it until the request TTL (§4.3),
+		// and remember its files so the janitor can collect their blobs
+		// (§6.2).
+		rec.lapse(now)
+	}
+	if !rec.lapseHoldUntil.IsZero() && !now.Before(rec.lapseHoldUntil) {
+		rec.lapsed = nil
+		rec.lapseHoldUntil = time.Time{}
 	}
 	return rec
+}
+
+// lapse turns a lapsed response reservation back into an open request and
+// records the file ids it declared, so the janitor can collect their blobs
+// once LapseGrace has passed (§6.2).
+func (r *memRequest) lapse(now time.Time) {
+	collectAt := now.Add(LapseGrace)
+	if r.lapsed == nil {
+		r.lapsed = make(map[[IDSize]byte]time.Time, len(r.files))
+	}
+	for _, f := range r.files {
+		r.lapsed[lapsedKey(f.fileID)] = collectAt
+	}
+	r.lapseHoldUntil = now.Add(LapseGrace + LapseHold)
+	r.state = RequestStateOpen
+	r.files = nil
+	r.hasUpload = false
+	r.uploadHash = [sha256.Size]byte{}
+	r.respondingEnd = time.Time{}
 }
 
 // expireDue pops the min-heap while the head entry is due and removes what it

@@ -737,4 +737,91 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 			t.Fatalf("tombstone = %v, %v; want false, nil", ok, err)
 		}
 	})
+
+	t.Run("file response: a lapsed reservation marks its files abandoned", func(t *testing.T) {
+		// §6.2: the store records the files of a reservation that lapsed, so
+		// the janitor can delete their blobs once the grace window passed.
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(2)
+		window := 5 * time.Minute
+		undeclared := bytes.Repeat([]byte{0x99}, store.IDSize)
+
+		reservedAbandoned := func(fileID []byte) bool {
+			t.Helper()
+			abandoned, err := s.AbandonedResponseFile(ctx, rec.id, fileID)
+			if err != nil {
+				t.Fatalf("abandoned response file: %v", err)
+			}
+			return abandoned
+		}
+
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, window); err != nil {
+			t.Fatalf("reserve response: %v", err)
+		}
+		// A live claim never marks its files, and an undeclared file id is
+		// never abandoned.
+		for _, f := range files {
+			if reservedAbandoned(f.FileID) {
+				t.Fatalf("file of a live claim reported abandoned")
+			}
+		}
+		if reservedAbandoned(undeclared) {
+			t.Fatal("undeclared file id reported abandoned")
+		}
+
+		// Let the reservation lapse; the next call reopens the request.
+		clk.Advance(window)
+		if _, err := s.RequestKey(ctx, rec.id, rec.respondToken); err != nil {
+			t.Fatalf("key after the window lapsed: %v", err)
+		}
+
+		// Inside the grace window the blobs stay protected: an upload that
+		// started while the reservation was live may still be streaming.
+		for _, f := range files {
+			if reservedAbandoned(f.FileID) {
+				t.Fatalf("file inside the grace window reported abandoned")
+			}
+		}
+
+		// After it, both files are collectable.
+		clk.Advance(store.LapseGrace)
+		for _, f := range files {
+			if !reservedAbandoned(f.FileID) {
+				t.Fatalf("file of a lapsed claim not reported abandoned")
+			}
+		}
+
+		// A new claim that declares one of them makes that file live again.
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files[:1], window); err != nil {
+			t.Fatalf("reserve after the lapse: %v", err)
+		}
+		if reservedAbandoned(files[0].FileID) {
+			t.Fatal("file of the new claim reported abandoned")
+		}
+		if !reservedAbandoned(files[1].FileID) {
+			t.Fatal("file only the lapsed claim declared is no longer abandoned")
+		}
+	})
+
+	t.Run("file response: a completed response never marks its files abandoned", func(t *testing.T) {
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(1)
+		upload := reserveResponse(t, s, rec, files)
+		completeFileResponse(t, s, rec, files, upload, []byte{0x01, 0x02})
+
+		// Time passing over a completed response does not make it collectable:
+		// only a lapse does.
+		clk.Advance(store.LapseGrace * 2)
+		abandoned, err := s.AbandonedResponseFile(ctx, rec.id, files[0].FileID)
+		if err != nil {
+			t.Fatalf("abandoned response file: %v", err)
+		}
+		if abandoned {
+			t.Fatal("file of a completed response reported abandoned")
+		}
+	})
 }

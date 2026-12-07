@@ -7,6 +7,8 @@
 //	sb:{<id>}:qg:<hash>  one response file grant
 //	sb:{<id>}:qgi        the set of grant hashes of the request
 //	sb:{<id>}:qt         the request tombstone, alive while a grant is
+//	sb:{<id>}:ql         the files of lapsed response reservations, with the
+//	                     moment the janitor may delete their blobs (§6.2)
 //
 // Record fields (the protocol spec §6.1):
 //
@@ -74,6 +76,21 @@ func requestGrantIndexKey(id store.ID) string { return "sb:{" + id.String() + "}
 // requestFileGrantKey is one response file grant.
 func requestFileGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:qg:" + grantHash
+}
+
+// requestLapsedKey is the hash of the file ids a lapsed response reservation
+// declared: field = file id (base64url), value = the epoch ms from which the
+// janitor may delete that blob (§6.2).
+func requestLapsedKey(id store.ID) string { return "sb:{" + id.String() + "}:ql" }
+
+// lapseArgs returns the two trailing arguments of every script that prepends
+// the lapse prelude: the grace window a lapsed reservation's blobs stay
+// protected and the hold window the lapsed hash lives, in milliseconds.
+func lapseArgs() []string {
+	return []string{
+		strconv.FormatInt(store.LapseGrace.Milliseconds(), 10),
+		strconv.FormatInt((store.LapseGrace + store.LapseHold).Milliseconds(), 10),
+	}
 }
 
 // hashHexEq compares a stored hex hash with the SHA-256 of raw bytes in
@@ -160,11 +177,11 @@ func (b *requestBackend) RequestKey(ctx context.Context, id store.ID, respondTok
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id)}
-	args := []string{
+	keys := []string{requestKey(id), requestLapsedKey(id)}
+	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
-	}
+	}, lapseArgs()...)
 	msg, err := requestKeyScript.Exec(ctx, b.client, keys, args).ToMessage()
 	if err != nil {
 		return nil, fmt.Errorf("valkeystore: request key: %w", err)
@@ -204,12 +221,12 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id)}
-	args := []string{
+	keys := []string{requestKey(id), requestLapsedKey(id)}
+	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
 		base64.RawURLEncoding.EncodeToString(envelope),
-	}
+	}, lapseArgs()...)
 
 	res, err := respondRequestScript.Exec(ctx, b.client, keys, args).ToInt64()
 	if err != nil {
@@ -244,6 +261,7 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 
 	now := nowMs(b.clock)
 	order := make([]string, 0, len(files))
+	keys := []string{requestKey(id), requestLapsedKey(id)}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
@@ -259,8 +277,9 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 		args = append(args, fid, strconv.FormatUint(f.PaddedSize, 10))
 	}
 	args[5] = strings.Join(order, ",")
+	args = append(args, lapseArgs()...)
 
-	endMs, err := reserveResponseScript.Exec(ctx, b.client, []string{requestKey(id)}, args).ToInt64()
+	endMs, err := reserveResponseScript.Exec(ctx, b.client, keys, args).ToInt64()
 	if err != nil {
 		return store.ResponseReserved{}, fmt.Errorf("valkeystore: reserve response: %w", err)
 	}
@@ -590,6 +609,29 @@ func (b *requestBackend) HasRequestTombstone(ctx context.Context, id store.ID) (
 	expiresAt := atoi64(val)
 	now := nowMs(b.clock)
 	return now < expiresAt, nil
+}
+
+// AbandonedResponseFile reports whether the file id belongs to a lapsed
+// response reservation and the grace window has passed (§6.2). Only the
+// scripts that lapse a reservation write the lapsed hash, so a reservation
+// whose window ended and that no call has touched yet reads as not abandoned:
+// the janitor keeps its blobs, and the next call records them.
+func (b *requestBackend) AbandonedResponseFile(ctx context.Context, id store.ID, fileID []byte) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if len(id) != store.IDSize || len(fileID) != store.IDSize {
+		return false, nil
+	}
+	field := base64.RawURLEncoding.EncodeToString(fileID)
+	val, err := b.client.Do(ctx, b.client.B().Hget().Key(requestLapsedKey(id)).Field(field).Build()).ToString()
+	if err != nil {
+		if errors.Is(err, valkey.Nil) {
+			return false, nil
+		}
+		return false, fmt.Errorf("valkeystore: abandoned response file: %w", err)
+	}
+	return nowMs(b.clock) >= atoi64(val), nil
 }
 
 // liveRequest applies the logical expiry rules of a request record to a

@@ -56,24 +56,10 @@ return 1
 `
 
 const respondRequestScriptSrc = `
--- KEYS[1]=request record
--- ARGV: nowMs respondHashHex envelopeB64
+-- KEYS[1]=request record KEYS[2]=lapsed response files
+-- ARGV: nowMs respondHashHex envelopeB64 graceMs lapseHoldMs
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
-
--- A response reservation whose window ended without completing is open
--- again (§4.3): clear its files and upload token so a new sender can answer.
-local lf = redis.call('HMGET', rec, 'state', 'respondingUntil', 'fileOrder')
-if lf[1] == 'responding' and now >= tonumber(lf[2] or '0') then
-  local order = lf[3]
-  if order and order ~= '' then
-    for fid in string.gmatch(order, '[^,]+') do
-      redis.call('HDEL', rec, 'f:' .. fid)
-    end
-  end
-  redis.call('HSET', rec, 'state', 'open')
-  redis.call('HDEL', rec, 'uh', 'respondingUntil', 'fileCount', 'uploadedCount', 'fileOrder')
-end
 
 local f = redis.call('HMGET', rec, 'state', 'ph', 'expiresAt')
 if f[1] == false then return 0 end
@@ -88,28 +74,14 @@ return 1
 `
 
 const reserveResponseScriptSrc = `
--- KEYS[1]=request record
--- ARGV: nowMs respondHashHex windowMs uploadHashHex fileCount fileOrder (fidB64 size)*
+-- KEYS[1]=request record KEYS[2]=lapsed response files
+-- ARGV: nowMs respondHashHex windowMs uploadHashHex fileCount fileOrder
+--       (fidB64 size)* graceMs lapseHoldMs
 -- Returns the reservation end (epoch ms) or 0 for ErrNotFound.
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 local windowMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[5])
-
--- A response reservation whose window ended without completing is open
--- again (§4.3): clear its files and upload token so a new sender can answer.
-local lf = redis.call('HMGET', rec, 'state', 'respondingUntil', 'fileOrder')
-if lf[1] == 'responding' and now >= tonumber(lf[2] or '0') then
-  local order = lf[3]
-  if order and order ~= '' then
-    for fid in string.gmatch(order, '[^,]+') do
-      redis.call('HDEL', rec, 'f:' .. fid)
-    end
-  end
-  redis.call('HSET', rec, 'state', 'open')
-  redis.call('HDEL', rec, 'uh', 'respondingUntil', 'fileCount', 'uploadedCount', 'fileOrder')
-end
-
 
 local f = redis.call('HMGET', rec, 'state', 'ph', 'expiresAt', 'pendingUntil')
 if f[1] == false then return 0 end
@@ -138,6 +110,9 @@ redis.call('HSET', rec,
   'fileOrder', ARGV[6])
 for i = 7, 6 + 2 * fileCount, 2 do
   redis.call('HSET', rec, 'f:' .. ARGV[i], ARGV[i + 1] .. ':0')
+  -- A file this claim declares is live again: its blob must not be treated
+  -- as the leftovers of an earlier lapsed reservation (§6.2).
+  redis.call('HDEL', KEYS[2], ARGV[i])
 end
 redis.call('PEXPIRE', rec, expiresAt - now)
 return endMs
@@ -232,34 +207,52 @@ return {f[4]}
 var (
 	reserveRequestScript       = valkey.NewLuaScript(reserveRequestScriptSrc)
 	completeRequestScript      = valkey.NewLuaScript(completeRequestScriptSrc)
-	respondRequestScript       = valkey.NewLuaScript(respondRequestScriptSrc)
-	reserveResponseScript      = valkey.NewLuaScript(reserveResponseScriptSrc)
+	respondRequestScript       = valkey.NewLuaScript(lapseRespondingPrelude + respondRequestScriptSrc)
+	reserveResponseScript      = valkey.NewLuaScript(lapseRespondingPrelude + reserveResponseScriptSrc)
 	completeResponseScript     = valkey.NewLuaScript(completeResponseScriptSrc)
 	markResponseUploadedScript = valkey.NewLuaScript(markResponseUploadedScriptSrc)
 	readResponseGrantsScript   = valkey.NewLuaScript(readResponseGrantsScriptSrc)
-	requestKeyScript           = valkey.NewLuaScript(requestKeyScriptSrc)
+	requestKeyScript           = valkey.NewLuaScript(lapseRespondingPrelude + requestKeyScriptSrc)
 )
 
+// lapseRespondingPrelude runs at the top of every request script that may
+// observe a response reservation whose window ended, and it is the only place
+// that turns such a reservation back into an open request (§4.3). Besides
+// clearing the declared files and the upload token it records the file ids of
+// the lapsed reservation in the lapsed hash (KEYS[2]), so the janitor can
+// collect their blobs once the grace window has passed (§6.2).
+//
+// Every script that prepends it must pass the record as KEYS[1], the lapsed
+// hash as KEYS[2] and the lapse grace and the lapse hold as the last two
+// ARGV, in milliseconds (lapseArgs in requests.go).
+const lapseRespondingPrelude = `
+local lapsed = KEYS[2]
+local lapsedNow = tonumber(ARGV[1])
+local lapsedArgs = #ARGV
+local lapsedRec = redis.call('HMGET', KEYS[1], 'state', 'respondingUntil', 'fileOrder')
+if lapsedRec[1] == 'responding' and lapsedNow >= tonumber(lapsedRec[2] or '0') then
+  local collectAt = tostring(lapsedNow + tonumber(ARGV[lapsedArgs - 1]))
+  local order = lapsedRec[3]
+  if order and order ~= '' then
+    for fid in string.gmatch(order, '[^,]+') do
+      redis.call('HDEL', KEYS[1], 'f:' .. fid)
+      redis.call('HSET', lapsed, fid, collectAt)
+    end
+  end
+  redis.call('HSET', KEYS[1], 'state', 'open')
+  redis.call('HDEL', KEYS[1], 'uh', 'respondingUntil', 'fileCount', 'uploadedCount', 'fileOrder')
+  -- The lapsed hash outlives the grace by the hold window, so a sweep has
+  -- time to collect the blobs; a later lapse refreshes it.
+  redis.call('PEXPIRE', lapsed, tonumber(ARGV[lapsedArgs]))
+end
+`
+
 const requestKeyScriptSrc = `
--- KEYS[1]=request record
--- ARGV: nowMs respondHashHex
+-- KEYS[1]=request record KEYS[2]=lapsed response files
+-- ARGV: nowMs respondHashHex graceMs lapseHoldMs
 -- Returns {} for ErrNotFound or {pkB64}.
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
-
--- A response reservation whose window ended without completing is open
--- again (§4.3): clear its files and upload token so a new sender can answer.
-local lf = redis.call('HMGET', rec, 'state', 'respondingUntil', 'fileOrder')
-if lf[1] == 'responding' and now >= tonumber(lf[2] or '0') then
-  local order = lf[3]
-  if order and order ~= '' then
-    for fid in string.gmatch(order, '[^,]+') do
-      redis.call('HDEL', rec, 'f:' .. fid)
-    end
-  end
-  redis.call('HSET', rec, 'state', 'open')
-  redis.call('HDEL', rec, 'uh', 'respondingUntil', 'fileCount', 'uploadedCount', 'fileOrder')
-end
 
 local f = redis.call('HMGET', rec, 'state', 'ph', 'expiresAt', 'pk')
 if f[1] == false then return {} end

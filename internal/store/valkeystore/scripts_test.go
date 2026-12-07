@@ -76,3 +76,30 @@ func TestScriptNoLuaKeyBuildingRead(t *testing.T) {
 		t.Fatal("readScript extracts recId from key name")
 	}
 }
+
+// TestScriptSingleLapsePrelude guards the rule that only
+// lapseRespondingPrelude lapses a response reservation (§4.3): a script that
+// grew its own copy would drift from the lapsed-file bookkeeping the janitor
+// reads (§6.2).
+func TestScriptSingleLapsePrelude(t *testing.T) {
+	raw := map[string]string{
+		"respond": respondRequestScriptSrc,
+		"reserve": reserveResponseScriptSrc,
+		"key":     requestKeyScriptSrc,
+	}
+	for name, src := range raw {
+		if strings.Contains(src, "local lapsedArgs = #ARGV") {
+			t.Fatalf("script %q carries its own lapse logic instead of the prelude", name)
+		}
+	}
+	composed := map[string]string{
+		"respond": lapseRespondingPrelude + respondRequestScriptSrc,
+		"reserve": lapseRespondingPrelude + reserveResponseScriptSrc,
+		"key":     lapseRespondingPrelude + requestKeyScriptSrc,
+	}
+	for name, src := range composed {
+		if got := strings.Count(src, "local lapsedArgs = #ARGV"); got != 1 {
+			t.Fatalf("script %q has %d lapse preludes, want 1", name, got)
+		}
+	}
+}
