@@ -116,6 +116,9 @@ func TestJanitorSweep(t *testing.T) {
 type fakeRequests struct {
 	liveIDs      map[string]bool
 	tombstoneIDs map[string]bool
+	// abandoned maps "<id>|<file-id>" to whether the grace window of a lapsed
+	// response reservation has passed.
+	abandoned map[string]bool
 }
 
 func (f *fakeRequests) ExistsRequest(_ context.Context, id store.ID) (bool, error) {
@@ -124,6 +127,89 @@ func (f *fakeRequests) ExistsRequest(_ context.Context, id store.ID) (bool, erro
 
 func (f *fakeRequests) HasRequestTombstone(_ context.Context, id store.ID) (bool, error) {
 	return f.tombstoneIDs[string(id)], nil
+}
+
+func (f *fakeRequests) AbandonedResponseFile(_ context.Context, id store.ID, fileID []byte) (bool, error) {
+	return f.abandoned[string(id)+"|"+string(fileID)], nil
+}
+
+// requestBlobCase is one blob of the janitor tests: the id and file id of the
+// key, the request store state around it and whether the sweep must keep it.
+type requestBlobCase struct {
+	name  string
+	id    []byte
+	file  []byte
+	keep  bool
+	alive bool
+	// tombstone marks a request that was read less than GrantTTL ago.
+	tombstone bool
+	// abandoned marks a file of a lapsed reservation whose grace passed.
+	abandoned bool
+}
+
+// TestJanitorCollectsAbandonedClaimBlobs verifies which request blobs a sweep
+// deletes and which it keeps (§4.3, §6.2): a lapsed claim's blobs are
+// collected once the grace window passed, while a live claim, a completed
+// response, a download grant and a blob still inside the grace window keep
+// theirs.
+func TestJanitorCollectsAbandonedClaimBlobs(t *testing.T) {
+	ctx := context.Background()
+	bs := fsblob.New(t.TempDir())
+
+	// Every case gets its own file id: the response of one request declares
+	// several files, and a sweep decides per blob.
+	cases := []requestBlobCase{
+		{name: "live claim keeps its blob", id: bytes.Repeat([]byte{0x01}, 16), file: bytes.Repeat([]byte{0xA1}, 16), keep: true, alive: true},
+		{name: "completed response keeps its blob", id: bytes.Repeat([]byte{0x02}, 16), file: bytes.Repeat([]byte{0xA2}, 16), keep: true, alive: true},
+		{name: "blob inside the grace window is kept", id: bytes.Repeat([]byte{0x03}, 16), file: bytes.Repeat([]byte{0xA3}, 16), keep: true, alive: true},
+		{name: "download grant keeps its blob", id: bytes.Repeat([]byte{0x05}, 16), file: bytes.Repeat([]byte{0xA5}, 16), keep: true, tombstone: true},
+		{name: "expired request's blob is deleted", id: bytes.Repeat([]byte{0x06}, 16), file: bytes.Repeat([]byte{0xA6}, 16), keep: false},
+		// The lapsed claim declared two files: a sweep deletes both.
+		{name: "lapsed claim's blob is deleted", id: bytes.Repeat([]byte{0x04}, 16), file: bytes.Repeat([]byte{0xA4}, 16), keep: false, alive: true, abandoned: true},
+		{name: "another file of the same lapsed claim is deleted", id: bytes.Repeat([]byte{0x04}, 16), file: bytes.Repeat([]byte{0xA7}, 16), keep: false, alive: true, abandoned: true},
+	}
+
+	requests := &fakeRequests{
+		liveIDs:      map[string]bool{},
+		tombstoneIDs: map[string]bool{},
+		abandoned:    map[string]bool{},
+	}
+	secrets := &fakeStore{liveIDs: map[string]bool{}, tombstoneIDs: map[string]bool{}}
+	for _, tc := range cases {
+		key, err := blob.NewKey(tc.id, tc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bs.Put(ctx, key.String(), bytes.NewReader([]byte("x")), 1); err != nil {
+			t.Fatal(err)
+		}
+		if tc.alive {
+			requests.liveIDs[string(tc.id)] = true
+		}
+		if tc.tombstone {
+			requests.tombstoneIDs[string(tc.id)] = true
+		}
+		if tc.abandoned {
+			requests.abandoned[string(tc.id)+"|"+string(tc.file)] = true
+		}
+	}
+
+	j := New(bs, secrets, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil))).WithRequests(requests)
+	j.sweep()
+
+	for _, tc := range cases {
+		key, err := blob.NewKey(tc.id, tc.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = bs.Get(ctx, key.String(), 0)
+		if tc.keep && err != nil {
+			t.Errorf("%s: blob was deleted: %v", tc.name, err)
+		}
+		if !tc.keep && !errors.Is(err, blob.ErrNotFound) {
+			t.Errorf("%s: blob was kept, err=%v", tc.name, err)
+		}
+	}
 }
 
 // TestJanitorKeepsRequestBlobs verifies that the janitor does not treat a
