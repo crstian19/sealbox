@@ -218,6 +218,26 @@ func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) st
 		}
 	})
 
+	t.Run("a pending request is a live record", func(t *testing.T) {
+		// ExistsRequest answers for a record in any state (§6.2), and a
+		// reserved request is alive until its pending window ends: the request
+		// blob sweep asks before it deletes anything. A pending record has no
+		// request TTL yet, so the pending window is the only deadline.
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		res, err := s.ReserveRequest(ctx)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if alive, err := s.ExistsRequest(ctx, res.ID); err != nil || !alive {
+			t.Fatalf("exists while pending = %v, %v; want true, nil", alive, err)
+		}
+		clk.Advance(store.PendingTTL)
+		if alive, err := s.ExistsRequest(ctx, res.ID); err != nil || alive {
+			t.Fatalf("exists after the pending window = %v, %v; want false, nil", alive, err)
+		}
+	})
+
 	t.Run("expiry while open", func(t *testing.T) {
 		s, clk := setupRequests(t, newStore)
 		ctx := t.Context()

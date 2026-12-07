@@ -635,13 +635,15 @@ func (b *requestBackend) AbandonedResponseFile(ctx context.Context, id store.ID,
 }
 
 // liveRequest applies the logical expiry rules of a request record to a
-// state read from Valkey.
+// state read from Valkey. A pending record only carries the pending window:
+// its request TTL is written when the record becomes open (§4.3), so
+// expiresAt is 0 until then and the pending window is the only deadline.
 func liveRequest(state string, expiresAt, pendingUntil, now int64) bool {
 	if state == "" {
 		return false
 	}
-	if state == string(store.RequestStatePending) && now >= pendingUntil {
-		return false
+	if state == string(store.RequestStatePending) {
+		return now < pendingUntil
 	}
 	return now < expiresAt
 }
