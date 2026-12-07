@@ -61,6 +61,7 @@ config:
     # pendingPerIP: 20
     # readPerMinute: 60
     # failedReadsPerMinute: 10
+    # failedReadsPerIDPerMinute: 100
     # metaPerMinute: 60
     # maxKeys: 100000
 

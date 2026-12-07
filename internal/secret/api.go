@@ -71,12 +71,13 @@ type Config struct {
 
 // RateLimitConfig holds the §9 limits each handler enforces.
 type RateLimitConfig struct {
-	CreatePerIP          int // reservations per IP per hour
-	PendingPerIP         int // concurrent pending reservations per IP
-	ReadPerMinute        int // reads per (token, IP) per minute
-	FailedReadsPerMinute int // failed reads per secret id per minute
-	MetaPerMinute        int // meta and status calls per IP per minute
-	PendingTTL           time.Duration
+	CreatePerIP               int // reservations per IP per hour
+	PendingPerIP              int // concurrent pending reservations per IP
+	ReadPerMinute             int // reads per (token, IP) per minute
+	FailedReadsPerMinute      int // failed reads per (id, IP) per minute
+	FailedReadsPerIDPerMinute int // failed reads per id per minute (distributed-guesser ceiling)
+	MetaPerMinute             int // meta and status calls per IP per minute
+	PendingTTL                time.Duration
 	// TrustedProxies may set X-Forwarded-For; empty means the TCP peer.
 	TrustedProxies []netip.Prefix
 }
@@ -790,25 +791,41 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 		return nil, err
 	}
 
-	// Failed reads per id (§5, §9): checked before the store and counted
-	// only when the read fails, so a link holder's correct reads never lock
-	// out the recipient. The counter is keyed by the id hash whether or not
-	// the secret exists, so a 429 here reveals nothing.
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
-	if h.rl != nil && h.rlCfg.FailedReadsPerMinute > 0 {
-		ok, retry, err := h.rl.Peek(ctx, failedKey, h.rlCfg.FailedReadsPerMinute, time.Minute)
-		if err != nil {
-			return nil, storeError(err)
+	// Failed reads (§5, §9): two counters, both checked before the store and
+	// counted only when the read fails. The per-(id, IP) counter uses the
+	// FailedReadsPerMinute limit so one client's wrong guesses only block that
+	// client; the per-id counter uses a higher ceiling so a distributed guesser
+	// is still bounded without letting a single attacker lock the recipient
+	// out. Both keys use hashes, never raw ids or IPs, so a 429 reveals
+	// nothing about whether the secret exists.
+	failedIPKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), ratelimit.IPKey(ipFromCtx(ctx)))
+	failedIDKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
+	if h.rl != nil {
+		if h.rlCfg.FailedReadsPerMinute > 0 {
+			ok, retry, err := h.rl.Peek(ctx, failedIPKey, h.rlCfg.FailedReadsPerMinute, time.Minute)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			if !ok {
+				return nil, rateLimitError(retry)
+			}
 		}
-		if !ok {
-			return nil, rateLimitError(retry)
+		if h.rlCfg.FailedReadsPerIDPerMinute > 0 {
+			ok, retry, err := h.rl.Peek(ctx, failedIDKey, h.rlCfg.FailedReadsPerIDPerMinute, time.Minute)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			if !ok {
+				return nil, rateLimitError(retry)
+			}
 		}
 	}
 
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
 		if h.rl != nil && errors.Is(err, store.ErrNotFound) {
-			_ = h.rl.Hit(ctx, failedKey, time.Minute)
+			_ = h.rl.Hit(ctx, failedIPKey, time.Minute)
+			_ = h.rl.Hit(ctx, failedIDKey, time.Minute)
 		}
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state

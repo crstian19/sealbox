@@ -359,13 +359,13 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 	// Senders (public link) and the requester (private link) fail into
 	// separate counters, so a public link holder cannot lock the requester
 	// out of reading the response (§5 failed attempts).
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
-	if err := h.checkFailed(ctx, failedKey); err != nil {
+	ipKey, idKey := h.failedKeys(ctx, id, "respond")
+	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
 	pk, err := h.st.RequestKey(ctx, id, tok)
 	if err != nil {
-		h.countFailed(ctx, failedKey, err)
+		h.countFailed(ctx, ipKey, idKey, err)
 		return nil, storeError(err)
 	}
 	out := &requestKeyOutput{}
@@ -403,12 +403,12 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 	// Senders (public link) and the requester (private link) fail into
 	// separate counters, so a public link holder cannot lock the requester
 	// out of reading the response (§5 failed attempts).
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
-	if err := h.checkFailed(ctx, failedKey); err != nil {
+	ipKey, idKey := h.failedKeys(ctx, id, "respond")
+	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
 	if err := h.st.Respond(ctx, id, tok, envelope); err != nil {
-		h.countFailed(ctx, failedKey, err)
+		h.countFailed(ctx, ipKey, idKey, err)
 		return nil, storeError(err)
 	}
 	// §10: the first response landed. A later attempt is a failed guess and
@@ -445,14 +445,14 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 		h.rlCfg.ReadPerMinute, time.Minute); err != nil {
 		return nil, err
 	}
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "read")
-	if err := h.checkFailed(ctx, failedKey); err != nil {
+	ipKey, idKey := h.failedKeys(ctx, id, "read")
+	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
 
 	res, err := h.st.ReadResponse(ctx, id, tok)
 	if err != nil {
-		h.countFailed(ctx, failedKey, err)
+		h.countFailed(ctx, ipKey, idKey, err)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong.
@@ -489,30 +489,55 @@ func (h *requestHandler) requestToken(ctx context.Context) ([]byte, error) {
 	return tok, nil
 }
 
-// checkFailed peeks the failed-attempt counter for an id, so a flood of wrong
-// tokens stops before touching the store (§9). The 429 is the same whether or
-// not the id exists.
-func (h *requestHandler) checkFailed(ctx context.Context, key string) error {
-	if h.rl == nil || h.rlCfg.FailedReadsPerMinute <= 0 {
+// failedKeys returns the two failed-attempt counter keys for an id and scope:
+// the per-(id, client IP) key (limited by FailedReadsPerMinute) and the
+// per-id key (limited by FailedReadsPerIDPerMinute). Senders and the requester
+// use distinct scopes, so a public link holder cannot lock the requester out
+// of reading the response (§5 failed attempts).
+func (h *requestHandler) failedKeys(ctx context.Context, id []byte, scope string) (ipKey, idKey string) {
+	ipKey = ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), ratelimit.IPKey(ipFromCtx(ctx)), scope)
+	idKey = ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), scope)
+	return ipKey, idKey
+}
+
+// checkFailed peeks both failed-attempt counters for an id, so a flood of
+// wrong tokens stops before touching the store (§9). One client's guesses fill
+// the per-(id, IP) counter and only block that client; the per-id counter
+// bounds a distributed guesser without letting a single attacker lock the
+// recipient out. The 429 is the same whether or not the id exists.
+func (h *requestHandler) checkFailed(ctx context.Context, ipKey, idKey string) error {
+	if h.rl == nil {
 		return nil
 	}
-	ok, retry, err := h.rl.Peek(ctx, key, h.rlCfg.FailedReadsPerMinute, time.Minute)
-	if err != nil {
-		return storeError(err)
+	if h.rlCfg.FailedReadsPerMinute > 0 {
+		ok, retry, err := h.rl.Peek(ctx, ipKey, h.rlCfg.FailedReadsPerMinute, time.Minute)
+		if err != nil {
+			return storeError(err)
+		}
+		if !ok {
+			return rateLimitError(retry)
+		}
 	}
-	if !ok {
-		return rateLimitError(retry)
+	if h.rlCfg.FailedReadsPerIDPerMinute > 0 {
+		ok, retry, err := h.rl.Peek(ctx, idKey, h.rlCfg.FailedReadsPerIDPerMinute, time.Minute)
+		if err != nil {
+			return storeError(err)
+		}
+		if !ok {
+			return rateLimitError(retry)
+		}
 	}
 	return nil
 }
 
-// countFailed records one failed attempt, and only one whose error is the
-// uniform ErrNotFound.
-func (h *requestHandler) countFailed(ctx context.Context, key string, err error) {
+// countFailed records one failed attempt on both counters, and only one whose
+// error is the uniform ErrNotFound.
+func (h *requestHandler) countFailed(ctx context.Context, ipKey, idKey string, err error) {
 	if h.rl == nil || !errors.Is(err, store.ErrNotFound) {
 		return
 	}
-	_ = h.rl.Hit(ctx, key, time.Minute)
+	_ = h.rl.Hit(ctx, ipKey, time.Minute)
+	_ = h.rl.Hit(ctx, idKey, time.Minute)
 }
 
 // requestDeclaredFile is one file of a response declaration (§4.3, §9).
@@ -601,13 +626,13 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 		return nil, err
 	}
 
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
-	if err := h.checkFailed(ctx, failedKey); err != nil {
+	ipKey, idKey := h.failedKeys(ctx, id, "respond")
+	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
 	res, err := h.st.ReserveResponse(ctx, id, tok, files, h.cfg.ResponseWindow)
 	if err != nil {
-		h.countFailed(ctx, failedKey, err)
+		h.countFailed(ctx, ipKey, idKey, err)
 		return nil, storeError(err)
 	}
 	out := &requestReserveResponseOutput{}
@@ -682,12 +707,12 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
-	if err := h.checkFailed(ctx, failedKey); err != nil {
+	ipKey, idKey := h.failedKeys(ctx, id, "respond")
+	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
 	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
-		h.countFailed(ctx, failedKey, err)
+		h.countFailed(ctx, ipKey, idKey, err)
 		return nil, storeError(err)
 	}
 	// A response with files is answered here, like a text-only PUT (§10).

@@ -45,6 +45,7 @@
             "pendingPerIP": { "type": "integer", "minimum": 1 },
             "readPerMinute": { "type": "integer", "minimum": 1 },
             "failedReadsPerMinute": { "type": "integer", "minimum": 1 },
+            "failedReadsPerIDPerMinute": { "type": "integer", "minimum": 1 },
             "metaPerMinute": { "type": "integer", "minimum": 1 },
             "maxKeys": { "type": "integer", "minimum": 1000 }
           }

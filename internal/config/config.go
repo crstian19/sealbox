@@ -256,13 +256,14 @@ type FooterLink struct {
 // RateLimitConfig holds the §9 request limits. Each value is validated
 // against [1, hard max] at startup.
 type RateLimitConfig struct {
-	CreatePerIP          int            // SEALBOX_CREATE_PER_IP, per hour (default 30, max 1000)
-	PendingPerIP         int            // SEALBOX_PENDING_PER_IP, concurrent (default 5, max 100)
-	ReadPerMinute        int            // SEALBOX_READ_PER_MINUTE, per token and IP (default 10, max 1000)
-	FailedReadsPerMinute int            // SEALBOX_FAILED_READS_PER_MINUTE, per id (default 5, max 100)
-	MetaPerMinute        int            // SEALBOX_META_PER_MINUTE, per IP (default 60, max 10000)
-	MaxKeys              int            // SEALBOX_RATELIMIT_MAX_KEYS, in-memory cap (default 100000)
-	TrustedProxies       []netip.Prefix // SEALBOX_TRUSTED_PROXIES, CIDRs allowed to set X-Forwarded-For
+	CreatePerIP               int            // SEALBOX_CREATE_PER_IP, per hour (default 30, max 1000)
+	PendingPerIP              int            // SEALBOX_PENDING_PER_IP, concurrent (default 5, max 100)
+	ReadPerMinute             int            // SEALBOX_READ_PER_MINUTE, per token and IP (default 10, max 1000)
+	FailedReadsPerMinute      int            // SEALBOX_FAILED_READS_PER_MINUTE, per (id, IP) (default 5, max 100)
+	FailedReadsPerIDPerMinute int            // SEALBOX_FAILED_READS_PER_ID_PER_MINUTE, per id (default 10× FailedReadsPerMinute, max 1000)
+	MetaPerMinute             int            // SEALBOX_META_PER_MINUTE, per IP (default 60, max 10000)
+	MaxKeys                   int            // SEALBOX_RATELIMIT_MAX_KEYS, in-memory cap (default 100000)
+	TrustedProxies            []netip.Prefix // SEALBOX_TRUSTED_PROXIES, CIDRs allowed to set X-Forwarded-For
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
@@ -814,6 +815,7 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 		{"SEALBOX_PENDING_PER_IP", 1, 100, &rl.PendingPerIP},
 		{"SEALBOX_READ_PER_MINUTE", 1, 1000, &rl.ReadPerMinute},
 		{"SEALBOX_FAILED_READS_PER_MINUTE", 1, 100, &rl.FailedReadsPerMinute},
+		{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE", 1, 1000, &rl.FailedReadsPerIDPerMinute},
 		{"SEALBOX_META_PER_MINUTE", 1, 10000, &rl.MetaPerMinute},
 		{"SEALBOX_RATELIMIT_MAX_KEYS", 1000, 10_000_000, &rl.MaxKeys},
 	}
@@ -838,6 +840,16 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 			return fmt.Errorf("SEALBOX_TRUSTED_PROXIES %q: invalid CIDR: %w", part, err)
 		}
 		rl.TrustedProxies = append(rl.TrustedProxies, p.Masked())
+	}
+
+	// The per-id failed-read ceiling defaults to 10× the per-(id, IP) limit, so
+	// one client's wrong guesses fill their own bucket long before a distributed
+	// guesser trips the id-wide ceiling (§9).
+	if rl.FailedReadsPerIDPerMinute == 0 {
+		rl.FailedReadsPerIDPerMinute = 10 * rl.FailedReadsPerMinute
+	}
+	if rl.FailedReadsPerIDPerMinute <= rl.FailedReadsPerMinute {
+		return fmt.Errorf("SEALBOX_FAILED_READS_PER_ID_PER_MINUTE must be above SEALBOX_FAILED_READS_PER_MINUTE so one client cannot lock out the recipient")
 	}
 	return nil
 }
