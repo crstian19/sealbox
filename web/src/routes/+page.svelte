@@ -274,6 +274,7 @@ const fmtWhen = (d: Date) =>
 			</button>
 			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
 		{/if}
+		<a class="instead" href="/request">{t('requestInstead')}</a>
 	</form>
 {/if}
 
@@ -415,5 +416,18 @@ const fmtWhen = (d: Date) =>
 	.progress-text {
 		font-size: 13px;
 		color: var(--text-muted);
+	}
+	.instead {
+		display: block;
+		margin-top: 10px;
+		text-align: center;
+		font-size: 13px;
+		color: var(--text-faint);
+		text-decoration: none;
+	}
+	@media (hover: hover) {
+		.instead:hover {
+			color: var(--text-muted);
+		}
 	}
 </style>

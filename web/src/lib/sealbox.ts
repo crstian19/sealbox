@@ -47,7 +47,8 @@ export interface Limits {
 	max_files: number
 }
 
-async function api<T>(
+/** Low-level API call used by the secret and the request clients (§5). */
+export async function api<T>(
 	method: string,
 	path: string,
 	opts: { token?: Uint8Array; body?: unknown } = {},

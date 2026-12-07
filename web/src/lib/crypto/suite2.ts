@@ -218,7 +218,7 @@ async function requestReadToken(
 	return derive(m, requestId, new TextEncoder().encode(INFO_READ))
 }
 
-async function respondToken(
+export async function respondToken(
 	r: Uint8Array,
 	requestId: Uint8Array,
 ): Promise<Uint8Array> {

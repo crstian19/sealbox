@@ -92,3 +92,34 @@ test('sign out clears the header and gates creation again', async ({
 	).toBeVisible()
 	await expect(page.getByRole('button', { name: 'Sign out' })).not.toBeVisible()
 })
+
+test('request-a-secret: /request is gated, answering is not', async ({
+	page,
+	context,
+}) => {
+	// Reserving and completing a request is creation: gated like /.
+	await page.goto('/request')
+	await expect(
+		page.getByRole('heading', { name: 'Sign in to create a secret' }),
+	).toBeVisible()
+	await expect(page.getByLabel('Secret', { exact: true })).not.toBeVisible()
+
+	await page.getByRole('button', { name: 'Sign in' }).click()
+	await expect(page).toHaveURL(/\/$/)
+	await page.goto('/request')
+	await page.getByRole('button', { name: 'Create request' }).click()
+	await page.getByRole('button', { name: 'Create the links' }).click()
+	await expect(
+		page.getByRole('heading', { name: 'Your request links are ready' }),
+	).toBeVisible()
+	const publicLink = await page.locator('#req-public').inputValue()
+
+	// The public link is the capability: answering works without login.
+	const fresh = await context.browser()?.newContext()
+	const anon = await fresh?.newPage()
+	await anon?.goto(publicLink)
+	await anon?.getByLabel('Secret', { exact: true }).fill('answer without login')
+	await anon?.getByRole('button', { name: 'Send response' }).click()
+	await expect(anon?.getByRole('heading', { name: 'Sent' })).toBeVisible()
+	await fresh?.close()
+})

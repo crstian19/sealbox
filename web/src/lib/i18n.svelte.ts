@@ -128,6 +128,50 @@ const en = {
 	deleted: 'The secret has been deleted.',
 	manageGone: 'This manage link is not valid anymore, or it is incomplete.',
 	refresh: 'Refresh',
+
+	// Request-a-secret (suite 2): the requester pages and the respond page.
+	requestInstead: 'Request a secret instead',
+	shareInstead: 'Share a secret instead',
+	requestTitle: 'Request a secret',
+	requestLead:
+		'You get one link to send to whoever has the secret. The answer comes back once and opens only with a private link you keep.',
+	createRequestButton: 'Create request',
+	requestTtlTitle: 'How long should the request stay open?',
+	requestTtlLead: 'After this time nobody can answer anymore.',
+	requestTtlButton: 'Create the links',
+	requestFailed: 'The request could not be created. Try again in a moment.',
+	requestReadyTitle: 'Your request links are ready',
+	requestReadyLead:
+		'Two links: the public one to send, the private one to keep.',
+	copyPublicLink: 'Public link',
+	publicLinkLead:
+		'Send this link to the person who has the secret. Anyone with it can answer you once.',
+	copyPrivateLink: 'Private link',
+	privateLinkLead:
+		'This link is the only way to open the answer later, and it is not stored anywhere. Keep it somewhere safe.',
+	respondTitle: 'Someone asked you for a secret',
+	respondLead:
+		'Write what they need below. Only the person who asked can open it.',
+	respondButton: 'Send response',
+	respondFailed: 'The response could not be sent. Try again in a moment.',
+	keyMismatchTitle: 'This link does not match the request',
+	keyMismatchLead:
+		'Something changed the link on its way here. Nothing was sent. Do not use it: ask for a new link.',
+	sentTitle: 'Sent',
+	sentLead:
+		'Only the person who asked can read it. It is deleted after they open it once.',
+	tryAgain: 'Try again',
+	openTitle: 'Someone answered your request',
+	openLead: 'The answer can be opened once and is deleted right after.',
+	openButton: 'Reveal answer',
+	openGoneTitle: 'This answer is not available',
+	openGoneLead:
+		'It may not have been answered yet, may have been opened already, or the request may have expired.',
+	brokenTitle: 'This private link is not valid',
+	brokenLead:
+		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
+	answerTitle: 'Here is your answer',
+	copyAnswer: 'Copy answer',
 } as const
 
 type Key = keyof typeof en
@@ -262,6 +306,51 @@ const es: Partial<Record<Key, string>> = {
 	deleted: 'El secreto se ha borrado.',
 	manageGone: 'Este enlace de gestión ya no es válido o está incompleto.',
 	refresh: 'Actualizar',
+
+	requestInstead: 'Pedir un secreto',
+	shareInstead: 'Compartir un secreto',
+	requestTitle: 'Pide un secreto',
+	requestLead:
+		'Recibes un enlace para enviar a quien tenga el secreto. La respuesta llega una vez y solo se abre con un enlace privado que tú guardas.',
+	createRequestButton: 'Crear petición',
+	requestTtlTitle: '¿Cuánto tiempo sigue abierta la petición?',
+	requestTtlLead: 'Pasado este tiempo ya nadie puede responder.',
+	requestTtlButton: 'Crear los enlaces',
+	requestFailed:
+		'No se pudo crear la petición. Inténtalo de nuevo en un momento.',
+	requestReadyTitle: 'Tus enlaces de petición están listos',
+	requestReadyLead:
+		'Dos enlaces: el público para enviar y el privado para guardar.',
+	copyPublicLink: 'Enlace público',
+	publicLinkLead:
+		'Envía este enlace a quien tenga el secreto. Cualquiera con él puede responderte una vez.',
+	copyPrivateLink: 'Enlace privado',
+	privateLinkLead:
+		'Este enlace es la única forma de abrir la respuesta más tarde y no se guarda en ningún sitio. Guárdalo en un lugar seguro.',
+	respondTitle: 'Alguien te ha pedido un secreto',
+	respondLead:
+		'Escribe abajo lo que necesita. Solo la persona que lo pidió puede abrirlo.',
+	respondButton: 'Enviar respuesta',
+	respondFailed:
+		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',
+	keyMismatchTitle: 'Este enlace no coincide con la petición',
+	keyMismatchLead:
+		'Algo ha modificado el enlace al llegar aquí. No se ha enviado nada. No lo uses: pide uno nuevo.',
+	sentTitle: 'Enviada',
+	sentLead:
+		'Solo la persona que lo pidió puede leerlo. Se borra cuando la abra una vez.',
+	tryAgain: 'Reintentar',
+	openTitle: 'Alguien ha respondido a tu petición',
+	openLead: 'La respuesta se puede abrir una vez y se borra justo después.',
+	openButton: 'Revelar respuesta',
+	openGoneTitle: 'Esta respuesta no está disponible',
+	openGoneLead:
+		'Puede que aún no la hayan respondido, que ya se haya abierto o que la petición haya caducado.',
+	brokenTitle: 'Este enlace privado no es válido',
+	brokenLead:
+		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
+	answerTitle: 'Aquí tienes tu respuesta',
+	copyAnswer: 'Copiar respuesta',
 }
 
 export type Lang = 'en' | 'es'

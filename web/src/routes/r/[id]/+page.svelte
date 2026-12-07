@@ -1,0 +1,254 @@
+<script lang="ts">
+import { onMount } from 'svelte'
+import { decode, marshal } from '#lib/crypto/index.ts'
+import Icon from '#lib/Icon.svelte'
+import { t } from '#lib/i18n.svelte.ts'
+import { fetchRequestKey, MAX_TEXT_BYTES, sendResponse } from '#lib/requests.ts'
+import { NotFound, RateLimited, takeFragment } from '#lib/sealbox.ts'
+import { page } from '$app/state'
+
+type Phase = 'checking' | 'ready' | 'ratelimited' | 'sent' | 'mismatch' | 'gone'
+
+const id = page.params.id ?? ''
+
+let phase = $state<Phase>('checking')
+// Key material of the link, in memory only: the respond secret R and the
+// token derived from it never appear in the URL again after the fragment
+// is stripped (§4.2).
+let r: Uint8Array | null = null
+let hpk: Uint8Array | null = null
+let pk: Uint8Array | null = null
+let respondToken: Uint8Array | null = null
+let text = $state('')
+let busy = $state(false)
+let error = $state('')
+
+let bytes = $derived(new TextEncoder().encode(text).length)
+let tooLong = $derived(bytes > MAX_TEXT_BYTES)
+// Show what is left only near the limit, so the field stays quiet otherwise.
+let nearLimit = $derived(bytes > MAX_TEXT_BYTES * 0.8)
+const isMac =
+	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const shortcutKeys = isMac ? '⌘ Enter' : 'Ctrl Enter'
+
+onMount(() => {
+	// Opening the same link again in this tab only changes the fragment,
+	// which does not reload the page: start over so it is read again.
+	const restart = () => location.reload()
+	window.addEventListener('hashchange', restart)
+	void readLink()
+})
+
+/** readLink parses the fragment once (the URL then loses it, §3.2) and
+ * pulls the key. Parsing never touches the API, the fetch does. */
+async function readLink() {
+	try {
+		// Lazy import: the HPKE library stays out of the share pages.
+		const s2 = await import('#lib/crypto/suite2.ts')
+		const fragment = takeFragment()
+		try {
+			const parsed = s2.parsePublicFragment(fragment)
+			r = parsed.r
+			hpk = parsed.hpk
+		} catch {
+			// A broken or missing link: the same state as the reveal page.
+			phase = 'gone'
+			return
+		}
+	} catch {
+		phase = 'gone'
+		return
+	}
+	await fetchKey()
+}
+
+/** fetchKey reads the published key and checks it against the link.
+ * Safe to repeat after a rate limit: the parsed link stays in memory. */
+async function fetchKey() {
+	if (!r || !hpk) return
+	phase = 'checking'
+	error = ''
+	pk = null
+	respondToken = null
+	try {
+		const s2 = await import('#lib/crypto/suite2.ts')
+		respondToken = await s2.respondToken(r, decode(id))
+		pk = await fetchRequestKey(id, respondToken)
+		// The link carries H(pk): if it does not match the key the server
+		// serves, never encrypt (§4.2).
+		try {
+			await s2.checkKey(pk, hpk)
+		} catch {
+			phase = 'mismatch'
+			return
+		}
+		phase = 'ready'
+	} catch (err) {
+		if (err instanceof RateLimited) {
+			error = t('tooMany', { s: err.retryAfter })
+			phase = 'ratelimited'
+		} else {
+			// Unknown id, expired, answered or a wrong link all look the
+			// same (§5): the uniform not-found card.
+			phase = 'gone'
+		}
+	}
+}
+
+async function attemptSend() {
+	if (busy || !text.trim() || tooLong || !pk || !r || !respondToken) return
+	busy = true
+	error = ''
+	try {
+		const s2 = await import('#lib/crypto/suite2.ts')
+		const envelope = await s2.seal(
+			pk,
+			r,
+			decode(id),
+			marshal({ kind: 'text', text }),
+		)
+		await sendResponse(id, respondToken, envelope)
+		text = ''
+		phase = 'sent'
+	} catch (err) {
+		if (err instanceof NotFound) {
+			// Already answered, expired or the link broken: first write
+			// wins (§4.3).
+			phase = 'gone'
+		} else if (err instanceof RateLimited) {
+			error = t('tooMany', { s: err.retryAfter })
+			phase = 'ratelimited'
+		} else {
+			error = t('respondFailed')
+		}
+	} finally {
+		busy = false
+	}
+}
+
+function send(e: SubmitEvent) {
+	e.preventDefault()
+	attemptSend()
+}
+
+/** retry repeats the step that was rate limited: the key fetch or the send. */
+async function retry() {
+	if (pk && r && respondToken) {
+		await attemptSend()
+	} else {
+		await fetchKey()
+	}
+}
+
+function onKeydown(e: KeyboardEvent) {
+	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+		e.preventDefault()
+		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
+	}
+}
+</script>
+
+<svelte:head><meta name="robots" content="noindex" /></svelte:head>
+
+{#if phase === 'checking'}
+	<section class="card status appear" aria-live="polite">
+		<span class="spinner" aria-hidden="true"></span>{t('checking')}
+	</section>
+{:else if phase === 'ready'}
+	<form class="card stack appear" onsubmit={send} aria-labelledby="respond-title" novalidate>
+		<div>
+			<h1 id="respond-title">{t('respondTitle')}</h1>
+			<p class="lead">{t('respondLead')}</p>
+		</div>
+		<div>
+			<label class="label" for="respond-text">{t('secretLabel')}</label>
+			<textarea
+				id="respond-text"
+				class="input mono secret"
+				bind:value={text}
+				placeholder={t('secretPlaceholder')}
+				rows="7"
+				spellcheck="false"
+				autocomplete="off"
+				aria-invalid={tooLong}
+				aria-describedby={tooLong ? 'respond-error' : nearLimit ? 'respond-left' : undefined}
+				onkeydown={onKeydown}
+				required
+			></textarea>
+			{#if tooLong}
+				<p id="respond-error" class="hint danger">{t('tooLong', { n: MAX_TEXT_BYTES })}</p>
+			{:else if nearLimit}
+				<p id="respond-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT_BYTES - bytes })}</p>
+			{/if}
+		</div>
+		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<button
+			class="btn btn-primary btn-block"
+			type="submit"
+			disabled={!text.trim() || tooLong || busy}
+			aria-busy={busy}
+		>
+			{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('respondButton')}{/if}
+		</button>
+		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+	</form>
+{:else if phase === 'ratelimited'}
+	<section class="card stack appear" aria-labelledby="respond-rl-title">
+		<div>
+			<h1 id="respond-rl-title">{t('respondTitle')}</h1>
+		</div>
+		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<button class="btn btn-primary btn-block" type="button" onclick={retry}>
+			<Icon name="refresh" />{t('tryAgain')}
+		</button>
+	</section>
+{:else if phase === 'sent'}
+	<section class="card stack appear" aria-labelledby="sent-title">
+		<div>
+			<h1 id="sent-title">{t('sentTitle')}</h1>
+			<p class="lead">{t('sentLead')}</p>
+		</div>
+	</section>
+{:else if phase === 'mismatch'}
+	<section class="card stack appear" aria-labelledby="mismatch-title">
+		<div>
+			<h1 id="mismatch-title">{t('keyMismatchTitle')}</h1>
+			<p class="lead">{t('keyMismatchLead')}</p>
+		</div>
+	</section>
+{:else}
+	<section class="card stack appear" aria-labelledby="gone-title">
+		<div>
+			<h1 id="gone-title">{t('goneTitle')}</h1>
+			<p class="lead">{t('goneLead')}</p>
+		</div>
+		<a class="btn btn-secondary" href="/">{t('createTitle')}</a>
+	</section>
+{/if}
+
+<style>
+	.status {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		color: var(--text-muted);
+	}
+	.danger {
+		color: var(--danger);
+	}
+	.secret {
+		resize: vertical;
+		min-height: 140px;
+	}
+	.shortcut {
+		margin-top: -10px;
+		text-align: center;
+		font-size: 12px;
+		color: var(--text-faint);
+	}
+	@media (hover: none) {
+		.shortcut {
+			display: none;
+		}
+	}
+</style>
