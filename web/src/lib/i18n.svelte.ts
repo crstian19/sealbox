@@ -151,7 +151,7 @@ const en = {
 		'This link is the only way to open the answer later, and it is not stored anywhere. Keep it somewhere safe.',
 	respondTitle: 'Someone asked you for a secret',
 	respondLead:
-		'Write what they need below. Only the person who asked can open it.',
+		'Write what they need below, with files if they asked for them. Only the person who asked can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
 	keyMismatchTitle: 'This link does not match the request',

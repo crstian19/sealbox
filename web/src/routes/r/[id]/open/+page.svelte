@@ -1,9 +1,25 @@
 <script lang="ts">
 import { onMount } from 'svelte'
+import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
+import {
+	canReveal,
+	hasFileSystemAccess,
+	IN_MEMORY_BUDGET,
+	pickSaveFile,
+	pickSink,
+	saveBlob,
+	writeToFile,
+} from '#lib/downloads.ts'
+import { sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
-import { readResponse } from '#lib/requests.ts'
+import {
+	fetchResponseBlob,
+	fetchResponseMeta,
+	type ResponseMeta,
+	readResponse,
+} from '#lib/requests.ts'
 import { NotFound, RateLimited, takeFragment } from '#lib/sealbox.ts'
 import { page } from '$app/state'
 
@@ -27,6 +43,23 @@ let answer = $state('')
 let busy = $state(false)
 let error = $state('')
 let copied = $state(false)
+// Files of the response (§4.3): manifest entries, the grants of the read,
+// the responder root and the request id, all kept in memory only.
+let meta = $state<ResponseMeta | null>(null)
+let revealedFiles = $state<FileEntry[]>([])
+let fileGrants = $state<Map<string, Uint8Array>>(new Map())
+let rootKey = $state<Uint8Array | null>(null)
+let requestIdBytes: Uint8Array | null = null
+let downloadState = $state<
+	Map<string, 'idle' | 'downloading' | 'done' | 'error'>
+>(new Map())
+
+// Refuse before spending the single view (§3.6, §4.3): above the in-memory
+// budget and without the File System Access API, read is never called.
+let tooLarge = $derived(
+	meta !== null &&
+		!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess()),
+)
 
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment,
@@ -64,10 +97,12 @@ async function attemptReveal() {
 	phase = 'revealing'
 	try {
 		const s2 = await import('#lib/crypto/suite2.ts')
-		const keys = await s2.deriveKeys(m, decode(id))
-		let envelope: Uint8Array
+		const requestId = decode(id)
+		const keys = await s2.deriveKeys(m, requestId)
 		try {
-			envelope = await readResponse(id, keys.readToken)
+			// The metadata never burns: it tells the declared padded sizes
+			// so an unsupported browser refuses before the read (§3.6).
+			meta = await fetchResponseMeta(id, keys.readToken)
 		} catch (err) {
 			if (err instanceof RateLimited) {
 				error = t('tooMany', { s: err.retryAfter })
@@ -82,8 +117,37 @@ async function attemptReveal() {
 			}
 			throw err
 		}
-		const payload = unmarshal(await s2.open(m, decode(id), envelope))
+		if (
+			!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess())
+		) {
+			// Never spend the view we cannot use (§3.6). Compute the verdict
+			// from the metadata just read instead of the derived flag, so
+			// the decision never depends on a render.
+			phase = 'ready'
+			return
+		}
+		let read: Awaited<ReturnType<typeof readResponse>>
+		try {
+			read = await readResponse(id, keys.readToken)
+		} catch (err) {
+			if (err instanceof RateLimited) {
+				error = t('tooMany', { s: err.retryAfter })
+				phase = 'ratelimited'
+				return
+			}
+			if (err instanceof NotFound) {
+				phase = 'gone'
+				return
+			}
+			throw err
+		}
+		const opened = await s2.openWithRoot(m, requestId, read.envelope)
+		const payload = unmarshal(opened.payload)
 		answer = payload.text ?? ''
+		revealedFiles = payload.files ?? []
+		fileGrants = new Map(read.fileGrants.map((g) => [g.fileId, g.token]))
+		rootKey = opened.root
+		requestIdBytes = requestId
 		phase = 'revealed'
 	} catch {
 		// open() fails on every tampered or wrong-key input without
@@ -92,6 +156,71 @@ async function attemptReveal() {
 	} finally {
 		busy = false
 	}
+}
+
+// downloadOne streams one response file through the suite 2 decryptor and
+// saves it, with the same sinks as the secret reveal page (§3.6).
+async function downloadOne(file: FileEntry) {
+	const grant = fileGrants.get(file.id)
+	if (!grant || !rootKey || !requestIdBytes) return
+	const s2 = await import('#lib/crypto/suite2.ts')
+	const name = sanitiseFileName(file.name)
+	const sink = pickSink(file.size, IN_MEMORY_BUDGET, hasFileSystemAccess())
+	let handle: FileSystemFileHandle | null = null
+	if (sink === 'file-system') {
+		handle = await pickSaveFile(name)
+		if (!handle) return
+	} else if (sink === 'none') {
+		downloadState = new Map(downloadState).set(file.id, 'error')
+		return
+	}
+	downloadState = new Map(downloadState).set(file.id, 'downloading')
+	try {
+		// The blob fetch first, then the chunked decrypt: chunk j is
+		// released only after it verifies (§3.6).
+		const blobStream = await fetchResponseBlob(id, file.id, grant)
+		const plain = await s2.decryptRequestFile(
+			rootKey,
+			requestIdBytes,
+			decode(file.id),
+			file.size,
+			blobStream,
+		)
+		const stream = new ReadableStream<Uint8Array>({
+			async start(controller) {
+				try {
+					for await (const chunk of plain) controller.enqueue(chunk)
+					controller.close()
+				} catch (e) {
+					controller.error(e)
+				}
+			},
+		})
+		if (handle) {
+			if (!(await writeToFile(handle, stream))) {
+				downloadState = new Map(downloadState).set(file.id, 'error')
+				return
+			}
+		} else {
+			const chunks: BlobPart[] = []
+			const reader = stream.getReader()
+			for (;;) {
+				const { done, value } = await reader.read()
+				if (done) break
+				chunks.push(value as BlobPart)
+			}
+			saveBlob(new Blob(chunks), name)
+		}
+		downloadState = new Map(downloadState).set(file.id, 'done')
+	} catch {
+		downloadState = new Map(downloadState).set(file.id, 'error')
+	}
+}
+
+function formatBytes(n: number): string {
+	if (n < 1024) return `${n} B`
+	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
+	return `${Math.round(n / (1024 * 1024))} MiB`
 }
 
 async function reveal(e: SubmitEvent) {
@@ -123,8 +252,11 @@ async function copyAnswer() {
 			<h1 id="open-title">{t('openTitle')}</h1>
 			<p class="lead">{t('openLead')}</p>
 		</div>
+		{#if tooLarge}
+			<p class="error" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
+		{/if}
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button class="btn btn-primary btn-block" type="submit" disabled={phase === 'revealing'} aria-busy={phase === 'revealing'}>
+		<button class="btn btn-primary btn-block" type="submit" disabled={tooLarge || phase === 'revealing'} aria-busy={phase === 'revealing'}>
 			{#if phase === 'revealing'}<span class="spinner" aria-hidden="true"></span>{t('revealing')}{:else}<Icon name="eye" />{t('openButton')}{/if}
 		</button>
 	</form>
@@ -141,10 +273,43 @@ async function copyAnswer() {
 {:else if phase === 'revealed'}
 	<section class="card stack appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
-		<pre id="answer-text" class="answer mono unveil">{answer}</pre>
-		<button class="btn btn-primary" type="button" onclick={copyAnswer}>
-			<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copyAnswer')}
-		</button>
+		{#if answer}
+			<pre id="answer-text" class="answer mono unveil">{answer}</pre>
+			<button class="btn btn-primary" type="button" onclick={copyAnswer}>
+				<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copyAnswer')}
+			</button>
+		{/if}
+		{#if revealedFiles.length > 0}
+			<div>
+				<h2 class="files-title">{t('filesRevealed')}</h2>
+				<ul class="filelist">
+					{#each revealedFiles as file (file.id)}
+						{@const state = downloadState.get(file.id) ?? 'idle'}
+						<li class="file">
+							<span class="fname">{sanitiseFileName(file.name)}</span>
+							<span class="fsize tabular">{formatBytes(file.size)}</span>
+							<button
+								class="btn btn-secondary btn-sm"
+								type="button"
+								disabled={state === 'downloading'}
+								aria-label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								onclick={() => downloadOne(file)}
+							>
+								{#if state === 'downloading'}
+									<span class="spinner" aria-hidden="true"></span>{t('downloading')}
+								{:else if state === 'done'}
+									<Icon name="check" />{t('downloadDone')}
+								{:else if state === 'error'}
+									<Icon name="alert" />{t('downloadFailed')}
+								{:else}
+									<Icon name="link" />{t('downloadFile', { name: sanitiseFileName(file.name) })}
+								{/if}
+							</button>
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 	</section>
 {:else if phase === 'gone'}
 	<section class="card stack appear" aria-labelledby="open-gone-title">
@@ -178,6 +343,46 @@ async function copyAnswer() {
 			clip-path: inset(0 100% 0 0);
 			filter: blur(3px);
 		}
+	}
+	.files-title {
+		font-size: 16px;
+		font-weight: 600;
+		margin-bottom: 10px;
+	}
+	.filelist {
+		display: grid;
+		gap: 6px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.file {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		padding: 8px 10px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+		font-size: 14px;
+	}
+	.fname {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.fsize {
+		color: var(--text-faint);
+		font-size: 13px;
+		flex: none;
+	}
+	.btn-sm {
+		min-height: 32px;
+		padding: 0 12px;
+		font-size: 13px;
+		flex: none;
 	}
 	.answer {
 		margin: 0;
