@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/crstian19/sealbox/internal/audit"
 )
 
 func TestMetrics(t *testing.T) {
@@ -51,5 +53,38 @@ func TestMetricsAreIsolatedPerServer(t *testing.T) {
 	get(t, a.Public, "/healthz")
 	if strings.Contains(get(t, b.Metrics, "/metrics").Body.String(), `route="/healthz"`) {
 		t.Fatal("a request on one server shows up in another server's metrics")
+	}
+}
+
+// TestAuditEventLabelsAreBounded checks the audit counter never takes a label
+// from the event payload: a future event type collapses to "other" instead of
+// widening the metric with something that could carry an id (§10).
+func TestAuditEventLabelsAreBounded(t *testing.T) {
+	m := newMetrics()
+	rec := &recordingAuditor{}
+	aud := m.auditor(rec)
+
+	aud.Audit(t.Context(), audit.Event{Name: audit.EventSecretRead, Outcome: audit.OutcomeFailure})
+	// An event type and an outcome that are not in the allowlist, carrying
+	// something that looks like a secret id.
+	aud.Audit(t.Context(), audit.Event{Name: "secret.c2VjcmV0LWlk", Outcome: "weird"})
+
+	rec2 := httptest.NewRecorder()
+	m.handler().ServeHTTP(rec2, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
+	body := rec2.Body.String()
+
+	for _, want := range []string{
+		`sealbox_audit_events_total{event="secret.read",outcome="failure"} 1`,
+		`sealbox_audit_events_total{event="other",outcome="other"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics output lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "c2VjcmV0LWlk") {
+		t.Error("a metric label carries a raw event value")
+	}
+	if len(rec.events) != 2 {
+		t.Errorf("wrapped auditor recorded %d events, want 2", len(rec.events))
 	}
 }

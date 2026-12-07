@@ -17,6 +17,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
@@ -46,6 +47,9 @@ type RequestConfig struct {
 	DefaultTTL time.Duration
 	// MaxTTL bounds the TTL a client may ask for (§9).
 	MaxTTL time.Duration
+	// Auditor records the content-free audit events of this surface (§10).
+	// Nil means the events are dropped (audit.Nop).
+	Auditor audit.Auditor
 }
 
 // withDefaults fills the zero values so a partial RequestConfig in a test or
@@ -121,7 +125,7 @@ func validRequestEnvelope(envelope []byte, maxBytes int) error {
 // Call it after the huma API is built; the caller installs the chi middleware
 // that stores the request in the context (server.New).
 func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
-	h := &requestHandler{st: st, cfg: cfg.withDefaults(), rl: rl, rlCfg: rlCfg}
+	h := &requestHandler{st: st, cfg: cfg.withDefaults(), aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/requests", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveRequest"
 		o.Summary = "Reserve a request-a-secret record"
@@ -148,8 +152,19 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 type requestHandler struct {
 	st    store.RequestStore
 	cfg   RequestConfig
+	aud   audit.Auditor
 	rl    ratelimit.Limiter
 	rlCfg RateLimitConfig
+}
+
+// emit records one audit event (§10). A request event never carries an id, a
+// token, a hash, a public key or an envelope.
+func (h *requestHandler) emit(ctx context.Context, name, outcome string) {
+	h.aud.Audit(ctx, audit.Event{
+		Name:    name,
+		Actor:   audit.ActorFromContext(ctx),
+		Outcome: outcome,
+	})
 }
 
 // requestReserveOutput is the JSON body of POST /api/requests.
@@ -195,6 +210,8 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 	out.Body.Limits.MaxTTLSeconds = int(h.cfg.MaxTTL.Seconds())
 	out.Body.Limits.MaxResponseBytes = h.cfg.MaxResponseBytes
 	out.Body.Limits.MaxTextBytes = h.cfg.MaxTextBytes
+	// §10: the request exists now; the event carries no id and no token.
+	h.emit(ctx, audit.EventRequestCreated, audit.OutcomeSuccess)
 	return out, nil
 }
 
@@ -334,6 +351,9 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 		h.countFailed(ctx, failedKey, err)
 		return nil, storeError(err)
 	}
+	// §10: the first response landed. A later attempt is a failed guess and
+	// stays out of the audit log.
+	h.emit(ctx, audit.EventRequestAnswered, audit.OutcomeSuccess)
 	return nil, nil
 }
 
@@ -370,8 +390,15 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 	envelope, err := h.st.ReadResponse(ctx, id, tok)
 	if err != nil {
 		h.countFailed(ctx, failedKey, err)
+		// §10: one event per read that reached the store, with the uniform
+		// failure: the log never says whether the id, the token or the state
+		// was wrong.
+		if errors.Is(err, store.ErrNotFound) {
+			h.emit(ctx, audit.EventRequestRead, audit.OutcomeFailure)
+		}
 		return nil, storeError(err)
 	}
+	h.emit(ctx, audit.EventRequestRead, audit.OutcomeSuccess)
 	out := &requestReadOutput{}
 	out.Body.Envelope = b64uEnc(envelope)
 	return out, nil

@@ -22,6 +22,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
@@ -63,6 +64,9 @@ type Config struct {
 	// FirstByteTimeout is how long an upload may wait for its first byte
 	// (§9, 0 means the default of 60 seconds).
 	FirstByteTimeout time.Duration
+	// Auditor records the content-free audit events of this surface (§10).
+	// Nil means the events are dropped (audit.Nop).
+	Auditor audit.Auditor
 }
 
 // RateLimitConfig holds the §9 limits each handler enforces.
@@ -81,7 +85,7 @@ type RateLimitConfig struct {
 // after the huma API is built; the chi middleware that stores the request in
 // the context is installed by the caller (server.New).
 func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
-	h := &handler{st: st, bs: bs, cfg: cfg, rl: rl, rlCfg: rlCfg}
+	h := &handler{st: st, bs: bs, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveSecret"
 		o.Summary = "Reserve a secret record"
@@ -128,6 +132,7 @@ func MountFileRoutes(api chi.Router, st store.Store, bs blob.Store, cfg Config, 
 		st:               st,
 		bs:               bs,
 		cfg:              cfg,
+		aud:              orNop(cfg.Auditor),
 		rl:               rl,
 		rlCfg:            rlCfg,
 		TransferTimeout:  cmp.Or(cfg.TransferTimeout, 10*time.Minute),
@@ -155,7 +160,11 @@ type ctxKeyIP struct{}
 func WithClientIP(trusted []netip.Prefix) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := context.WithValue(r.Context(), ctxKeyIP{}, ratelimit.ClientIP(r, trusted))
+			ip := ratelimit.ClientIP(r, trusted)
+			ctx := context.WithValue(r.Context(), ctxKeyIP{}, ip)
+			// The audit sink copies the IP into an event only when the
+			// operator opted in (SEALBOX_AUDIT_IP).
+			ctx = audit.WithClientIP(ctx, ip)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
@@ -170,12 +179,33 @@ type handler struct {
 	st    store.Store
 	bs    blob.Store
 	cfg   Config
+	aud   audit.Auditor
 	rl    ratelimit.Limiter
 	rlCfg RateLimitConfig
 	// Transfer deadlines for the file routes (§9). Overridable in tests so
 	// a slow-transfer test runs in milliseconds.
 	TransferTimeout  time.Duration // read+write deadline per file transfer
 	FirstByteTimeout time.Duration // upload: first byte within this window
+}
+
+// orNop returns aud, or the no-op auditor when it is nil, so every call site
+// records unconditionally.
+func orNop(aud audit.Auditor) audit.Auditor {
+	if aud == nil {
+		return audit.Nop{}
+	}
+	return aud
+}
+
+// emit records one audit event (§10). It never carries an id, a token, a hash,
+// an envelope or a file name: only what the event type asks for.
+func (h *handler) emit(ctx context.Context, name, outcome string, settings *audit.Settings) {
+	h.aud.Audit(ctx, audit.Event{
+		Name:     name,
+		Actor:    audit.ActorFromContext(ctx),
+		Outcome:  outcome,
+		Settings: settings,
+	})
 }
 
 // maxEnvelopeLen computes the exact maximum decoded envelope length for a
@@ -499,6 +529,15 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 	out.Body.Limits.MaxFileBytes = h.cfg.MaxFileBytes
 	out.Body.Limits.MaxUploadBytes = h.cfg.MaxUploadBytes
 	out.Body.Limits.MaxFiles = h.cfg.MaxFiles
+
+	// §10: the creation event carries the non-secret settings the creator just
+	// chose. It never carries the id, the tokens or any file id.
+	h.emit(ctx, audit.EventSecretCreated, audit.OutcomeSuccess, &audit.Settings{
+		Views:         views,
+		ExpirySeconds: int64(expiry.Seconds()),
+		Files:         len(files),
+		PaddedBytes:   int64(total), //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+	})
 	return out, nil
 }
 
@@ -771,8 +810,16 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 		if h.rl != nil && errors.Is(err, store.ErrNotFound) {
 			_ = h.rl.Hit(ctx, failedKey, time.Minute)
 		}
+		// §10: one event per read that reached the store, with the uniform
+		// failure: the log never says whether the id, the token or the state
+		// was wrong. A failed guess stopped before the store (malformed token,
+		// rate limit) is only counted by the HTTP metrics.
+		if errors.Is(err, store.ErrNotFound) {
+			h.emit(ctx, audit.EventSecretRead, audit.OutcomeFailure, nil)
+		}
 		return nil, storeError(err)
 	}
+	h.emit(ctx, audit.EventSecretRead, audit.OutcomeSuccess, nil)
 
 	out := &readOutput{}
 	out.Body.Envelope = b64uEnc(res.Envelope)
@@ -912,6 +959,9 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 	if err := h.st.Burn(ctx, id, tok); err != nil {
 		return nil, storeError(err)
 	}
+	// §10: a burn is a deliberate deletion; a failed burn is a wrong-token
+	// guess and stays out of the audit log.
+	h.emit(ctx, audit.EventSecretBurned, audit.OutcomeSuccess, nil)
 	return nil, nil
 }
 

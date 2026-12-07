@@ -17,6 +17,10 @@ services:
       SEALBOX_ADDR: ":8080"
       SEALBOX_METRICS_ADDR: ":9090"
       SEALBOX_LOG_LEVEL: "info"
+      # Audit log on stdout next to the request log, tagged "log":"audit".
+      # It records who created or read a secret, never anything that helps
+      # read one (spec §10).
+      SEALBOX_AUDIT: "stdout"
       SEALBOX_VALKEY_URL: "redis://valkey:6379/0"
     restart: unless-stopped
 

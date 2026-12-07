@@ -14,6 +14,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/crstian19/sealbox/internal/audit"
 )
 
 // maxResponseSize is the limit for provider response bodies (1 MiB).
@@ -35,12 +37,37 @@ func limitBody(resp *http.Response) io.Reader {
 type Handlers struct {
 	auth   *Auth
 	logger *slog.Logger
+	// aud records login, logout and denial events (§10). Never nil.
+	aud audit.Auditor
+}
+
+// Option configures a Handlers.
+type Option func(*Handlers)
+
+// WithAuditor records the auth events (§10) with aud. A nil auditor keeps the
+// no-op default, so an instance without an audit log records nothing.
+func WithAuditor(aud audit.Auditor) Option {
+	return func(h *Handlers) {
+		if aud != nil {
+			h.aud = aud
+		}
+	}
 }
 
 // NewHandlers returns the HTTP handlers for the auth routes. logger may be
 // nil; when nil, debug reasons are dropped.
-func NewHandlers(a *Auth, logger *slog.Logger) *Handlers {
-	return &Handlers{auth: a, logger: logger}
+func NewHandlers(a *Auth, logger *slog.Logger, opts ...Option) *Handlers {
+	h := &Handlers{auth: a, logger: logger, aud: audit.Nop{}}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
+}
+
+// emit records one auth event (§10). The actor is the session identity, or
+// empty when nobody is logged in yet (a denied login).
+func (h *Handlers) emit(ctx context.Context, name, outcome, actor string) {
+	h.aud.Audit(ctx, audit.Event{Name: name, Actor: actor, Outcome: outcome})
 }
 
 // Login handles GET /auth/login?return_to=<path>. It redirects to the
@@ -131,11 +158,11 @@ func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 
 	clearFlowCookie(w, !h.auth.Dev)
 
-	var subject, email string
+	var subject, email, login string
 	if fs.Mode == "oidc" {
 		subject, email, err = h.callbackOIDC(ctx, r, fs)
 	} else {
-		subject, email, err = h.callbackGitHub(ctx, r, fs)
+		subject, email, login, err = h.callbackGitHub(ctx, r, fs)
 	}
 	if err != nil {
 		h.deny(w, r, err.Error())
@@ -147,6 +174,7 @@ func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 	sess := Session{
 		Subject:  subject,
 		Email:    email,
+		Login:    login,
 		Created:  now,
 		LastSeen: now,
 	}
@@ -157,6 +185,9 @@ func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	setSessionCookie(w, h.auth.sessionKey(), id, h.auth.Dev)
+	// §10: the login succeeded and a session exists; the event carries the
+	// email or GitHub login, never the session id or the provider tokens.
+	h.emit(ctx, audit.EventAuthLogin, audit.OutcomeSuccess, sess.Actor())
 	http.Redirect(w, r, fs.ReturnTo, http.StatusFound)
 }
 
@@ -216,38 +247,38 @@ func (h *Handlers) callbackOIDC(ctx context.Context, r *http.Request, fs *flowSt
 	return claims.Sub, claims.Email, nil
 }
 
-func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, fs *flowState) (subject, email string, err error) {
+func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, fs *flowState) (subject, email, login string, err error) {
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		return "", "", fmt.Errorf("github: missing code")
+		return "", "", "", fmt.Errorf("github: missing code")
 	}
 
 	tok, err := h.exchangeGitHubCode(ctx, code, fs.Verifier)
 	if err != nil {
-		return "", "", fmt.Errorf("github: exchange: %w", err)
+		return "", "", "", fmt.Errorf("github: exchange: %w", err)
 	}
 
-	ghEmail, verified, numericID, _, err := h.auth.VerifyGitHub(ctx, tok)
+	ghEmail, verified, numericID, ghLogin, err := h.auth.VerifyGitHub(ctx, tok)
 	if err != nil {
-		return "", "", fmt.Errorf("github: verify: %w", err)
+		return "", "", "", fmt.Errorf("github: verify: %w", err)
 	}
 
 	// Issue 4: When AllowedDomains is set, require a verified primary email matching it.
 	if h.auth.AllowedDomains != "" && !verified {
-		return "", "", fmt.Errorf("github: no verified email")
+		return "", "", "", fmt.Errorf("github: no verified email")
 	}
 	if verified && !h.auth.isAllowedDomain(ghEmail) {
-		return "", "", fmt.Errorf("github: domain not allowed")
+		return "", "", "", fmt.Errorf("github: domain not allowed")
 	}
 
 	// Check org membership (or allow-any).
 	if !h.auth.isGitHubOrgMember(ctx, tok) {
-		return "", "", fmt.Errorf("github: not a member of allowed orgs")
+		return "", "", "", fmt.Errorf("github: not a member of allowed orgs")
 	}
 
 	// Use the numeric GitHub user ID as the session subject.
 	subject = fmt.Sprintf("%d", numericID)
-	return subject, ghEmail, nil
+	return subject, ghEmail, ghLogin, nil
 }
 
 func (h *Handlers) exchangeGitHubCode(ctx context.Context, code, codeVerifier string) (string, error) {
@@ -301,11 +332,19 @@ func (h *Handlers) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Read the session first: the audit event needs the actor, and deleting
+	// without it would leave "who logged out" unknown.
+	actor := ""
 	id, err := readSessionID(r, h.auth.sessionKey())
 	if err == nil {
+		if sess, err := h.auth.SessionStore.Get(id); err == nil {
+			actor = sess.Actor()
+		}
 		_ = h.auth.SessionStore.Delete(id)
 	}
 	clearSessionCookie(w, h.auth.Dev)
+	// §10: one logout event, with the actor when the session was still valid.
+	h.emit(r.Context(), audit.EventAuthLogout, audit.OutcomeSuccess, actor)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
@@ -351,18 +390,31 @@ func (h *Handlers) Middleware(next http.Handler) http.Handler {
 
 		// Check if this is a creation route.
 		if !isCreationRoute(r) {
-			next.ServeHTTP(w, r)
+			// Not a write: a read, a burn, a meta. Reading never requires
+			// login, so the session is resolved only when the request carries
+			// one (a cookie miss is free): a logged-in reader is attributed in
+			// the audit log, an anonymous one stays anonymous (§10).
+			ctx := r.Context()
+			if id, err := readSessionID(r, h.auth.sessionKey()); err == nil {
+				if sess, err := h.auth.SessionStore.Get(id); err == nil {
+					ctx = audit.WithActor(ctx, sess.Actor())
+				}
+			}
+			next.ServeHTTP(w, r.WithContext(ctx))
 			return
 		}
 
 		// Check for valid session.
 		id, err := readSessionID(r, h.auth.sessionKey())
 		if err != nil {
+			h.emit(r.Context(), audit.EventAuthDenied, audit.OutcomeFailure, "")
 			unauthorized(w)
 			return
 		}
 
-		if _, err := h.auth.SessionStore.Get(id); err != nil {
+		sess, err := h.auth.SessionStore.Get(id)
+		if err != nil {
+			h.emit(r.Context(), audit.EventAuthDenied, audit.OutcomeFailure, "")
 			unauthorized(w)
 			return
 		}
@@ -370,7 +422,10 @@ func (h *Handlers) Middleware(next http.Handler) http.Handler {
 		// Touch to refresh idle timeout on creation.
 		_ = h.auth.SessionStore.Touch(id)
 
-		next.ServeHTTP(w, r)
+		// The audit actor travels in the context, so the handlers that emit
+		// the creation event never look at the cookie themselves (§10).
+		ctx := audit.WithActor(r.Context(), sess.Actor())
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
@@ -416,12 +471,15 @@ func unauthorized(w http.ResponseWriter) {
 
 // deny writes the generic 403 page and logs the real reason at debug level
 // (without tokens or emails).
-func (h *Handlers) deny(w http.ResponseWriter, _ *http.Request, reason string) {
+func (h *Handlers) deny(w http.ResponseWriter, r *http.Request, reason string) {
 	// The real reason goes to the debug log only, never to the client and
 	// never with tokens or emails.
 	if h.logger != nil {
 		h.logger.Debug("auth: login denied", "reason", reason)
 	}
+	// §10: a denial is recorded without the reason and without the identity:
+	// the reason can quote provider errors with tokens in them.
+	h.emit(r.Context(), audit.EventAuthDenied, audit.OutcomeFailure, "")
 	http.Error(w, "forbidden", http.StatusForbidden)
 }
 

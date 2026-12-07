@@ -36,18 +36,31 @@ import (
 var ErrNoSession = errors.New("auth: no valid session")
 
 // Session is the server-side record of one logged-in user. It holds no
-// secret material beyond the subject and email: enough to authorise creation
-// and to display "logged in as".
+// secret material beyond the subject, email and login: enough to authorise
+// creation and to display "logged in as".
 type Session struct {
 	// Subject identifies the user at the provider (OIDC sub, GitHub login).
 	Subject string
 	// Email is the verified email of the user (empty for GitHub when no
 	// public email is set).
 	Email string
+	// Login is the GitHub login when the session came from GitHub, empty for
+	// OIDC. It is the audit actor when the provider returns no email (§10).
+	Login string
 	// Created is when the session was established.
 	Created time.Time
 	// LastSeen is the last time the session was used; idle timeout applies.
 	LastSeen time.Time
+}
+
+// Actor is the identity the audit log records for this session (§10): the
+// verified email, or the GitHub login when the provider returns no email.
+// Empty when neither is known.
+func (s Session) Actor() string {
+	if s.Email != "" {
+		return s.Email
+	}
+	return s.Login
 }
 
 // SessionStore persists sessions. The key is the session id (32 random
@@ -658,6 +671,7 @@ func (v *ValkeyStore) Delete(id []byte) error {
 type sessionJSON struct {
 	Subject  string `json:"subject"`
 	Email    string `json:"email"`
+	Login    string `json:"login,omitempty"`
 	Created  string `json:"created"`
 	LastSeen string `json:"last_seen"`
 }
@@ -666,6 +680,7 @@ func marshalSession(s Session) (string, error) {
 	j := sessionJSON{
 		Subject:  s.Subject,
 		Email:    s.Email,
+		Login:    s.Login,
 		Created:  s.Created.UTC().Format(time.RFC3339Nano),
 		LastSeen: s.LastSeen.UTC().Format(time.RFC3339Nano),
 	}
@@ -689,7 +704,7 @@ func unmarshalSession(val string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	return Session{Subject: j.Subject, Email: j.Email, Created: created, LastSeen: lastSeen}, nil
+	return Session{Subject: j.Subject, Email: j.Email, Login: j.Login, Created: created, LastSeen: lastSeen}, nil
 }
 
 // Auth holds the runtime auth configuration and dependencies.

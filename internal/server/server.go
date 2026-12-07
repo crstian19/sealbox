@@ -20,6 +20,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/config"
@@ -75,6 +76,9 @@ type Deps struct {
 	// /auth/callback, /auth/logout and /api/v1/me, and guards secret creation
 	// behind a valid session.
 	Auth *auth.Auth
+	// Auditor records the content-free audit events (§10). Nil records
+	// nothing; the Prometheus counter still counts every event.
+	Auditor audit.Auditor
 }
 
 // readyTimeout bounds the store probe in /readyz, so a slow or dead store
@@ -102,6 +106,9 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	rl, rlCfg, bs, brand, authCfg := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand, dep.Auth
 	reqStore, reqCfg := dep.RequestStore, dep.RequestConfig
 	m := newMetrics()
+	// aud records the audit events: the counter first, then the sink the
+	// operator configured.
+	aud := m.auditor(dep.Auditor)
 	ready := &atomic.Bool{}
 	ready.Store(true)
 
@@ -132,7 +139,7 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	// /api gate.
 	var authHandlers *auth.Handlers
 	if authCfg != nil && authCfg.Mode != "off" {
-		authHandlers = auth.NewHandlers(authCfg, logger)
+		authHandlers = auth.NewHandlers(authCfg, logger, auth.WithAuditor(aud))
 	}
 
 	r.Route("/api", func(api chi.Router) {
@@ -187,14 +194,20 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		registerAPI(apiHuma)
 
 		if st != nil && secCfg != nil {
-			secret.Register(apiHuma, st, bs, *secCfg, rl, rlCfg)
+			// The handlers own their auditor: the copy keeps the caller's
+			// config untouched.
+			secCfgCopy := *secCfg
+			secCfgCopy.Auditor = aud
+			secret.Register(apiHuma, st, bs, secCfgCopy, rl, rlCfg)
 			// File routes must be registered on the same router so they
 			// inherit no-store, request-id and the 404 handler.
 			// Deadline helpers are applied per-route via middleware.
-			secret.MountFileRoutes(api, st, bs, *secCfg, rl, rlCfg)
+			secret.MountFileRoutes(api, st, bs, secCfgCopy, rl, rlCfg)
 		}
 		if reqStore != nil && reqCfg != nil {
-			secret.RegisterRequests(apiHuma, reqStore, *reqCfg, rl, rlCfg)
+			reqCfgCopy := *reqCfg
+			reqCfgCopy.Auditor = aud
+			secret.RegisterRequests(apiHuma, reqStore, reqCfgCopy, rl, rlCfg)
 		}
 	})
 
