@@ -279,7 +279,10 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 		return nil, err
 	}
 
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
+	// Senders (public link) and the requester (private link) fail into
+	// separate counters, so a public link holder cannot lock the requester
+	// out of reading the response (§5 failed attempts).
+	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
 	if err := h.checkFailed(ctx, failedKey); err != nil {
 		return nil, err
 	}
@@ -320,7 +323,10 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
+	// Senders (public link) and the requester (private link) fail into
+	// separate counters, so a public link holder cannot lock the requester
+	// out of reading the response (§5 failed attempts).
+	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "respond")
 	if err := h.checkFailed(ctx, failedKey); err != nil {
 		return nil, err
 	}
@@ -356,7 +362,7 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 		h.rlCfg.ReadPerMinute, time.Minute); err != nil {
 		return nil, err
 	}
-	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
+	failedKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), "read")
 	if err := h.checkFailed(ctx, failedKey); err != nil {
 		return nil, err
 	}

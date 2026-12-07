@@ -614,6 +614,37 @@ func TestRequestRateLimits(t *testing.T) {
 	})
 }
 
+// TestRequestSenderCannotLockOutRequester asserts that failed attempts with
+// the public link (repeated or wrong responses) do not rate-limit the
+// requester's read: the two sides count failures separately.
+func TestRequestSenderCannotLockOutRequester(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	rl := ratelimit.NewMemLimiter(clk, 0)
+	h := testRequestServer(t, clk, defaultRequestTestConfig, rl, RateLimitConfig{FailedReadsPerMinute: 2})
+	req := setupOpenRequest(t, h, 0)
+	auth := map[string]string{"Authorization": "Sealbox " + encode(req.respondToken)}
+	body, _ := json.Marshal(map[string]string{"envelope": encode([]byte{0x01, 0x02, 0x00, 0xAA})})
+
+	rec := do(h, http.MethodPut, "/api/requests/"+encode(req.id)+"/response", bytes.NewReader(body), auth)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("respond: status = %d", rec.Code)
+	}
+	// A public link holder keeps writing until the sender side is limited.
+	for range 3 {
+		do(h, http.MethodPut, "/api/requests/"+encode(req.id)+"/response", bytes.NewReader(body), auth)
+	}
+	if rec := do(h, http.MethodPut, "/api/requests/"+encode(req.id)+"/response", bytes.NewReader(body), auth); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("sender side: status = %d, want 429", rec.Code)
+	}
+
+	rec = do(h, http.MethodPost, "/api/requests/"+encode(req.id)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(req.readToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("requester read after sender failures: status = %d, want 200", rec.Code)
+	}
+}
+
 // TestRequestMaxResponseEnvelopeBytes pins the derived default, so a change
 // to the text limit or the envelope layout cannot silently move it.
 func TestRequestMaxResponseEnvelopeBytes(t *testing.T) {
