@@ -126,8 +126,10 @@ export function chunkOffset(k: number): number {
  * chunkNonce builds the nonce of chunk j (spec §3.6): an 11-byte big-endian
  * counter followed by the last-chunk flag (0x01 on the last chunk, 0x00
  * otherwise). The counter fills the low 8 bytes; the top 3 stay zero.
+ *
+ * Exported so tests can pin the exact bytes against Go's suite1.chunkNonce.
  */
-function chunkNonce(j: number, last: boolean): Uint8Array {
+export function chunkNonce(j: number, last: boolean): Uint8Array {
 	const nonce = new Uint8Array(CHUNK_NONCE_SIZE)
 	// 11-byte big-endian counter: j fills the low 8 bytes (indices 3..10),
 	// the top 3 (indices 0..2) stay zero. The flag byte sits at index 11.

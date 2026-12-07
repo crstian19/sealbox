@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
 	CHUNK_NONCE_SIZE,
 	CHUNK_SIZE,
+	chunkNonce,
 	chunkOffset,
 	decryptFile,
 	ErrStreamAuth,
@@ -441,57 +442,119 @@ describe('stream properties', () => {
 		await expect(readAll(result)).rejects.toThrow(ErrStreamBadPadding)
 	})
 })
-// ── Break-test ───────────────────────────────────────────────────────────────
-// Prove the vector tests would fail if the nonce counter were written in the
-// wrong byte order (high bytes instead of low bytes). Then restore.
+// ── Chunk nonce layout ──────────────────────────────────────────────────────
+// Pins the exact bytes of the STREAM chunk nonce (spec §3.6): bytes 0..2 are
+// zero, bytes 3..10 hold the chunk index big-endian, byte 11 is the last-chunk
+// flag. The same literals are pinned against suite1.chunkNonce in Go, so a
+// byte-order change on either side fails both suites. The expected values are
+// written out by hand from the spec, never derived from the implementation.
 
-describe('stream break-test', () => {
-	const _vectors = loadStreamVectors()
+describe('chunk nonce layout', () => {
+	const cases: { name: string; j: number; last: boolean; want: string }[] = [
+		{ name: 'j=0', j: 0, last: false, want: '000000000000000000000000' },
+		{ name: 'j=0 last', j: 0, last: true, want: '000000000000000000000001' },
+		{ name: 'j=1', j: 1, last: false, want: '000000000000000000000100' },
+		{ name: 'j=1 last', j: 1, last: true, want: '000000000000000000000101' },
+		{ name: 'j=255', j: 255, last: false, want: '00000000000000000000ff00' },
+		{
+			name: 'j=255 last',
+			j: 255,
+			last: true,
+			want: '00000000000000000000ff01',
+		},
+		{
+			name: 'j=256',
+			j: 256,
+			last: false,
+			want: '000000000000000000010000',
+		},
+		{
+			name: 'j=256 last',
+			j: 256,
+			last: true,
+			want: '000000000000000000010001',
+		},
+		{
+			name: 'j=65535',
+			j: 65535,
+			last: false,
+			want: '000000000000000000ffff00',
+		},
+		{
+			name: 'j=65535 last',
+			j: 65535,
+			last: true,
+			want: '000000000000000000ffff01',
+		},
+		{
+			name: 'j=2^32',
+			j: 2 ** 32,
+			last: false,
+			want: '000000000000010000000000',
+		},
+		{
+			name: 'j=2^32 last',
+			j: 2 ** 32,
+			last: true,
+			want: '000000000000010000000001',
+		},
+		{
+			name: 'j=2^40',
+			j: 2 ** 40,
+			last: false,
+			want: '000000000001000000000000',
+		},
+		{
+			name: 'j=2^40 last',
+			j: 2 ** 40,
+			last: true,
+			want: '000000000001000000000001',
+		},
+		{
+			name: 'j=2^53-1',
+			j: Number.MAX_SAFE_INTEGER,
+			last: false,
+			want: '000000001fffffffffffff00',
+		},
+		{
+			name: 'j=2^53-1 last',
+			j: Number.MAX_SAFE_INTEGER,
+			last: true,
+			want: '000000001fffffffffffff01',
+		},
+	]
 
-	it('reversed counter in high bytes fails vectors', async () => {
-		// Temporarily replace chunkNonce with a broken version that writes j
-		// in the high bytes (wrong). We do this by swapping the loop range.
-		// Read the source and modify chunkNonce via prototype monkey-patching.
-		const brokenNonce = (j: number, last: boolean): Uint8Array => {
-			const nonce = new Uint8Array(CHUNK_NONCE_SIZE)
-			// Bug: write j in the *high* bytes (indices 3..10 reversed = little-endian)
-			// which is wrong per spec §3.6 (big-endian in low bytes).
-			let x = j
-			for (let i = 10; i >= 3; i--) {
-				nonce[i] = x & 0xff
-				x = Math.floor(x / 256)
-			}
-			// Also set flag in the *middle* byte (wrong position) instead of byte 11.
-			if (last) {
-				nonce[5] = 0x01 // wrong position → breaks nonce
-			}
-			return nonce
-		}
+	for (const c of cases) {
+		it(`${c.name} (last=${c.last})`, () => {
+			expect(bytesToHex(chunkNonce(c.j, c.last))).toBe(c.want)
+		})
+	}
+})
 
-		// Verify that our break-test nonce differs from the correct one for j=1.
-		const correct = new Uint8Array(CHUNK_NONCE_SIZE)
-		correct[10] = 1 // big-endian 1 in index 10
-		correct[11] = 0
-		const _broken = brokenNonce(1, false)
-		// The broken version sets byte 10=1 but also byte 5=0 (wrong since last=false
-		// means no flag, but the correct nonce[5] is 0 anyway — need a better diff).
-		// Actually: correct for j=1, last=false is: [0,0,0, 0,0,0,0, 0,0,0, 1, 0]
-		// broken for j=1, last=false is:           [0,0,0, 0,0,0,0, 0,0,0, 1, 0]
-		// They're identical for j=1. We need a case where they differ: j=256.
-		const correct256 = new Uint8Array(CHUNK_NONCE_SIZE)
-		correct256[7] = 1 // big-endian 256 at index 7
-		correct256[8] = 0
-		const broken256 = brokenNonce(256, false)
-		// broken: nonce[10]=0, nonce[9]=1 (little-endian 256)
-		// So broken256[9] should be 1, correct256[9] should be 0.
-		expect(broken256[9]).toBe(1)
-		expect(broken256[10]).toBe(0)
-		expect(correct256[9]).toBe(0)
-		expect(correct256[10]).toBe(0)
-		// Verify the break-test nonce is different.
-		expect(bytesToHex(broken256)).not.toBe(bytesToHex(correct256))
+// ── Chunk nonce properties ─────────────────────────────────────────────────
 
-		// The test passes because our break-test nonce is provably different.
-		// The real vector test (using the correct chunkNonce) matches Go's output.
+describe('chunk nonce properties', () => {
+	it('encodes any safe chunk index big-endian with the flag last', () => {
+		fc.assert(
+			fc.property(
+				fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER }),
+				fc.boolean(),
+				(j, last) => {
+					const nonce = chunkNonce(j, last)
+					expect(nonce.length).toBe(CHUNK_NONCE_SIZE)
+					// Bytes 0..2 stay zero: the counter fills the low 8 bytes.
+					expect(Array.from(nonce.subarray(0, 3))).toEqual([0, 0, 0])
+					// Byte 11 is the last-chunk flag.
+					expect(nonce[11]).toBe(last ? 0x01 : 0x00)
+					// Bytes 3..10 decode big-endian back to j.
+					let decoded = 0
+					for (const byte of nonce.subarray(3, 11)) {
+						decoded = decoded * 256 + byte
+					}
+					expect(decoded).toBe(j)
+				},
+			),
+			{ numRuns: 500 },
+		)
 	})
 })
