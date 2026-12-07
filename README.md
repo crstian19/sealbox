@@ -35,6 +35,141 @@ docker compose up --build
 The app answers on `http://localhost:8080`. The Dockerfile exists only for local development;
 release images come from ko (`.ko.yaml`).
 
+## Configuration
+
+The server reads its settings from environment variables and from nothing else. An unset variable
+keeps its default; a set but invalid value fails the startup with an error that names the variable,
+so a typo never falls back silently.
+
+Secrets (the session key, the client secrets) belong in files or a secret store, never inline in a
+shell command, where they end up in the shell history. The variables marked "file variant" have a
+`_FILE` sibling: point it at a file and the file wins over the inline value. The file is read once
+at startup and its content is trimmed of surrounding whitespace.
+
+Kubernetes users set these through the Helm chart values instead of the environment; see
+[`charts/sealbox/README.md`](charts/sealbox/README.md).
+
+### Server and ports
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_ADDR` | `:8080` | Listen address of the HTTP server. | `host:port`; must differ from `SEALBOX_METRICS_ADDR` unless the port is `0`. |
+| `SEALBOX_METRICS_ADDR` | `:9090` | Listen address of the Prometheus `/metrics` listener, kept apart so metrics never ride the public ingress. | `host:port`; must differ from `SEALBOX_ADDR` unless the port is `0`. |
+| `SEALBOX_LOG_LEVEL` | `info` | Log verbosity. | `debug`, `info`, `warn` or `error`, any case. |
+| `SEALBOX_SHUTDOWN_DRAIN` | `5s` | How long `/readyz` answers 503 before the listeners close, so the load balancer stops routing to this replica first. | Go duration, `0s` to `60s`. |
+
+### Store
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://` or `valkeys://`; may carry user, password and database. Required unless `SEALBOX_DEV=true`. Never logged. |
+| `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer, the public URL and footer links, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
+
+### Limits
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_MAX_TEXT_BYTES` | `65536` | Largest plaintext text a secret may hold, in bytes. | `1` to `87377`. |
+| `SEALBOX_DEFAULT_VIEWS` | `1` | View count of a new secret when the client asks for none. | `1` to `1000`, never above `SEALBOX_MAX_VIEWS`. |
+| `SEALBOX_MAX_VIEWS` | `100` | Largest view count a new secret may ask for. | `1` to `1000`, never below `SEALBOX_DEFAULT_VIEWS`. |
+| `SEALBOX_DEFAULT_EXPIRY` | `24h` | Lifetime of a new secret when the client asks for none. | Go duration, `1s` to `720h`, never above `SEALBOX_MAX_EXPIRY`. |
+| `SEALBOX_MAX_EXPIRY` | `168h` | Longest lifetime a new secret may ask for. | Go duration, `1s` to `720h`, never below `SEALBOX_DEFAULT_EXPIRY`. |
+| `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Failed reads allowed before the secret burns. | `0` (off) to `20`. |
+| `SEALBOX_MAX_FILE_BYTES` | `104857600` (100 MiB) | Largest plaintext size of one file, in bytes. | `1` to `1073741824` (1 GiB). |
+| `SEALBOX_MAX_UPLOAD_BYTES` | `134217728` (128 MiB) | Largest total declared padded size per secret, in bytes. | `1` to `2147483648` (2 GiB). |
+| `SEALBOX_MAX_FILES` | `10` | Largest declared file count per secret. | `1` to `50`. |
+
+The file limits also bound the files of a request-a-secret response.
+
+### Rate limits
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_CREATE_PER_IP` | `30` | Create attempts allowed per IP per hour. | `1` to `1000`. |
+| `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP. | `1` to `100`. |
+| `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
+| `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per secret id per minute. | `1` to `100`. |
+| `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
+| `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps. | `1000` to `10000000`. |
+| `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs. Empty means the header is ignored. |
+
+The limiter counts in memory on each replica, so the effective limit grows with the replica count.
+
+### Files and blob storage
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_BLOB_BACKEND` | `fs` | Backend that holds the encrypted files. | `fs` or `s3`. |
+| `SEALBOX_BLOB_DIR` | empty (the working directory) | Root directory of the `fs` backend. | Absolute path to an existing, writable directory. |
+| `SEALBOX_JANITOR_INTERVAL` | `5m` | How often the janitor sweeps blobs whose secret is gone. | Go duration, `0s` (sweep disabled) to `1h`. |
+| `SEALBOX_S3_ENDPOINT` | empty | S3 endpoint. | `host:port`; required with `SEALBOX_BLOB_BACKEND=s3`. |
+| `SEALBOX_S3_BUCKET` | empty | S3 bucket. | Required with `SEALBOX_BLOB_BACKEND=s3`. |
+| `SEALBOX_S3_REGION` | empty | S3 region. | Optional. |
+| `SEALBOX_S3_USE_SSL` | `true` | Uses HTTPS for S3. | Only the exact value `false` turns it off. |
+| `SEALBOX_S3_ACCESS_KEY` | empty | S3 access key. | Optional; required only by a bucket that asks for credentials. Never log it. |
+| `SEALBOX_S3_SECRET_KEY` | empty | S3 secret key. | Same as the access key. Keep it in a secret store. |
+
+A secret whose blob lives on a volume this instance cannot see is unreadable, so point every
+replica at the same store.
+
+### Login
+
+Login to create is optional; reading a secret never needs it. Both modes need `SEALBOX_PUBLIC_URL`
+and `SEALBOX_SESSION_KEY`.
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_AUTH` | `off` | Login mode for creating a secret. | `off`, `oidc` or `github`, any case. |
+| `SEALBOX_PUBLIC_URL` | empty | Public URL of the instance, the base of the OAuth redirect URI. | `https` URL (plain `http` only with `SEALBOX_DEV=true`). Required when login is on. |
+| `SEALBOX_AUTH_ALLOWED_DOMAINS` | empty | Email domains allowed to log in. | Comma-separated, exact match, lowercase, no wildcards. Empty allows any domain the provider returns. |
+| `SEALBOX_SESSION_KEY` | empty | Base64 key that signs the session cookie. | At least 32 bytes after decoding. File variant: `SEALBOX_SESSION_KEY_FILE`. |
+| `SEALBOX_SESSION_KEY_FILE` | empty | Path to a file with the base64 session key. | Wins over `SEALBOX_SESSION_KEY`. The file holds the base64 text. |
+| `SEALBOX_SESSION_TTL` | `12h` | Absolute lifetime of a session. | Positive Go duration, at most `168h`. An idle session also expires after 2h. |
+| `SEALBOX_OIDC_ISSUER` | empty | OIDC issuer URL. | `https` URL (plain `http` only with `SEALBOX_DEV=true`). Required for `oidc`. |
+| `SEALBOX_OIDC_CLIENT_ID` | empty | OIDC client id. | Required for `oidc`. |
+| `SEALBOX_OIDC_CLIENT_SECRET` | empty | OIDC client secret. | Required for `oidc`. File variant: `SEALBOX_OIDC_CLIENT_SECRET_FILE`. |
+| `SEALBOX_OIDC_CLIENT_SECRET_FILE` | empty | Path to a file with the OIDC client secret. | Wins over `SEALBOX_OIDC_CLIENT_SECRET`. |
+| `SEALBOX_OIDC_SCOPES` | `openid email profile` | Scopes requested from the OIDC provider. | Space-separated. |
+| `SEALBOX_GITHUB_CLIENT_ID` | empty | GitHub OAuth app client id. | Required for `github`. |
+| `SEALBOX_GITHUB_CLIENT_SECRET` | empty | GitHub OAuth app secret. | Required for `github`. File variant: `SEALBOX_GITHUB_CLIENT_SECRET_FILE`. |
+| `SEALBOX_GITHUB_CLIENT_SECRET_FILE` | empty | Path to a file with the GitHub app secret. | Wins over `SEALBOX_GITHUB_CLIENT_SECRET`. |
+| `SEALBOX_GITHUB_ORGS` | empty | GitHub organizations a user must belong to. | Comma-separated. `github` needs this or `SEALBOX_GITHUB_ALLOW_ANY=true`. |
+| `SEALBOX_GITHUB_ALLOW_ANY` | `false` | Allows any GitHub user when `SEALBOX_GITHUB_ORGS` is empty. | Boolean. |
+| `SEALBOX_GITHUB_URL` | `https://github.com` | Base URL of the GitHub web service (login and token exchange). | `https` URL. Only allowed with `SEALBOX_DEV=true`. |
+| `SEALBOX_GITHUB_API_URL` | `https://api.github.com` | Base URL of the GitHub REST API. | `https` URL. Only allowed with `SEALBOX_DEV=true`. |
+
+Both GitHub URL overrides are refused outside dev on purpose: an override an attacker controls
+would hand them the OAuth code.
+
+### Request a secret
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_REQUEST_MAX_TTL` | `720h` | Longest lifetime a request-a-secret link may ask for. | Go duration, `1s` to `720h`, never below the fixed `168h` default. |
+
+### Branding
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_BRAND_NAME` | `sealbox` | Instance name shown in the UI. | 1 to 40 characters, no control characters, no leading or trailing space. |
+| `SEALBOX_BRAND_LOGO` | empty | Path to the logo file, read once at startup. | png, webp or svg by content, at most 256 KiB. Empty keeps the sealbox mark. |
+| `SEALBOX_BRAND_FAVICON` | empty | Path to the favicon file, read once at startup. | png, webp or svg by content, at most 64 KiB. Empty keeps the embedded favicon. |
+| `SEALBOX_BRAND_CSS` | empty | Path to a stylesheet that overrides the `--brand*` custom properties. | At most 32 KiB. |
+| `SEALBOX_DEFAULT_LANG` | `en` | Default UI language. | `en` or `es`. |
+| `SEALBOX_FOOTER_LINKS` | empty | Links shown in the footer. | Up to 5 `Label\|https://url` entries; labels up to 40 characters; `https` only (`http` only with `SEALBOX_DEV=true`). |
+
+The sealbox mark stays in the footer whatever the branding.
+
+### Audit
+
+The content-free audit log records who did what and never the secret, its id or its content.
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_AUDIT` | `off` | Audit log sink. | `off`, `stdout` or `file`, any case. |
+| `SEALBOX_AUDIT_FILE` | empty | Path of the JSON-lines audit log. | Absolute path, created with mode `0600`. Required when `SEALBOX_AUDIT=file`, refused otherwise. |
+| `SEALBOX_AUDIT_IP` | `false` | Adds the client IP to every audit event. | Boolean. That is personal data: document the decision before turning it on. |
+
 ## The terminal client
 
 `sealbox-cli` is a second client, written in Go, that talks to any sealbox server. It does not trust
