@@ -64,6 +64,10 @@ var blobDefaults = BlobConfig{
 	},
 }
 
+var auditDefaults = AuditConfig{
+	Mode: "off",
+}
+
 var brandDefaults = BrandConfig{
 	Name:        "sealbox",
 	DefaultLang: "en",
@@ -118,17 +122,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "custom addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "custom metrics addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
@@ -138,12 +142,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "drain as a duration",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "250ms"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "zero drain",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "0s"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "drain without unit is invalid",
@@ -163,7 +167,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "both on port 0 is allowed",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
-			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "metrics addr without port is invalid",
@@ -173,7 +177,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "host port addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "addr without port is invalid",
@@ -188,17 +192,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "debug log level",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "warn log level",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "log level is case insensitive",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "unknown log level is an error",
@@ -208,7 +212,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "empty log level falls back to info",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "no Valkey URL and no DEV is invalid",
@@ -218,7 +222,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "Valkey URL without DEV is valid",
 			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "Valkey URL with a bad scheme is invalid",
@@ -232,18 +236,18 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "Valkey URL with credentials is valid",
-			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                                                                                                                                        //nolint:gosec // test fixture, not a real credential
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults}, //nolint:gosec // test fixture, not a real credential
+			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                                                                                                                                                              //nolint:gosec // test fixture, not a real credential
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults}, //nolint:gosec // test fixture, not a real credential
 		},
 		{
 			name: "SEALBOX_DEV is case-insensitive true",
 			env:  map[string]string{"SEALBOX_DEV": "TRUE"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "SEALBOX_DEV false is valid",
 			env:  map[string]string{"SEALBOX_DEV": "false", "SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "SEALBOX_DEV invalid value is invalid",
@@ -1143,5 +1147,101 @@ func TestLoadAuthErrorNeverLeaksSecrets(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "super-secret-value") || strings.Contains(err.Error(), sessionKey) {
 		t.Errorf("error leaks a secret: %v", err)
+	}
+}
+
+// TestLoadAudit covers the audit log settings (§10): the mode, the file that
+// accompanies the file mode and the opt-in client IP.
+func TestLoadAudit(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "audit.log")
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    AuditConfig
+		wantErr bool
+	}{
+		{
+			name: "off by default",
+			env:  map[string]string{},
+			want: AuditConfig{Mode: "off"},
+		},
+		{
+			name: "stdout",
+			env:  map[string]string{"SEALBOX_AUDIT": "stdout"},
+			want: AuditConfig{Mode: "stdout"},
+		},
+		{
+			name: "stdout with the IP opt-in",
+			env:  map[string]string{"SEALBOX_AUDIT": "stdout", "SEALBOX_AUDIT_IP": "true"},
+			want: AuditConfig{Mode: "stdout", RecordIP: true},
+		},
+		{
+			name: "file",
+			env:  map[string]string{"SEALBOX_AUDIT": "file", "SEALBOX_AUDIT_FILE": logPath},
+			want: AuditConfig{Mode: "file", File: logPath},
+		},
+		{
+			name:    "unknown mode",
+			env:     map[string]string{"SEALBOX_AUDIT": "syslog"},
+			wantErr: true,
+		},
+		{
+			name:    "file mode without a path",
+			env:     map[string]string{"SEALBOX_AUDIT": "file"},
+			wantErr: true,
+		},
+		{
+			name:    "a path without the file mode",
+			env:     map[string]string{"SEALBOX_AUDIT_FILE": logPath},
+			wantErr: true,
+		},
+		{
+			name:    "a relative path",
+			env:     map[string]string{"SEALBOX_AUDIT": "file", "SEALBOX_AUDIT_FILE": "audit.log"},
+			wantErr: true,
+		},
+		{
+			name:    "an unwritable directory",
+			env:     map[string]string{"SEALBOX_AUDIT": "file", "SEALBOX_AUDIT_FILE": filepath.Join(dir, "missing", "audit.log")},
+			wantErr: true,
+		},
+		{
+			name:    "IP is not a boolean",
+			env:     map[string]string{"SEALBOX_AUDIT": "stdout", "SEALBOX_AUDIT_IP": "sometimes"},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			for k, v := range tt.env {
+				e[k] = v
+			}
+			cfg, err := Load(env(e))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err == nil && cfg.Audit != tt.want {
+				t.Errorf("Audit = %+v, want %+v", cfg.Audit, tt.want)
+			}
+		})
+	}
+}
+
+// TestLoadAuditFileIsCreatedPrivate checks the log file the file mode creates
+// is readable by the sealbox user only: it records who created which secret.
+func TestLoadAuditFileIsCreatedPrivate(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "audit.log")
+	if _, err := Load(env(map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUDIT": "file", "SEALBOX_AUDIT_FILE": logPath})); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	fi, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if perm := fi.Mode().Perm(); perm != 0o600 {
+		t.Errorf("mode = %o, want 600", perm)
 	}
 }

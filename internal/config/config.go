@@ -70,6 +70,21 @@ type RequestConfig struct {
 // (§4.3).
 const DefaultRequestTTL = 7 * 24 * time.Hour
 
+// AuditConfig holds the content-free audit log settings (spec §10). The log is
+// off by default: an instance that does not ask for it records nothing.
+type AuditConfig struct {
+	// Mode is from SEALBOX_AUDIT: off, stdout or file (default off). "stdout"
+	// writes JSON lines next to the request log, tagged "log":"audit".
+	Mode string
+	// File is the JSON-lines log path when Mode is "file", from
+	// SEALBOX_AUDIT_FILE: an absolute path, created with mode 0600.
+	File string
+	// RecordIP includes the client IP in every audit event, from
+	// SEALBOX_AUDIT_IP (default false). It is personal data: turning it on is
+	// a decision the operator documents.
+	RecordIP bool
+}
+
 // BlobConfig holds the blob store settings (§6.2), loaded from env vars.
 type BlobConfig struct {
 	// Backend is the blob store backend: "fs" or "s3".
@@ -193,6 +208,9 @@ type Config struct {
 	RateLimit RateLimitConfig
 	// Blob holds the blob store settings (§6.2). Always populated with defaults.
 	Blob BlobConfig
+	// Audit holds the audit log settings (§10). Always populated with
+	// defaults; Mode is "off" unless SEALBOX_AUDIT says otherwise.
+	Audit AuditConfig
 	// Brand holds the instance branding. Always populated with defaults.
 	Brand BrandConfig
 }
@@ -356,7 +374,61 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := loadBlobConfig(getenv, &cfg.Blob); err != nil {
 		return Config{}, err
 	}
+	if err := loadAuditConfig(getenv, &cfg.Audit); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// loadAuditConfig reads the audit log env vars (spec §10) and validates them:
+// SEALBOX_AUDIT is off, stdout or file (default off); the file mode needs an
+// absolute SEALBOX_AUDIT_FILE that can be created with mode 0600, and setting
+// the path without the file mode is an error so a typo never silently drops
+// the records. SEALBOX_AUDIT_IP is a boolean.
+func loadAuditConfig(getenv func(string) string, ac *AuditConfig) error {
+	ac.Mode = "off"
+	if v := getenv("SEALBOX_AUDIT"); v != "" {
+		switch mode := strings.ToLower(v); mode {
+		case "off", "stdout", "file":
+			ac.Mode = mode
+		default:
+			return fmt.Errorf("SEALBOX_AUDIT %q: want off, stdout or file", v)
+		}
+	}
+
+	if v := getenv("SEALBOX_AUDIT_FILE"); v != "" {
+		if ac.Mode != "file" {
+			return fmt.Errorf("SEALBOX_AUDIT_FILE is set but SEALBOX_AUDIT is %q: want file", ac.Mode)
+		}
+		if !filepath.IsAbs(v) {
+			return fmt.Errorf("SEALBOX_AUDIT_FILE %q: must be an absolute path", v)
+		}
+		// Open the log the same way the sink will, so a path the process
+		// cannot write fails at startup instead of on the first event.
+		f, err := os.OpenFile(v, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the path is operator configuration (SEALBOX_AUDIT_FILE), opened once at startup.
+		if err != nil {
+			return fmt.Errorf("SEALBOX_AUDIT_FILE %q: %w", v, err)
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("SEALBOX_AUDIT_FILE %q: %w", v, err)
+		}
+		ac.File = v
+	}
+	if ac.Mode == "file" && ac.File == "" {
+		return fmt.Errorf("SEALBOX_AUDIT=file requires SEALBOX_AUDIT_FILE")
+	}
+
+	if v := getenv("SEALBOX_AUDIT_IP"); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			ac.RecordIP = true
+		case "0", "false", "no", "off":
+			ac.RecordIP = false
+		default:
+			return fmt.Errorf("SEALBOX_AUDIT_IP %q: want a boolean", v)
+		}
+	}
+	return nil
 }
 
 // loadBlobConfig reads the blob store env vars (§6.2) and validates them at
