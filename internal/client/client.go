@@ -1,4 +1,12 @@
-package cli
+// Package client is the sealbox client that does not trust the JavaScript a
+// server serves: every key is derived here, in Go, following the protocol spec.
+//
+// It holds the whole client side of the protocol: the link formats of §3.2,
+// §3.7 and §4.2, the derivations of suite 1 and suite 2, the API calls of §5
+// and the flows on top of them (share, open, request, respond, answer, status).
+// The terminal client (internal/cli) and the MCP server (internal/mcp) are two
+// surfaces over this package, so both report the same codes (codes.go).
+package client
 
 import (
 	"bytes"
@@ -31,28 +39,17 @@ const (
 	maxDetailLen = 200
 )
 
-// errNotFound is the one error every 404 maps to (§5): unknown id, wrong key,
-// wrong password, expired, burned, already opened and already answered must
-// stay indistinguishable, so the message is fixed and identical everywhere.
-var errNotFound = errors.New("not found: the link is wrong, it expired, or it was already used")
-
-// errLoginRequired is returned when the server only lets signed-in users
-// create (§5, auth on). The CLI does not sign in.
-var errLoginRequired = errors.New("this server only lets signed-in users create secrets: " +
-	"share from the web UI instead (the CLI does not sign in)")
-
-// rateLimitedError carries the Retry-After of a 429 (§9).
-type rateLimitedError struct{ retryAfter time.Duration }
-
-func (e rateLimitedError) Error() string {
-	secs := int(math.Ceil(e.retryAfter.Seconds()))
+// rateLimitedError builds the 429 failure (§9) with the Retry-After it carries.
+func rateLimitedError(retryAfter time.Duration) error {
+	secs := int(math.Ceil(retryAfter.Seconds()))
 	if secs < 1 {
 		secs = 1
 	}
-	return fmt.Sprintf("rate limited by the server: retry in %ds", secs)
+	return newError(CodeRateLimited, retryAfter,
+		fmt.Errorf("rate limited by the server: retry in %ds", secs))
 }
 
-// apiError is a response the CLI cannot act on: a 400, 403 or 5xx.
+// apiError is a response the client cannot act on: a 400, 403 or 5xx.
 type apiError struct {
 	status int
 	detail string
@@ -65,14 +62,14 @@ func (e apiError) Error() string {
 	return fmt.Sprintf("the server answered %d", e.status)
 }
 
-// client is the API client of one server. Every path is relative to /api and
+// Client is the API client of one server. Every path is relative to /api and
 // every token travels in the Authorization header, never in the URL (§5).
-type client struct {
+type Client struct {
 	base string
 	http *http.Client
 }
 
-// newHTTPClient builds the client the CLI uses: a total timeout, and at most
+// newHTTPClient builds the client both surfaces use: a total timeout, and at most
 // a few redirects, none of which may leave the original host or scheme, so a
 // hostile server cannot forward a token somewhere else.
 func newHTTPClient() *http.Client {
@@ -92,14 +89,22 @@ func newHTTPClient() *http.Client {
 	}
 }
 
-// apiClient returns the client for one resolved server URL.
-func (a *app) apiClient(server string) *client {
-	hc := a.opts.Client
+// New validates a server URL and returns the client of that server. The URL
+// must already be resolved (the CLI resolves --server, then $SEALBOX_SERVER,
+// then the link's own origin).
+func New(server string, hc *http.Client) (*Client, error) {
+	base, err := normalizeServer(server)
+	if err != nil {
+		return nil, err
+	}
 	if hc == nil {
 		hc = newHTTPClient()
 	}
-	return &client{base: server, http: hc}
+	return &Client{base: base, http: hc}, nil
 }
+
+// Server is the origin every call of this client goes to.
+func (c *Client) Server() string { return c.base }
 
 // authScheme is the Authorization scheme of every sealbox token (§5).
 const authScheme = "Sealbox"
@@ -107,7 +112,7 @@ const authScheme = "Sealbox"
 // do performs one API call. body, when not nil, is sent as JSON; out, when not
 // nil, receives the decoded JSON response. Every failure is mapped to one of
 // the typed errors above.
-func (c *client) do(ctx context.Context, method, path string, token []byte, body, out any) error {
+func (c *Client) do(ctx context.Context, method, path string, token []byte, body, out any) error {
 	var reqBody io.Reader
 	if body != nil {
 		payload, err := json.Marshal(body)
@@ -139,11 +144,11 @@ func (c *client) do(ctx context.Context, method, path string, token []byte, body
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return errLoginRequired
+		return ErrLoginRequired
 	case http.StatusNotFound:
-		return errNotFound
+		return ErrNotFound
 	case http.StatusTooManyRequests:
-		return rateLimitedError{retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
+		return rateLimitedError(parseRetryAfter(resp.Header.Get("Retry-After")))
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return apiError{status: resp.StatusCode, detail: problemDetail(data)}
@@ -152,19 +157,19 @@ func (c *client) do(ctx context.Context, method, path string, token []byte, body
 		return nil
 	}
 	if err := json.Unmarshal(data, out); err != nil {
-		return errors.New("the server sent a response the CLI does not understand")
+		return errors.New("the server sent a response the client does not understand")
 	}
 	return nil
 }
 
 // transportError strips the URL from a transport failure: the path carries the
 // secret id and error output ends up in bug reports.
-func (c *client) transportError(err error) error {
+func (c *Client) transportError(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {
-		return fmt.Errorf("cannot reach %s: %w", c.base, ue.Err)
+		return newError(CodeUnreachable, 0, fmt.Errorf("cannot reach %s: %w", c.base, ue.Err))
 	}
-	return fmt.Errorf("cannot reach %s: %w", c.base, err)
+	return newError(CodeUnreachable, 0, fmt.Errorf("cannot reach %s: %w", c.base, err))
 }
 
 // readCapped reads at most maxResponseBytes, so a hostile or broken server
@@ -211,7 +216,7 @@ func parseRetryAfter(v string) time.Duration {
 
 // --- Secrets (§3, §5) ------------------------------------------------------
 
-// limits are the server limits the CLI validates against before it uploads (§9).
+// limits are the server limits the client validates against before it uploads (§9).
 type limits struct {
 	MaxTextBytes         int `json:"max_text_bytes"`
 	DefaultViews         int `json:"default_views"`
@@ -268,14 +273,14 @@ type reserveBody struct {
 }
 
 // serverLimits reads the instance limits; it creates nothing and needs no session.
-func (c *client) serverLimits(ctx context.Context) (limits, error) {
+func (c *Client) serverLimits(ctx context.Context) (limits, error) {
 	var out limits
 	err := c.do(ctx, http.MethodGet, "/limits", nil, nil, &out)
 	return out, err
 }
 
 // reserveSecret creates a pending record (§3.1 step 1).
-func (c *client) reserveSecret(ctx context.Context, views, expirySeconds int) (secretReservation, error) {
+func (c *Client) reserveSecret(ctx context.Context, views, expirySeconds int) (secretReservation, error) {
 	var out secretReservation
 	err := c.do(ctx, http.MethodPost, "/secrets", nil, reserveBody{Views: views, ExpirySeconds: expirySeconds}, &out)
 	return out, err
@@ -283,28 +288,53 @@ func (c *client) reserveSecret(ctx context.Context, views, expirySeconds int) (s
 
 // completeSecret uploads the token hashes, the metadata and the envelope
 // (§3.1 steps 3 and 5).
-func (c *client) completeSecret(ctx context.Context, idText string, creatorToken []byte, body completeSecretBody) error {
+func (c *Client) completeSecret(ctx context.Context, idText string, creatorToken []byte, body completeSecretBody) error {
 	return c.do(ctx, http.MethodPut, "/secrets/"+idText, creatorToken, body, nil)
 }
 
 // secretMeta reads the public metadata with the lookup token (§5).
-func (c *client) secretMeta(ctx context.Context, idText string, lookupToken []byte) (secretMeta, error) {
+func (c *Client) secretMeta(ctx context.Context, idText string, lookupToken []byte) (secretMeta, error) {
 	var out secretMeta
 	err := c.do(ctx, http.MethodGet, "/secrets/"+idText+"/meta", lookupToken, nil, &out)
 	return out, err
 }
 
+// secretRead is one spent view: the envelope plus the views left (§5).
+type secretRead struct {
+	envelope  []byte
+	viewsLeft int
+}
+
 // readSecret spends one view and returns the envelope (§5).
-func (c *client) readSecret(ctx context.Context, idText string, readToken []byte) ([]byte, error) {
+func (c *Client) readSecret(ctx context.Context, idText string, readToken []byte) (secretRead, error) {
 	var out readResponse
 	if err := c.do(ctx, http.MethodPost, "/secrets/"+idText+"/read", readToken, nil, &out); err != nil {
-		return nil, err
+		return secretRead{}, err
 	}
 	envelope, err := b64uDecode(out.Envelope)
 	if err != nil {
-		return nil, errors.New("the server sent an envelope that is not base64url")
+		return secretRead{}, errors.New("the server sent an envelope that is not base64url")
 	}
-	return envelope, nil
+	return secretRead{envelope: envelope, viewsLeft: out.ViewsLeft}, nil
+}
+
+// statusResponse is the answer of GET /api/secrets/{id}/status (§3.7).
+type statusResponse struct {
+	State       string `json:"state"`
+	ViewsLeft   int    `json:"views_left"`
+	ViewsTotal  int    `json:"views_total"`
+	CreatedAt   string `json:"created_at"`
+	ExpiresAt   string `json:"expires_at"`
+	FirstReadAt string `json:"first_read_at"`
+	BurnedAt    string `json:"burned_at"`
+}
+
+// status reads the receipt with the manage token (§3.7). It never returns the
+// envelope, the server share or any metadata.
+func (c *Client) status(ctx context.Context, idText string, manageToken []byte) (statusResponse, error) {
+	var out statusResponse
+	err := c.do(ctx, http.MethodGet, "/secrets/"+idText+"/status", manageToken, nil, &out)
+	return out, err
 }
 
 // --- Requests (§4, §5) -----------------------------------------------------
@@ -343,20 +373,20 @@ type requestReadResponse struct {
 }
 
 // reserveRequest creates a pending request record (§4.2).
-func (c *client) reserveRequest(ctx context.Context) (requestReservation, error) {
+func (c *Client) reserveRequest(ctx context.Context) (requestReservation, error) {
 	var out requestReservation
 	err := c.do(ctx, http.MethodPost, "/requests", nil, nil, &out)
 	return out, err
 }
 
 // completeRequest publishes the public key and both token hashes (§4.2).
-func (c *client) completeRequest(ctx context.Context, idText string, creatorToken []byte, body completeRequestBody) error {
+func (c *Client) completeRequest(ctx context.Context, idText string, creatorToken []byte, body completeRequestBody) error {
 	return c.do(ctx, http.MethodPut, "/requests/"+idText, creatorToken, body, nil)
 }
 
 // requestKey fetches the X-Wing public key with the respond token (§4.2). The
 // caller must verify it against the H(pk) of the public link.
-func (c *client) requestKey(ctx context.Context, idText string, respondToken []byte) ([]byte, error) {
+func (c *Client) requestKey(ctx context.Context, idText string, respondToken []byte) ([]byte, error) {
 	var out requestKeyResponse
 	if err := c.do(ctx, http.MethodGet, "/requests/"+idText, respondToken, nil, &out); err != nil {
 		return nil, err
@@ -369,7 +399,7 @@ func (c *client) requestKey(ctx context.Context, idText string, respondToken []b
 }
 
 // sendResponse uploads the first response (§4.3); later writes are not found.
-func (c *client) sendResponse(ctx context.Context, idText string, respondToken, envelope []byte) error {
+func (c *Client) sendResponse(ctx context.Context, idText string, respondToken, envelope []byte) error {
 	body := struct {
 		Envelope string `json:"envelope"`
 	}{Envelope: b64u(envelope)}
@@ -377,7 +407,7 @@ func (c *client) sendResponse(ctx context.Context, idText string, respondToken, 
 }
 
 // readResponse spends the request's single view and returns the envelope (§5).
-func (c *client) readResponse(ctx context.Context, idText string, readToken []byte) ([]byte, error) {
+func (c *Client) readResponse(ctx context.Context, idText string, readToken []byte) ([]byte, error) {
 	var out requestReadResponse
 	if err := c.do(ctx, http.MethodPost, "/requests/"+idText+"/read", readToken, nil, &out); err != nil {
 		return nil, err

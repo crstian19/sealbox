@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/crstian19/sealbox/internal/store"
+
+	"github.com/crstian19/sealbox/internal/client"
 )
 
 // TestOpenIsUniformlyNotFound proves every unreachable state prints the same
@@ -69,7 +71,7 @@ func TestOpenBadLinks(t *testing.T) {
 			if res.err == nil {
 				t.Fatalf("open of %q succeeded", tt.link)
 			}
-			if !errors.Is(res.err, errInvalidLink) {
+			if !errors.Is(res.err, client.ErrInvalidLink) {
 				t.Fatalf("error = %v, want a link error", res.err)
 			}
 			if !strings.Contains(res.err.Error(), tt.want) {
@@ -92,8 +94,8 @@ func TestOpenRefusesPlainHTTPToAnotherHost(t *testing.T) {
 	if res.err == nil {
 		t.Fatal("open over plain HTTP to a public host succeeded")
 	}
-	if ExitCode(res.err) != ExitUsage {
-		t.Fatalf("exit code = %d, want %d", ExitCode(res.err), ExitUsage)
+	if code, exit := client.Classify(res.err); code != client.CodePlainHTTP || exit != client.ExitRefused {
+		t.Fatalf("classify = %s/%d, want %s/%d", code, exit, client.CodePlainHTTP, client.ExitRefused)
 	}
 	if !strings.Contains(res.err.Error(), "plain HTTP") {
 		t.Fatalf("error = %q, want it to explain the HTTP refusal", res.err)

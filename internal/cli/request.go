@@ -1,13 +1,19 @@
 package cli
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/crstian19/sealbox/internal/suite2"
+	"github.com/crstian19/sealbox/internal/client"
 )
+
+// requestJSON is the result object of `request --json`.
+type requestJSON struct {
+	PublicLink  string `json:"public_link"`
+	PrivateLink string `json:"private_link"`
+	ExpiresAt   string `json:"expires_at"`
+}
 
 // requestCmd creates a request-a-secret record (§4.2) and prints both links.
 func (a *app) requestCmd() *cobra.Command {
@@ -22,8 +28,11 @@ func (a *app) requestCmd() *cobra.Command {
   private  open it to read the answer. It is stored nowhere else: save it now.
 
 Only the public key reaches the server; the private link carries the request
-master M, which never leaves this machine.`,
-		Args: cobra.NoArgs,
+master M, which never leaves this machine. Without --json the public link goes
+to stdout and both links go to stderr with their labels.`,
+		Example: `  sealbox-cli request --server https://sealbox.example --ttl 48h
+  sealbox-cli request --json --ttl 48h >> requests.json`,
+		Args: usageArgs(cobra.NoArgs),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.request(cmd, ttl)
 		},
@@ -34,85 +43,40 @@ master M, which never leaves this machine.`,
 
 // request runs the requester side of suite 2.
 func (a *app) request(cmd *cobra.Command, ttl time.Duration) error {
-	ctx := cmd.Context()
-	server, err := a.serverURL("")
+	svc, err := a.service("")
 	if err != nil {
 		return err
 	}
-	cl := a.apiClient(server)
-	res, err := cl.reserveRequest(ctx)
+	res, err := svc.Request(cmd.Context(), ttl)
 	if err != nil {
 		return err
 	}
-	ttlSeconds, err := requestTTL(ttl, res.Limits)
-	if err != nil {
-		return err
-	}
-	id, err := decodeID(res.ID)
-	if err != nil {
-		return fmt.Errorf("the server sent a bad id: %w", err)
-	}
-	creatorToken, err := decodeToken(res.CreatorToken)
-	if err != nil {
-		return fmt.Errorf("the server sent a bad creator token: %w", err)
-	}
-	m, err := randomKey()
-	if err != nil {
-		return err
-	}
-	keys, err := suite2.DeriveKeys(m, id)
-	if err != nil {
-		return fmt.Errorf("derive the request keys: %w", err)
-	}
-	readHash := suite2.TokenHash(keys.ReadToken)
-	respondHash := suite2.TokenHash(keys.RespondToken)
-	err = cl.completeRequest(ctx, res.ID, creatorToken, completeRequestBody{
-		PK:          b64u(keys.PublicKey),
-		ReadHash:    b64u(readHash[:]),
-		RespondHash: b64u(respondHash[:]),
-		TTLSeconds:  ttlSeconds,
-	})
-	if err != nil {
-		return err
-	}
-	public, private, err := requestLinkURLs(server, res.ID, keys.HPK[:], keys.R, m)
-	if err != nil {
-		return err
-	}
+	return a.result(cmd, requestJSON{
+		PublicLink:  res.PublicLink,
+		PrivateLink: res.PrivateLink,
+		ExpiresAt:   timeText(res.ExpiresAt),
+	}, func() error { return a.printRequest(cmd, res) })
+}
 
-	// The public link pipes; the private link is a capability that exists only
-	// here, so it goes to stderr with its warning.
-	if err := line(cmd.OutOrStdout(), public); err != nil {
-		return fmt.Errorf("write the public link: %w", err)
+// printRequest is the text form of request: the public link pipes, the private
+// link is a capability that exists only here, so it goes to stderr with its
+// warning.
+func (a *app) printRequest(cmd *cobra.Command, res client.RequestResult) error {
+	if err := line(cmd.OutOrStdout(), res.PublicLink); err != nil {
+		return err
 	}
-	err = lines(cmd.ErrOrStderr(),
+	err := lines(cmd.ErrOrStderr(),
 		"",
 		"Public link (send it to whoever has the secret):",
-		public,
+		res.PublicLink,
 		"",
 		"Private link (open it to read the answer):",
-		private,
+		res.PrivateLink,
 		"",
 		"The private link is stored nowhere else: save it now, or the answer is lost.",
 	)
 	if err != nil {
-		return fmt.Errorf("write the links: %w", err)
+		return err
 	}
 	return nil
-}
-
-// requestTTL turns --ttl into whole seconds and checks it against the server
-// limits (§4.3). Zero means the server default.
-func requestTTL(d time.Duration, lim requestLimits) (int, error) {
-	if d == 0 {
-		return 0, nil
-	}
-	if d < time.Second || d%time.Second != 0 {
-		return 0, usageErrorf("--ttl must be at least 1s and a whole number of seconds")
-	}
-	secs := int(d / time.Second)
-	if lim.MaxTTLSeconds > 0 && secs > lim.MaxTTLSeconds {
-		return 0, usageErrorf("--ttl must be at most %s", time.Duration(lim.MaxTTLSeconds)*time.Second)
-	}
-	return secs, nil
 }

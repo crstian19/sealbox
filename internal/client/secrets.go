@@ -1,0 +1,384 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/crstian19/sealbox/internal/suite1"
+)
+
+// This file is the link flow (suite 1): share a text secret, open it once, and
+// read the status of a secret with its manage link. Every derivation is the
+// one of the protocol spec §3; nothing here trusts the server.
+
+// PasswordFunc supplies a password when one is needed. The terminal client
+// asks on /dev/tty or reads --password-file; the MCP server uses the password
+// the model passed. It is never called when no password is needed, so a
+// command without a password never fails on a missing terminal.
+type PasswordFunc func() (string, error)
+
+// ShareOptions is one share request.
+type ShareOptions struct {
+	// Text is the secret, verbatim (§3.1).
+	Text string
+	// Views is how many times the link can be opened; 0 means the server
+	// default.
+	Views int
+	// Expiry is how long the link stays valid; 0 means the server default.
+	Expiry time.Duration
+	// Protect mixes a password into the link key (§3.3), read through Password.
+	Protect bool
+	// Password is where a password comes from when Protect is set. nil, or a
+	// function that returns ErrNoPrompt, fails before the record is reserved.
+	Password PasswordFunc
+	// Manage also returns the manage link (status and burn, §3.7).
+	Manage bool
+}
+
+// ShareResult is what one share request produced.
+type ShareResult struct {
+	// Link is the one-time link: https://host/s/<id>#1.<b64u(K)> (§3.2).
+	Link string
+	// ManageLink is the manage link, only when ShareOptions.Manage asked for
+	// it. It can read the status and burn the secret, never its content.
+	ManageLink string
+	// ExpiresAt is when the link stops working, as the server computes it
+	// (now plus the requested expiry, or its default).
+	ExpiresAt time.Time
+	// Views is the view count the server accepted.
+	Views int
+}
+
+// Share reserves a record, encrypts the text with a fresh key and uploads only
+// ciphertext (§3.1).
+func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error) {
+	text := o.Text
+	if strings.TrimSpace(text) == "" {
+		return ShareResult{}, Usagef("the secret is empty: pass --text, --text-file or pipe the text on stdin")
+	}
+	lim, err := c.serverLimits(ctx)
+	if err != nil {
+		return ShareResult{}, err
+	}
+	if err := validateViews(o.Views, lim); err != nil {
+		return ShareResult{}, err
+	}
+	expirySeconds, err := expirySeconds(o.Expiry, lim)
+	if err != nil {
+		return ShareResult{}, err
+	}
+	if lim.MaxTextBytes > 0 && len(text) > lim.MaxTextBytes {
+		return ShareResult{}, Usagef("the text is %d bytes and this server accepts at most %d", len(text), lim.MaxTextBytes)
+	}
+
+	// A password is mixed into the root key (§3.3), so a wrong password is
+	// simply a wrong read token and the server cannot test it offline. It is
+	// asked before the reservation so an aborted prompt leaves no pending
+	// record behind.
+	desc := suite1.KDFDesc{}
+	var pw []byte
+	if o.Protect {
+		if o.Password == nil {
+			return ShareResult{}, ErrNoPrompt
+		}
+		pass, passErr := o.Password()
+		if passErr != nil {
+			return ShareResult{}, passErr
+		}
+		if pass == "" {
+			return ShareResult{}, Usagef("the password cannot be empty")
+		}
+		pw = []byte(pass)
+		salt, saltErr := randomBytes(suite1.SaltSize)
+		if saltErr != nil {
+			return ShareResult{}, saltErr
+		}
+		desc = suite1.DefaultKDF(salt)
+	}
+
+	res, err := c.reserveSecret(ctx, o.Views, expirySeconds)
+	if err != nil {
+		return ShareResult{}, err
+	}
+	id, err := decodeID(res.ID)
+	if err != nil {
+		return ShareResult{}, fmt.Errorf("the server sent a bad id: %w", err)
+	}
+	creatorToken, err := decodeToken(res.CreatorToken)
+	if err != nil {
+		return ShareResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
+	}
+	k, err := randomKey()
+	if err != nil {
+		return ShareResult{}, err
+	}
+	keys, err := suite1.DeriveKeys(k, id, pw, desc)
+	if err != nil {
+		return ShareResult{}, fmt.Errorf("derive the keys: %w", err)
+	}
+	payload, err := suite1.MarshalPayload(suite1.Payload{Kind: suite1.KindText, Text: text})
+	if err != nil {
+		return ShareResult{}, fmt.Errorf("encode the payload: %w", err)
+	}
+	envelope, err := suite1.Seal(keys.EncKey, id, desc, payload)
+	if err != nil {
+		return ShareResult{}, fmt.Errorf("encrypt the secret: %w", err)
+	}
+
+	lookupHash := suite1.TokenHash(keys.LookupToken)
+	readHash := suite1.TokenHash(keys.ReadToken)
+	body := completeSecretBody{
+		LookupHash: b64u(lookupHash[:]),
+		ReadHash:   b64u(readHash[:]),
+		Envelope:   b64u(envelope),
+	}
+	if desc.Set() {
+		body.KDF = &kdfBody{
+			MKiB: desc.MemoryKiB,
+			T:    desc.Time,
+			P:    desc.Threads,
+			Salt: b64u(desc.Salt),
+		}
+	}
+	if err := c.completeSecret(ctx, res.ID, creatorToken, body); err != nil {
+		return ShareResult{}, err
+	}
+
+	out := ShareResult{
+		Link:      secretLinkURL(c.base, res.ID, k),
+		ExpiresAt: effectiveExpiry(o.Expiry, lim),
+		Views:     effectiveViews(o.Views, lim),
+	}
+	if o.Manage {
+		out.ManageLink = manageLinkURL(c.base, res.ID, res.ManageToken)
+	}
+	return out, nil
+}
+
+// effectiveViews is the view count the server accepts for a request: the one
+// asked for, or its default (§9). It mirrors what reserve does, so the caller
+// can report it without another call.
+func effectiveViews(views int, lim limits) int {
+	if views != 0 {
+		return views
+	}
+	return lim.DefaultViews
+}
+
+// effectiveExpiry is when the record the server just reserved expires, as the
+// server computes it.
+func effectiveExpiry(d time.Duration, lim limits) time.Time {
+	if d == 0 {
+		d = time.Duration(lim.DefaultExpirySeconds) * time.Second
+	}
+	return time.Now().Add(d).UTC().Truncate(time.Second)
+}
+
+// OpenOptions is one open request.
+type OpenOptions struct {
+	// Link is the one-time link, with its key after #.
+	Link string
+	// Password is where a password comes from when the secret has one. nil
+	// fails a protected secret with ErrNoPrompt before it spends a view.
+	Password PasswordFunc
+}
+
+// OpenResult is what one read produced.
+type OpenResult struct {
+	// Text is the secret, exactly as it was sealed.
+	Text string
+	// ViewsLeft is how many views remain after this one.
+	ViewsLeft int
+}
+
+// Open reads a secret link once and decrypts it (§3.2, §6.1).
+func (c *Client) Open(ctx context.Context, o OpenOptions) (OpenResult, error) {
+	l, err := parseSecretLink(o.Link)
+	if err != nil {
+		return OpenResult{}, err
+	}
+	if l.origin != c.base {
+		return OpenResult{}, ErrWrongHost
+	}
+
+	// The lookup token depends only on K, so the metadata (and the decision to
+	// ask for a password) costs no view (§3.3).
+	lookup, err := suite1.LookupToken(l.key, l.idBytes)
+	if err != nil {
+		return OpenResult{}, fmt.Errorf("derive the lookup token: %w", err)
+	}
+	meta, err := c.secretMeta(ctx, l.id, lookup)
+	if err != nil {
+		return OpenResult{}, err
+	}
+	desc, err := meta.kdfDesc()
+	if err != nil {
+		return OpenResult{}, err
+	}
+	// Text secrets only: attachments need a file sink this client does not
+	// have, and refusing before `read` spends no view (§3.6).
+	if len(meta.Files) > 0 {
+		return OpenResult{}, Errorf(CodeRefused,
+			"this secret has file attachments: open the link in a web browser")
+	}
+	var pw []byte
+	if desc.Set() {
+		if o.Password == nil {
+			return OpenResult{}, ErrNoPrompt
+		}
+		pass, passErr := o.Password()
+		if passErr != nil {
+			return OpenResult{}, passErr
+		}
+		if pass == "" {
+			return OpenResult{}, Usagef("the password cannot be empty")
+		}
+		pw = []byte(pass)
+	}
+	keys, err := suite1.DeriveKeys(l.key, l.idBytes, pw, desc)
+	if err != nil {
+		return OpenResult{}, fmt.Errorf("derive the keys: %w", err)
+	}
+	read, err := c.readSecret(ctx, l.id, keys.ReadToken)
+	if err != nil {
+		return OpenResult{}, err
+	}
+	plaintext, err := suite1.Open(keys.EncKey, l.idBytes, desc, read.envelope)
+	if err != nil {
+		return OpenResult{}, errors.New("the secret could not be decrypted: " +
+			"the key is wrong or the ciphertext was tampered with")
+	}
+	payload, err := suite1.UnmarshalPayload(plaintext)
+	if err != nil {
+		return OpenResult{}, errors.New("the decrypted secret is malformed")
+	}
+	if payload.Kind != suite1.KindText {
+		return OpenResult{}, Errorf(CodeRefused,
+			"this secret has file attachments: open the link in a web browser")
+	}
+	return OpenResult{Text: payload.Text, ViewsLeft: read.viewsLeft}, nil
+}
+
+// SecretStatus is the receipt of a secret (§3.7): state, views and timestamps. It
+// never carries the envelope, the server share or any metadata.
+type SecretStatus struct {
+	// State is the lifecycle state: pending, ready, read, burned or expired.
+	State string
+	// ViewsLeft is the views remaining.
+	ViewsLeft int
+	// ViewsTotal is the declared view count.
+	ViewsTotal int
+	// CreatedAt is when the record was reserved.
+	CreatedAt time.Time
+	// ExpiresAt is the original expiry.
+	ExpiresAt time.Time
+	// FirstReadAt is the first successful read, zero if unread.
+	FirstReadAt time.Time
+	// BurnedAt is when the record was burned, zero if not burned.
+	BurnedAt time.Time
+}
+
+// Status reads the status of a secret from its manage link (§3.7). The manage
+// token authorises status and burn only: this can never read the content.
+func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, error) {
+	l, err := parseManageLink(manageLink)
+	if err != nil {
+		return SecretStatus{}, err
+	}
+	if l.origin != c.base {
+		return SecretStatus{}, ErrWrongHost
+	}
+	raw, err := c.status(ctx, l.id, l.manage)
+	if err != nil {
+		return SecretStatus{}, err
+	}
+	out := SecretStatus{
+		State:      raw.State,
+		ViewsLeft:  raw.ViewsLeft,
+		ViewsTotal: raw.ViewsTotal,
+	}
+	if out.CreatedAt, err = parseTime(raw.CreatedAt); err != nil {
+		return SecretStatus{}, err
+	}
+	if out.ExpiresAt, err = parseTime(raw.ExpiresAt); err != nil {
+		return SecretStatus{}, err
+	}
+	if out.FirstReadAt, err = parseTime(raw.FirstReadAt); err != nil {
+		return SecretStatus{}, err
+	}
+	if out.BurnedAt, err = parseTime(raw.BurnedAt); err != nil {
+		return SecretStatus{}, err
+	}
+	return out, nil
+}
+
+// parseTime parses an RFC 3339 timestamp; the empty string is the zero time,
+// which is how the API says "never" (not created, not read, not burned).
+func parseTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, errors.New("the server sent a timestamp the client does not understand")
+	}
+	return t.UTC(), nil
+}
+
+// kdfDesc turns the metadata KDF description into a suite1 one and validates
+// it before any expensive work, so a malicious server cannot exhaust memory
+// (§3.3).
+func (m secretMeta) kdfDesc() (suite1.KDFDesc, error) {
+	if m.KDF == nil {
+		return suite1.KDFDesc{}, nil
+	}
+	salt, err := b64uDecode(m.KDF.Salt)
+	if err != nil {
+		return suite1.KDFDesc{}, errors.New("the server sent invalid Argon2 metadata")
+	}
+	d := suite1.KDFDesc{
+		MemoryKiB: m.KDF.MKiB,
+		Time:      m.KDF.T,
+		Threads:   m.KDF.P,
+		Salt:      salt,
+	}
+	if err := d.Validate(); err != nil {
+		return suite1.KDFDesc{}, fmt.Errorf("the server sent Argon2 parameters outside the accepted range: %w", err)
+	}
+	return d, nil
+}
+
+// validateViews checks a view count against the server limits (§9). Zero means
+// the server default; a limit of zero means the server did not report one.
+func validateViews(views int, lim limits) error {
+	if views == 0 {
+		return nil
+	}
+	if views < 1 {
+		return Usagef("--views must be at least 1")
+	}
+	if lim.MaxViews > 0 && views > lim.MaxViews {
+		return Usagef("--views must be at most %d", lim.MaxViews)
+	}
+	return nil
+}
+
+// expirySeconds turns an expiry into whole seconds and checks it against the
+// server limits (§9). Zero means the server default.
+func expirySeconds(d time.Duration, lim limits) (int, error) {
+	if d == 0 {
+		return 0, nil
+	}
+	if d < time.Second || d%time.Second != 0 {
+		return 0, Usagef("--expiry must be at least 1s and a whole number of seconds")
+	}
+	secs := int(math.Ceil(d.Seconds()))
+	if lim.MaxExpirySeconds > 0 && secs > lim.MaxExpirySeconds {
+		return 0, Usagef("--expiry must be at most %s", time.Duration(lim.MaxExpirySeconds)*time.Second)
+	}
+	return secs, nil
+}

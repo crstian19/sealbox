@@ -1,4 +1,4 @@
-package cli
+package client
 
 import (
 	"encoding/hex"
@@ -11,9 +11,9 @@ import (
 )
 
 // The shared vectors of testdata/vectors (§7) pin what the browser derives and
-// seals. Running them through the CLI link parsers and the CLI derivation path
-// proves the two clients agree, which is the whole point of the CLI: it is the
-// client that does not trust the served JavaScript.
+// seals. Running them through the client link parsers and the derivation path proves the
+// two clients agree, which is the whole point of this client: it is the one that
+// does not trust the served JavaScript.
 
 // kdfVector is the KDF description of a link vector; salt is hex.
 type kdfVector struct {
@@ -37,7 +37,7 @@ type linkVector struct {
 }
 
 // TestLinkVectorsProveBrowserAgreement opens every browser-side link vector
-// through the CLI: the link is built and parsed by the CLI, the tokens must
+// through the client: the link is built and parsed by it, the tokens must
 // hash to what the vector pins, and the vector envelope must decrypt.
 func TestLinkVectorsProveBrowserAgreement(t *testing.T) {
 	var vectors []linkVector
@@ -55,7 +55,7 @@ func TestLinkVectorsProveBrowserAgreement(t *testing.T) {
 				t.Fatalf("parse the link: %v", err)
 			}
 			if string(l.idBytes) != string(id) || string(l.key) != string(k) {
-				t.Fatal("the CLI parsed a different key or id than the vector")
+				t.Fatal("the client parsed a different key or id than the vector")
 			}
 
 			desc := suite1.KDFDesc{}
@@ -109,8 +109,8 @@ type requestVector struct {
 }
 
 // TestRequestVectorsProveBrowserAgreement parses both links of every request
-// vector through the CLI and decrypts the browser-sealed envelope, so the
-// fragments the browser builds and the CLI builds cannot drift apart.
+// vector through the client and decrypts the browser-sealed envelope, so the
+// fragments the browser builds and the client builds cannot drift apart.
 func TestRequestVectorsProveBrowserAgreement(t *testing.T) {
 	var vectors []requestVector
 	readVectors(t, "../../testdata/vectors/v1/request.json", &vectors)

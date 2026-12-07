@@ -3,32 +3,22 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/crstian19/sealbox/internal/secret"
-	"github.com/crstian19/sealbox/internal/server"
-	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/client"
+	"github.com/crstian19/sealbox/internal/client/clienttest"
 )
 
-// The tests run the commands against the real API: server.New with the
-// in-memory store, exactly like the server tests do, so the CLI talks to the
-// real huma handlers, the real token scheme and the real uniform 404.
-
-// realClock is a plain clock for the in-memory stores.
-type realClock struct{}
-
-func (realClock) Now() time.Time { return time.Now() }
-
-// spaStub keeps every non-API path out of the way.
-var spaStub = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+// The tests run the commands against the real API (clienttest mounts the real
+// handlers with the in-memory stores), so the CLI talks to the real token
+// scheme and the real uniform 404.
 
 // testServer is one instance of the real stack behind httptest.
 type testServer struct {
@@ -40,38 +30,17 @@ type testServer struct {
 	requests atomic.Int64
 }
 
-// newTestServer mounts server.New with the memory stores and the spec limits.
+// newTestServer mounts the real API and counts what the CLI sends.
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
-	clock := realClock{}
-	secretCfg := &secret.Config{
-		MaxTextBytes:  65536,
-		DefaultViews:  1,
-		MaxViews:      100,
-		DefaultExpiry: 24 * time.Hour,
-		MaxExpiry:     7 * 24 * time.Hour,
-	}
-	requestCfg := &secret.RequestConfig{
-		MaxTextBytes: 65536,
-		DefaultTTL:   7 * 24 * time.Hour,
-		MaxTTL:       30 * 24 * time.Hour,
-	}
-	h := server.New(server.Deps{
-		Logger:        slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		SPA:           spaStub,
-		Store:         store.NewMemory(clock),
-		SecretConfig:  secretCfg,
-		RequestStore:  store.NewRequestMemory(clock),
-		RequestConfig: requestCfg,
-	})
-
+	h := clienttest.NewHandler()
 	ts := &testServer{}
 	counter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ts.requests.Add(1)
 		if r.Method == http.MethodPut {
 			ts.puts.Add(1)
 		}
-		h.Public.ServeHTTP(w, r)
+		h.ServeHTTP(w, r)
 	})
 	ts.Server = httptest.NewServer(counter)
 	t.Cleanup(ts.Close)
@@ -146,7 +115,7 @@ func (e *testEnv) share(text string, extra ...string) string {
 // error every 404 maps to (§5), printed on stderr with nothing on stdout.
 func (e *testEnv) wantsNotFound(res result, what string) {
 	e.t.Helper()
-	if !errors.Is(res.err, errNotFound) {
+	if !errors.Is(res.err, client.ErrNotFound) {
 		e.t.Fatalf("%s error = %v, want the uniform not found", what, res.err)
 	}
 	if !strings.Contains(strings.ToLower(res.stderr), "not found") {
@@ -197,4 +166,10 @@ func (e *testEnv) getStatus(path, manageToken string) string {
 		e.t.Fatalf("status = %d, body = %s", resp.StatusCode, body)
 	}
 	return string(body)
+}
+
+// b64u encodes x as unpadded base64url, the only encoding sealbox uses on the
+// wire (§2). The tests build links and tokens with it.
+func b64u(x []byte) string {
+	return base64.RawURLEncoding.EncodeToString(x)
 }

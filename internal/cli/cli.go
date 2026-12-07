@@ -1,41 +1,35 @@
 // Package cli implements the sealbox terminal client: share, open, request,
-// respond and answer.
+// respond, answer and mcp.
 //
-// It uses internal/suite1 and internal/suite2 for every derivation and
-// envelope, so the protocol lives in exactly one place (the protocol spec); this
-// package only wraps the API calls of §5 and the link formats of §3.2, §3.7
-// and §4.2. The CLI is the sealbox client that does not trust the JavaScript
-// the server sends (threat model, accepted limitations).
+// The command layer is thin on purpose: every flow lives in internal/client,
+// which the MCP server uses too, so the two agent surfaces cannot disagree
+// about a derivation. What belongs here is the agent contract of the README
+// ("Use with AI agents"): the --json envelope, the exit codes, where a
+// password may come from, and help texts written for a model reading them.
 //
-// Nothing but the secret is ever written to stdout, so `open` and `answer`
-// pipe. Everything else, including errors, goes to stderr.
+// Nothing but the answer is ever written to stdout without --json, so `open`
+// and `answer` pipe. Everything else, including errors, goes to stderr.
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 
 	"charm.land/fang/v2"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
+
+	"github.com/crstian19/sealbox/internal/client"
 )
 
-// Exit codes. 2 is the conventional usage error; every runtime failure is 1.
-const (
-	// ExitOK is returned when the command succeeded.
-	ExitOK = 0
-	// ExitFailure is returned for every runtime failure.
-	ExitFailure = 1
-	// ExitUsage is returned when the arguments or the environment are wrong.
-	ExitUsage = 2
-)
-
-// maxTextInput bounds what the CLI reads from stdin or --text. The server
+// maxTextInput bounds what the CLI reads from stdin or --text-file. The server
 // enforces its own, lower limit (SEALBOX_MAX_TEXT_BYTES, 64 KiB by default);
 // this only stops a runaway pipe before it fills memory.
 const maxTextInput = 1 << 20
@@ -46,7 +40,8 @@ const maxTextInput = 1 << 20
 type Options struct {
 	// Stdin is where the secret text and answers are read from.
 	Stdin io.Reader
-	// Stdout carries the secret and the links that are meant to be piped.
+	// Stdout carries the JSON envelope, the secret and the links that are
+	// meant to be piped.
 	Stdout io.Writer
 	// Stderr carries prompts, labels, warnings and errors.
 	Stderr io.Writer
@@ -61,19 +56,20 @@ type Options struct {
 }
 
 // Execute runs the CLI with args (without the program name) and returns the
-// error, if any; use ExitCode for the process status. fang prints the error on
-// stderr before returning it.
+// error, if any; use ExitCode for the process status. The error handler prints
+// it before returning: one JSON object on stdout with --json, one line on
+// stderr otherwise.
 func Execute(ctx context.Context, version string, args []string, opts Options) error {
+	// Decided before parsing, so even a bad flag is reported as JSON to a
+	// caller that asked for JSON.
+	jsonMode := wantsJSON(args)
 	a := newApp(opts)
+	a.version = version
 	root := a.rootCmd()
 	root.SetArgs(args)
-	handler := plainErrorHandler
-	if isTerminal(a.opts.Stderr) {
-		handler = fang.DefaultErrorHandler
-	}
 	return fang.Execute(ctx, root,
 		fang.WithVersion(version),
-		fang.WithErrorHandler(handler),
+		fang.WithErrorHandler(a.errorHandler(jsonMode)),
 		fang.WithNotifySignal(os.Interrupt),
 	)
 }
@@ -94,33 +90,22 @@ func isTerminal(w io.Writer) bool {
 // ExitCode maps an Execute error to the process exit code.
 func ExitCode(err error) int {
 	if err == nil {
-		return ExitOK
+		return client.ExitOK
 	}
-	var usage usageError
-	if errors.As(err, &usage) {
-		return ExitUsage
-	}
-	return ExitFailure
+	_, exit := classify(err)
+	return exit
 }
 
-// usageError marks a failure caused by the arguments or the environment, so
-// the process exits 2 instead of 1.
-type usageError struct{ err error }
-
-func (e usageError) Error() string { return e.err.Error() }
-
-func (e usageError) Unwrap() error { return e.err }
-
-// usageErrorf builds a usageError without wrapping.
-func usageErrorf(format string, args ...any) error {
-	return usageError{err: fmt.Errorf(format, args...)}
-}
-
-// app carries the injected dependencies and the --server flag.
+// app carries the injected dependencies and the flags of one invocation.
 type app struct {
 	opts   Options
 	getenv func(string) string
+	// json is the --json flag of this invocation.
+	json bool
+	// server is the --server flag of this invocation.
 	server string
+	// version is what the binary reports (--version, MCP implementation).
+	version string
 }
 
 // newApp fills the zero Options with the real process.
@@ -145,7 +130,7 @@ func newApp(opts Options) *app {
 func (a *app) rootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "sealbox-cli",
-		Short: "Share one-time secrets from the terminal",
+		Short: "Share one-time secrets from the terminal, built to be driven by an agent",
 		Long: `sealbox-cli talks to a sealbox server (the protocol spec) without trusting the
 JavaScript it serves: every key is derived here, in Go.
 
@@ -154,21 +139,46 @@ JavaScript it serves: every key is derived here, in Go.
   request   create a request-a-secret link so someone can send you a secret
   respond   answer a request with a secret, from its public link
   answer    open the answer of your request, from its private link
+  mcp       run a Model Context Protocol server on stdio, for a model to use
 
-The secret text and the links meant for piping go to stdout; labels, prompts,
-warnings and errors go to stderr.`,
+Every command takes --json and then prints exactly one object on stdout:
+{"ok": true, "result": {...}} or {"ok": false, "error": {"code", "exit",
+"message"}}. Exit codes: 0 ok, 1 error, 2 usage, 5 not found, 6 refused,
+7 rate limited. Passwords never come from a flag value or the environment:
+use --password-file (mode 0600) or a prompt on the terminal, and with --json
+always pass --password-file (otherwise the command fails with no_prompt).
+
+Without --json the secret text and the links meant for piping go to stdout;
+labels, prompts, warnings and errors go to stderr.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		Args:          usageArgs(cobra.NoArgs),
+		RunE:          missingSubcommand,
 	}
 	root.SetOut(a.opts.Stdout)
 	root.SetErr(a.opts.Stderr)
+	root.PersistentFlags().BoolVar(&a.json, "json", false,
+		"print one JSON object on stdout: {\"ok\": true, \"result\": {...}} or {\"ok\": false, \"error\": {...}}")
 	root.PersistentFlags().StringVar(&a.server, "server", "",
-		"server URL (default $"+envServer+", or the link's own origin)")
+		"server URL (default $"+client.EnvServer+", or the link's own origin)")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return usageError{err: sanitizeFlagError(err)}
+		return client.Usagef("%v", sanitizeFlagError(err))
 	})
 	root.AddCommand(a.shareCmd(), a.openCmd(), a.requestCmd(), a.respondCmd(), a.answerCmd())
 	return root
+}
+
+// missingSubcommand makes the CLI without a subcommand (or with an unknown
+// one) a usage error with the stable JSON shape, instead of printing help and
+// exiting 0. It prints no help text: stdout has to be one JSON document when
+// the caller asked for JSON, and the error already says where to look.
+func missingSubcommand(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return client.Usagef("unknown subcommand %q for %q: run `%s --help`",
+			args[0], cmd.CommandPath(), cmd.CommandPath())
+	}
+	return client.Usagef("missing subcommand for %q: run `%s --help`",
+		cmd.CommandPath(), cmd.CommandPath())
 }
 
 // sanitizeFlagError keeps a mistyped --password value out of the error: the
@@ -176,9 +186,20 @@ warnings and errors go to stderr.`,
 // process list and in shell history.
 func sanitizeFlagError(err error) error {
 	if strings.Contains(err.Error(), `for "--password" flag`) {
-		return errors.New("--password takes no value: the password is asked on the terminal, without echo")
+		return errors.New("--password takes no value: the password comes from --password-file or a terminal prompt")
 	}
 	return err
+}
+
+// usageArgs wraps a cobra argument validator so its errors carry the usage
+// code of the contract.
+func usageArgs(v cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := v(cmd, args); err != nil {
+			return client.Usagef("%v", err)
+		}
+		return nil
+	}
 }
 
 // linkArg requires exactly one positional argument, the link.
@@ -188,9 +209,9 @@ func linkArg(command string) cobra.PositionalArgs {
 		case 1:
 			return nil
 		case 0:
-			return usageErrorf("%s needs a link argument", command)
+			return client.Usagef("%s needs a link argument", command)
 		default:
-			return usageErrorf("%s takes one link argument, not %d", command, len(args))
+			return client.Usagef("%s takes one link argument, not %d", command, len(args))
 		}
 	}
 }
@@ -220,20 +241,91 @@ func writeText(w io.Writer, text string) error {
 }
 
 // readText returns the text of a command: the --text value when the flag was
-// given, else everything on stdin, verbatim (a trailing newline is part of the
-// secret, so nothing is trimmed).
-func (a *app) readText(cmd *cobra.Command, flagValue string) (string, error) {
-	if cmd.Flags().Changed("text") {
-		return flagValue, nil
+// given, the --text-file content when that one was, else everything on stdin,
+// verbatim (a trailing newline is part of the secret, so nothing is trimmed).
+func (a *app) readText(cmd *cobra.Command, value, file string) (string, error) {
+	switch {
+	case cmd.Flags().Changed("text") && file != "":
+		return "", client.Usagef("--text and --text-file are exclusive: pass one of them")
+	case cmd.Flags().Changed("text"):
+		return value, nil
+	case file != "":
+		return readTextFile(file)
 	}
 	b, err := io.ReadAll(io.LimitReader(a.opts.Stdin, maxTextInput+1))
 	if err != nil {
 		return "", fmt.Errorf("read the text from stdin: %w", err)
 	}
 	if len(b) > maxTextInput {
-		return "", usageErrorf("the text is larger than %d bytes", maxTextInput)
+		return "", client.Usagef("the text is larger than %d bytes", maxTextInput)
 	}
 	return string(b), nil
+}
+
+// readTextFile reads a file named by --text-file, verbatim, with the same cap
+// as stdin.
+func readTextFile(path string) (string, error) {
+	f, err := os.Open(path) //nolint:gosec // the caller names the file it wants sealed
+	if err != nil {
+		return "", client.Usagef("cannot read --text-file %q: %v", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	b, err := io.ReadAll(io.LimitReader(f, maxTextInput+1))
+	if err != nil {
+		return "", fmt.Errorf("read --text-file %q: %w", path, err)
+	}
+	if len(b) > maxTextInput {
+		return "", client.Usagef("--text-file %q is larger than %d bytes", path, maxTextInput)
+	}
+	return string(b), nil
+}
+
+// passwordSource says where a password may come from. It is never argv or the
+// environment: an agent sets its own environment, and arguments end up in the
+// process list and in shell history.
+//
+// A --password-file is read here, before the command talks to the server, so an
+// unreadable or world-readable file fails without creating anything. With
+// --json the source never prompts: an agent cannot answer a terminal prompt, so
+// a needed password without a file is no_prompt (exit 2), not a command that
+// hangs.
+func (a *app) passwordSource(file string) (client.PasswordFunc, error) {
+	switch {
+	case file != "":
+		pw, err := readPasswordFile(file)
+		if err != nil {
+			return nil, err
+		}
+		return func() (string, error) { return pw, nil }, nil
+	case a.json:
+		return func() (string, error) { return "", client.ErrNoPrompt }, nil
+	default:
+		return func() (string, error) { return a.password("Password: ") }, nil
+	}
+}
+
+// readPasswordFile reads a password file. It refuses one that group or others
+// can read (the same rule ssh applies to private keys), because a password
+// other users can read is a mistake, not a secret.
+func readPasswordFile(path string) (string, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", client.Usagef("cannot read the password file %q: %v", path, err)
+	}
+	if !st.Mode().IsRegular() {
+		return "", client.Usagef("the password file %q is not a regular file", path)
+	}
+	if runtime.GOOS != "windows" {
+		if perm := st.Mode().Perm(); perm&0o077 != 0 {
+			return "", client.Usagef("the password file %q is readable by group or others (mode %04o): chmod 600 it",
+				path, perm)
+		}
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // the caller names their own password file
+	if err != nil {
+		return "", client.Usagef("cannot read the password file %q: %v", path, err)
+	}
+	return string(bytes.TrimRight(data, "\r\n")), nil
 }
 
 // password asks for a password without echo.
@@ -244,7 +336,7 @@ func (a *app) password(prompt string) (string, error) {
 			return "", err
 		}
 		if pw == "" {
-			return "", errors.New("the password cannot be empty")
+			return "", client.Usagef("the password cannot be empty")
 		}
 		return pw, nil
 	}
@@ -258,7 +350,7 @@ func readPassword(prompt string, stderr io.Writer) (string, error) {
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			return "", errors.New("a password is needed but there is no terminal to ask for it")
+			return "", client.ErrNoPrompt
 		}
 		return promptPassword(prompt, int(os.Stdin.Fd()), stderr)
 	}
@@ -270,7 +362,7 @@ func readPassword(prompt string, stderr io.Writer) (string, error) {
 // terminal named by fd without echo.
 func promptPassword(prompt string, fd int, stderr io.Writer) (string, error) {
 	if !term.IsTerminal(fd) {
-		return "", errors.New("a password is needed but there is no terminal to ask for it")
+		return "", client.ErrNoPrompt
 	}
 	if _, err := io.WriteString(stderr, prompt); err != nil {
 		return "", fmt.Errorf("write the prompt: %w", err)
@@ -281,7 +373,22 @@ func promptPassword(prompt string, fd int, stderr io.Writer) (string, error) {
 		return "", fmt.Errorf("read the password: %w", err)
 	}
 	if len(pw) == 0 {
-		return "", errors.New("the password cannot be empty")
+		return "", client.Usagef("the password cannot be empty")
 	}
 	return string(pw), nil
+}
+
+// service resolves the server URL and builds the client to talk to it.
+func (a *app) service(linkOrigin string) (*client.Client, error) {
+	raw := strings.TrimSpace(a.server)
+	if raw == "" {
+		raw = strings.TrimSpace(a.getenv(client.EnvServer))
+	}
+	if raw == "" {
+		raw = linkOrigin
+	}
+	if raw == "" {
+		return nil, client.Usagef("a server URL is required: pass --server or set %s", client.EnvServer)
+	}
+	return client.New(raw, a.opts.Client)
 }

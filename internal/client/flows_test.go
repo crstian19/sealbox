@@ -1,0 +1,149 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/crstian19/sealbox/internal/client/clienttest"
+)
+
+// newTestClient starts the real API and returns a client bound to it.
+func newTestClient(t *testing.T) *Client {
+	t.Helper()
+	ts := httptest.NewServer(clienttest.NewHandler())
+	t.Cleanup(ts.Close)
+	c, err := New(ts.URL, nil)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	return c
+}
+
+// TestShareStatusOpenStatus walks one secret through its whole life: reserved
+// and completed (ready), opened once (read), with the manage link never seeing
+// the content (§3.7).
+func TestShareStatusOpenStatus(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t)
+
+	shared, err := c.Share(ctx, ShareOptions{Text: "the launch code", Manage: true})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	if shared.ManageLink == "" {
+		t.Fatal("share without a manage link, but Manage was set")
+	}
+	if shared.Views != 1 {
+		t.Fatalf("views = %d, want the server default 1", shared.Views)
+	}
+	if d := time.Until(shared.ExpiresAt); d <= 0 || d > 24*time.Hour {
+		t.Fatalf("expires in %v, want the 24h server default", d)
+	}
+
+	st, err := c.Status(ctx, shared.ManageLink)
+	if err != nil {
+		t.Fatalf("status: %v", err)
+	}
+	if st.State != "ready" || st.ViewsLeft != 1 || st.ViewsTotal != 1 {
+		t.Fatalf("status = %+v, want a ready secret with one view", st)
+	}
+	if !st.FirstReadAt.IsZero() {
+		t.Fatalf("first read = %v, want never", st.FirstReadAt)
+	}
+
+	opened, err := c.Open(ctx, OpenOptions{Link: shared.Link})
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if opened.Text != "the launch code" || opened.ViewsLeft != 0 {
+		t.Fatalf("open = %+v, want the text and no views left", opened)
+	}
+
+	st, err = c.Status(ctx, shared.ManageLink)
+	if err != nil {
+		t.Fatalf("status after open: %v", err)
+	}
+	if st.State != "read" || st.ViewsLeft != 0 {
+		t.Fatalf("status = %+v, want a read secret with no views left", st)
+	}
+	if st.FirstReadAt.IsZero() {
+		t.Fatal("the status does not report when the secret was read")
+	}
+}
+
+// TestShareReportsTheRequestedExpiry checks the expiry the caller reports
+// against what the server accepted.
+func TestShareReportsTheRequestedExpiry(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t)
+
+	before := time.Now()
+	shared, err := c.Share(ctx, ShareOptions{Text: "one hour", Views: 3, Expiry: time.Hour})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	if shared.Views != 3 {
+		t.Fatalf("views = %d, want 3", shared.Views)
+	}
+	if d := shared.ExpiresAt.Sub(before); d < 59*time.Minute || d > 61*time.Minute {
+		t.Fatalf("expires in %v, want about an hour", d)
+	}
+	if shared.ManageLink != "" {
+		t.Fatal("share returned a manage link without being asked for one")
+	}
+}
+
+// TestRefusesLinksOfAnotherHost keeps a client bound to one server from being
+// pointed somewhere else by a link (the MCP rule, enforced in the client).
+func TestRefusesLinksOfAnotherHost(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t)
+
+	other := "https://other.example"
+	secretLink := other + "/s/" + zerosID() + "#1." + b64u(make([]byte, 32))
+	manageLink := other + "/s/" + zerosID() + "/manage#1." + b64u(make([]byte, 32))
+	publicLink := other + "/r/" + zerosID() + "#2." + b64u(make([]byte, 32)) + "." + b64u(make([]byte, 32))
+	privateLink := other + "/r/" + zerosID() + "/open#2." + b64u(make([]byte, 32))
+
+	calls := map[string]func() error{
+		"open": func() error {
+			_, err := c.Open(ctx, OpenOptions{Link: secretLink})
+			return err
+		},
+		"status": func() error {
+			_, err := c.Status(ctx, manageLink)
+			return err
+		},
+		"respond": func() error {
+			return c.Respond(ctx, publicLink, "answer")
+		},
+		"answer": func() error {
+			_, err := c.Answer(ctx, privateLink)
+			return err
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			err := call()
+			if !errors.Is(err, ErrWrongHost) {
+				t.Fatalf("error = %v, want the wrong-host refusal", err)
+			}
+			if code, exit := Classify(err); code != CodeWrongHost || exit != ExitRefused {
+				t.Fatalf("classify = %s/%d, want %s/%d", code, exit, CodeWrongHost, ExitRefused)
+			}
+		})
+	}
+}
+
+// TestStatusOfAnUnknownSecretIsTheUniformNotFound keeps a manage link from
+// telling anything but "not found" about a record it cannot see.
+func TestStatusOfAnUnknownSecretIsTheUniformNotFound(t *testing.T) {
+	c := newTestClient(t)
+	manage := c.Server() + "/s/" + zerosID() + "/manage#1." + b64u(make([]byte, 32))
+	if _, err := c.Status(context.Background(), manage); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("error = %v, want the uniform not found", err)
+	}
+}

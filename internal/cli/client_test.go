@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/crstian19/sealbox/internal/client"
 )
 
 // TestCreationNeedsTheWebLogin maps the 401 of an instance with auth on to a
@@ -23,7 +26,7 @@ func TestCreationNeedsTheWebLogin(t *testing.T) {
 		{"request", "--server", e.server.URL},
 	} {
 		res := e.run("", args...)
-		if !errors.Is(res.err, errLoginRequired) {
+		if !errors.Is(res.err, client.ErrLoginRequired) {
 			t.Fatalf("%s error = %v, want the login-required error", args[0], res.err)
 		}
 		if !strings.Contains(res.err.Error(), "web UI") {
@@ -52,7 +55,7 @@ func TestAPIErrorCarriesTheServerDetail(t *testing.T) {
 		_, _ = io.WriteString(w, `{"detail":"`+strings.Repeat("x", 4096)+`"}`)
 	})
 	res = e.run("", "share", "--server", e.server.URL, "--text", "x")
-	if res.err == nil || len(res.err.Error()) > maxDetailLen+64 {
+	if res.err == nil || len(res.err.Error()) > 300 {
 		t.Fatalf("error length = %d, want it capped", len(res.err.Error()))
 	}
 }
@@ -120,17 +123,6 @@ func TestNetworkErrorHidesTheID(t *testing.T) {
 	}
 }
 
-// TestHTTPClientTimeoutsAndRedirects pins the transport limits.
-func TestHTTPClientTimeoutsAndRedirects(t *testing.T) {
-	c := newHTTPClient()
-	if c.Timeout <= 0 {
-		t.Fatal("the HTTP client has no total timeout")
-	}
-	if c.CheckRedirect == nil {
-		t.Fatal("the HTTP client has no redirect policy")
-	}
-}
-
 // TestRateLimitedMentionsTheRetry makes the 429 actionable.
 func TestRateLimitedMentionsTheRetry(t *testing.T) {
 	e := stubServer(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -138,12 +130,12 @@ func TestRateLimitedMentionsTheRetry(t *testing.T) {
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
 	res := e.run("", "share", "--server", e.server.URL, "--text", "x")
-	var rl rateLimitedError
-	if !errors.As(res.err, &rl) {
-		t.Fatalf("error = %v, want the rate-limited error", res.err)
+	code, exit := client.Classify(res.err)
+	if code != client.CodeRateLimited || exit != client.ExitRateLimited {
+		t.Fatalf("classify = %s/%d, want %s/%d", code, exit, client.CodeRateLimited, client.ExitRateLimited)
 	}
-	if rl.retryAfter.Seconds() != 30 {
-		t.Fatalf("retryAfter = %v, want 30s", rl.retryAfter)
+	if wait, ok := client.RetryAfter(res.err); !ok || wait != 30*time.Second {
+		t.Fatalf("retry after = %v, %v, want 30s", wait, ok)
 	}
 	if !strings.Contains(res.err.Error(), "30s") {
 		t.Fatalf("error = %q, want the retry delay", res.err)
