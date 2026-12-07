@@ -42,6 +42,11 @@ jobs:
         with:
           version: 2026.12.3
       - run: just test-integration
+        env:
+          # The runner is thrown away after the job, so testcontainers' reaper
+          # (Ryuk) has nothing to clean, and its start-up races made container
+          # tests fail at random.
+          TESTCONTAINERS_RYUK_DISABLED: "true"
 
   web:
     runs-on: ubuntu-latest
