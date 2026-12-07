@@ -2235,3 +2235,144 @@ func TestLimitsEndpoint(t *testing.T) {
 		t.Errorf("max_upload_bytes = %d, want 100<<20", body.MaxUploadBytes)
 	}
 }
+
+// ----------------------------------------------------------------
+// Meta file sizes (spec §3.6: the client picks a sink from the padded
+// sizes in the public metadata, before it spends a view).
+// ----------------------------------------------------------------
+
+// reserveTwoFiles reserves a secret on r with two declared files (100 and
+// 200 plaintext bytes) and returns their ids, padded sizes and creator token.
+func reserveTwoFiles(t *testing.T, r http.Handler) (sid, creator []byte, fileIDs [2][]byte, padded [2]int64) {
+	t.Helper()
+	plainLens := [2]int64{100, 200}
+	for i := range fileIDs {
+		fileIDs[i] = bytes.Repeat([]byte{0xAA, byte(i + 1)}, store.IDSize/2)
+		padded[i], _ = suite1.BlobSize(plainLens[i])
+	}
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{
+			{"file_id": encode(fileIDs[0]), "padded_size": padded[0]},
+			{"file_id": encode(fileIDs[1]), "padded_size": padded[1]},
+		},
+	})
+	rec := do(r, http.MethodPost, "/api/secrets", strings.NewReader(string(body)), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	decode(t, rec, &out)
+	return decodeB64(out.ID), decodeB64(out.CreatorToken), fileIDs, padded
+}
+
+// TestMetaExposesPaddedFileSizes asserts that meta of a secret with two
+// declared files returns both padded sizes in declaration order, and never
+// leaks the file ids.
+func TestMetaExposesPaddedFileSizes(t *testing.T) {
+	st := store.NewMemory(&fakeClock{now: time.Now()})
+	bs := fsblob.New(t.TempDir())
+	r := fileTestServer(t, st, bs, fileConfig())
+
+	sid, creator, fileIDs, padded := reserveTwoFiles(t, r)
+
+	// Upload both blobs so the record can become ready (§3.1).
+	root := bytes.Repeat([]byte{0x01}, 32)
+	srv := bytes.Repeat([]byte{0x02}, 32)
+	for i, fileID := range fileIDs {
+		plainLen := int64(100 * (i + 1))
+		var buf bytes.Buffer
+		enc, err := suite1.NewFileEncryptor(root, srv, sid, fileID, &buf, plainLen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain := bytes.Repeat([]byte("X"), int(plainLen))
+		if _, err := enc.Write(plain); err != nil {
+			t.Fatal(err)
+		}
+		if err := enc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if int64(buf.Len()) != padded[i] {
+			t.Fatalf("blob %d size %d, want %d", i, buf.Len(), padded[i])
+		}
+		uploadPath := "/api/secrets/" + encode(sid) + "/files/" + encode(fileID)
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, uploadPath, bytes.NewReader(buf.Bytes()))
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.Header.Set("Content-Length", fmt.Sprintf("%d", len(buf.Bytes())))
+		req.Header.Set("Authorization", "Sealbox "+encode(creator))
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("upload %d: status %d, body %s", i, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Complete with deterministic hashes (the test only needs a ready record).
+	lookupToken := bytes.Repeat([]byte{0xBB}, store.TokenSize)
+	lh := sha256.Sum256(lookupToken)
+	rh := sha256.Sum256(bytes.Repeat([]byte{0xCC}, store.TokenSize))
+	env := bytes.Repeat([]byte{0xDD}, 48)
+	completeBody, _ := json.Marshal(map[string]any{
+		"lookup_hash": encode(lh[:]),
+		"read_hash":   encode(rh[:]),
+		"envelope":    encode(env),
+	})
+	rec := do(r, http.MethodPut, "/api/secrets/"+encode(sid), strings.NewReader(string(completeBody)), map[string]string{
+		"Authorization": "Sealbox " + encode(creator),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	rec = do(r, http.MethodGet, "/api/secrets/"+encode(sid)+"/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(lookupToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("meta: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Files []struct {
+			PaddedSize int64 `json:"padded_size"`
+		} `json:"files"`
+	}
+	decode(t, rec, &body)
+	if len(body.Files) != 2 {
+		t.Fatalf("meta files = %d, want 2", len(body.Files))
+	}
+	if body.Files[0].PaddedSize != padded[0] || body.Files[1].PaddedSize != padded[1] {
+		t.Errorf("meta files = %d, %d; want %d, %d in declaration order",
+			body.Files[0].PaddedSize, body.Files[1].PaddedSize, padded[0], padded[1])
+	}
+	if strings.Contains(rec.Body.String(), "file_id") {
+		t.Errorf("meta body leaks file_id: %s", rec.Body.String())
+	}
+}
+
+// TestMetaTextOnlySecretHasEmptyFiles asserts that meta of a text-only secret
+// returns "files": [] (an empty array, never null and never missing).
+func TestMetaTextOnlySecretHasEmptyFiles(t *testing.T) {
+	_, h := testServer(t, &fakeClock{now: time.Now()}, defaultTestConfig)
+	secret := setupReady(t, &fakeClock{now: time.Now()}, h, 1)
+
+	rec := do(h, http.MethodGet, "/api/secrets/"+encode(secret.id)+"/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(secret.lookupToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("meta: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Files *[]struct {
+			PaddedSize int64 `json:"padded_size"`
+		} `json:"files"`
+	}
+	decode(t, rec, &body)
+	if body.Files == nil {
+		t.Fatalf("meta files missing or null: %s", rec.Body.String())
+	}
+	if len(*body.Files) != 0 {
+		t.Errorf("meta files = %d, want 0", len(*body.Files))
+	}
+}

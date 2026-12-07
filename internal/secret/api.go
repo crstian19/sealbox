@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -628,10 +629,17 @@ type metaInput struct {
 // metaOutput is the JSON body of GET /api/secrets/{id}/meta.
 type metaOutput struct {
 	Body struct {
-		KDF       *kdfOutput `json:"kdf"`
-		ExpiresAt string     `json:"expires_at"`
-		ViewsLeft int        `json:"views_left"`
+		KDF       *kdfOutput       `json:"kdf"`
+		ExpiresAt string           `json:"expires_at"`
+		ViewsLeft int              `json:"views_left"`
+		Files     []metaFileOutput `json:"files"`
 	}
+}
+
+// metaFileOutput is one file entry in a meta response. Only padded size is
+// exposed so the client can pick a sink before spending a view.
+type metaFileOutput struct {
+	PaddedSize int64 `json:"padded_size"`
 }
 
 // kdfOutput is the KDF parameters in a meta response.
@@ -678,6 +686,17 @@ func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) 
 	}
 	out.Body.ExpiresAt = meta.ExpiresAt.UTC().Format(time.RFC3339)
 	out.Body.ViewsLeft = meta.ViewsLeft
+	// Always an array (empty, never null) so the client can always iterate.
+	out.Body.Files = make([]metaFileOutput, len(meta.Files))
+	for i, f := range meta.Files {
+		// Padded sizes stay far below the int64 range (the upload limit is
+		// well under 2^63), but clamp explicitly to keep gosec quiet.
+		size := f.PaddedSize
+		if size > math.MaxInt64 {
+			size = math.MaxInt64
+		}
+		out.Body.Files[i] = metaFileOutput{PaddedSize: int64(size)}
+	}
 	return out, nil
 }
 

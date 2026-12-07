@@ -28,6 +28,19 @@ export function pickSink(
 }
 
 /**
+ * canReveal reports whether the client may even call `read` for files of
+ * this total padded size: 'none' means refusing before spending a view
+ * (spec §3.6).
+ */
+export function canReveal(
+	totalPadded: number,
+	inMemoryBudget: number,
+	hasFileSystemAccess: boolean,
+): boolean {
+	return pickSink(totalPadded, inMemoryBudget, hasFileSystemAccess) !== 'none'
+}
+
+/**
  * saveBlob triggers a browser download of a Blob with the given file name.
  * The Blob URL is revoked after the click so it does not leak (spec §3.6:
  * "Revoke Blob URLs after use").
