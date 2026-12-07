@@ -15,18 +15,24 @@ import (
 
 // RequestChecker reports whether a request-a-secret id still needs its blobs
 // (§4.3). The request store implements it; the janitor keeps a request blob
-// while the request exists in any state or while its response grants live.
+// while the request exists in any state or while its response grants live,
+// unless the blob belongs to a response reservation that lapsed.
 type RequestChecker interface {
 	// ExistsRequest reports whether the request has a live record.
 	ExistsRequest(ctx context.Context, id store.ID) (bool, error)
 	// HasRequestTombstone reports whether the request has a live tombstone.
 	HasRequestTombstone(ctx context.Context, id store.ID) (bool, error)
+	// AbandonedResponseFile reports whether the file id was declared by a
+	// response reservation that lapsed, its grace window has passed and the
+	// blob is therefore collectable.
+	AbandonedResponseFile(ctx context.Context, id store.ID, fileID []byte) (bool, error)
 }
 
 // Janitor sweeps the blob store periodically, deleting orphaned blobs.
 // A blob is orphaned if its secret record is gone, there is no live
-// tombstone and, when a request store is configured, no live request record
-// or request tombstone either. Blobs of live records are always kept.
+// tombstone and, when a request store is configured, either the request has
+// no live record and no live tombstone or the blob belongs to a response
+// reservation that lapsed (§6.2). Blobs of live records are kept.
 type Janitor struct {
 	blobStore blob.Store
 	store     store.Store
@@ -91,13 +97,18 @@ func (j *Janitor) run() {
 	}
 }
 
-// sweep lists all blob keys under the "sb/" prefix and deletes those whose
-// secret is gone. It logs only counts and error types, never blob keys
-// (which carry secret ids).
+// sweep runs one sweep with the timeout the periodic runner uses.
 func (j *Janitor) sweep() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	j.Sweep(ctx)
+}
 
+// Sweep lists all blob keys under the "sb/" prefix once and deletes the ones
+// that are orphaned. It logs only counts and error types, never blob keys
+// (which carry secret ids). The ticker calls it; a test or an administrative
+// task can call it directly.
+func (j *Janitor) Sweep(ctx context.Context) {
 	j.logger.Info("blob janitor: starting sweep")
 
 	var keys []string
@@ -154,21 +165,34 @@ func (j *Janitor) shouldDelete(ctx context.Context, key string) bool {
 	}
 	// The id may belong to a request instead of a secret (§4.3).
 	if j.requests != nil {
-		alive, err := j.requests.ExistsRequest(ctx, id)
-		if err != nil {
-			return false
-		}
-		if alive {
-			return false
-		}
+		return j.requestBlobCollectable(ctx, id, k.FileID())
+	}
+	// Blob is orphaned if no record and no tombstone in either flow.
+	return true
+}
+
+// requestBlobCollectable reports whether a blob whose secret record and
+// tombstone are both gone can be deleted because its request no longer needs
+// it (§4.3, §6.2). A request blob stays while the request has a live record
+// or a live tombstone, and the only blobs a live record may drop are those of
+// a response reservation that lapsed and whose grace window has passed: a
+// live claim, a completed response and a download grant all keep their blobs.
+// Anything the checker cannot tell is kept.
+func (j *Janitor) requestBlobCollectable(ctx context.Context, id store.ID, fileID store.ID) bool {
+	alive, err := j.requests.ExistsRequest(ctx, id)
+	if err != nil {
+		return false
+	}
+	if !alive {
 		granted, err := j.requests.HasRequestTombstone(ctx, id)
 		if err != nil {
 			return false
 		}
-		if granted {
-			return false
-		}
+		return !granted
 	}
-	// Blob is orphaned if no record and no tombstone in either flow.
-	return true
+	abandoned, err := j.requests.AbandonedResponseFile(ctx, id, fileID)
+	if err != nil {
+		return false
+	}
+	return abandoned
 }

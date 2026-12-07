@@ -9,6 +9,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -16,6 +19,8 @@ import (
 	"time"
 
 	"github.com/crstian19/sealbox/internal/audit"
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/janitor"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 )
@@ -405,5 +410,81 @@ func TestRequestFileResponseIsAudited(t *testing.T) {
 	}
 	if answered != 1 {
 		t.Fatalf("request.answered events = %d, want 1 (events: %+v)", answered, aud.events)
+	}
+}
+
+// blobStored reports whether the blob of one response file exists.
+func blobStored(t *testing.T, bs blob.Store, id, fileID []byte) bool {
+	t.Helper()
+	key, err := blob.NewKey(id, fileID)
+	if err != nil {
+		t.Fatalf("blob key: %v", err)
+	}
+	rc, _, err := bs.Get(t.Context(), key.String(), 0)
+	if err != nil {
+		if errors.Is(err, blob.ErrNotFound) {
+			return false
+		}
+		t.Fatalf("get blob: %v", err)
+	}
+	if err := rc.Close(); err != nil {
+		t.Fatalf("close blob: %v", err)
+	}
+	return true
+}
+
+// TestRequestLapsedClaimBlobsAreCollected drives the abuse path the janitor
+// closes (§4.3, §6.2): a holder of the public request link claims the
+// response, uploads, lets the claim lapse and claims again. The sweep collects
+// the abandoned blob once its grace window passed and keeps the live one, so a
+// link holder cannot pile up blobs until the request TTL.
+func TestRequestLapsedClaimBlobsAreCollected(t *testing.T) {
+	ctx := t.Context()
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := defaultRequestTestConfig
+	st, h, bs := testRequestServerStore(t, clk, cfg, nil, RateLimitConfig{})
+	req := setupOpenRequest(t, h, 0)
+	size, _ := fileSizes(t)
+
+	// The first claim uploads one blob and never completes.
+	oldFile := bytes.Repeat([]byte{0x61}, store.IDSize)
+	oldUpload := declareResponse(t, h, req, []map[string]any{
+		{"file_id": encode(oldFile), "padded_size": size},
+	})
+	if rec := uploadResponseBlob(t, h, req, oldUpload, oldFile, size); rec.Code != http.StatusNoContent {
+		t.Fatalf("first upload status = %d, want 204", rec.Code)
+	}
+
+	// The reservation window ends without a completion: the request reopens.
+	clk.Advance(cfg.withDefaults().ResponseWindow)
+	newFile := bytes.Repeat([]byte{0x62}, store.IDSize)
+	newUpload := declareResponse(t, h, req, []map[string]any{
+		{"file_id": encode(newFile), "padded_size": size},
+	})
+	if rec := uploadResponseBlob(t, h, req, newUpload, newFile, size); rec.Code != http.StatusNoContent {
+		t.Fatalf("second upload status = %d, want 204", rec.Code)
+	}
+
+	j := janitor.New(bs, store.NewMemory(clk), time.Hour,
+		slog.New(slog.NewTextHandler(io.Discard, nil))).WithRequests(st)
+
+	// Inside the grace window the abandoned blob is still protected: an
+	// upload of the lapsed claim may still be streaming.
+	j.Sweep(ctx)
+	if !blobStored(t, bs, req.id, oldFile) {
+		t.Fatal("blob of the lapsed claim was deleted inside the grace window")
+	}
+	if !blobStored(t, bs, req.id, newFile) {
+		t.Fatal("blob of the live claim was deleted inside the grace window")
+	}
+
+	// Once it passed, the sweep collects the abandoned blob only.
+	clk.Advance(store.LapseGrace)
+	j.Sweep(ctx)
+	if blobStored(t, bs, req.id, oldFile) {
+		t.Fatal("blob of the lapsed claim survived the sweep")
+	}
+	if !blobStored(t, bs, req.id, newFile) {
+		t.Fatal("blob of the live claim was deleted")
 	}
 }
