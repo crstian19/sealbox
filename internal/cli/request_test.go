@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/crstian19/sealbox/internal/suite2"
+
+	"github.com/crstian19/sealbox/internal/client"
 )
 
 // publicRequestPattern is the exact shape of a public request link (§4.2).
@@ -109,7 +111,7 @@ func TestRespondRefusesEmptyAnswer(t *testing.T) {
 	public, _, _ := e.requestLinks()
 	before := e.server.puts.Load()
 	res := e.run(" \n\t\n", "respond", public)
-	if res.err == nil || ExitCode(res.err) != ExitUsage {
+	if res.err == nil || ExitCode(res.err) != client.ExitUsage {
 		t.Fatalf("error = %v, want a usage error for an empty answer", res.err)
 	}
 	if e.server.puts.Load() != before {
@@ -136,7 +138,7 @@ func TestRespondBadLinks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			before := e.server.requests.Load()
 			res := e.run("answer", "respond", tt.link)
-			if res.err == nil || !errors.Is(res.err, errInvalidLink) {
+			if res.err == nil || !errors.Is(res.err, client.ErrInvalidLink) {
 				t.Fatalf("error = %v, want a link error", res.err)
 			}
 			if !strings.Contains(res.err.Error(), tt.want) {
@@ -165,7 +167,7 @@ func TestAnswerBadLinks(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			res := e.run("", "answer", tt.link)
-			if res.err == nil || !errors.Is(res.err, errInvalidLink) {
+			if res.err == nil || !errors.Is(res.err, client.ErrInvalidLink) {
 				t.Fatalf("error = %v, want a link error", res.err)
 			}
 			if !strings.Contains(res.err.Error(), tt.want) {
@@ -187,7 +189,7 @@ func TestRequestTTL(t *testing.T) {
 		if res.err == nil {
 			t.Fatalf("request --ttl %s succeeded", ttl)
 		}
-		if ExitCode(res.err) != ExitUsage || !strings.Contains(res.err.Error(), "--ttl") {
+		if ExitCode(res.err) != client.ExitUsage || !strings.Contains(res.err.Error(), "--ttl") {
 			t.Fatalf("error = %v, want a usage error naming --ttl", res.err)
 		}
 	}
@@ -197,7 +199,7 @@ func TestRequestTTL(t *testing.T) {
 func TestRequestNeedsAServer(t *testing.T) {
 	e := newTestEnv(t)
 	res := e.run("", "request")
-	if res.err == nil || ExitCode(res.err) != ExitUsage {
+	if res.err == nil || ExitCode(res.err) != client.ExitUsage {
 		t.Fatalf("error = %v, want a usage error", res.err)
 	}
 }

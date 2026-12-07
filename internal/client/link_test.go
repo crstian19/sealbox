@@ -1,4 +1,4 @@
-package cli
+package client
 
 import (
 	"errors"
@@ -37,6 +37,9 @@ func TestParseLink(t *testing.T) {
 		}
 		if l.kind != linkManage {
 			t.Fatalf("kind = %v, want linkManage", l.kind)
+		}
+		if len(l.manage) != store.TokenSize {
+			t.Fatalf("token size = %d, want %d", len(l.manage), store.TokenSize)
 		}
 	})
 
@@ -80,21 +83,13 @@ func TestParseLink(t *testing.T) {
 		{"id not base64", "https://sealbox.example/s/!!!!!!!!!!!!!!!!!!!!!!#1." + key, "id must be"},
 		{"key too short", "https://sealbox.example/s/" + id + "#1.AAAA", "key must be"},
 		{"non canonical key", "https://sealbox.example/s/" + id + "#1." + key[:len(key)-1] + "B", "base64url"},
-		{"manage link needs no key", "https://sealbox.example/s/" + id + "/manage", ""},
+		{"manage link without token", "https://sealbox.example/s/" + id + "/manage", "no token"},
+		{"manage link with a short token", "https://sealbox.example/s/" + id + "/manage#1.AAAA", "token must be"},
 	}
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {
-			l, err := parseLink(tt.link)
-			if tt.want == "" {
-				// A manage link without its fragment parses: the fragment is
-				// only needed to use the token, and parseLink never has to
-				// derive anything from it.
-				if err != nil || l.kind != linkManage {
-					t.Fatalf("link = %+v, err = %v", l, err)
-				}
-				return
-			}
-			if !errors.Is(err, errInvalidLink) {
+			_, err := parseLink(tt.link)
+			if !errors.Is(err, ErrInvalidLink) {
 				t.Fatalf("error = %v, want a link error", err)
 			}
 			if !strings.Contains(err.Error(), tt.want) {
@@ -137,7 +132,7 @@ func TestParseLinkRejectsWrongKindsForEachCommand(t *testing.T) {
 			if tt.ok && err != nil {
 				t.Fatalf("error = %v, want nil", err)
 			}
-			if !tt.ok && (!errors.Is(err, errInvalidLink)) {
+			if !tt.ok && (!errors.Is(err, ErrInvalidLink)) {
 				t.Fatalf("error = %v, want a link error", err)
 			}
 		})
@@ -168,15 +163,20 @@ func TestNormalizeServer(t *testing.T) {
 		})
 	}
 
-	bad := []struct{ in, want string }{
-		{"", "not a server URL"},
-		{"sealbox.example", "not a server URL"},
-		{"http://sealbox.example", "plain HTTP"},
-		{"http://192.168.1.10:8080", "plain HTTP"},
-		{"ftp://sealbox.example", "unsupported scheme"},
-		{"https://sealbox.example/app", "must not carry a path"},
-		{"https://sealbox.example?x=1", "must not carry a query"},
-		{"https://sealbox.example#frag", "must not carry a query"},
+	bad := []struct {
+		in   string
+		want string
+		code Code
+		exit int
+	}{
+		{"", "not a server URL", CodeUsage, ExitUsage},
+		{"sealbox.example", "not a server URL", CodeUsage, ExitUsage},
+		{"http://sealbox.example", "plain HTTP", CodePlainHTTP, ExitRefused},
+		{"http://192.168.1.10:8080", "plain HTTP", CodePlainHTTP, ExitRefused},
+		{"ftp://sealbox.example", "unsupported scheme", CodeUsage, ExitUsage},
+		{"https://sealbox.example/app", "must not carry a path", CodeUsage, ExitUsage},
+		{"https://sealbox.example?x=1", "must not carry a query", CodeUsage, ExitUsage},
+		{"https://sealbox.example#frag", "must not carry a query", CodeUsage, ExitUsage},
 	}
 	for _, tt := range bad {
 		t.Run(tt.in, func(t *testing.T) {
@@ -184,58 +184,12 @@ func TestNormalizeServer(t *testing.T) {
 			if err == nil {
 				t.Fatalf("normalize(%q) succeeded", tt.in)
 			}
-			if ExitCode(err) != ExitUsage {
-				t.Fatalf("exit code = %d, want %d", ExitCode(err), ExitUsage)
+			code, exit := Classify(err)
+			if code != tt.code || exit != tt.exit {
+				t.Fatalf("classify = %s/%d, want %s/%d", code, exit, tt.code, tt.exit)
 			}
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %q, want it to contain %q", err, tt.want)
-			}
-		})
-	}
-}
-
-// TestServerURLResolution checks the precedence: flag, env, link.
-func TestServerURLResolution(t *testing.T) {
-	tests := []struct {
-		name     string
-		flag     string
-		env      string
-		link     string
-		want     string
-		wantCode int
-	}{
-		{"flag", "https://flag.example", "https://env.example", "https://link.example", "https://flag.example", 0},
-		{"env", "", "https://env.example", "https://link.example", "https://env.example", 0},
-		{"link", "", "", "https://link.example", "https://link.example", 0},
-		{"nothing", "", "", "", "", ExitUsage},
-		{"flag is validated", "http://public.example", "", "", "", ExitUsage},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			a := &app{
-				server: tt.flag,
-				getenv: func(key string) string {
-					if key == envServer {
-						return tt.env
-					}
-					return ""
-				},
-			}
-			got, err := a.serverURL(tt.link)
-			if tt.wantCode != 0 {
-				if err == nil {
-					t.Fatalf("serverURL() = %q, want an error", got)
-				}
-				if code := ExitCode(err); code != tt.wantCode {
-					t.Fatalf("exit code = %d, want %d", code, tt.wantCode)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("serverURL: %v", err)
-			}
-			if got != tt.want {
-				t.Fatalf("serverURL() = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -262,4 +216,10 @@ func TestLinkBuilders(t *testing.T) {
 	if !strings.HasPrefix(private, "https://s.example/r/"+id+"/open#2.") {
 		t.Fatalf("private = %q", private)
 	}
+}
+
+// zerosID is a shape-valid id text (16 zero bytes) for links that only need a
+// URL, not a live secret.
+func zerosID() string {
+	return b64u(make([]byte, store.IDSize))
 }

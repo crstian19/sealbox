@@ -2,9 +2,12 @@ package cli
 
 import (
 	"errors"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/crstian19/sealbox/internal/client"
 )
 
 // secretLinkPattern is the exact shape of a one-time link (§3.2).
@@ -86,8 +89,8 @@ func TestShareExpiry(t *testing.T) {
 	if res.err == nil {
 		t.Fatal("share with --expiry 8000h succeeded, but the server caps expiry at 7 days")
 	}
-	if code := ExitCode(res.err); code != ExitUsage {
-		t.Fatalf("exit code = %d, want %d", code, ExitUsage)
+	if code := ExitCode(res.err); code != client.ExitUsage {
+		t.Fatalf("exit code = %d, want %d", code, client.ExitUsage)
 	}
 	if !strings.Contains(res.err.Error(), "--expiry") {
 		t.Fatalf("error = %v, want it to name --expiry", res.err)
@@ -109,8 +112,8 @@ func TestShareViewsOutOfRange(t *testing.T) {
 	if res.err == nil {
 		t.Fatal("share with --views 101 succeeded, but the server allows 100")
 	}
-	if code := ExitCode(res.err); code != ExitUsage {
-		t.Fatalf("exit code = %d, want %d", code, ExitUsage)
+	if code := ExitCode(res.err); code != client.ExitUsage {
+		t.Fatalf("exit code = %d, want %d", code, client.ExitUsage)
 	}
 	if e.server.puts.Load() != before {
 		t.Fatal("the refused share still uploaded an envelope")
@@ -174,8 +177,8 @@ func TestSharePasswordIsNeverAFlagValue(t *testing.T) {
 	if res.err == nil {
 		t.Fatal("--password=hunter2 succeeded, want a usage error")
 	}
-	if code := ExitCode(res.err); code != ExitUsage {
-		t.Fatalf("exit code = %d, want %d", code, ExitUsage)
+	if code := ExitCode(res.err); code != client.ExitUsage {
+		t.Fatalf("exit code = %d, want %d", code, client.ExitUsage)
 	}
 	if strings.Contains(res.stderr, "hunter2") || strings.Contains(res.err.Error(), "hunter2") {
 		t.Fatalf("the rejected password value came back in the output: %q %q", res.stderr, res.err)
@@ -210,18 +213,19 @@ func TestShareManageLink(t *testing.T) {
 
 	// The manage token of the printed link reads the status, so the link is
 	// the real one and not a screenshot of it.
-	parsed, err := parseLink(manageLink)
+	u, err := url.Parse(manageLink)
 	if err != nil {
 		t.Fatalf("parse the manage link: %v", err)
 	}
+	id := strings.Split(strings.Trim(u.Path, "/"), "/")[1]
 	token := strings.SplitN(manageLink, "#1.", 2)[1]
-	if status := e.getStatus("/secrets/"+parsed.id+"/status", token); !strings.Contains(status, `"state":"ready"`) {
+	if status := e.getStatus("/secrets/"+id+"/status", token); !strings.Contains(status, `"state":"ready"`) {
 		t.Fatalf("status = %s, want a ready secret", status)
 	}
 
 	// A manage link cannot open the secret.
 	open := e.run("", "open", manageLink)
-	if !errors.Is(open.err, errInvalidLink) || !strings.Contains(open.err.Error(), "manage link") {
+	if !errors.Is(open.err, client.ErrInvalidLink) || !strings.Contains(open.err.Error(), "manage link") {
 		t.Fatalf("open of a manage link error = %v", open.err)
 	}
 }
@@ -230,7 +234,7 @@ func TestShareManageLink(t *testing.T) {
 func TestServerFlagAndEnv(t *testing.T) {
 	t.Run("the environment wins over nothing", func(t *testing.T) {
 		e := newTestEnv(t)
-		e.env[envServer] = e.server.URL
+		e.env[client.EnvServer] = e.server.URL
 		res := e.runOK("", "share", "--text", "from the environment")
 		link := strings.TrimSuffix(res.stdout, "\n")
 		if !secretLinkPattern.MatchString(link) {
@@ -243,7 +247,7 @@ func TestServerFlagAndEnv(t *testing.T) {
 
 	t.Run("the flag wins over the environment", func(t *testing.T) {
 		e := newTestEnv(t)
-		e.env[envServer] = "http://127.0.0.1:1"
+		e.env[client.EnvServer] = "http://127.0.0.1:1"
 		if res := e.runOK("", "share", "--server", e.server.URL, "--text", "flag wins"); !secretLinkPattern.MatchString(strings.TrimSuffix(res.stdout, "\n")) {
 			t.Fatalf("stdout = %q", res.stdout)
 		}
@@ -252,7 +256,7 @@ func TestServerFlagAndEnv(t *testing.T) {
 	t.Run("share without a server is a usage error", func(t *testing.T) {
 		e := newTestEnv(t)
 		res := e.run("", "share", "--text", "nowhere")
-		if res.err == nil || ExitCode(res.err) != ExitUsage {
+		if res.err == nil || ExitCode(res.err) != client.ExitUsage {
 			t.Fatalf("error = %v, want a usage error", res.err)
 		}
 	})
