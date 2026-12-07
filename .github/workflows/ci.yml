@@ -12,9 +12,13 @@ concurrency:
 permissions:
   contents: read
 
+# Jobs run on the self-hosted runners of self-hosted runners (label
+# self-hosted-sealbox): the repo is private
+# and GitHub-hosted minutes ran out. The day the repo goes public, move back
+# to ubuntu-latest: self-hosted runners on a public repo run fork PRs.
 jobs:
   go:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +36,7 @@ jobs:
       - run: goreleaser check
 
   integration:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,7 +53,7 @@ jobs:
           TESTCONTAINERS_RYUK_DISABLED: "true"
 
   web:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +68,7 @@ jobs:
       - run: just web-build
 
   image:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,7 +77,7 @@ jobs:
       - run: docker build --pull -t sealbox:ci .
 
   chart:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -86,7 +90,7 @@ jobs:
       - run: just chart
 
   secrets:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +104,7 @@ jobs:
       - run: gitleaks git --redact --verbose --log-opts=HEAD
 
   dockerfile:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +116,7 @@ jobs:
 
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -145,7 +149,7 @@ jobs:
           exit "$fail"
 
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted-sealbox
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
