@@ -1,4 +1,10 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
+
+// Encrypted test blobs go to a throwaway directory, not the working tree.
+const blobDir = mkdtempSync(join(tmpdir(), 'sealbox-e2e-blobs-'))
 
 // End-to-end tests run against the real Go binary with the web UI embedded
 // and the in-memory store (`just build` first). Port 18091 avoids clashing
@@ -24,6 +30,7 @@ export default defineConfig({
 			SEALBOX_ADDR: '127.0.0.1:18091',
 			SEALBOX_METRICS_ADDR: '127.0.0.1:19091',
 			SEALBOX_SHUTDOWN_DRAIN: '0s',
+			SEALBOX_BLOB_DIR: blobDir,
 			SEALBOX_CREATE_PER_IP: '1000',
 			SEALBOX_PENDING_PER_IP: '100',
 			// Branded instance for branding e2e tests
