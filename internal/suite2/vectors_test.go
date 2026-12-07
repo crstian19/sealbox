@@ -36,10 +36,29 @@
 //	  "expect":     "auth" (the unified ErrInvalidEnvelope sentinel)
 //	}
 //
-// Regenerate with: go test ./internal/suite2 -update-request
+// request_from_browser.json holds envelopes sealed by the browser
+// implementation (web/src/lib/crypto/suite2.ts) that this test suite must
+// open:
+//
+//	{
+//	  "name":       short case label
+//	  "m":          32-byte request master M (hex)
+//	  "request_id": 16-byte request id (hex)
+//	  "plaintext":  hex of the marshalled payload exactly as sealed (§3.4)
+//	  "envelope":   hex of the full suite 2 envelope (§4.3)
+//	}
+//
+// The seal side (encapsulation, nonce) is randomized on every run, so a
+// regenerated request_from_browser.json never matches byte for byte; the
+// test only verifies Open(envelope) == plaintext.
+//
+// Regenerate with: go test ./internal/suite2 -update-request (request.json
+// and request_invalid.json) or cd web && bun scripts/gen-request-from-browser.ts
+// (request_from_browser.json).
 package suite2
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -78,6 +97,17 @@ type RequestInvalidCase struct {
 	RequestID string `json:"request_id"` // hex
 	Envelope  string `json:"envelope"`   // hex
 	Expect    string `json:"expect"`     // auth
+}
+
+// RequestFromBrowserCase is one envelope the browser implementation sealed
+// (generated in web/scripts/gen-request-from-browser.ts) that must open
+// here, proving TS → Go the same way request.json proves Go → TS (§7).
+type RequestFromBrowserCase struct {
+	Name      string `json:"name"`
+	M         string `json:"m"`          // hex, 32 bytes
+	RequestID string `json:"request_id"` // hex, 16 bytes
+	Plaintext string `json:"plaintext"`  // hex
+	Envelope  string `json:"envelope"`   // hex
 }
 
 // mustHex decodes a vector hex field or fails the test.
@@ -303,6 +333,38 @@ func generateRequestVectors(t *testing.T, vectorsPath, invalidPath string) {
 	}
 	if err := os.WriteFile(invalidPath, data, 0o644); err != nil { //nolint:gosec // test vector output
 		t.Fatalf("write invalid vectors: %v", err)
+	}
+}
+
+// TestRequestFromBrowserVectors opens envelopes the browser implementation
+// sealed (§7), proving TS → Go the same way the valid vectors prove Go → TS.
+func TestRequestFromBrowserVectors(t *testing.T) {
+	browserPath := filepath.Join("..", "..", "testdata", "vectors", "v1", "request_from_browser.json")
+	var browserCases []RequestFromBrowserCase
+	data, err := os.ReadFile(browserPath) //nolint:gosec // test data path
+	if err != nil {
+		t.Fatalf("read browser vectors: %v", err)
+	}
+	if err := json.Unmarshal(data, &browserCases); err != nil {
+		t.Fatalf("unmarshal browser vectors: %v", err)
+	}
+	if len(browserCases) == 0 {
+		t.Fatal("request_from_browser.json has no cases")
+	}
+	for _, c := range browserCases {
+		t.Run("browser_"+c.Name, func(t *testing.T) {
+			m := mustHex(t, c.M)
+			requestID := mustHex(t, c.RequestID)
+			plaintext := mustHex(t, c.Plaintext)
+			envelope := mustHex(t, c.Envelope)
+			got, err := Open(m, requestID, envelope)
+			if err != nil {
+				t.Fatalf("Open browser-sealed envelope: %v", err)
+			}
+			if !bytes.Equal(got, plaintext) {
+				t.Fatalf("Open payload mismatch: got %d bytes, want %d", len(got), len(plaintext))
+			}
+		})
 	}
 }
 
