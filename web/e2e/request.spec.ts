@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
+import { touchTap } from './touch.ts'
 
 // Request-a-secret e2e (spec §4): against the auth-off server on port 18091.
 // The browser does all the crypto, so the flows run through the real UI and
@@ -7,14 +8,19 @@ import { expect, type Page, test } from '@playwright/test'
 
 async function createRequest(page: Page, ttl?: string) {
 	await page.goto('/request')
-	await page.getByRole('button', { name: 'Create request' }).click()
+	await touchTap(page.getByRole('button', { name: 'Create request' }))
 	await expect(
 		page.getByRole('heading', {
 			name: 'How long should the request stay open?',
 		}),
 	).toBeVisible()
-	if (ttl) await page.getByLabel('Expires after').selectOption({ label: ttl })
-	await page.getByRole('button', { name: 'Create the links' }).click()
+	if (ttl) {
+		// The TTL choice is an aurora Select: a trigger that opens a
+		// listbox of the same options a classic select offered.
+		await touchTap(page.getByRole('button', { name: 'Expires after' }))
+		await touchTap(page.getByRole('option', { name: ttl }))
+	}
+	await touchTap(page.getByRole('button', { name: 'Create the links' }))
 	await expect(
 		page.getByRole('heading', { name: 'Your request links are ready' }),
 	).toBeVisible()
@@ -39,11 +45,11 @@ function apiCalls(page: Page): string[] {
 
 test('the home page links to the request flow and back', async ({ page }) => {
 	await page.goto('/')
-	await page.getByRole('link', { name: 'Request a secret instead' }).click()
+	await touchTap(page.getByRole('link', { name: 'Request a secret instead' }))
 	await expect(
 		page.getByRole('heading', { name: 'Request a secret' }),
 	).toBeVisible()
-	await page.getByRole('link', { name: 'Share a secret instead' }).click()
+	await touchTap(page.getByRole('link', { name: 'Share a secret instead' }))
 	await expect(
 		page.getByRole('heading', { name: 'Share a secret' }),
 	).toBeVisible()
@@ -70,7 +76,7 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await expect(sender).not.toHaveURL(/#/)
 	await expect(sender).toHaveURL(/\/r\/[A-Za-z0-9_-]{22}$/)
 	await sender.getByLabel('Secret', { exact: true }).fill('the answer is 42')
-	await sender.getByRole('button', { name: 'Send response' }).click()
+	await touchTap(sender.getByRole('button', { name: 'Send response' }))
 	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible()
 	// First write wins: responding again with the same link is not found.
 	await sender.goto(publicLink)
@@ -88,11 +94,11 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await expect(
 		opener.getByRole('button', { name: 'Reveal answer' }),
 	).toBeVisible()
-	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	await expect(opener.locator('#answer-text')).toHaveText('the answer is 42')
 	// One view: revealing again shows the answer is gone.
 	await opener.goto(privateLink)
-	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	await expect(
 		opener.getByRole('heading', { name: 'This answer is not available' }),
 	).toBeVisible()
@@ -196,7 +202,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	await sender
 		.getByLabel('Secret', { exact: true })
 		.fill('the files you asked for')
-	await sender.getByRole('button', { name: 'Send response' }).click()
+	await touchTap(sender.getByRole('button', { name: 'Send response' }))
 	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible({
 		timeout: 20000,
 	})
@@ -215,7 +221,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	const openerContext = await browser.newContext()
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
-	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	await expect(opener.locator('#answer-text')).toHaveText(
 		'the files you asked for',
 	)
@@ -227,18 +233,18 @@ test('respond with text and two files, open and download the same bytes', async 
 	).toBeVisible()
 
 	const download1 = opener.waitForEvent('download')
-	await opener.getByRole('button', { name: /Download answer1\.txt/ }).click()
+	await touchTap(opener.getByRole('button', { name: /Download answer1\.txt/ }))
 	const dl1 = await download1
 	expect(fs.readFileSync(await dl1.path(), 'utf-8')).toBe(file1)
 
 	const download2 = opener.waitForEvent('download')
-	await opener.getByRole('button', { name: /Download answer2\.txt/ }).click()
+	await touchTap(opener.getByRole('button', { name: /Download answer2\.txt/ }))
 	const dl2 = await download2
 	expect(fs.readFileSync(await dl2.path(), 'utf-8')).toBe(file2)
 
 	// One view: the answer is gone after it was opened.
 	await opener.goto(privateLink)
-	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	await expect(
 		opener.getByRole('heading', { name: 'This answer is not available' }),
 	).toBeVisible()
@@ -266,7 +272,7 @@ test('file-only response works (no text)', async ({ page, browser }) => {
 	await expect(
 		sender.getByRole('button', { name: 'Send response' }),
 	).toBeEnabled()
-	await sender.getByRole('button', { name: 'Send response' }).click()
+	await touchTap(sender.getByRole('button', { name: 'Send response' }))
 	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible({
 		timeout: 20000,
 	})
@@ -275,13 +281,13 @@ test('file-only response works (no text)', async ({ page, browser }) => {
 	const openerContext = await browser.newContext()
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
-	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	// The {#if answer} guard hides the text block; the file list remains.
 	await expect(opener.locator('#answer-text')).not.toBeVisible()
 	await expect(opener.locator('.fname', { hasText: 'only.txt' })).toBeVisible()
 
 	const download = opener.waitForEvent('download')
-	await opener.getByRole('button', { name: /Download only\.txt/ }).click()
+	await touchTap(opener.getByRole('button', { name: /Download only\.txt/ }))
 	const dl = await download
 	expect(fs.readFileSync(await dl.path(), 'utf-8')).toBe(content)
 	await openerContext.close()

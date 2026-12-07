@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import { expect, test } from '@playwright/test'
+import { touchTap } from './touch.ts'
 
 /** Create a secret with attached files, then reveal and download in a fresh context. */
 test('file attachments: create, reveal, download', async ({
@@ -37,7 +38,7 @@ test('file attachments: create, reveal, download', async ({
 	// A text message travels with the files in the same payload.
 	const message = 'the files are <attached> & ready'
 	await page.getByLabel('Secret', { exact: true }).fill(message)
-	await page.getByRole('button', { name: 'Create link' }).click()
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible({ timeout: 20000 })
@@ -51,7 +52,7 @@ test('file attachments: create, reveal, download', async ({
 
 	// The key leaves the address bar.
 	await expect(page2).not.toHaveURL(/#/)
-	await page2.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page2.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page2.locator('.fname', { hasText: 'note1.txt' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note2.txt' })).toBeVisible()
 	await expect(page2.locator('#secret-text')).toHaveText(message)
@@ -61,7 +62,7 @@ test('file attachments: create, reveal, download', async ({
 
 	// Download the first file.
 	const download1 = page2.waitForEvent('download')
-	await page2.getByRole('button', { name: /Download note1\.txt/ }).click()
+	await touchTap(page2.getByRole('button', { name: /Download note1\.txt/ }))
 	const dl1 = await download1
 	const path1 = await dl1.path()
 	const content1 = fs.readFileSync(path1, 'utf-8')
@@ -69,7 +70,7 @@ test('file attachments: create, reveal, download', async ({
 
 	// Download the second file.
 	const download2 = page2.waitForEvent('download')
-	await page2.getByRole('button', { name: /Download note2\.txt/ }).click()
+	await touchTap(page2.getByRole('button', { name: /Download note2\.txt/ }))
 	const dl2 = await download2
 	const path2 = await dl2.path()
 	const content2 = fs.readFileSync(path2, 'utf-8')
@@ -110,7 +111,7 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 	])
 	// No text entered — the button should still be enabled.
 	await expect(page.getByRole('button', { name: 'Create link' })).toBeEnabled()
-	await page.getByRole('button', { name: 'Create link' }).click()
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible({ timeout: 15000 })
@@ -119,7 +120,7 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 
 	const page2 = await context.newPage()
 	await page2.goto(link)
-	await page2.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page2.getByRole('button', { name: 'Reveal secret' }))
 
 	// No text secret shown (the {#if secret} guard hides the <pre>).
 	await expect(page2.locator('#secret-text')).not.toBeVisible()
@@ -128,7 +129,7 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 	await expect(page2.locator('.fname', { hasText: 'only.txt' })).toBeVisible()
 
 	const download = page2.waitForEvent('download')
-	await page2.getByRole('button', { name: /Download only\.txt/ }).click()
+	await touchTap(page2.getByRole('button', { name: /Download only\.txt/ }))
 	const dl = await download
 	const path = await dl.path()
 	const got = fs.readFileSync(path, 'utf-8')

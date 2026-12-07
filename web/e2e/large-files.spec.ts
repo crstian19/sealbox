@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { touchTap } from './touch.ts'
 
 /**
  * Spec §3.6: above the in-memory budget and without the File System Access
@@ -21,7 +22,7 @@ test('large files are refused before the view on browsers without file system ac
 			buffer: Buffer.from('tiny content'),
 		},
 	])
-	await page.getByRole('button', { name: 'Create link' }).click()
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible({ timeout: 20000 })
