@@ -22,6 +22,10 @@ Container images are built with [ko](https://github.com/ko-build/ko) and publish
 `ghcr.io/crstian19/sealbox` (multi-arch, amd64 and arm64): the version tag on a release and
 `main` plus `sha-<commit>` on every push to `main`.
 
+A tag also publishes the terminal client as static binaries with
+[GoReleaser](https://goreleaser.com) (`.goreleaser.yaml`): linux, macOS and Windows, amd64 plus
+arm64 on linux and macOS, next to a `checksums.txt`.
+
 ## Run locally with Docker Compose
 
 ```bash
@@ -48,6 +52,32 @@ sealbox-cli answer "$private_link"                                           # r
 The secret text and the links meant for piping go to stdout; labels, prompts and errors go to
 stderr. A password is mixed into the key before anything is uploaded, so a wrong one is simply a
 wrong read token and does not burn the secret.
+
+### Install
+
+The release archives are static binaries (`CGO_ENABLED=0`), so they run anywhere without a runtime
+or dependencies:
+
+```sh
+version=1.2.3   # the release tag without the "v"
+base=https://github.com/crstian19/sealbox/releases/download/v${version}
+curl -fsSLO "$base/sealbox-cli_${version}_linux_amd64.tar.gz"   # or darwin_arm64, windows_amd64.zip
+curl -fsSLO "$base/checksums.txt"
+sha256sum --ignore-missing -c checksums.txt                     # shasum -a 256 -c on macOS
+tar -xzf "sealbox-cli_${version}_linux_amd64.tar.gz" sealbox-cli
+./sealbox-cli --version
+```
+
+`checksums.txt` covers every archive of the release, so `--ignore-missing` verifies the ones you
+downloaded and says nothing about the rest. `--version` prints one line,
+`sealbox-cli version <version>`.
+
+With a Go toolchain, install straight from the module (the build stamps the module version, so
+`--version` still reports a real one):
+
+```sh
+go install github.com/crstian19/sealbox/cmd/sealbox-cli@latest
+```
 
 ## Use with AI agents
 
