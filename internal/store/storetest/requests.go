@@ -218,6 +218,26 @@ func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) st
 		}
 	})
 
+	t.Run("a pending request is a live record", func(t *testing.T) {
+		// ExistsRequest answers for a record in any state (§6.2), and a
+		// reserved request is alive until its pending window ends: the request
+		// blob sweep asks before it deletes anything. A pending record has no
+		// request TTL yet, so the pending window is the only deadline.
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		res, err := s.ReserveRequest(ctx)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if alive, err := s.ExistsRequest(ctx, res.ID); err != nil || !alive {
+			t.Fatalf("exists while pending = %v, %v; want true, nil", alive, err)
+		}
+		clk.Advance(store.PendingTTL)
+		if alive, err := s.ExistsRequest(ctx, res.ID); err != nil || alive {
+			t.Fatalf("exists after the pending window = %v, %v; want false, nil", alive, err)
+		}
+	})
+
 	t.Run("expiry while open", func(t *testing.T) {
 		s, clk := setupRequests(t, newStore)
 		ctx := t.Context()
@@ -429,10 +449,13 @@ func completeFileResponse(t *testing.T, s store.RequestStore, rec requestRec, fi
 	}
 }
 
-// RunRequestsFiles executes the file-response conformance cases (first write
-// wins with files, uploads, grants and expiry) against a fresh RequestStore.
-func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore) {
+// RunRequestsFiles executes the generated request state machine and the
+// file-response conformance cases (first write wins with files, uploads,
+// grants and expiry) against a fresh RequestStore.
+func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore, opts ...Option) {
 	t.Helper()
+
+	runRequestStateMachine(t, newStore, opts...)
 
 	t.Run("file response: declare, upload, complete, read with grants", func(t *testing.T) {
 		s, clk := setupRequests(t, newStore)
