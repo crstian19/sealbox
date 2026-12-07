@@ -63,7 +63,7 @@ Kubernetes users set these through the Helm chart values instead of the environm
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
 | `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://` or `valkeys://`; may carry user, password and database. Required unless `SEALBOX_DEV=true`. Never logged. |
-| `SEALBOX_DEV` | `false` | Allows the in-memory store without Valkey. | Boolean. Development only: the data is lost on restart. |
+| `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer, the public URL and footer links, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
 
 ### Limits
 
