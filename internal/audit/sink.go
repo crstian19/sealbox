@@ -69,6 +69,13 @@ func Open(cfg config.AuditConfig, stdout io.Writer) (Auditor, func() error, erro
 // Audit writes e as one JSON line. The client IP is included only when the
 // sink was built with RecordIP: otherwise it never reaches the event at all.
 func (s *Sink) Audit(ctx context.Context, e Event) {
+	// A failed read is anyone guessing ids or tokens: writing a line for each
+	// one would let a guesser grow the log without bound. The metrics count
+	// them (the counting auditor runs before the sink); the log keeps only
+	// reads that succeeded.
+	if isFailedRead(e) {
+		return
+	}
 	ip := ""
 	if s.recordIP {
 		ip = ClientIPFromContext(ctx)
@@ -103,4 +110,9 @@ func (s *Sink) Close() error {
 		return s.file.Close()
 	}
 	return nil
+}
+
+// isFailedRead reports whether e is a failed secret or request read.
+func isFailedRead(e Event) bool {
+	return e.Outcome == OutcomeFailure && (e.Name == EventSecretRead || e.Name == EventRequestRead)
 }

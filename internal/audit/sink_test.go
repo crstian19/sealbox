@@ -150,7 +150,7 @@ func TestSinkFileMode(t *testing.T) {
 		t.Fatal("file mode must return a close function")
 	}
 	auditor.Audit(t.Context(), Event{Name: EventRequestCreated, Outcome: OutcomeSuccess})
-	auditor.Audit(t.Context(), Event{Name: EventRequestRead, Outcome: OutcomeFailure})
+	auditor.Audit(t.Context(), Event{Name: EventRequestRead, Outcome: OutcomeSuccess})
 	if err := closeFn(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
@@ -305,5 +305,20 @@ func TestActorContext(t *testing.T) {
 	}
 	if got := ClientIPFromContext(context.Background()); got != "" {
 		t.Errorf("ip without a value = %q, want empty", got)
+	}
+}
+
+// TestSinkDropsFailedReads asserts that failed reads never reach the log, so a
+// guesser cannot grow it; every other failure (auth.denied) is still written.
+func TestSinkDropsFailedReads(t *testing.T) {
+	var buf bytes.Buffer
+	s := NewSink(&buf, fixedOptions())
+	s.Audit(t.Context(), Event{Name: EventSecretRead, Outcome: OutcomeFailure})
+	s.Audit(t.Context(), Event{Name: EventRequestRead, Outcome: OutcomeFailure})
+	s.Audit(t.Context(), Event{Name: EventSecretRead, Outcome: OutcomeSuccess})
+	s.Audit(t.Context(), Event{Name: EventAuthDenied, Outcome: OutcomeFailure})
+	events := decodeLines(t, buf.String())
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want 2 (successful read and auth.denied): %s", len(events), buf.String())
 	}
 }
