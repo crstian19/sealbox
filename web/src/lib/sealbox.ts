@@ -357,6 +357,12 @@ export interface Meta {
 	hasPassword: boolean
 	viewsLeft: number
 	expiresAt: Date
+	/**
+	 * Sum of the declared padded blob sizes (spec §3.6). The reveal page
+	 * uses it to pick a sink before spending a view. 0 when no files or the
+	 * field is missing.
+	 */
+	filesPaddedTotal: number
 }
 
 /** fetchMeta reads the public metadata with the lookup token; it never burns. */
@@ -367,6 +373,7 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 		kdf: { m_kib: number; t: number; p: number; salt: string } | null
 		expires_at: string
 		views_left: number
+		files?: { padded_size: number }[]
 	}>('GET', `/secrets/${idText}/meta`, { token: lookup })
 	const desc: KDFDesc = m.kdf
 		? {
@@ -376,11 +383,16 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 				Salt: decode(m.kdf.salt),
 			}
 		: {}
+	const filesPaddedTotal = (m.files ?? []).reduce(
+		(sum, f) => sum + (Number(f.padded_size) || 0),
+		0,
+	)
 	return {
 		desc,
 		hasPassword: m.kdf !== null,
 		viewsLeft: m.views_left,
 		expiresAt: new Date(m.expires_at),
+		filesPaddedTotal,
 	}
 }
 

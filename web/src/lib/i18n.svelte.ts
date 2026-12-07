@@ -78,6 +78,8 @@ const en = {
 	revealOnceLeft: 'one more time',
 	revealTimesLeft: '{n} more times',
 	revealButton: 'Reveal secret',
+	tooLargeNoFSA:
+		'These files are too large for this browser to open. Use Chrome, Edge or another Chromium browser on desktop or Android.',
 	revealing: 'Decrypting…',
 	passwordNeeded: 'This secret is protected with a password.',
 	passwordWrong: 'That password did not work. Check it and try again.',
@@ -208,6 +210,8 @@ const es: Partial<Record<Key, string>> = {
 	revealOnceLeft: 'una vez más',
 	revealTimesLeft: '{n} veces más',
 	revealButton: 'Revelar secreto',
+	tooLargeNoFSA:
+		'Estos archivos son demasiado grandes para abrirlos en este navegador. Usa Chrome, Edge u otro navegador Chromium de escritorio o Android.',
 	revealing: 'Descifrando…',
 	passwordNeeded: 'Este secreto está protegido con contraseña.',
 	passwordWrong: 'Esa contraseña no ha funcionado. Revísala y vuelve a probar.',

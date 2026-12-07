@@ -2,6 +2,7 @@
 import { onMount } from 'svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
+	canReveal,
 	hasFileSystemAccess,
 	IN_MEMORY_BUDGET,
 	pickSaveFile,
@@ -54,6 +55,14 @@ let downloadState = $state<
 	Map<string, 'idle' | 'downloading' | 'done' | 'error'>
 >(new Map())
 
+// Whether this browser may reveal the files at all (spec §3.6): above the
+// in-memory budget and without the File System Access API, the client must
+// refuse before calling read, so no view is spent.
+const tooLarge = $derived(
+	meta !== null &&
+		!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess()),
+)
+
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment,
 	// which does not reload the page: start over so it is read again.
@@ -104,6 +113,9 @@ function submitKey(e: SubmitEvent) {
 async function reveal(e: SubmitEvent) {
 	e.preventDefault()
 	if (!key || !meta) return
+	// Refuse before spending a view (spec §3.6): above the budget and no
+	// File System Access API, read is never called.
+	if (tooLarge) return
 	phase = 'revealing'
 	passwordWrong = false
 	error = ''
@@ -252,11 +264,14 @@ function formatBytes(n: number): string {
 				<p id="pw-hint" class="hint" class:danger={passwordWrong}>{passwordWrong ? t('passwordWrong') : t('passwordNeeded')}</p>
 			</div>
 		{/if}
+		{#if tooLarge}
+			<p class="error" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
+		{/if}
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<button
 			class="btn btn-primary btn-block"
 			type="submit"
-			disabled={phase === 'revealing' || (meta?.hasPassword && !password)}
+			disabled={tooLarge || phase === 'revealing' || (meta?.hasPassword && !password)}
 			aria-busy={phase === 'revealing'}
 		>
 			{#if phase === 'revealing'}<span class="spinner" aria-hidden="true"></span>{t('revealing')}{:else}<Icon name="eye" />{t('revealButton')}{/if}
