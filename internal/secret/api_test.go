@@ -2066,3 +2066,172 @@ func TestUploadSlowBodyAfterFirstByte(t *testing.T) {
 		t.Fatalf("upload status %d, want 204", resp.StatusCode)
 	}
 }
+
+// TestFileGrantsCarryFileID asserts that file grants in the read response
+// carry the declared file_id, so the client routes each download without a
+// separate lookup.
+func TestFileGrantsCarryFileID(t *testing.T) {
+	clk := &fakeClock{now: time.Now()}
+	st := store.NewMemory(clk)
+	tmpDir := t.TempDir()
+	bs := fsblob.New(tmpDir)
+	cfg := fileConfig()
+	r := fileTestServer(t, st, bs, cfg)
+	ctx := t.Context()
+
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	paddedSize, err := suite1.BlobSize(100)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Reserve with one declared file.
+	reserveBody, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{
+			{"file_id": encode(fileID), "padded_size": int(paddedSize)},
+		},
+	})
+	rec := do(r, http.MethodPost, "/api/secrets", bytes.NewReader(reserveBody), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: %d, body %s", rec.Code, rec.Body.String())
+	}
+	var reserveOut struct {
+		ID           string `json:"id"`
+		CreatorToken string `json:"creator_token"`
+	}
+	decode(t, rec, &reserveOut)
+	secretID := decodeB64(reserveOut.ID)
+	creatorToken := decodeB64(reserveOut.CreatorToken)
+
+	// 2. Upload the blob (suite1 encryption, same as TestFileRoundTrip).
+	blobBytes := generateBlob(t, secretID, fileID)
+	uploadPath := "/api/secrets/" + encode(secretID) + "/files/" + encode(fileID)
+	up := httptest.NewRequestWithContext(ctx, http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
+	up.Header.Set("Content-Type", "application/octet-stream")
+	up.Header.Set("Content-Length", fmt.Sprintf("%d", paddedSize))
+	up.Header.Set("Authorization", "Sealbox "+encode(creatorToken))
+	upRec := httptest.NewRecorder()
+	r.ServeHTTP(upRec, up)
+	if upRec.Code != http.StatusNoContent {
+		t.Fatalf("upload: %d, body %s", upRec.Code, upRec.Body.String())
+	}
+
+	// 3. Complete.
+	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	completeBody, _ := json.Marshal(map[string]any{
+		"lookup_hash": encode(bytes.Repeat([]byte{0xBB}, 32)),
+		"read_hash":   encode(readHashBytes(readToken)),
+		"envelope":    encode(bytes.Repeat([]byte{0xDD}, 48)),
+	})
+	rec = do(r, http.MethodPut, "/api/secrets/"+encode(secretID), bytes.NewReader(completeBody), map[string]string{
+		"Authorization": "Sealbox " + encode(creatorToken),
+	})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("complete: %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Read: the file grant must carry the declared file_id.
+	rec = do(r, http.MethodPost, "/api/secrets/"+encode(secretID)+"/read", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(readToken),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: %d, body %s", rec.Code, rec.Body.String())
+	}
+	var readOut struct {
+		FileGrants []struct {
+			Token  string `json:"token"`
+			FileID string `json:"file_id"`
+		} `json:"file_grants"`
+		EnvelopeGrant *struct {
+			Token  string `json:"token"`
+			FileID string `json:"file_id"`
+		} `json:"envelope_grant"`
+	}
+	decode(t, rec, &readOut)
+	if len(readOut.FileGrants) != 1 {
+		t.Fatalf("file grants = %d, want 1", len(readOut.FileGrants))
+	}
+	if got := readOut.FileGrants[0].FileID; got != encode(fileID) {
+		t.Fatalf("file grant file_id = %q, want %q", got, encode(fileID))
+	}
+	if readOut.EnvelopeGrant != nil && readOut.EnvelopeGrant.FileID != "" {
+		t.Fatalf("envelope grant must not carry file_id, got %q", readOut.EnvelopeGrant.FileID)
+	}
+}
+
+// TestReserveEchoesFileLimits asserts the reserve response echoes the file
+// limits so the client can validate attachments before uploading.
+func TestReserveEchoesFileLimits(t *testing.T) {
+	clk := &fakeClock{now: time.Now()}
+	cfg := defaultTestConfig
+	cfg.MaxFileBytes = 50 << 20
+	cfg.MaxUploadBytes = 100 << 20
+	cfg.MaxFiles = 8
+	_, h := testServer(t, clk, cfg)
+
+	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{}`), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reserve: %d, body %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Limits struct {
+			MaxFileBytes   int64 `json:"max_file_bytes"`
+			MaxUploadBytes int64 `json:"max_upload_bytes"`
+			MaxFiles       int   `json:"max_files"`
+		} `json:"limits"`
+	}
+	decode(t, rec, &body)
+	if body.Limits.MaxFileBytes != 50<<20 {
+		t.Errorf("max_file_bytes = %d, want %d", body.Limits.MaxFileBytes, 50<<20)
+	}
+	if body.Limits.MaxUploadBytes != 100<<20 {
+		t.Errorf("max_upload_bytes = %d, want %d", body.Limits.MaxUploadBytes, 100<<20)
+	}
+	if body.Limits.MaxFiles != 8 {
+		t.Errorf("max_files = %d, want %d", body.Limits.MaxFiles, 8)
+	}
+}
+
+// readHashBytes returns the SHA-256 hash of a token as a byte slice,
+// avoiding the unaddressable array slice error.
+func readHashBytes(token []byte) []byte {
+	h := sha256.Sum256(token)
+	return h[:]
+}
+
+// TestLimitsEndpoint asserts GET /api/limits returns the config limits without
+// creating any record.
+func TestLimitsEndpoint(t *testing.T) {
+	clk := &fakeClock{now: time.Now()}
+	cfg := Config{
+		MaxTextBytes:   65536,
+		MaxFileBytes:   50 << 20,
+		MaxFiles:       8,
+		MaxUploadBytes: 100 << 20,
+	}
+	_, h := testServer(t, clk, cfg)
+
+	rec := do(h, http.MethodGet, "/api/limits", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("limits: %d, body %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		MaxTextBytes   int   `json:"max_text_bytes"`
+		MaxFileBytes   int64 `json:"max_file_bytes"`
+		MaxUploadBytes int64 `json:"max_upload_bytes"`
+		MaxFiles       int   `json:"max_files"`
+	}
+	decode(t, rec, &body)
+	if body.MaxTextBytes != 65536 {
+		t.Errorf("max_text_bytes = %d, want 65536", body.MaxTextBytes)
+	}
+	if body.MaxFileBytes != 50<<20 {
+		t.Errorf("max_file_bytes = %d, want 50<<20", body.MaxFileBytes)
+	}
+	if body.MaxFiles != 8 {
+		t.Errorf("max_files = %d, want 8", body.MaxFiles)
+	}
+	if body.MaxUploadBytes != 100<<20 {
+		t.Errorf("max_upload_bytes = %d, want 100<<20", body.MaxUploadBytes)
+	}
+}

@@ -53,8 +53,14 @@ const KNOWN_FILE_KEYS: Record<string, true> = {
 // ── Helper: JSON-string escape (matches Go's json.Marshal string escaping) ──
 
 function jsonEscape(s: string): string {
-	// JSON.stringify produces '"value"' with surrounding quotes.
-	return JSON.stringify(s).slice(1, -1)
+	// JSON.stringify produces '"value"' with surrounding quotes. Go's encoder
+	// also escapes <, >, & and the JS line separators U+2028/U+2029.
+	return JSON.stringify(s)
+		.slice(1, -1)
+		.replace(
+			/[<>&\u2028\u2029]/g,
+			(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+		)
 }
 
 // ── Validate a single file entry ─────────────────────────────────────────────
@@ -113,8 +119,10 @@ export function marshal(payload: Payload): Uint8Array {
 			`}`
 		)
 	})
+	// Same field order as Go MarshalPayload: a files payload keeps the
+	// optional text message next to the attachments.
 	return new TextEncoder().encode(
-		`{"kind":"files","files":[${entries.join(',')}]}`,
+		`{"kind":"files","text":"${jsonEscape(payload.text ?? '')}","files":[${entries.join(',')}]}`,
 	)
 }
 
@@ -222,5 +230,9 @@ export function unmarshal(data: Uint8Array): Payload {
 
 		files.push({ id, name, type: ftype, size })
 	}
-	return { kind: 'files', files }
+	return {
+		kind: 'files',
+		text: typeof obj.text === 'string' ? obj.text : '',
+		files,
+	}
 }

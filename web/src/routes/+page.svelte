@@ -1,8 +1,17 @@
 <script lang="ts">
+import { onMount } from 'svelte'
+import Attach from '#lib/Attach.svelte'
 import CopyField from '#lib/CopyField.svelte'
+import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
-import { type Created, createSecret, RateLimited } from '#lib/sealbox.ts'
+import {
+	type Created,
+	createSecret,
+	type FileInput,
+	type Limits,
+	RateLimited,
+} from '#lib/sealbox.ts'
 
 // Defaults and choices follow spec §9 (default 1 view, 24 h; max 100 views, 7 days).
 const MAX_TEXT = 65536
@@ -17,6 +26,11 @@ let password = $state('')
 let busy = $state(false)
 let error = $state('')
 let created = $state<Created | null>(null)
+let files = $state<PickedFile[]>([])
+let fileError = $state('')
+let limits = $state<Limits | null>(null)
+let uploadProgress = $state<{ done: number; total: number } | null>(null)
+let cancelController = $state<AbortController | null>(null)
 
 let bytes = $derived(new TextEncoder().encode(text).length)
 let tooLong = $derived(bytes > MAX_TEXT)
@@ -26,33 +40,70 @@ const isMac =
 	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 const shortcutKeys = isMac ? '⌘ Enter' : 'Ctrl Enter'
 
+onMount(async () => {
+	try {
+		const res = await fetch('/api/limits', { cache: 'no-store' })
+		if (res.ok) limits = (await res.json()) as Limits
+	} catch {
+		// Limits unavailable: the Attach component shows nothing until they load.
+	}
+})
+
 function onKeydown(e: KeyboardEvent) {
 	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 		e.preventDefault()
 		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
 	}
 }
+
+// Text stays optional when at least one file is attached.
+let fileViolation = $derived(limits ? checkLimits(files, limits) : null)
 let canSubmit = $derived(
-	text.trim().length > 0 &&
+	(text.trim().length > 0 || files.length > 0) &&
 		!tooLong &&
 		!busy &&
+		fileViolation === null &&
 		(!usePassword || password.length > 0),
 )
 
 async function submit(e: SubmitEvent) {
 	e.preventDefault()
-	if (!canSubmit) return
+	if (!canSubmit || !limits) return
 	busy = true
 	error = ''
+	fileError = ''
+	cancelController = new AbortController()
+	uploadProgress = files.length > 0 ? { done: 0, total: files.length } : null
 	try {
+		// Read every file into memory first: the encryptor needs the exact
+		// bytes to declare the padded size (spec §3.6).
+		const inputs: FileInput[] = []
+		for (const f of files) {
+			inputs.push({
+				fileId: f.fileId,
+				name: f.file.name,
+				type: f.file.type,
+				size: f.file.size,
+				paddedSize: f.paddedSize,
+				data: await readFileBytes(f.file),
+			})
+		}
 		created = await createSecret(
 			text,
 			views,
 			expiry,
 			usePassword ? password : '',
+			{
+				files: inputs,
+				onProgress: (done, total) => {
+					uploadProgress = { done, total }
+				},
+				signal: cancelController.signal,
+			},
 		)
 		text = ''
 		password = ''
+		files = []
 	} catch (err) {
 		error =
 			err instanceof RateLimited
@@ -60,12 +111,20 @@ async function submit(e: SubmitEvent) {
 				: t('createFailed')
 	} finally {
 		busy = false
+		uploadProgress = null
+		cancelController = null
 	}
+}
+
+function cancelUpload() {
+	cancelController?.abort()
 }
 
 function reset() {
 	created = null
 	usePassword = false
+	files = []
+	fileError = ''
 }
 
 const fmtWhen = (d: Date) =>
@@ -135,6 +194,10 @@ const fmtWhen = (d: Date) =>
 			{/if}
 		</div>
 
+		{#if limits}
+			<Attach bind:files {limits} />
+		{/if}
+
 		<div class="options">
 			<div>
 				<label class="label" for="expiry">{t('expiresLabel')}</label>
@@ -171,6 +234,14 @@ const fmtWhen = (d: Date) =>
 
 		{#if error}
 			<p class="error" role="alert"><Icon name="alert" />{error}</p>
+		{/if}
+
+		{#if uploadProgress}
+			<div class="progress" role="status" aria-live="polite">
+				<progress value={uploadProgress.done} max={uploadProgress.total}></progress>
+				<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
+				<button class="btn btn-secondary" type="button" onclick={cancelUpload}>{t('cancel')}</button>
+			</div>
 		{/if}
 
 		<button class="btn btn-primary btn-block" type="submit" disabled={!canSubmit} aria-busy={busy}>
@@ -302,5 +373,21 @@ const fmtWhen = (d: Date) =>
 	}
 	.more .hint {
 		margin-top: 0;
+	}
+	.progress {
+		display: grid;
+		gap: 8px;
+	}
+	.progress progress {
+		width: 100%;
+		height: 6px;
+		border: none;
+		border-radius: 999px;
+		overflow: hidden;
+		accent-color: var(--brand);
+	}
+	.progress-text {
+		font-size: 13px;
+		color: var(--text-muted);
 	}
 </style>

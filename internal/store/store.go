@@ -120,7 +120,9 @@ type Reservation struct {
 }
 
 // Reserved is the output of Reserve. The tokens are returned exactly once;
-// only their SHA-256 hashes are stored (§2).
+// only their SHA-256 hashes are stored (§2). Srv is the server key share
+// the creator needs to derive file keys at creation time (§3.3): the same
+// trust level as the read side, where read returns it too.
 type Reserved struct {
 	// ID is the server-generated secret id (§2).
 	ID ID
@@ -128,6 +130,8 @@ type Reserved struct {
 	CreatorToken []byte
 	// ManageToken authorises status and burn (§3.7).
 	ManageToken []byte
+	// Srv is the server key share the creator needs to derive file keys (§3.3).
+	Srv []byte
 }
 
 // Meta is the public metadata of a ready secret (§3.3). It never carries the

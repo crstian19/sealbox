@@ -109,6 +109,10 @@ func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl rateli
 		o.OperationID = "burnSecret"
 		o.Summary = "Burn the secret"
 	})
+	huma.Get(api, "/limits", h.limits, func(o *huma.Operation) {
+		o.OperationID = "limits"
+		o.Summary = "Read the secret limits"
+	})
 	// File blob routes are mounted by the caller on the chi router
 	// (MountFileRoutes) so they inherit the /api middleware stack.
 }
@@ -307,13 +311,19 @@ type reserveOutput struct {
 		ID           string `json:"id"`
 		CreatorToken string `json:"creator_token"`
 		ManageToken  string `json:"manage_token"`
-		Limits       struct {
-			MaxTextBytes      int `json:"max_text_bytes"`
-			DefaultViews      int `json:"default_views"`
-			MaxViews          int `json:"max_views"`
-			DefaultExpirySec  int `json:"default_expiry_seconds"`
-			MaxExpirySec      int `json:"max_expiry_seconds"`
-			MaxFailedAttempts int `json:"max_failed_attempts"`
+		// Srv is the server key share the creator needs to derive file keys
+		// at creation time (§3.3). Same trust level as read, which returns it.
+		Srv    string `json:"srv"`
+		Limits struct {
+			MaxTextBytes      int   `json:"max_text_bytes"`
+			DefaultViews      int   `json:"default_views"`
+			MaxViews          int   `json:"max_views"`
+			DefaultExpirySec  int   `json:"default_expiry_seconds"`
+			MaxExpirySec      int   `json:"max_expiry_seconds"`
+			MaxFailedAttempts int   `json:"max_failed_attempts"`
+			MaxFileBytes      int64 `json:"max_file_bytes"`
+			MaxUploadBytes    int64 `json:"max_upload_bytes"`
+			MaxFiles          int   `json:"max_files"`
 		} `json:"limits"`
 	}
 }
@@ -471,12 +481,49 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 	out.Body.ID = b64uEnc(res.ID)
 	out.Body.CreatorToken = b64uEnc(res.CreatorToken)
 	out.Body.ManageToken = b64uEnc(res.ManageToken)
+	out.Body.Srv = b64uEnc(res.Srv)
 	out.Body.Limits.MaxTextBytes = h.cfg.MaxTextBytes
 	out.Body.Limits.DefaultViews = h.cfg.DefaultViews
 	out.Body.Limits.MaxViews = h.cfg.MaxViews
 	out.Body.Limits.DefaultExpirySec = int(h.cfg.DefaultExpiry.Seconds())
 	out.Body.Limits.MaxExpirySec = int(h.cfg.MaxExpiry.Seconds())
 	out.Body.Limits.MaxFailedAttempts = h.cfg.MaxFailedAttempts
+	out.Body.Limits.MaxFileBytes = h.cfg.MaxFileBytes
+	out.Body.Limits.MaxUploadBytes = h.cfg.MaxUploadBytes
+	out.Body.Limits.MaxFiles = h.cfg.MaxFiles
+	return out, nil
+}
+
+// limitsInput is the (empty) input of GET /api/limits.
+type limitsInput struct{}
+
+// limitsOutput is the JSON body of GET /api/limits. It carries no secret
+// data: only the §9 limits the client needs to validate before uploading.
+type limitsOutput struct {
+	Body struct {
+		MaxTextBytes     int   `json:"max_text_bytes"`
+		DefaultViews     int   `json:"default_views"`
+		MaxViews         int   `json:"max_views"`
+		DefaultExpirySec int   `json:"default_expiry_seconds"`
+		MaxExpirySec     int   `json:"max_expiry_seconds"`
+		MaxFileBytes     int64 `json:"max_file_bytes"`
+		MaxUploadBytes   int64 `json:"max_upload_bytes"`
+		MaxFiles         int   `json:"max_files"`
+	}
+}
+
+// limits returns the §9 limits so the create page can validate attachments
+// before it reserves. It creates no record and spends no quota.
+func (h *handler) limits(_ context.Context, _ *limitsInput) (*limitsOutput, error) {
+	out := &limitsOutput{}
+	out.Body.MaxTextBytes = h.cfg.MaxTextBytes
+	out.Body.DefaultViews = h.cfg.DefaultViews
+	out.Body.MaxViews = h.cfg.MaxViews
+	out.Body.DefaultExpirySec = int(h.cfg.DefaultExpiry.Seconds())
+	out.Body.MaxExpirySec = int(h.cfg.MaxExpiry.Seconds())
+	out.Body.MaxFileBytes = h.cfg.MaxFileBytes
+	out.Body.MaxUploadBytes = h.cfg.MaxUploadBytes
+	out.Body.MaxFiles = h.cfg.MaxFiles
 	return out, nil
 }
 
@@ -650,10 +697,12 @@ type readOutput struct {
 	}
 }
 
-// grantOutput is one grant in a response.
+// grantOutput is one grant in a response. FileID is set only for file
+// grants; it is the declared file id (b64u), never a token or secret.
 type grantOutput struct {
 	Token     string `json:"token"`
 	ExpiresAt string `json:"expires_at"`
+	FileID    string `json:"file_id,omitempty"`
 }
 
 func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) {
@@ -711,6 +760,7 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 		out.Body.FileGrants = append(out.Body.FileGrants, grantOutput{
 			Token:     b64uEnc(fg.Grant.Token),
 			ExpiresAt: fg.Grant.ExpiresAt.UTC().Format(time.RFC3339),
+			FileID:    b64uEnc(fg.FileID),
 		})
 	}
 	return out, nil
