@@ -851,7 +851,10 @@ func BenchmarkFileEncryptDecrypt(b *testing.B) {
 
 // TestChunkNonceLayout pins §3.6: an 11-byte big-endian counter, then the
 // last flag. A counter written into the first 8 bytes passes every Go-only
-// round trip but breaks interoperability from the second chunk on.
+// round trip but breaks interoperability from the second chunk on. The same
+// literals are pinned against the browser's chunkNonce in
+// web/src/lib/crypto/stream.test.ts, so a byte-order change on either side
+// fails both suites.
 func TestChunkNonceLayout(t *testing.T) {
 	tests := []struct {
 		name string
@@ -859,16 +862,48 @@ func TestChunkNonceLayout(t *testing.T) {
 		last bool
 		want string
 	}{
-		{"first chunk", 0, false, "000000000000000000000000"},
-		{"first and last", 0, true, "000000000000000000000001"},
-		{"second chunk", 1, false, "000000000000000000000100"},
-		{"chunk 258 last", 258, true, "000000000000000000010201"},
-		{"max uint64", ^uint64(0), false, "000000ffffffffffffffff00"},
+		{"j=0", 0, false, "000000000000000000000000"},
+		{"j=0 last", 0, true, "000000000000000000000001"},
+		{"j=1", 1, false, "000000000000000000000100"},
+		{"j=1 last", 1, true, "000000000000000000000101"},
+		{"j=255", 255, false, "00000000000000000000ff00"},
+		{"j=255 last", 255, true, "00000000000000000000ff01"},
+		{"j=256", 256, false, "000000000000000000010000"},
+		{"j=256 last", 256, true, "000000000000000000010001"},
+		{"j=65535", 65535, false, "000000000000000000ffff00"},
+		{"j=65535 last", 65535, true, "000000000000000000ffff01"},
+		{"j=2^32", 1 << 32, false, "000000000000010000000000"},
+		{"j=2^32 last", 1 << 32, true, "000000000000010000000001"},
+		{"j=2^40", 1 << 40, false, "000000000001000000000000"},
+		{"j=2^40 last", 1 << 40, true, "000000000001000000000001"},
+		{"j=2^53-1", 1<<53 - 1, false, "000000001fffffffffffff00"},
+		{"j=2^53-1 last", 1<<53 - 1, true, "000000001fffffffffffff01"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := hex.EncodeToString(chunkNonce(tt.j, tt.last)); got != tt.want {
 				t.Fatalf("chunkNonce(%d, %v) = %s, want %s", tt.j, tt.last, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestChunkNonceMaxUint64 pins the counter overflow bound: the 11-byte field
+// keeps the top 3 bytes zero and writes the full uint64 into bytes 3..10, so a
+// counter at the uint64 maximum still fits.
+func TestChunkNonceMaxUint64(t *testing.T) {
+	tests := []struct {
+		name string
+		last bool
+		want string
+	}{
+		{"max uint64", false, "000000ffffffffffffffff00"},
+		{"max uint64 last", true, "000000ffffffffffffffff01"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hex.EncodeToString(chunkNonce(^uint64(0), tt.last)); got != tt.want {
+				t.Fatalf("chunkNonce(max uint64, %v) = %s, want %s", tt.last, got, tt.want)
 			}
 		})
 	}
