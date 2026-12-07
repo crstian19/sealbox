@@ -148,6 +148,7 @@ let canBurn = $derived(
 					title={t('deleteConfirm')}
 					message=""
 					holdLabel={t('holdToDelete')}
+					holdHint={t('holdHint')}
 					doneLabel={t('stateBurned')}
 					cancelLabel={t('cancel')}
 					onleave={doBurn}

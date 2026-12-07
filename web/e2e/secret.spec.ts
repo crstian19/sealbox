@@ -123,6 +123,89 @@ test('manage link shows the status and deletes the secret', async ({
 	).toBeVisible()
 })
 
+test('manage page deletes the secret with the keyboard', async ({ page }) => {
+	const { link, manage } = await create(page, 'keyboard-burn')
+	await page.goto(manage)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+
+	// Keyboard only: Tab reaches the delete trigger, Enter opens the sheet.
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+
+	// Opening the sheet moves the focus to the hold key.
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+
+	// Space holds the key; releasing past the hold time burns the secret.
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+
+	// The page reloads the status after the burn: the badge says so.
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
+})
+
+test('manage page keeps the secret when Space is released early', async ({
+	page,
+}) => {
+	const { link, manage } = await create(page, 'early-release')
+	await page.goto(manage)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+
+	// A short press drains the fill and confirms nothing; Escape closes.
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(300)
+	await page.keyboard.up('Space')
+	await page.keyboard.press('Escape')
+	await expect(page.getByRole('dialog')).toBeHidden()
+
+	// The secret survived: the link still reveals it.
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText('early-release')
+})
+
+test('reduced motion still completes the reveal and delete flows', async ({
+	page,
+}) => {
+	// The springs and morphs step aside; the flows must still run end to end.
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	const { link, manage } = await create(page, 'reduced-motion', {
+		views: '2 times',
+	})
+
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText('reduced-motion')
+
+	await page.goto(manage)
+	await expect(page.getByText('1 / 2')).toBeVisible()
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+})
+
 test('Spanish interface', async ({ page }) => {
 	await page.goto('/')
 	await page.getByLabel('Language').selectOption('es')
@@ -151,4 +234,17 @@ async function settledBox(locator: Locator) {
 		last = next
 	}
 	throw new Error('element kept moving')
+}
+
+/** tabTo presses Tab until the element holds the focus, proving the
+ * keyboard reaches it from the top of the document. */
+async function tabTo(page: Page, target: Locator): Promise<void> {
+	await target.waitFor({ state: 'visible' })
+	for (let i = 0; i < 25; i++) {
+		await page.keyboard.press('Tab')
+		if (await target.evaluate((el) => el === document.activeElement)) {
+			return
+		}
+	}
+	throw new Error('tabTo: the element never took focus')
 }

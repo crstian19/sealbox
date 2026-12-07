@@ -127,6 +127,7 @@ const en = {
 	cancel: 'Cancel',
 	// ConfirmSheet on the manage page: the sheet heading and the hold key.
 	holdToDelete: 'Hold to delete permanently',
+	holdHint: 'Press and hold Space or Enter.',
 	deleted: 'The secret has been deleted.',
 	manageGone: 'This manage link is not valid anymore, or it is incomplete.',
 	refresh: 'Refresh',
@@ -310,6 +311,7 @@ const es: Partial<Record<Key, string>> = {
 	cancel: 'Cancelar',
 	// ConfirmSheet on the manage page.
 	holdToDelete: 'Mantén pulsado para borrar definitivamente',
+	holdHint: 'Mantén pulsado Espacio o Intro.',
 	deleted: 'El secreto se ha borrado.',
 	manageGone: 'Este enlace de gestión ya no es válido o está incompleto.',
 	refresh: 'Actualizar',
