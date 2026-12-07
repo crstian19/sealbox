@@ -26,10 +26,15 @@ check: fmt-check go-lint go-test web-lint web-test
 # Run Go and web tests
 test: go-test web-test
 
-# Build the web UI, then the server binary with the UI embedded. The version
-# comes from git describe so releases carry a real tag.
+# Build the web UI, then the server binary with the UI embedded and the CLI.
+# The version comes from git describe so releases carry a real tag.
 build: web-build
     go build -trimpath -ldflags "-X github.com/crstian19/sealbox/internal/server.Version=$(git describe --tags --always --dirty)" -o bin/sealbox ./cmd/sealbox
+    go build -trimpath -ldflags "-X main.version=$(git describe --tags --always --dirty)" -o bin/sealbox-cli ./cmd/sealbox-cli
+
+# Build only the Go CLI (the e2e suite uses it against ../bin/sealbox)
+build-cli:
+    go build -trimpath -ldflags "-X main.version=$(git describe --tags --always --dirty)" -o bin/sealbox-cli ./cmd/sealbox-cli
 
 # Look for known vulnerabilities in Go dependencies
 vuln:
