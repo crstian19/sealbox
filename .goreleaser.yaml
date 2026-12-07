@@ -1,0 +1,75 @@
+# Release binaries for the terminal client (sealbox-cli) on every v* tag.
+#
+# The server image does not come from here: ko builds it in release.yml. This
+# file only turns the tag into static, reproducible CLI archives plus
+# checksums.txt and attaches them to the GitHub release that releaser-pleaser
+# already created. Because of that the release mode must not be "replace":
+# replacing the release would throw away the notes releaser-pleaser wrote.
+version: 2
+
+project_name: sealbox-cli
+
+builds:
+  - id: sealbox-cli
+    main: ./cmd/sealbox-cli
+    binary: sealbox-cli
+    # Static binaries run on any machine, including the minimal images agents
+    # get. Nothing in the CLI needs cgo.
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    # -s -w strip the symbol table and DWARF; the version is the same string
+    # the justfile injects, so `--version` reports 1.2.3 in a release and the
+    # module version from `go install ...@latest` otherwise.
+    ldflags:
+      - -s
+      - -w
+      - -X main.version={{ .Version }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    # windows/arm64: no release target (arm64 Windows machines run the amd64
+    # binary under emulation), and an untested artifact is worse than none.
+    ignore:
+      - goos: windows
+        goarch: arm64
+    # Reproducible archives: the mtime comes from the commit, not the build.
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: sealbox-cli
+    ids:
+      - sealbox-cli
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+# Only reached when a tag is pushed by hand: the normal path is releaser-pleaser
+# merging a release PR, which creates the release and its notes first.
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "^ci:"
+
+release:
+  # keep-existing: the release and its notes come from releaser-pleaser. Never
+  # "replace", which would delete them and start from an empty body.
+  mode: keep-existing

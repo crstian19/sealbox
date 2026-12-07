@@ -28,6 +28,8 @@ jobs:
       - run: just go-test
       - run: GOARCH=386 go vet ./...
       - run: just vuln
+      # The release config is code: keep it valid on every PR, not on the tag.
+      - run: goreleaser check
 
   integration:
     runs-on: ubuntu-latest
