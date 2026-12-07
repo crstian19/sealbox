@@ -88,7 +88,8 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_CREATE_PER_IP` | `30` | Create attempts allowed per IP per hour. | `1` to `1000`. |
 | `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP. | `1` to `100`. |
 | `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
-| `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per secret id per minute. | `1` to `100`. |
+| `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per `(id, client IP)` per minute. | `1` to `100`. |
+| `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` (10× `SEALBOX_FAILED_READS_PER_MINUTE`) | Failed reads allowed per id per minute across every client, so a distributed guesser is bounded without letting one client lock the recipient out. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
 | `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
 | `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps. | `1000` to `10000000`. |
 | `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs. Empty means the header is ignored. |

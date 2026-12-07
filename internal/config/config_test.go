@@ -43,12 +43,13 @@ var authDefaults = AuthConfig{
 }
 
 var rateLimitDefaults = RateLimitConfig{
-	CreatePerIP:          30,
-	PendingPerIP:         5,
-	ReadPerMinute:        10,
-	FailedReadsPerMinute: 5,
-	MetaPerMinute:        60,
-	MaxKeys:              100000,
+	CreatePerIP:               30,
+	PendingPerIP:              5,
+	ReadPerMinute:             10,
+	FailedReadsPerMinute:      5,
+	FailedReadsPerIDPerMinute: 50,
+	MetaPerMinute:             60,
+	MaxKeys:                   100000,
 }
 
 var requestDefaults = RequestConfig{
@@ -87,6 +88,17 @@ func TestLoadRateLimits(t *testing.T) {
 		}},
 		{"zero is rejected", map[string]string{"SEALBOX_META_PER_MINUTE": "0"}, true, nil},
 		{"above max is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "101"}, true, nil},
+		{"failed reads per id derives from per-IP", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "8"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.FailedReadsPerIDPerMinute != 80 {
+				t.Errorf("FailedReadsPerIDPerMinute = %d, want 80 (10× per-IP)", rl.FailedReadsPerIDPerMinute)
+			}
+		}},
+		{"failed reads per id set explicitly", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "200"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.FailedReadsPerIDPerMinute != 200 {
+				t.Errorf("FailedReadsPerIDPerMinute = %d, want 200", rl.FailedReadsPerIDPerMinute)
+			}
+		}},
+		{"failed reads per id below per-IP is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "5"}, true, nil},
 		{"not a number", map[string]string{"SEALBOX_READ_PER_MINUTE": "ten"}, true, nil},
 		{"trusted proxies", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.1.2.3/8, 2001:db8::/32"}, false, func(t *testing.T, rl RateLimitConfig) {
 			if len(rl.TrustedProxies) != 2 || rl.TrustedProxies[0].String() != "10.0.0.0/8" {

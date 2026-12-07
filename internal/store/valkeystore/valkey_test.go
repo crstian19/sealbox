@@ -4,10 +4,13 @@ package valkeystore_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,6 +75,86 @@ func newTestValkey(t *testing.T) (valkey.Client, store.Store, *fakeClock) {
 
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	return client, valkeystore.New(client, clk), clk
+}
+
+// countingClient wraps a valkey.Client and counts EVAL-family script calls,
+// so tests can assert that two code paths run the same Lua script the same
+// number of times.
+type countingClient struct {
+	valkey.Client
+	mu      sync.Mutex
+	scripts int
+}
+
+func (c *countingClient) Do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
+	// The command is recycled after passing into Do, so read the name first.
+	if cmds := cmd.Commands(); len(cmds) > 0 {
+		switch strings.ToUpper(cmds[0]) {
+		case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO":
+			c.mu.Lock()
+			c.scripts++
+			c.mu.Unlock()
+		}
+	}
+	return c.Client.Do(ctx, cmd)
+}
+
+func (c *countingClient) scriptCalls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.scripts
+}
+
+// TestReadSameScriptForMissingAndWrongToken asserts that a missing id and a
+// wrong token run the read script exactly once each, so the two failure paths
+// cannot be told apart by timing (§5 uniform failures).
+func TestReadSameScriptForMissingAndWrongToken(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	cc := &countingClient{Client: client}
+	backend := valkeystore.New(cc, clk)
+	ctx := t.Context()
+
+	unknown := store.ID(bytes.Repeat([]byte{0xAA}, store.IDSize))
+	// Warm the script cache so EVALSHA is loaded and each read is one call.
+	if _, err := backend.Read(ctx, unknown, bytes.Repeat([]byte{0x01}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("warmup read: %v", err)
+	}
+
+	before := cc.scriptCalls()
+	if _, err := backend.Read(ctx, unknown, bytes.Repeat([]byte{0x01}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing-id read: %v", err)
+	}
+	missingScripts := cc.scriptCalls() - before
+
+	res, err := backend.Reserve(ctx, store.Reservation{Views: 2, Expiry: 24 * time.Hour})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	lookup := bytes.Repeat([]byte{0x02}, store.TokenSize)
+	read := bytes.Repeat([]byte{0x03}, store.TokenSize)
+	lookupHash := sha256.Sum256(lookup)
+	readHash := sha256.Sum256(read)
+	compl := store.Completion{
+		LookupHash: lookupHash[:],
+		ReadHash:   readHash[:],
+		Envelope:   []byte{0x01, 0x01, 0x04},
+	}
+	if err := backend.Complete(ctx, res.ID, res.CreatorToken, compl); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+
+	before = cc.scriptCalls()
+	if _, err := backend.Read(ctx, res.ID, bytes.Repeat([]byte{0x04}, store.TokenSize)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("wrong-token read: %v", err)
+	}
+	wrongScripts := cc.scriptCalls() - before
+
+	if missingScripts != wrongScripts {
+		t.Fatalf("missing id ran %d script calls, wrong token ran %d; want equal", missingScripts, wrongScripts)
+	}
+	if missingScripts != 1 {
+		t.Fatalf("missing id ran %d script calls, want 1", missingScripts)
+	}
 }
 
 // TestValkeyStore runs the full conformance suite against a real Valkey

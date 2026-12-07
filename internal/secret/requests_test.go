@@ -578,45 +578,38 @@ func TestRequestRateLimits(t *testing.T) {
 		h := testRequestServer(t, clk, defaultRequestTestConfig, rl, RateLimitConfig{FailedReadsPerMinute: 2})
 		req := setupOpenRequest(t, h, 0)
 		wrong := bytes.Repeat([]byte{0xCC}, store.TokenSize)
+		wrongAuth := map[string]string{"Authorization": "Sealbox " + encode(wrong)}
 
-		// The third wrong attempt for the same id is limited.
+		// The third wrong attempt from one IP is limited.
 		for i := range 2 {
-			rec := do(h, http.MethodGet, "/api/requests/"+encode(req.id), nil, map[string]string{
-				"Authorization": "Sealbox " + encode(wrong),
-			})
+			rec := doFrom(h, "198.51.100.30", http.MethodGet, "/api/requests/"+encode(req.id), "", wrongAuth)
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("wrong attempt %d: status = %d, want 404", i, rec.Code)
 			}
 		}
-		limited := do(h, http.MethodGet, "/api/requests/"+encode(req.id), nil, map[string]string{
-			"Authorization": "Sealbox " + encode(wrong),
-		})
+		limited := doFrom(h, "198.51.100.30", http.MethodGet, "/api/requests/"+encode(req.id), "", wrongAuth)
 		if limited.Code != http.StatusTooManyRequests {
 			t.Fatalf("third wrong attempt: status = %d, want 429", limited.Code)
 		}
-		// The right token cannot bypass the id counter, but it is not a
-		// failed attempt: the recipient is locked out of this id only for
-		// the window, by design (§9).
-		if rec := do(h, http.MethodGet, "/api/requests/"+encode(req.id), nil, map[string]string{
+		// The requester (a different IP) still reads the public key: the
+		// failed counter is per (id, IP), so one client's guesses do not lock
+		// the requester out (§5, §9).
+		if rec := doFrom(h, "198.51.100.31", http.MethodGet, "/api/requests/"+encode(req.id), "", map[string]string{
 			"Authorization": "Sealbox " + encode(req.respondToken),
-		}); rec.Code != http.StatusTooManyRequests {
-			t.Fatalf("right token during the failed-attempt window: status = %d, want 429", rec.Code)
+		}); rec.Code != http.StatusOK {
+			t.Fatalf("right token from another IP during the failed-attempt window: status = %d, want 200", rec.Code)
 		}
 
 		// An unknown id gets the same 429 after the same number of attempts,
 		// so the limit reveals nothing about existence.
 		unknown := encode(bytes.Repeat([]byte{0xAB}, store.IDSize))
 		for i := range 2 {
-			rec := do(h, http.MethodGet, "/api/requests/"+unknown, nil, map[string]string{
-				"Authorization": "Sealbox " + encode(wrong),
-			})
+			rec := doFrom(h, "198.51.100.30", http.MethodGet, "/api/requests/"+unknown, "", wrongAuth)
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("unknown id attempt %d: status = %d, want 404", i, rec.Code)
 			}
 		}
-		rec := do(h, http.MethodGet, "/api/requests/"+unknown, nil, map[string]string{
-			"Authorization": "Sealbox " + encode(wrong),
-		})
+		rec := doFrom(h, "198.51.100.30", http.MethodGet, "/api/requests/"+unknown, "", wrongAuth)
 		if rec.Code != http.StatusTooManyRequests {
 			t.Fatalf("unknown id third attempt: status = %d, want 429", rec.Code)
 		}

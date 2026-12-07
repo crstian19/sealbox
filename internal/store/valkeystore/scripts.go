@@ -181,10 +181,11 @@ return 1
 
 const readScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
--- KEYS[5]=envelopeGrantKey KEYS[6..]=fileGrantKeys
+-- KEYS[5]=envelopeGrantKey (fresh) KEYS[6..5+fileCount]=fileGrantKeys (fresh)
+-- KEYS[6+fileCount..]=existing grant keys read from the grant index
 -- ARGV: [1]=now [2]=readHash [3]=grantExpiryMs [4]=fileCount
 --       [5]=envGrantHash [6..5+fileCount]=fileGrantHashes
---       [6+fileCount..]=fileIds
+--       [6+fileCount..5+2*fileCount]=fileIds
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local tomb = KEYS[3]
@@ -217,19 +218,17 @@ if recRh ~= readHash then
   fails = fails + 1
   redis.call('HSET', rec, 'fails', tostring(fails))
   if maxFailed > 0 and fails >= maxFailed then
-    -- Burn on the failed-attempt limit (§5). The Go side reads the grant
-    -- index and passes every grant key through KEYS[5..]; this script
-    -- verifies the index still matches.
-    -- Verify the grant index still has the expected size (§6.1, item 3).
-    -- Go passed the index size as ARGV[3+fileCount+1]; if the index changed
-    -- between Go's read and this script, return -1 so Go retries.
-    local expectedSize = tonumber(ARGV[3 + fileCount + 1] or '0')
-    if redis.call('SCARD', gidx) ~= expectedSize then
+    -- Burn on the failed-attempt limit (§5). Delete the grants Go read from
+    -- the grant index (KEYS[6+fileCount..]), not the fresh keys generated for
+    -- this failed read, so an earlier successful read's grants die with the
+    -- secret, exactly like the explicit burn (§6.1).
+    local members = redis.call('SMEMBERS', gidx)
+    if #members ~= (#KEYS - 5 - fileCount) then
       return -1
     end
     redis.call('DEL', rec)
     redis.call('DEL', tomb)
-    for i = 5, #KEYS do
+    for i = 6 + fileCount, #KEYS do
       redis.call('DEL', KEYS[i])
     end
     redis.call('DEL', gidx)

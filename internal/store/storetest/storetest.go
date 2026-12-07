@@ -167,6 +167,48 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 	})
 
+	t.Run("failed-attempt burn removes grants", func(t *testing.T) {
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveWithCaps(t, s, clk, store.Reservation{Views: 2, Expiry: 24 * time.Hour, MaxFailedAttempts: 2})
+		lookup := bytes.Repeat([]byte{0x11}, store.TokenSize)
+		read := bytes.Repeat([]byte{0x22}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(lookup),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01, 0x01, 0x04},
+		}
+		if err := s.Complete(t.Context(), rec.id, rec.creator, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		rec.readToken = read
+
+		// One successful read leaves live grants on a multi-view secret.
+		res, err := s.Read(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+
+		// Wrong reads up to the limit burn the secret; the grants from the
+		// earlier successful read must be deleted too (§6.1, failed-attempt burn).
+		wrong := bytes.Repeat([]byte{0x33}, store.TokenSize)
+		for range 2 {
+			if _, err := s.Read(ctx, rec.id, wrong); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("wrong read: %v", err)
+			}
+		}
+		if _, err := s.Envelope(ctx, rec.id, res.EnvelopeGrant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("envelope grant after failed-attempt burn: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status after failed-attempt burn: %v", err)
+		}
+		if st.State != store.StateBurned {
+			t.Fatalf("state = %q, want %q", st.State, store.StateBurned)
+		}
+	})
+
 	t.Run("failed attempts burn at the limit", func(t *testing.T) {
 		s, clk := setup(t, newStore)
 		ctx := t.Context()
