@@ -125,9 +125,14 @@ const en = {
 	deleteConfirm: 'Delete it? The link will stop working for everyone.',
 	deleteYes: 'Yes, delete it',
 	cancel: 'Cancel',
+	// ConfirmSheet on the manage page: the sheet heading and the hold key.
+	holdToDelete: 'Hold to delete permanently',
 	deleted: 'The secret has been deleted.',
 	manageGone: 'This manage link is not valid anymore, or it is incomplete.',
 	refresh: 'Refresh',
+	// ActionButton feedback on the manage page.
+	refreshSaved: 'Updated',
+	refreshFailed: 'Refresh failed',
 
 	// Request-a-secret (suite 2): the requester pages and the respond page.
 	requestInstead: 'Request a secret instead',
@@ -303,9 +308,14 @@ const es: Partial<Record<Key, string>> = {
 	deleteConfirm: '¿Borrarlo? El enlace dejará de funcionar para todos.',
 	deleteYes: 'Sí, borrarlo',
 	cancel: 'Cancelar',
+	// ConfirmSheet on the manage page.
+	holdToDelete: 'Mantén pulsado para borrar definitivamente',
 	deleted: 'El secreto se ha borrado.',
 	manageGone: 'Este enlace de gestión ya no es válido o está incompleto.',
 	refresh: 'Actualizar',
+	// ActionButton feedback on the manage page.
+	refreshSaved: 'Actualizado',
+	refreshFailed: 'No se pudo actualizar',
 
 	requestInstead: 'Pedir un secreto',
 	shareInstead: 'Compartir un secreto',

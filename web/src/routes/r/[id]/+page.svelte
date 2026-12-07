@@ -1,4 +1,5 @@
 <script lang="ts">
+import { ActionButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import Attach from '#lib/Attach.svelte'
 import { decode, marshal } from '#lib/crypto/index.ts'
@@ -310,9 +311,7 @@ function onKeydown(e: KeyboardEvent) {
 			<h1 id="respond-rl-title">{t('respondTitle')}</h1>
 		</div>
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button class="btn btn-primary btn-block" type="button" onclick={retry}>
-			<Icon name="refresh" />{t('tryAgain')}
-		</button>
+		<ActionButton label={t('tryAgain')} savingLabel={t('checking')} failedLabel={t('respondFailed')} onrun={retry} />
 	</section>
 {:else if phase === 'sent'}
 	<section class="card stack appear" aria-labelledby="sent-title">

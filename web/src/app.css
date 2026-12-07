@@ -70,6 +70,29 @@
 
 	--font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
 	--font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+
+	/*
+	 * aurora-ui token alias: every component resolves its own colours through
+	 * --aurora-*, so re-pointing them at the brand tokens above keeps a
+	 * SEALBOX_BRAND_* colour or a mounted brand CSS recolouring the aurora
+	 * controls as well, in dark and light mode.
+	 */
+	--aurora-accent: var(--brand);
+	--aurora-on-accent: var(--brand-contrast);
+	--aurora-glow: var(--brand);
+	--aurora-ink: var(--text);
+	--aurora-ink-soft: var(--text-muted);
+	--aurora-surface: var(--surface-sunken);
+	--aurora-fill: var(--surface);
+	--aurora-fill-hover: var(--surface-sunken);
+	--aurora-edge: var(--border-strong);
+	--aurora-danger: var(--danger);
+	--aurora-success: var(--success);
+	--aurora-on-success: var(--surface);
+	--aurora-switch-off: var(--border-strong);
+	--aurora-toast-bg: var(--surface);
+	--aurora-font: var(--font-sans);
+	--aurora-mono: var(--font-mono);
 }
 
 @media (prefers-color-scheme: dark) {

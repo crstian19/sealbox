@@ -1,4 +1,5 @@
 <script lang="ts">
+import { Select } from '@crstian/aurora-ui'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { decode } from '#lib/crypto/index.ts'
@@ -25,8 +26,12 @@ let step = $state<Step>('form')
 // The reservation is not secret material, but its creator token can
 // still complete a pending record: it is dropped once the links exist.
 let reserved = $state<RequestReservation | null>(null)
-let ttl = $state(0)
+// The TTL Select keeps only the index inside the choices of the reservation
+// (they arrive with it, §4.3); the seconds derive from it.
 let choices = $state<number[]>([])
+let ttlIndex = $state(0)
+const ttlOptions = $derived(choices.map(duration))
+let ttl = $derived(choices[ttlIndex] ?? 0)
 let links = $state<{ publicLink: string; privateLink: string } | null>(null)
 let busy = $state(false)
 let error = $state('')
@@ -44,11 +49,16 @@ async function begin(e: SubmitEvent) {
 	sessionExpired = false
 	try {
 		reserved = await reserveRequest()
-		ttl = Math.min(
-			reserved.limits.defaultTtlSeconds,
-			reserved.limits.maxTtlSeconds,
-		)
 		choices = ttlChoices(reserved.limits.maxTtlSeconds)
+		ttlIndex = Math.max(
+			0,
+			choices.indexOf(
+				Math.min(
+					reserved.limits.defaultTtlSeconds,
+					reserved.limits.maxTtlSeconds,
+				),
+			),
+		)
 		step = 'ttl'
 	} catch (err) {
 		if (err instanceof Unauthorized) {
@@ -142,12 +152,14 @@ async function finish(e: SubmitEvent) {
 		</div>
 
 		<div>
-			<label class="label" for="req-ttl">{t('expiresLabel')}</label>
-			<select id="req-ttl" class="select" bind:value={ttl} disabled={busy}>
-				{#each choices as s (s)}
-					<option value={s}>{duration(s)}</option>
-				{/each}
-			</select>
+			<span class="label">{t('expiresLabel')}</span>
+			<Select
+				label=""
+				ariaLabel={t('expiresLabel')}
+				options={ttlOptions}
+				value={ttlOptions[ttlIndex]}
+				onchange={(v) => (ttlIndex = Math.max(0, ttlOptions.indexOf(v)))}
+			/>
 		</div>
 
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}

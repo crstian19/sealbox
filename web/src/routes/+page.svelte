@@ -1,4 +1,5 @@
 <script lang="ts">
+import { PasswordField, SegmentedControl, Select } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
@@ -26,10 +27,24 @@ let authMode = $derived(meState?.authMode ?? '')
 const MAX_TEXT = 65536
 const expiries = [3600, 4 * 3600, 24 * 3600, 3 * 86400, 7 * 86400]
 const viewChoices = [1, 2, 3, 5, 10]
+// Labels the two choice controls offer; duration() and t() stay reactive,
+// so a language switch rewrites both in place.
+const expiryOptions = $derived(expiries.map(duration))
+const viewOptions = $derived(
+	viewChoices.map((n) => (n === 1 ? t('once') : t('times', { n }))),
+)
+// Values the handlers read: seconds for the expiry Select (its choice is
+// the index inside expiries) and the view count for the segmented row.
 
 let text = $state('')
-let expiry = $state(24 * 3600)
-let views = $state(1)
+// The two choice controls keep only the index of their choice; the values
+// (seconds, view count) derive from it, so the state stays in one place.
+let expiryIndex = $state(2)
+let viewsIndex = $state(0)
+// Values the handlers read: seconds for the expiry Select (its choice is
+// the index inside expiries) and the view count for the segmented row.
+const expiry = $derived(expiries[expiryIndex] ?? 24 * 3600)
+const views = $derived(viewChoices[viewsIndex] ?? 1)
 let usePassword = $state(false)
 let password = $state('')
 let busy = $state(false)
@@ -221,35 +236,36 @@ const fmtWhen = (d: Date) =>
 
 		<div class="options">
 			<div>
-				<label class="label" for="expiry">{t('expiresLabel')}</label>
-				<select id="expiry" class="select" bind:value={expiry}>
-					{#each expiries as s (s)}
-						<option value={s}>{duration(s)}</option>
-					{/each}
-				</select>
+				<span class="label">{t('expiresLabel')}</span>
+				<Select
+					label=""
+					ariaLabel={t('expiresLabel')}
+					options={expiryOptions}
+					value={expiryOptions[expiryIndex]}
+					onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
+				/>
 			</div>
 			<div>
-				<label class="label" for="views">{t('viewsLabel')}</label>
-				<select id="views" class="select" bind:value={views}>
-					{#each viewChoices as n (n)}
-						<option value={n}>{n === 1 ? t('once') : t('times', { n })}</option>
-					{/each}
-				</select>
+				<span class="label">{t('viewsLabel')}</span>
+				<SegmentedControl
+					label={t('viewsLabel')}
+					options={viewOptions}
+					bind:selected={viewsIndex}
+				/>
 			</div>
 		</div>
 
-		<div>
+		<div class="toggle-wrap">
 			<label class="toggle">
 				<input type="checkbox" bind:checked={usePassword} />
 				<span class="switch" aria-hidden="true"></span>
 				<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
 			</label>
 			{#if usePassword}
-				<div class="pw">
-					<label class="sr-only" for="password">{t('passwordLabel')}</label>
-					<input id="password" class="input" type="password" bind:value={password} autocomplete="new-password" aria-describedby="pw-hint" />
-					<p id="pw-hint" class="hint">{t('passwordHint')}</p>
-				</div>
+			<div class="pw">
+				<PasswordField label={t('passwordLabel')} closedLabel={t('passwordLabel')} bind:value={password} autocomplete="new-password" strength={false} width={280} />
+				<p class="hint">{t('passwordHint')}</p>
+			</div>
 			{/if}
 		</div>
 

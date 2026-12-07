@@ -1,4 +1,5 @@
 <script lang="ts">
+import { CopyButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
@@ -44,7 +45,6 @@ let passwordWrong = $state(false)
 let error = $state('')
 let secret = $state('')
 let viewsLeft = $state(0)
-let copied = $state(false)
 // Files revealed with the secret: manifest entries plus download grants.
 let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
@@ -193,15 +193,12 @@ async function downloadOne(file: FileEntry) {
 	}
 }
 
-async function copySecret() {
-	try {
-		await navigator.clipboard.writeText(secret)
-		copied = true
-		setTimeout(() => (copied = false), 1800)
-	} catch {
-		const el = document.getElementById('secret-text')
-		if (el) window.getSelection()?.selectAllChildren(el)
-	}
+/** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
+ * the clipboard API is absent, select the pre so the user can copy by
+ * hand, like the original fallback did. */
+function onCopySecret() {
+	const el = document.getElementById('secret-text')
+	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
 }
 
 function formatBytes(n: number): string {
@@ -282,9 +279,7 @@ function formatBytes(n: number): string {
 		<h1 id="secret-title">{t('secretRevealed')}</h1>
 		{#if secret}
 			<pre id="secret-text" class="secret mono unveil">{secret}</pre>
-			<button class="btn btn-primary" type="button" onclick={copySecret}>
-				<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copySecret')}
-			</button>
+			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} oncopy={onCopySecret} />
 		{/if}
 		{#if revealedFiles.length > 0}
 			<div>

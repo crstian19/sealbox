@@ -1,5 +1,5 @@
 <script lang="ts">
-import Icon from './Icon.svelte'
+import { CopyButton } from '@crstian/aurora-ui'
 import { t } from './i18n.svelte'
 
 let {
@@ -11,18 +11,17 @@ let {
 let copied = $state(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 
-async function copy() {
-	try {
-		await navigator.clipboard.writeText(value)
-	} catch {
-		// Clipboard blocked: select the text so the user can copy by hand.
-		const input = document.getElementById(id) as HTMLInputElement | null
-		input?.select()
-		return
-	}
+/** oncopy runs after CopyButton wrote (or tried to) the clipboard: it
+ * keeps the sr-only status and, when the clipboard API is entirely
+ * absent, selects the value so the user can copy by hand. */
+async function oncopy() {
 	copied = true
 	clearTimeout(timer)
 	timer = setTimeout(() => (copied = false), 1800)
+	if (!navigator.clipboard) {
+		const input = document.getElementById(id) as HTMLInputElement | null
+		input?.select()
+	}
 }
 </script>
 
@@ -30,10 +29,7 @@ async function copy() {
 	<label for={id}>{label}</label>
 	<div class="row" class:primary>
 		<input {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} />
-		<button type="button" onclick={copy} aria-label={`${t('copy')}: ${label}`}>
-			<Icon name={copied ? 'check' : 'copy'} />
-			<span>{copied ? t('copied') : t('copy')}</span>
-		</button>
+		<CopyButton {value} showValue={false} label={t('copy')} copiedLabel={t('copied')} oncopy={oncopy} />
 	</div>
 	<span class="sr-only" role="status">{copied ? t('copied') : ''}</span>
 </div>
@@ -50,56 +46,37 @@ async function copy() {
 	}
 	.row {
 		display: flex;
-		border: 1px solid var(--border);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
-		overflow: hidden;
-		transition: border-color 0.15s ease;
-	}
-	.row:focus-within {
-		border-color: var(--border-strong);
+		align-items: center;
+		gap: 8px;
 	}
 	input {
 		flex: 1;
 		min-width: 0;
-		border: 0;
-		background: transparent;
+		min-height: 44px;
+		border: 1px solid var(--border);
+		border-radius: var(--radius-sm);
+		background: var(--surface);
 		padding: 10px 12px;
 		font-family: var(--font-mono);
 		font-size: 13px;
 		color: var(--text);
 		text-overflow: ellipsis;
 	}
+	@media (hover: hover) {
+		input:hover:not(:focus-visible) {
+			border-color: var(--border-strong);
+		}
+	}
 	input:focus-visible {
 		outline: none;
+		border-color: var(--brand);
+		box-shadow: 0 0 0 3px var(--brand-soft);
 	}
-	button {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		border: 0;
-		border-left: 1px solid var(--border);
-		background: var(--surface);
-		padding: 0 14px;
-		font-size: 13px;
-		font-weight: 500;
-		cursor: pointer;
-		transition: background-color 0.15s ease;
+	.primary input {
+		border-color: var(--brand-soft);
 	}
-	@media (hover: hover) {
-		button:hover {
-			background: var(--surface-sunken);
-		}
-	}
-	.primary button {
-		background: var(--brand);
-		color: var(--brand-contrast);
-		border-left-color: var(--brand);
-	}
-	@media (hover: hover) {
-		.primary button:hover {
-			background: var(--brand-hover);
-		}
+	.primary input:focus-visible {
+		border-color: var(--brand);
 	}
 	.sr-only {
 		position: absolute;

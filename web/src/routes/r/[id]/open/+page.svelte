@@ -1,4 +1,5 @@
 <script lang="ts">
+import { ActionButton, CopyButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
@@ -42,7 +43,6 @@ let m: Uint8Array | null = null
 let answer = $state('')
 let busy = $state(false)
 let error = $state('')
-let copied = $state(false)
 // Files of the response (§4.3): manifest entries, the grants of the read,
 // the responder root and the request id, all kept in memory only.
 let meta = $state<ResponseMeta | null>(null)
@@ -228,15 +228,12 @@ async function reveal(e: SubmitEvent) {
 	attemptReveal()
 }
 
-async function copyAnswer() {
-	try {
-		await navigator.clipboard.writeText(answer)
-		copied = true
-		setTimeout(() => (copied = false), 1800)
-	} catch {
-		const el = document.getElementById('answer-text')
-		if (el) window.getSelection()?.selectAllChildren(el)
-	}
+/** oncopy runs after CopyButton wrote (or tried to) the clipboard.
+ * When the clipboard API is absent, select the answer so the user can
+ * copy by hand, like the original fallback did. */
+function onCopyAnswer() {
+	const el = document.getElementById('answer-text')
+	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
 }
 </script>
 
@@ -266,18 +263,14 @@ async function copyAnswer() {
 			<h1 id="open-rl-title">{t('openTitle')}</h1>
 		</div>
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button class="btn btn-primary btn-block" type="button" onclick={attemptReveal}>
-			<Icon name="refresh" />{t('tryAgain')}
-		</button>
+		<ActionButton label={t('tryAgain')} savingLabel={t('checking')} failedLabel={t('respondFailed')} onrun={attemptReveal} />
 	</section>
 {:else if phase === 'revealed'}
 	<section class="card stack appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
 		{#if answer}
 			<pre id="answer-text" class="answer mono unveil">{answer}</pre>
-			<button class="btn btn-primary" type="button" onclick={copyAnswer}>
-				<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copyAnswer')}
-			</button>
+			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} oncopy={onCopyAnswer} />
 		{/if}
 		{#if revealedFiles.length > 0}
 			<div>

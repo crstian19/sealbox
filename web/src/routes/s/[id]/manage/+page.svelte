@@ -1,4 +1,5 @@
 <script lang="ts">
+import { ActionButton, ConfirmSheet } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
@@ -18,7 +19,6 @@ let status = $state<Status | null>(null)
 let loading = $state(true)
 let gone = $state(false)
 let error = $state('')
-let confirming = $state(false)
 let burning = $state(false)
 
 onMount(() => {
@@ -54,12 +54,20 @@ async function load() {
 	}
 }
 
+/** refresh re-loads the status for the ActionButton: false marks the
+ * failure so the button offers Retry; the inline error keeps the reason. */
+async function refresh(): Promise<boolean> {
+	await load()
+	return !gone && error === ''
+}
+
+/** doBurn deletes the secret; it runs only after the ConfirmSheet hold
+ * completed, so a stray click can never burn by accident. */
 async function doBurn() {
 	if (!token) return
 	burning = true
 	try {
 		await burn(id, token)
-		confirming = false
 		await load()
 	} catch (err) {
 		error =
@@ -127,23 +135,26 @@ let canBurn = $derived(
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		<div class="actions">
-			<button class="btn btn-secondary" type="button" onclick={load} disabled={loading}><Icon name="refresh" />{t('refresh')}</button>
-			{#if canBurn && !confirming}
-				<button class="btn btn-secondary danger-text" type="button" onclick={() => (confirming = true)}><Icon name="trash" />{t('deleteNow')}</button>
+			<ActionButton
+				label={t('refresh')}
+				savingLabel={t('checking')}
+				savedLabel={t('refreshSaved')}
+				failedLabel={t('refreshFailed')}
+				onrun={refresh}
+			/>
+			{#if canBurn}
+				<ConfirmSheet
+					label={t('deleteNow')}
+					title={t('deleteConfirm')}
+					message=""
+					holdLabel={t('holdToDelete')}
+					doneLabel={t('stateBurned')}
+					cancelLabel={t('cancel')}
+					onleave={doBurn}
+					contained
+				/>
 			{/if}
 		</div>
-
-		{#if confirming}
-			<div class="confirm" role="alertdialog" aria-labelledby="confirm-text">
-				<p id="confirm-text">{t('deleteConfirm')}</p>
-				<div class="actions">
-					<button class="btn btn-danger" type="button" onclick={doBurn} disabled={burning} aria-busy={burning}>
-						{#if burning}<span class="spinner" aria-hidden="true"></span>{/if}{t('deleteYes')}
-					</button>
-					<button class="btn btn-secondary" type="button" onclick={() => (confirming = false)}>{t('cancel')}</button>
-				</div>
-			</div>
-		{/if}
 	</section>
 {/if}
 
@@ -234,18 +245,6 @@ let canBurn = $derived(
 		display: flex;
 		gap: 10px;
 		flex-wrap: wrap;
-	}
-	.danger-text {
-		color: var(--danger);
-	}
-	.confirm {
-		display: grid;
-		gap: 12px;
-		padding: 14px;
-		border-radius: var(--radius-sm);
-		background: var(--danger-soft);
-	}
-	.confirm p {
-		font-weight: 500;
+		align-items: center;
 	}
 </style>
