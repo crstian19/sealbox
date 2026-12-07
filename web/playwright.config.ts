@@ -21,22 +21,28 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
-			testIgnore: 'auth.spec.ts',
+			testIgnore: /\b(auth|github)\.spec\.ts$/,
 		},
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] },
-			testIgnore: 'auth.spec.ts',
+			testIgnore: /\b(auth|github)\.spec\.ts$/,
 		},
 		{
 			name: 'auth',
 			use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:18093' },
 			testMatch: 'auth.spec.ts',
 		},
+		{
+			name: 'github',
+			use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:18095' },
+			testMatch: 'github.spec.ts',
+		},
 	],
-	// webServer accepts an array: the fake OIDC provider and two sealbox
-	// instances (auth off on 18091 for the existing suite, auth on via OIDC
-	// on 18093 for the auth project). All three start before any test.
+	// webServer accepts an array: the fake OIDC provider, the fake GitHub
+	// provider and the sealbox instances (auth off on 18091 for the existing
+	// suite, auth on via OIDC on 18093 for the auth project, auth on via
+	// GitHub on 18095 for the github project). All start before any test.
 	webServer: [
 		{
 			command: 'bun run e2e/oidc-provider.ts',
@@ -64,6 +70,12 @@ export default defineConfig({
 			},
 		},
 		{
+			command: 'bun run e2e/github-provider.ts',
+			url: 'http://127.0.0.1:18094/healthz',
+			reuseExistingServer: !process.env.CI,
+			env: { GITHUB_PORT: '18094' },
+		},
+		{
 			command: '../bin/sealbox',
 			url: 'http://127.0.0.1:18093/healthz',
 			reuseExistingServer: !process.env.CI,
@@ -80,6 +92,30 @@ export default defineConfig({
 				SEALBOX_OIDC_CLIENT_ID: 'sealbox-e2e',
 				SEALBOX_OIDC_CLIENT_SECRET: 'test-only-not-a-real-secret',
 				SEALBOX_PUBLIC_URL: 'http://127.0.0.1:18093',
+				SEALBOX_SESSION_KEY: Buffer.from(
+					'e2e-test-session-key-32-bytes!!!',
+				).toString('base64'),
+			},
+		},
+		{
+			command: '../bin/sealbox',
+			url: 'http://127.0.0.1:18095/healthz',
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: '127.0.0.1:18095',
+				SEALBOX_METRICS_ADDR: '127.0.0.1:19095',
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_AUTH: 'github',
+				SEALBOX_GITHUB_CLIENT_ID: 'sealbox-e2e-gh',
+				SEALBOX_GITHUB_CLIENT_SECRET: 'test-only-not-a-real-secret',
+				SEALBOX_GITHUB_ORGS: 'e2e-acme',
+				SEALBOX_GITHUB_URL: 'http://127.0.0.1:18094',
+				SEALBOX_GITHUB_API_URL: 'http://127.0.0.1:18094',
+				SEALBOX_PUBLIC_URL: 'http://127.0.0.1:18095',
 				SEALBOX_SESSION_KEY: Buffer.from(
 					'e2e-test-session-key-32-bytes!!!',
 				).toString('base64'),
