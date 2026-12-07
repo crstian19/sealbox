@@ -45,34 +45,39 @@ export function saveBlob(blob: Blob, fileName: string): void {
 }
 
 /**
- * saveWithPicker writes the stream to disk through the File System Access
- * API. Returns true when the file was written, false when the user cancelled
- * or the write failed.
- *
- * The file is truncated to zero on failure (spec §3.6: "on failure the file
- * is truncated to zero"), so a partial file is never left behind as if it
- * were complete. The UI only reports success after the last chunk verifies.
+ * pickSaveFile opens the File System Access save picker. Call it straight
+ * from the click handler, before any await: browsers only open the picker
+ * while the click's user activation is still fresh. Returns null when the
+ * API is missing or the user cancelled.
  */
-export async function saveWithPicker(
-	stream: ReadableStream<Uint8Array>,
+export async function pickSaveFile(
 	fileName: string,
-): Promise<boolean> {
+): Promise<FileSystemFileHandle | null> {
 	const win = window as unknown as {
 		showSaveFilePicker?: (opts: {
 			suggestedName: string
-			types?: { description: string; accept: Record<string, string[]> }[]
 		}) => Promise<FileSystemFileHandle>
 	}
-	if (!win.showSaveFilePicker) return false
-
-	let handle: FileSystemFileHandle
+	if (!win.showSaveFilePicker) return null
 	try {
-		handle = await win.showSaveFilePicker({ suggestedName: fileName })
+		return await win.showSaveFilePicker({ suggestedName: fileName })
 	} catch {
 		// User cancelled the picker: not a failure, just no file.
-		return false
+		return null
 	}
+}
 
+/**
+ * writeToFile writes the decrypted stream to a picked file chunk by chunk.
+ * Returns true only after the last chunk verified and the file closed.
+ *
+ * On failure the write is aborted, so the file is left empty (spec §3.6:
+ * "on failure the file is truncated to zero") and never looks complete.
+ */
+export async function writeToFile(
+	handle: FileSystemFileHandle,
+	stream: ReadableStream<Uint8Array>,
+): Promise<boolean> {
 	const writable = await handle.createWritable({ keepExistingData: false })
 	try {
 		const reader = stream.getReader()
@@ -84,7 +89,6 @@ export async function saveWithPicker(
 		await writable.close()
 		return true
 	} catch {
-		// Truncate to zero so a partial file is never mistaken for complete.
 		try {
 			await writable.abort()
 		} catch {

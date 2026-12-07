@@ -2,10 +2,12 @@
 import { onMount } from 'svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
+	hasFileSystemAccess,
 	IN_MEMORY_BUDGET,
+	pickSaveFile,
 	pickSink,
 	saveBlob,
-	saveWithPicker,
+	writeToFile,
 } from '#lib/downloads.ts'
 import { sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
@@ -135,6 +137,19 @@ async function reveal(e: SubmitEvent) {
 async function downloadOne(file: FileEntry) {
 	const grant = fileGrants.get(file.id)
 	if (!grant || !srv || !rootKey) return
+	const name = sanitiseFileName(file.name)
+	// Pick the sink from the decrypted size (spec §3.6): Blob in memory up
+	// to the budget, File System Access API above it. The picker opens
+	// first, while the click still counts as a user gesture.
+	const sink = pickSink(file.size, IN_MEMORY_BUDGET, hasFileSystemAccess())
+	let handle: FileSystemFileHandle | null = null
+	if (sink === 'file-system') {
+		handle = await pickSaveFile(name)
+		if (!handle) return
+	} else if (sink === 'none') {
+		downloadState = new Map(downloadState).set(file.id, 'error')
+		return
+	}
 	downloadState = new Map(downloadState).set(file.id, 'downloading')
 	try {
 		const stream = await downloadFile(
@@ -145,12 +160,12 @@ async function downloadOne(file: FileEntry) {
 			srv,
 			file.size,
 		)
-		const name = sanitiseFileName(file.name)
-		// Pick the sink from the decrypted size (spec §3.6): Blob in memory
-		// up to the budget, File System Access API above it, refuse otherwise.
-		if (
-			pickSink(file.size, IN_MEMORY_BUDGET, hasFileSystemAccess()) === 'blob'
-		) {
+		if (handle) {
+			if (!(await writeToFile(handle, stream))) {
+				downloadState = new Map(downloadState).set(file.id, 'error')
+				return
+			}
+		} else {
 			const chunks: Uint8Array[] = []
 			const reader = stream.getReader()
 			for (;;) {
@@ -159,21 +174,11 @@ async function downloadOne(file: FileEntry) {
 				chunks.push(value)
 			}
 			saveBlob(new Blob(chunks as BlobPart[]), name)
-		} else {
-			const ok = await saveWithPicker(stream, name)
-			if (!ok) {
-				downloadState = new Map(downloadState).set(file.id, 'error')
-				return
-			}
 		}
 		downloadState = new Map(downloadState).set(file.id, 'done')
 	} catch {
 		downloadState = new Map(downloadState).set(file.id, 'error')
 	}
-}
-
-function hasFileSystemAccess(): boolean {
-	return typeof window !== 'undefined' && 'showSaveFilePicker' in window
 }
 
 async function copySecret() {
