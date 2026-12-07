@@ -1,0 +1,203 @@
+suite: blobs
+templates:
+  - configmap.yaml
+  - deployment.yaml
+  - pvc.yaml
+tests:
+  - it: defaults to the fs backend on an ephemeral volume
+    asserts:
+      - equal:
+          path: data.SEALBOX_BLOB_BACKEND
+          value: fs
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_BLOB_DIR
+          value: /var/lib/sealbox/blobs
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_JANITOR_INTERVAL
+          value: 5m
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_S3_ENDPOINT
+        template: configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: blobs
+            mountPath: /var/lib/sealbox/blobs
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: blobs
+            emptyDir: {}
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: pvc.yaml
+
+  - it: mounts a custom directory and a custom janitor interval
+    set:
+      blob.dir: /data/blobs
+      blob.janitorInterval: 30m
+    asserts:
+      - equal:
+          path: data.SEALBOX_BLOB_DIR
+          value: /data/blobs
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_JANITOR_INTERVAL
+          value: 30m
+        template: configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: blobs
+            mountPath: /data/blobs
+        template: deployment.yaml
+
+  - it: creates a claim when persistence is enabled
+    set:
+      blob.fs.persistence.enabled: true
+      blob.fs.persistence.size: 20Gi
+      blob.fs.persistence.storageClass: fast
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+        template: pvc.yaml
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-sealbox-blobs
+        template: pvc.yaml
+      - equal:
+          path: spec.storageClassName
+          value: fast
+        template: pvc.yaml
+      - equal:
+          path: spec.resources.requests.storage
+          value: 20Gi
+        template: pvc.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: blobs
+            persistentVolumeClaim:
+              claimName: RELEASE-NAME-sealbox-blobs
+        template: deployment.yaml
+
+  - it: mounts an existing claim
+    set:
+      blob.fs.existingClaim: shared-blobs
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: blobs
+            persistentVolumeClaim:
+              claimName: shared-blobs
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: pvc.yaml
+
+  - it: keeps several replicas on a shared claim
+    set:
+      replicas: 2
+      blob.fs.existingClaim: shared-blobs
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 2
+        template: deployment.yaml
+
+  - it: renders the S3 settings without a local volume
+    set:
+      blob.backend: s3
+      blob.s3.endpoint: minio.example.com:9000
+      blob.s3.bucket: sealbox
+      blob.s3.region: eu-west-1
+      blob.s3.useSSL: false
+    asserts:
+      - equal:
+          path: data.SEALBOX_BLOB_BACKEND
+          value: s3
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_BLOB_DIR
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_S3_ENDPOINT
+          value: minio.example.com:9000
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_S3_BUCKET
+          value: sealbox
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_S3_REGION
+          value: eu-west-1
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_S3_USE_SSL
+          value: "false"
+        template: configmap.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: blobs
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: pvc.yaml
+
+  - it: reads the S3 credentials from an existing Secret
+    set:
+      blob.backend: s3
+      blob.s3.endpoint: minio.example.com:9000
+      blob.s3.bucket: sealbox
+      blob.s3.existingSecret: seal-s3
+      blob.s3.accessKeyKey: key-id
+      blob.s3.secretKeyKey: key-secret
+    asserts:
+      - notExists:
+          path: data.SEALBOX_S3_ACCESS_KEY
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_S3_SECRET_KEY
+        template: configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_S3_ACCESS_KEY
+            valueFrom:
+              secretKeyRef:
+                name: seal-s3
+                key: key-id
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_S3_SECRET_KEY
+            valueFrom:
+              secretKeyRef:
+                name: seal-s3
+                key: key-secret
+        template: deployment.yaml
+
+  - it: sends no credentials for an anonymous bucket
+    set:
+      blob.backend: s3
+      blob.s3.endpoint: minio.example.com:9000
+      blob.s3.bucket: sealbox
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_S3_ACCESS_KEY
+        template: deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_S3_SECRET_KEY
+        template: deployment.yaml

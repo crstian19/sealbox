@@ -35,7 +35,56 @@ The following table lists the configurable parameters.
 | config.maxViews | int | `100` | Maximum view count for new secrets. |
 | config.defaultExpiry | string | `24h` | Default secret lifetime. |
 | config.maxExpiry | string | `168h` | Maximum secret lifetime. |
+| config.requestMaxTTL | string | `720h` | Maximum lifetime a request-a-secret may ask for (never below 168h). |
 | config.maxFailedAttempts | int | `0` | Failed read attempts before burn (0 disables). |
+| config.maxFileBytes | int | `104857600` | Maximum plaintext size of one file in bytes. |
+| config.maxUploadBytes | int | `134217728` | Maximum total declared padded size per secret in bytes. |
+| config.maxFiles | int | `10` | Maximum declared file count per secret. |
+| config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
+| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. |
+| extraEnv | list | `[]` | Extra environment variables for the container. |
+| auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
+| auth.publicURL | string | `""` | Public https URL of the instance (required when auth is on). |
+| auth.existingSecret | string | `""` | Secret holding the session key and the client secret (required when auth is on). |
+| auth.sessionKeyKey | string | `session-key` | Key in that Secret with the base64 session signing key. |
+| auth.sessionTTL | string | `12h` | Absolute session lifetime. |
+| auth.allowedDomains | string | `""` | Comma-separated allowed email domains. |
+| auth.oidc.issuer | string | `""` | OIDC issuer URL (required when `auth.mode=oidc`). |
+| auth.oidc.clientID | string | `""` | OIDC client id (required when `auth.mode=oidc`). |
+| auth.oidc.scopes | string | `openid email profile` | Requested OIDC scopes. |
+| auth.oidc.clientSecretKey | string | `oidc-client-secret` | Key in `auth.existingSecret` with the OIDC client secret. |
+| auth.github.clientID | string | `""` | GitHub OAuth app client id (required when `auth.mode=github`). |
+| auth.github.orgs | string | `""` | Comma-separated allowed GitHub organizations. |
+| auth.github.allowAny | bool | `false` | Allow any GitHub user when `orgs` is empty. |
+| auth.github.clientSecretKey | string | `github-client-secret` | Key in `auth.existingSecret` with the GitHub app secret. |
+| audit.mode | string | `off` | Audit log: `off`, `stdout` or `file`. |
+| audit.file | string | `/var/lib/sealbox/audit/audit.jsonl` | Log path when `audit.mode=file`. |
+| audit.recordIP | bool | `false` | Include the client IP in every audit event (personal data). |
+| audit.existingClaim | string | `""` | Existing PVC for the log when `audit.mode=file`. |
+| audit.persistence.enabled | bool | `false` | Create a PVC for the log when `audit.mode=file`. |
+| audit.persistence.size | string | `1Gi` | PVC storage request. |
+| audit.persistence.storageClass | string | `""` | Storage class for the PVC. |
+| blob.backend | string | `fs` | Blob store backend: `fs` or `s3`. |
+| blob.dir | string | `/var/lib/sealbox/blobs` | Root directory of the `fs` backend. |
+| blob.janitorInterval | string | `5m` | Janitor sweep interval (0s disables the sweep). |
+| blob.fs.existingClaim | string | `""` | Existing PVC mounted at `blob.dir`. |
+| blob.fs.persistence.enabled | bool | `false` | Create a PVC for the blobs. |
+| blob.fs.persistence.size | string | `10Gi` | PVC storage request. |
+| blob.fs.persistence.storageClass | string | `""` | Storage class for the PVC. |
+| blob.s3.endpoint | string | `""` | S3 endpoint, host:port (required when `blob.backend=s3`). |
+| blob.s3.bucket | string | `""` | S3 bucket (required when `blob.backend=s3`). |
+| blob.s3.region | string | `""` | S3 region. |
+| blob.s3.useSSL | bool | `true` | Use HTTPS for S3. |
+| blob.s3.existingSecret | string | `""` | Secret holding the S3 credentials (empty sends none). |
+| blob.s3.accessKeyKey | string | `access-key` | Key in that Secret with the access key. |
+| blob.s3.secretKeyKey | string | `secret-key` | Key in that Secret with the secret key. |
+| brand.name | string | `""` | Instance name shown in the UI (empty keeps `sealbox`). |
+| brand.defaultLang | string | `en` | Default UI language: `en` or `es`. |
+| brand.footerLinks | list | `[]` | Footer links as `Label\|https://url` (at most 5). |
+| brand.existingConfigMap | string | `""` | ConfigMap with the brand files, mounted read-only. |
+| brand.logoKey | string | `""` | Key in that ConfigMap with the logo (png, webp or svg). |
+| brand.faviconKey | string | `""` | Key in that ConfigMap with the favicon. |
+| brand.cssKey | string | `""` | Key in that ConfigMap with the stylesheet. |
 | valkey.bundled.enabled | bool | `true` | Bundled Valkey StatefulSet. |
 | valkey.bundled.image.repository | string | `valkey/valkey` | Valkey image repository. |
 | valkey.bundled.image.tag | string | `9.1` | Valkey image tag. |
@@ -69,6 +118,7 @@ The following table lists the configurable parameters.
 | networkPolicy.enabled | bool | `false` | Create NetworkPolicy objects. |
 | networkPolicy.metricsNamespace | string | `""` | Namespace allowed to scrape /metrics. |
 | networkPolicy.ingressSelector | object | `{}` | Extra podSelector labels for ingress rule. |
+| networkPolicy.extraEgress | list | `[]` | Extra egress rules (OIDC issuer, S3 endpoint...). |
 | podDisruptionBudget.minAvailable | int | `null` | Minimum available replicas. |
 | podDisruptionBudget.maxUnavailable | int | `1` | Maximum unavailable replicas. |
 | nodeSelector | object | `{}` | Node selector. |
@@ -89,6 +139,49 @@ The following table lists the configurable parameters.
 By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled=false` and provide an existing Secret with `valkey.existingSecret` to use an external Valkey instance.
 
 The password for the bundled Valkey is generated on first install and kept stable across upgrades using the `lookup` Helm function.
+
+## Blob store
+
+The server keeps the encrypted files in a blob store. The chart mounts a writable volume at `blob.dir` for the `fs` backend, so the read-only root filesystem still accepts uploads. The volume is an `emptyDir` by default, which loses the files with the pod: enable `blob.fs.persistence` or point `blob.fs.existingClaim` at a PVC to keep them.
+
+With `blob.backend=s3` the files go to an S3-compatible bucket and no volume is mounted. The credentials come from `blob.s3.existingSecret`; leave it empty only for an anonymous bucket.
+
+A secret whose blob lives on a volume this instance cannot see is unreadable, so the chart refuses `replicas > 1` with the `fs` backend unless `blob.fs.existingClaim` names a claim every replica shares (`ReadWriteMany`).
+
+```bash
+kubectl create secret generic seal-s3 \
+  --from-literal=access-key=... --from-literal=secret-key=...
+```
+
+## Authentication
+
+Auth is `off` by default: reading a secret never needs a login, and only creating one does. `auth.mode=oidc` and `auth.mode=github` turn on login to create.
+
+The chart never writes an auth secret into a ConfigMap. `auth.existingSecret` holds the base64 session key (at least 32 bytes) and the provider client secret:
+
+```bash
+kubectl create secret generic seal-auth \
+  --from-literal=session-key="$(head -c 32 /dev/urandom | base64)" \
+  --from-literal=oidc-client-secret=...   # or github-client-secret for GitHub
+```
+
+`auth.publicURL` is required when auth is on: it is the base of the OAuth redirect URI, so it must match the URL the provider is configured with. The pod reads the Secret at startup, so rotate the values and restart the pod to pick a new one.
+
+When `networkPolicy.enabled=true`, the policy allows egress to Valkey and DNS only: add `networkPolicy.extraEgress` rules for the OIDC issuer (discovery and token endpoints) or GitHub.
+
+## Audit log
+
+The content-free audit log (`SEALBOX_AUDIT`, spec §10) is off by default. In Kubernetes `audit.mode=stdout` is the usual choice: the lines ride the container output and need no writable volume.
+
+`audit.mode=file` writes one JSON line per event to a file the process must be able to append to. The chart mounts a writable volume at the log directory; it is an `emptyDir` (lost with the pod) unless `audit.existingClaim` or `audit.persistence.enabled` points at a PVC. File mode is meant for a single replica, because each pod would write its own file, and the chart refuses `replicas > 1` with it.
+
+`audit.recordIP=true` adds the client IP to every event. That is personal data: document the decision before turning it on.
+
+## Branding
+
+`brand.name`, `brand.defaultLang` and `brand.footerLinks` need no volume. `brand.logoKey`, `brand.faviconKey` and `brand.cssKey` name keys inside `brand.existingConfigMap`, which the chart mounts read-only at `/var/lib/sealbox/brand` and passes to the server as `SEALBOX_BRAND_LOGO`, `SEALBOX_BRAND_FAVICON` and `SEALBOX_BRAND_CSS`.
+
+The server reads the files once at startup and rejects one whose content is not png, webp or svg, so a bad file fails the rollout instead of showing a broken image.
 
 ## Security
 

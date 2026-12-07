@@ -14,7 +14,9 @@ spec:
       labels:
         {{- include "sealbox.selectorLabels" . | nindent 8 }}
       annotations:
-        checksum/config: {{ toYaml .Values.config | sha256sum }}
+        # Every section that feeds the ConfigMap is hashed here, so changing
+        # any of them rolls the pods.
+        checksum/config: {{ toYaml (dict "auth" .Values.auth "audit" .Values.audit "blob" .Values.blob "brand" .Values.brand "config" .Values.config "metrics" .Values.metrics "service" .Values.service) | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -51,6 +53,39 @@ spec:
                 secretKeyRef:
                   name: {{ include "sealbox.valkey.secretName" . }}
                   key: {{ include "sealbox.valkey.urlKey" . }}
+            {{- if ne .Values.auth.mode "off" }}
+            - name: SEALBOX_SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret }}
+                  key: {{ .Values.auth.sessionKeyKey }}
+            {{- if eq .Values.auth.mode "oidc" }}
+            - name: SEALBOX_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret }}
+                  key: {{ .Values.auth.oidc.clientSecretKey }}
+            {{- end }}
+            {{- if eq .Values.auth.mode "github" }}
+            - name: SEALBOX_GITHUB_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.auth.existingSecret }}
+                  key: {{ .Values.auth.github.clientSecretKey }}
+            {{- end }}
+            {{- end }}
+            {{- if and (eq .Values.blob.backend "s3") .Values.blob.s3.existingSecret }}
+            - name: SEALBOX_S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.blob.s3.existingSecret }}
+                  key: {{ .Values.blob.s3.accessKeyKey }}
+            - name: SEALBOX_S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.blob.s3.existingSecret }}
+                  key: {{ .Values.blob.s3.secretKeyKey }}
+            {{- end }}
             - name: GOMEMLIMIT
               valueFrom:
                 resourceFieldRef:
@@ -80,9 +115,35 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if eq .Values.blob.backend "fs" }}
+            - name: blobs
+              mountPath: {{ .Values.blob.dir }}
+            {{- end }}
+            {{- if eq .Values.audit.mode "file" }}
+            - name: audit
+              mountPath: {{ .Values.audit.file | dir }}
+            {{- end }}
+            {{- with .Values.brand.existingConfigMap }}
+            - name: brand
+              mountPath: {{ include "sealbox.brand.dir" $ }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if eq .Values.blob.backend "fs" }}
+        - name: blobs
+          {{- include "sealbox.blob.volume" . | nindent 10 }}
+        {{- end }}
+        {{- if eq .Values.audit.mode "file" }}
+        - name: audit
+          {{- include "sealbox.audit.volume" . | nindent 10 }}
+        {{- end }}
+        {{- with .Values.brand.existingConfigMap }}
+        - name: brand
+          configMap:
+            name: {{ . }}
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

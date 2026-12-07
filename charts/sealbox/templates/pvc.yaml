@@ -1,0 +1,35 @@
+{{- if and (eq .Values.blob.backend "fs") .Values.blob.fs.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "sealbox.claimName" (dict "root" . "name" "blobs") }}
+  labels:
+    {{- include "sealbox.commonLabels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.blob.fs.persistence.storageClass }}
+  storageClassName: {{ .Values.blob.fs.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.blob.fs.persistence.size }}
+{{- end }}
+{{- if and (eq .Values.audit.mode "file") .Values.audit.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "sealbox.claimName" (dict "root" . "name" "audit") }}
+  labels:
+    {{- include "sealbox.commonLabels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.audit.persistence.storageClass }}
+  storageClassName: {{ .Values.audit.persistence.storageClass | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.audit.persistence.size }}
+{{- end }}

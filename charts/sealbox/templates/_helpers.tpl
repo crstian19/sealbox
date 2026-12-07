@@ -30,6 +30,56 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
+{{/* Directory the brand files are mounted at */}}
+{{- define "sealbox.brand.dir" -}}
+/var/lib/sealbox/brand
+{{- end }}
+
+{{/* Name of a chart-managed claim: <fullname>-<name> */}}
+{{- define "sealbox.claimName" -}}
+{{- printf "%s-%s" (include "sealbox.fullname" .root) .name | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{/* Volume source of the blob store dir: an existing claim, the chart-managed
+claim or an ephemeral emptyDir. */}}
+{{- define "sealbox.blob.volume" -}}
+{{- if .Values.blob.fs.existingClaim -}}
+persistentVolumeClaim:
+  claimName: {{ .Values.blob.fs.existingClaim }}
+{{- else if .Values.blob.fs.persistence.enabled -}}
+persistentVolumeClaim:
+  claimName: {{ include "sealbox.claimName" (dict "root" . "name" "blobs") }}
+{{- else -}}
+emptyDir: {}
+{{- end -}}
+{{- end }}
+
+{{/* Volume source of the audit log dir when audit.mode=file. */}}
+{{- define "sealbox.audit.volume" -}}
+{{- if .Values.audit.existingClaim -}}
+persistentVolumeClaim:
+  claimName: {{ .Values.audit.existingClaim }}
+{{- else if .Values.audit.persistence.enabled -}}
+persistentVolumeClaim:
+  claimName: {{ include "sealbox.claimName" (dict "root" . "name" "audit") }}
+{{- else -}}
+emptyDir: {}
+{{- end -}}
+{{- end }}
+
+{{/* sealbox.durationSeconds parses a Go duration ("24h", "5m", "1h30m") into
+whole seconds, so the cross-field checks in _validate.tpl can compare two
+durations. values.schema.json restricts the shape of every duration value. */}}
+{{- define "sealbox.durationSeconds" -}}
+{{- $total := 0 }}
+{{- $mult := dict "ns" 0 "us" 0 "µs" 0 "ms" 0 "s" 1 "m" 60 "h" 3600 }}
+{{- range (regexFindAll "[0-9]+(ms|ns|us|µs|s|m|h)" . -1) }}
+{{- $unit := regexReplaceAll "[0-9]" . "" }}
+{{- $total = add $total (mul (atoi (regexReplaceAll "[^0-9]" . "")) (get $mult $unit)) }}
+{{- end }}
+{{- $total }}
+{{- end }}
+
 {{/* Sealbox image */}}
 {{- define "sealbox.image" -}}
 {{- $tag := .Values.image.tag | default .Chart.AppVersion }}

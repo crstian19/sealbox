@@ -1,0 +1,150 @@
+suite: validation
+templates:
+  - configmap.yaml
+tests:
+  - it: rejects an OIDC mode without an issuer
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.oidc.clientID: sealbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.mode=oidc requires auth.oidc.issuer"
+
+  - it: rejects an OIDC mode without a client id
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.oidc.issuer: https://id.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.mode=oidc requires auth.oidc.clientID"
+
+  - it: rejects auth without a public URL
+    set:
+      auth.mode: oidc
+      auth.existingSecret: seal-auth
+      auth.oidc.issuer: https://id.example.com
+      auth.oidc.clientID: sealbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.publicURL is required when auth.mode is not off"
+
+  - it: rejects auth without a secret reference
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.oidc.issuer: https://id.example.com
+      auth.oidc.clientID: sealbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.existingSecret is required when auth.mode is not off"
+
+  - it: rejects a GitHub mode without an org list or the allow-any switch
+    set:
+      auth.mode: github
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.github.clientID: iv1.abc
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.mode=github requires auth.github.orgs or auth.github.allowAny=true"
+
+  - it: rejects a GitHub mode without a client id
+    set:
+      auth.mode: github
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.github.orgs: acme
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.mode=github requires auth.github.clientID"
+
+  - it: rejects the file audit mode without a path
+    set:
+      audit.mode: file
+      audit.file: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: "audit.mode=file requires audit.file"
+
+  - it: rejects the file audit mode on several replicas
+    set:
+      replicas: 2
+      audit.mode: file
+      blob.backend: s3
+      blob.s3.endpoint: minio.example.com:9000
+      blob.s3.bucket: sealbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "audit.mode=file with replicas > 1 writes one log per pod"
+
+  - it: rejects the S3 backend without an endpoint
+    set:
+      blob.backend: s3
+      blob.s3.bucket: sealbox
+    asserts:
+      - failedTemplate:
+          errorPattern: "blob.backend=s3 requires blob.s3.endpoint"
+
+  - it: rejects the S3 backend without a bucket
+    set:
+      blob.backend: s3
+      blob.s3.endpoint: minio.example.com:9000
+    asserts:
+      - failedTemplate:
+          errorPattern: "blob.backend=s3 requires blob.s3.bucket"
+
+  - it: rejects the fs backend on several replicas without a shared claim
+    set:
+      replicas: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: "blob.backend=fs with replicas > 1 needs a shared Claim"
+
+  - it: rejects an existing claim together with a chart-managed one
+    set:
+      blob.fs.existingClaim: shared-blobs
+      blob.fs.persistence.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "blob.fs.existingClaim and blob.fs.persistence.enabled are mutually exclusive"
+
+  - it: rejects an existing audit claim together with a chart-managed one
+    set:
+      audit.mode: file
+      audit.existingClaim: audit-logs
+      audit.persistence.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "audit.existingClaim and audit.persistence.enabled are mutually exclusive"
+
+  - it: rejects a default view count above the maximum
+    set:
+      config.defaultViews: 200
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.defaultViews must not exceed config.maxViews"
+
+  - it: rejects a default lifetime above the maximum
+    set:
+      config.defaultExpiry: 170h
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.defaultExpiry must not exceed config.maxExpiry"
+
+  - it: rejects a request cap below the fixed request lifetime
+    set:
+      config.requestMaxTTL: 24h
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.requestMaxTTL must not be below 168h"
+
+  - it: rejects equal ports
+    set:
+      metrics.port: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: "metrics.port and service.port must differ"

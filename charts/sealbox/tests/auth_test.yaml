@@ -1,0 +1,205 @@
+suite: auth
+templates:
+  - configmap.yaml
+  - deployment.yaml
+tests:
+  - it: leaves auth off by default
+    asserts:
+      - equal:
+          path: data.SEALBOX_AUTH
+          value: "off"
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_PUBLIC_URL
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_SESSION_TTL
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_OIDC_ISSUER
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_GITHUB_CLIENT_ID
+        template: configmap.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_SESSION_KEY
+        template: deployment.yaml
+
+  - it: renders the OIDC settings that are not secret
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.allowedDomains: example.com,corp.example
+      auth.sessionTTL: 8h
+      auth.oidc.issuer: https://id.example.com
+      auth.oidc.clientID: sealbox
+      auth.oidc.scopes: openid email
+    asserts:
+      - equal:
+          path: data.SEALBOX_AUTH
+          value: oidc
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_PUBLIC_URL
+          value: https://seal.example.com
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_SESSION_TTL
+          value: 8h
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_AUTH_ALLOWED_DOMAINS
+          value: example.com,corp.example
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_OIDC_ISSUER
+          value: https://id.example.com
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_OIDC_CLIENT_ID
+          value: sealbox
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_OIDC_SCOPES
+          value: openid email
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_GITHUB_CLIENT_ID
+        template: configmap.yaml
+
+  - it: never writes an auth secret into the ConfigMap
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.oidc.issuer: https://id.example.com
+      auth.oidc.clientID: sealbox
+    asserts:
+      - notExists:
+          path: data.SEALBOX_SESSION_KEY
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_OIDC_CLIENT_SECRET
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_GITHUB_CLIENT_SECRET
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_OIDC_CLIENT_SECRET_FILE
+        template: configmap.yaml
+
+  - it: reads the session key and the OIDC client secret from the existing Secret
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.oidc.issuer: https://id.example.com
+      auth.oidc.clientID: sealbox
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_SESSION_KEY
+            valueFrom:
+              secretKeyRef:
+                name: seal-auth
+                key: session-key
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_OIDC_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: seal-auth
+                key: oidc-client-secret
+        template: deployment.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_GITHUB_CLIENT_SECRET
+        template: deployment.yaml
+
+  - it: honours custom secret keys
+    set:
+      auth.mode: oidc
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: oidc-secret
+      auth.sessionKeyKey: session
+      auth.oidc.issuer: https://id.example.com
+      auth.oidc.clientID: sealbox
+      auth.oidc.clientSecretKey: oidc-secret-key
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_SESSION_KEY
+            valueFrom:
+              secretKeyRef:
+                name: oidc-secret
+                key: session
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_OIDC_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: oidc-secret
+                key: oidc-secret-key
+        template: deployment.yaml
+
+  - it: renders the GitHub settings and the org allow list
+    set:
+      auth.mode: github
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.github.clientID: iv1.abc
+      auth.github.orgs: acme,acme-labs
+    asserts:
+      - equal:
+          path: data.SEALBOX_AUTH
+          value: github
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_GITHUB_CLIENT_ID
+          value: iv1.abc
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_GITHUB_ORGS
+          value: acme,acme-labs
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_GITHUB_ALLOW_ANY
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_OIDC_ISSUER
+        template: configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_GITHUB_CLIENT_SECRET
+            valueFrom:
+              secretKeyRef:
+                name: seal-auth
+                key: github-client-secret
+        template: deployment.yaml
+
+  - it: renders the allow-any switch without an org list
+    set:
+      auth.mode: github
+      auth.publicURL: https://seal.example.com
+      auth.existingSecret: seal-auth
+      auth.github.clientID: iv1.abc
+      auth.github.allowAny: true
+    asserts:
+      - equal:
+          path: data.SEALBOX_GITHUB_ALLOW_ANY
+          value: "true"
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_GITHUB_ORGS
+        template: configmap.yaml

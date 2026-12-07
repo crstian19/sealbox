@@ -1,3 +1,4 @@
+{{- include "sealbox.validate" . -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -14,9 +15,14 @@ data:
   SEALBOX_MAX_VIEWS: {{ .Values.config.maxViews | quote }}
   SEALBOX_DEFAULT_EXPIRY: {{ .Values.config.defaultExpiry | quote }}
   SEALBOX_MAX_EXPIRY: {{ .Values.config.maxExpiry | quote }}
+  SEALBOX_REQUEST_MAX_TTL: {{ .Values.config.requestMaxTTL | quote }}
   {{- if .Values.config.maxFailedAttempts }}
   SEALBOX_MAX_FAILED_ATTEMPTS: {{ .Values.config.maxFailedAttempts | quote }}
-  {{- end }}  {{- with .Values.config.trustedProxies }}
+  {{- end }}
+  SEALBOX_MAX_FILE_BYTES: {{ int64 .Values.config.maxFileBytes | quote }}
+  SEALBOX_MAX_UPLOAD_BYTES: {{ int64 .Values.config.maxUploadBytes | quote }}
+  SEALBOX_MAX_FILES: {{ .Values.config.maxFiles | quote }}
+  {{- with .Values.config.trustedProxies }}
   SEALBOX_TRUSTED_PROXIES: {{ join "," . | quote }}
   {{- end }}
   {{- $rl := .Values.config.rateLimit | default dict }}
@@ -24,4 +30,70 @@ data:
   {{- if hasKey $rl $key }}
   {{ $env }}: {{ get $rl $key | quote }}
   {{- end }}
+  {{- end }}
+  # Auth: only the non-secret settings. The session key and the client
+  # secret come from auth.existingSecret (deployment.yaml).
+  SEALBOX_AUTH: {{ .Values.auth.mode | quote }}
+  {{- if ne .Values.auth.mode "off" }}
+  SEALBOX_PUBLIC_URL: {{ .Values.auth.publicURL | quote }}
+  SEALBOX_SESSION_TTL: {{ .Values.auth.sessionTTL | quote }}
+  {{- with .Values.auth.allowedDomains }}
+  SEALBOX_AUTH_ALLOWED_DOMAINS: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- if eq .Values.auth.mode "oidc" }}
+  SEALBOX_OIDC_ISSUER: {{ .Values.auth.oidc.issuer | quote }}
+  SEALBOX_OIDC_CLIENT_ID: {{ .Values.auth.oidc.clientID | quote }}
+  SEALBOX_OIDC_SCOPES: {{ .Values.auth.oidc.scopes | quote }}
+  {{- end }}
+  {{- if eq .Values.auth.mode "github" }}
+  SEALBOX_GITHUB_CLIENT_ID: {{ .Values.auth.github.clientID | quote }}
+  {{- with .Values.auth.github.orgs }}
+  SEALBOX_GITHUB_ORGS: {{ . | quote }}
+  {{- end }}
+  {{- if .Values.auth.github.allowAny }}
+  SEALBOX_GITHUB_ALLOW_ANY: "true"
+  {{- end }}
+  {{- end }}
+  # Audit log: off, stdout or file. File mode gets a writable volume in
+  # deployment.yaml; stdout is the usual choice under Kubernetes.
+  SEALBOX_AUDIT: {{ .Values.audit.mode | quote }}
+  {{- if eq .Values.audit.mode "file" }}
+  SEALBOX_AUDIT_FILE: {{ .Values.audit.file | quote }}
+  {{- end }}
+  {{- if .Values.audit.recordIP }}
+  SEALBOX_AUDIT_IP: "true"
+  {{- end }}
+  # Blob store: the fs backend needs a writable directory, mounted from a
+  # volume; the s3 credentials come from blob.s3.existingSecret.
+  SEALBOX_BLOB_BACKEND: {{ .Values.blob.backend | quote }}
+  {{- if eq .Values.blob.backend "fs" }}
+  SEALBOX_BLOB_DIR: {{ .Values.blob.dir | quote }}
+  {{- end }}
+  SEALBOX_JANITOR_INTERVAL: {{ .Values.blob.janitorInterval | quote }}
+  {{- if eq .Values.blob.backend "s3" }}
+  SEALBOX_S3_ENDPOINT: {{ .Values.blob.s3.endpoint | quote }}
+  SEALBOX_S3_BUCKET: {{ .Values.blob.s3.bucket | quote }}
+  {{- with .Values.blob.s3.region }}
+  SEALBOX_S3_REGION: {{ . | quote }}
+  {{- end }}
+  SEALBOX_S3_USE_SSL: {{ .Values.blob.s3.useSSL | quote }}
+  {{- end }}
+  # Branding: the files come from brand.existingConfigMap, mounted at
+  # sealbox.brand.dir.
+  SEALBOX_DEFAULT_LANG: {{ .Values.brand.defaultLang | quote }}
+  {{- with .Values.brand.name }}
+  SEALBOX_BRAND_NAME: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.brand.footerLinks }}
+  SEALBOX_FOOTER_LINKS: {{ join "," . | quote }}
+  {{- end }}
+  {{- with .Values.brand.logoKey }}
+  SEALBOX_BRAND_LOGO: {{ printf "%s/%s" (include "sealbox.brand.dir" $) . | quote }}
+  {{- end }}
+  {{- with .Values.brand.faviconKey }}
+  SEALBOX_BRAND_FAVICON: {{ printf "%s/%s" (include "sealbox.brand.dir" $) . | quote }}
+  {{- end }}
+  {{- with .Values.brand.cssKey }}
+  SEALBOX_BRAND_CSS: {{ printf "%s/%s" (include "sealbox.brand.dir" $) . | quote }}
   {{- end }}

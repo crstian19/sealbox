@@ -1,0 +1,92 @@
+suite: brand
+templates:
+  - configmap.yaml
+  - deployment.yaml
+tests:
+  - it: leaves the default branding alone
+    asserts:
+      - equal:
+          path: data.SEALBOX_DEFAULT_LANG
+          value: en
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_BRAND_NAME
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_FOOTER_LINKS
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_BRAND_LOGO
+        template: configmap.yaml
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: brand
+        template: deployment.yaml
+
+  - it: renders the name, the language and the footer links
+    set:
+      brand.name: Acme Corp
+      brand.defaultLang: es
+      brand.footerLinks:
+        - Acme|https://acme.example
+        - Docs|https://docs.example
+    asserts:
+      - equal:
+          path: data.SEALBOX_BRAND_NAME
+          value: Acme Corp
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_DEFAULT_LANG
+          value: es
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_FOOTER_LINKS
+          value: Acme|https://acme.example,Docs|https://docs.example
+        template: configmap.yaml
+
+  - it: points the brand files at the mounted ConfigMap
+    set:
+      brand.existingConfigMap: acme-brand
+      brand.logoKey: logo.svg
+      brand.faviconKey: favicon.png
+      brand.cssKey: brand.css
+    asserts:
+      - equal:
+          path: data.SEALBOX_BRAND_LOGO
+          value: /var/lib/sealbox/brand/logo.svg
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_BRAND_FAVICON
+          value: /var/lib/sealbox/brand/favicon.png
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_BRAND_CSS
+          value: /var/lib/sealbox/brand/brand.css
+        template: configmap.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: brand
+            configMap:
+              name: acme-brand
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: brand
+            mountPath: /var/lib/sealbox/brand
+            readOnly: true
+        template: deployment.yaml
+
+  - it: mounts the ConfigMap without pointing at a missing file
+    set:
+      brand.existingConfigMap: acme-brand
+      brand.logoKey: logo.svg
+    asserts:
+      - notExists:
+          path: data.SEALBOX_BRAND_CSS
+        template: configmap.yaml
+      - notExists:
+          path: data.SEALBOX_BRAND_FAVICON
+        template: configmap.yaml

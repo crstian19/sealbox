@@ -25,13 +25,17 @@
       "additionalProperties": false,
       "properties": {
         "logLevel": { "type": "string", "enum": ["debug", "info", "warn", "error"] },
-        "shutdownDrain": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
+        "shutdownDrain": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
         "maxTextBytes": { "type": "integer", "minimum": 1, "maximum": 87377 },
         "defaultViews": { "type": "integer", "minimum": 1, "maximum": 1000 },
         "maxViews": { "type": "integer", "minimum": 1, "maximum": 1000 },
-        "defaultExpiry": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
-        "maxExpiry": { "type": "string", "pattern": "^[0-9]+(ms|s|m|h)$" },
+        "defaultExpiry": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
+        "maxExpiry": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
+        "requestMaxTTL": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
         "maxFailedAttempts": { "type": "integer", "minimum": 0, "maximum": 20 },
+        "maxFileBytes": { "type": "integer", "minimum": 1, "maximum": 1073741824 },
+        "maxUploadBytes": { "type": "integer", "minimum": 1, "maximum": 2147483648 },
+        "maxFiles": { "type": "integer", "minimum": 1, "maximum": 50 },
         "trustedProxies": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "rateLimit": {
           "type": "object",
@@ -45,6 +49,108 @@
             "maxKeys": { "type": "integer", "minimum": 1000 }
           }
         }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["off", "oidc", "github"] },
+        "publicURL": { "type": "string", "pattern": "^$|^https://" },
+        "existingSecret": { "type": "string" },
+        "sessionKeyKey": { "type": "string", "minLength": 1 },
+        "sessionTTL": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
+        "allowedDomains": { "type": "string" },
+        "oidc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "issuer": { "type": "string", "pattern": "^$|^https://" },
+            "clientID": { "type": "string" },
+            "scopes": { "type": "string", "minLength": 1 },
+            "clientSecretKey": { "type": "string", "minLength": 1 }
+          }
+        },
+        "github": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "clientID": { "type": "string" },
+            "orgs": { "type": "string" },
+            "allowAny": { "type": "boolean" },
+            "clientSecretKey": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["off", "stdout", "file"] },
+        "file": { "type": "string", "pattern": "^$|^/" },
+        "recordIP": { "type": "boolean" },
+        "existingClaim": { "type": "string" },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "size": { "type": "string", "minLength": 1 },
+            "storageClass": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "blob": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "backend": { "type": "string", "enum": ["fs", "s3"] },
+        "dir": { "type": "string", "pattern": "^/" },
+        "janitorInterval": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
+        "fs": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingClaim": { "type": "string" },
+            "persistence": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": { "type": "boolean" },
+                "size": { "type": "string", "minLength": 1 },
+                "storageClass": { "type": ["string", "null"] }
+              }
+            }
+          }
+        },
+        "s3": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": { "type": "string" },
+            "bucket": { "type": "string" },
+            "region": { "type": "string" },
+            "useSSL": { "type": "boolean" },
+            "existingSecret": { "type": "string" },
+            "accessKeyKey": { "type": "string", "minLength": 1 },
+            "secretKeyKey": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "brand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "maxLength": 40, "pattern": "^(\\S|\\S.*\\S)?$" },
+        "defaultLang": { "type": "string", "enum": ["en", "es"] },
+        "footerLinks": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[^|]+\\|https://.+" } },
+        "existingConfigMap": { "type": "string" },
+        "logoKey": { "type": "string" },
+        "faviconKey": { "type": "string" },
+        "cssKey": { "type": "string" }
       }
     },
     "valkey": {
@@ -145,7 +251,8 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "metricsNamespace": { "type": "string" },
-        "ingressSelector": { "type": "object", "additionalProperties": { "type": "string" } }
+        "ingressSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+        "extraEgress": { "type": "array", "items": { "type": "object" } }
       }
     },
     "podDisruptionBudget": {
