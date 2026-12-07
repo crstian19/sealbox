@@ -49,3 +49,34 @@ jobs:
           # .ko.yaml reads VERSION from the environment for the -X ldflag.
           export VERSION="$version"
           ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" --sbom=spdx ./cmd/sealbox
+
+  # The CLI binaries, built by GoReleaser from .goreleaser.yaml. Tags only: a
+  # push to main ships the image, not an archive nobody can pin.
+  cli:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Upload the archives and checksums.txt to the release that
+      # releaser-pleaser created before pushing the tag. Nothing else here needs
+      # write access.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # GoReleaser builds the changelog from the history below the tag.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          version: 2026.12.3
+
+      # goreleaser comes from mise.toml, the same pin a local run uses, so no
+      # extra third-party action gets hold of the release token.
+      - name: Build the CLI archives and attach them to the release
+        run: |
+          goreleaser check
+          goreleaser release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
