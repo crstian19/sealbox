@@ -17,6 +17,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
@@ -65,6 +66,19 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+
+	// Audit log (§10): off unless SEALBOX_AUDIT says otherwise. It records who
+	// did what, never anything that helps read a secret.
+	auditor, auditClose, err := audit.Open(cfg.Audit, stdout)
+	if err != nil {
+		return err
+	}
+	if auditClose != nil {
+		defer func() { _ = auditClose() }()
+	}
+	if cfg.Audit.Mode != "off" {
+		logger.Info("audit log", "mode", cfg.Audit.Mode, "record_ip", cfg.Audit.RecordIP)
+	}
 
 	// Valkey is the production store (§6.1). The URL may carry credentials;
 	// only its scheme and host are logged, never the URL itself.
@@ -206,6 +220,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		RateLimitConfig: rlCfg,
 		BlobStore:       blobStore,
 		Auth:            authCfg,
+		Auditor:         auditor,
 	})
 
 	servers := []*http.Server{
