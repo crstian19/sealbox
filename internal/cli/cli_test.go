@@ -173,3 +173,25 @@ func (e *testEnv) getStatus(path, manageToken string) string {
 func b64u(x []byte) string {
 	return base64.RawURLEncoding.EncodeToString(x)
 }
+
+// The release binaries carry the tag through -ldflags; --version is how a
+// person or an agent checks which client it got, so it prints exactly one line
+// on stdout and exits 0. A build without the flag (go install) reports the
+// module version instead, which is the caller's problem, not the CLI's.
+func TestVersionFlag(t *testing.T) {
+	t.Parallel()
+	var stdout, stderr bytes.Buffer
+	err := Execute(context.Background(), "1.2.3", []string{"--version"}, Options{
+		Stdout: &stdout,
+		Stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("--version: %v (stderr %q)", err, stderr.String())
+	}
+	if got, want := stdout.String(), "sealbox-cli version 1.2.3\n"; got != want {
+		t.Fatalf("--version stdout = %q, want %q", got, want)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("--version stderr = %q, want nothing", stderr.String())
+	}
+}
