@@ -1,6 +1,6 @@
 <script lang="ts">
-import { ActionButton, ConfirmSheet } from '@crstian/aurora-ui'
-import { onMount } from 'svelte'
+import { ConfirmSheet } from '@crstian/aurora-ui'
+import { onDestroy, onMount } from 'svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
@@ -54,12 +54,28 @@ async function load() {
 	}
 }
 
-/** refresh re-loads the status for the ActionButton: false marks the
- * failure so the button offers Retry; the inline error keeps the reason. */
+/** refresh re-loads the status: false marks the failure so the button can
+ * offer the reason; the inline error keeps the detail. */
 async function refresh(): Promise<boolean> {
 	await load()
 	return !gone && error === ''
 }
+
+// The refresh button shows its own feedback (like the old ActionButton):
+// idle, saving, a short 'Updated' or a 'Refresh failed' until the next try.
+let refreshState = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle')
+let refreshTimer: ReturnType<typeof setTimeout> | undefined
+
+async function onRefresh() {
+	if (refreshState === 'saving') return
+	clearTimeout(refreshTimer)
+	refreshState = 'saving'
+	const ok = await refresh()
+	refreshState = ok ? 'saved' : 'failed'
+	refreshTimer = setTimeout(() => (refreshState = 'idle'), 1800)
+}
+
+onDestroy(() => clearTimeout(refreshTimer))
 
 /** doBurn deletes the secret; it runs only after the ConfirmSheet hold
  * completed, so a stray click can never burn by accident. */
@@ -79,12 +95,29 @@ async function doBurn() {
 	}
 }
 
-const stateLabel: Record<Status['state'], () => string> = {
-	pending: () => t('statePending'),
-	ready: () => t('stateReady'),
-	read: () => t('stateRead'),
-	burned: () => t('stateBurned'),
-	expired: () => t('stateExpired'),
+/** stateBadge returns the badge text for the current status. A secret that
+ * was opened but still has views left shows 'Opened · N views left' instead
+ * of 'Not opened yet'. */
+const stateBadge = (): string => {
+	if (!status) return ''
+	if (
+		status.state === 'ready' &&
+		status.firstReadAt !== null &&
+		status.viewsLeft > 0
+	) {
+		return status.viewsLeft === 1
+			? t('stateOpenedView')
+			: t('stateOpenedViews', { n: status.viewsLeft })
+	}
+	if (consumed) return t('stateReadGone')
+	const labels: Record<Status['state'], () => string> = {
+		pending: () => t('statePending'),
+		ready: () => t('stateReady'),
+		read: () => t('stateRead'),
+		burned: () => t('stateBurned'),
+		expired: () => t('stateExpired'),
+	}
+	return labels[status.state]()
 }
 const fmt = (d: Date | null) =>
 	d
@@ -121,7 +154,7 @@ let canBurn = $derived(
 	<section class="card stack appear" aria-labelledby="manage-title">
 		<div class="head">
 			<h1 id="manage-title">{t('manageHeading')}</h1>
-			<span class="badge" data-state={status.state}>{consumed ? t('stateReadGone') : stateLabel[status.state]()}</span>
+			<span class="badge" data-state={status.state}>{stateBadge()}</span>
 		</div>
 
 		<dl class="facts tabular">
@@ -135,13 +168,22 @@ let canBurn = $derived(
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		<div class="actions">
-			<ActionButton
-				label={t('refresh')}
-				savingLabel={t('checking')}
-				savedLabel={t('refreshSaved')}
-				failedLabel={t('refreshFailed')}
-				onrun={refresh}
-			/>
+			<button
+				class="btn btn-secondary"
+				type="button"
+				onclick={onRefresh}
+				aria-busy={refreshState === 'saving'}
+			>
+				{#if refreshState === 'saving'}
+					<span class="spinner" aria-hidden="true"></span>{t('checking')}
+				{:else if refreshState === 'saved'}
+					<Icon name="check" />{t('refreshSaved')}
+				{:else if refreshState === 'failed'}
+					<Icon name="alert" />{t('refreshFailed')}
+				{:else}
+					<Icon name="refresh" />{t('refresh')}
+				{/if}
+			</button>
 			{#if canBurn}
 				<ConfirmSheet
 					label={t('deleteNow')}
@@ -247,5 +289,17 @@ let canBurn = $derived(
 		gap: 10px;
 		flex-wrap: wrap;
 		align-items: center;
+	}
+	/*
+	 * aurora-ui 0.0.2 hard-codes a log-out glyph on the ConfirmSheet trigger,
+	 * which does not read as 'delete'. Until the icon prop lands, mask the
+	 * trash icon over it instead (the glyph is 16x16, so is its slot).
+	 */
+	.actions :global(.key.trigger .icon) {
+		background-color: currentColor;
+		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M8 6V4h8v2'/%3E%3Cpath d='M19 6l-1 14H6L5 6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+	}
+	.actions :global(.key.trigger .icon svg) {
+		display: none;
 	}
 </style>

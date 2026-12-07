@@ -123,6 +123,24 @@ test('manage link shows the status and deletes the secret', async ({
 	).toBeVisible()
 })
 
+test('the manage badge counts the views left after the first one', async ({
+	page,
+}) => {
+	const { link, manage } = await create(page, 'countdown', {
+		views: '2 times',
+	})
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText('countdown')
+
+	// The state stays 'ready', but the secret has been opened once and one
+	// view is left: the badge must not claim it was never opened.
+	await page.goto(manage)
+	await expect(page.locator('.badge[data-state="ready"]')).toHaveText(
+		'Opened · 1 view left',
+	)
+})
+
 test('manage page deletes the secret with the keyboard', async ({ page }) => {
 	const { link, manage } = await create(page, 'keyboard-burn')
 	await page.goto(manage)
