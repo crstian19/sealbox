@@ -18,7 +18,6 @@ import * as fc from 'fast-check'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
-	blobSize,
 	CHUNK_NONCE_SIZE,
 	CHUNK_SIZE,
 	chunkOffset,
@@ -447,7 +446,7 @@ describe('stream properties', () => {
 // wrong byte order (high bytes instead of low bytes). Then restore.
 
 describe('stream break-test', () => {
-	const vectors = loadStreamVectors()
+	const _vectors = loadStreamVectors()
 
 	it('reversed counter in high bytes fails vectors', async () => {
 		// Temporarily replace chunkNonce with a broken version that writes j
@@ -473,7 +472,7 @@ describe('stream break-test', () => {
 		const correct = new Uint8Array(CHUNK_NONCE_SIZE)
 		correct[10] = 1 // big-endian 1 in index 10
 		correct[11] = 0
-		const broken = brokenNonce(1, false)
+		const _broken = brokenNonce(1, false)
 		// The broken version sets byte 10=1 but also byte 5=0 (wrong since last=false
 		// means no flag, but the correct nonce[5] is 0 anyway — need a better diff).
 		// Actually: correct for j=1, last=false is: [0,0,0, 0,0,0,0, 0,0,0, 1, 0]
