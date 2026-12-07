@@ -1,0 +1,63 @@
+{{- if .Values.prometheusRule.enabled }}
+{{- $job := printf "%s-metrics" (include "sealbox.fullname" .) }}
+{{- $namespace := .Release.Namespace }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "sealbox.fullname" . }}
+  {{- with .Values.prometheusRule.namespace }}
+  namespace: {{ . | quote }}
+  {{- end }}
+  labels:
+    {{- include "sealbox.commonLabels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: sealbox
+      rules:
+        - alert: SealboxTargetDown
+          expr: up{namespace={{ $namespace | quote }},job={{ $job | quote }}} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Sealbox scrape target is down
+            description: Prometheus has not scraped the sealbox metrics target for 5 minutes.
+            runbook: https://github.com/crstian19/sealbox/blob/main/charts/sealbox/README.md#sealboxtargetdown
+        - alert: SealboxHighErrorRatio
+          expr: |-
+            sum(rate(sealbox_http_requests_total{namespace={{ $namespace | quote }},job={{ $job | quote }},code="5xx"}[5m]))
+              / sum(rate(sealbox_http_requests_total{namespace={{ $namespace | quote }},job={{ $job | quote }}}[5m]))
+              > {{ .Values.prometheusRule.errorRatioThreshold }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Sealbox has a high 5xx response ratio
+            description: More than {{ .Values.prometheusRule.errorRatioThreshold }} of sealbox responses have been 5xx for 10 minutes.
+            runbook: https://github.com/crstian19/sealbox/blob/main/charts/sealbox/README.md#sealboxhigherrorratio
+        - alert: SealboxHighLatency
+          expr: |-
+            histogram_quantile(0.95, sum by (le) (rate(sealbox_http_request_duration_seconds_bucket{namespace={{ $namespace | quote }},job={{ $job | quote }}}[5m])))
+              > {{ .Values.prometheusRule.latencyP95Threshold }}
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Sealbox p95 request latency is high
+            description: Sealbox p95 request latency has exceeded {{ .Values.prometheusRule.latencyP95Threshold }} seconds for 10 minutes.
+            runbook: https://github.com/crstian19/sealbox/blob/main/charts/sealbox/README.md#sealboxhighlatency
+        - alert: SealboxRateLimitSpike
+          expr: |-
+            sum(rate(sealbox_http_requests_total{namespace={{ $namespace | quote }},job={{ $job | quote }},status="429"}[5m]))
+              > {{ .Values.prometheusRule.rateLimitThreshold }}
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Sealbox is rate limiting many requests
+            description: Sealbox has returned more than {{ .Values.prometheusRule.rateLimitThreshold }} 429 responses per second for 5 minutes.
+            runbook: https://github.com/crstian19/sealbox/blob/main/charts/sealbox/README.md#sealboxratelimitspike
+{{- end }}

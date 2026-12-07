@@ -242,7 +242,7 @@ func TestObservePanicIsLoggedAs500(t *testing.T) {
 	}
 
 	body := get(t, h.Metrics, "/metrics").Body.String()
-	if !strings.Contains(body, `sealbox_http_requests_total{code="5xx",method="GET",route="/boom"} 1`) {
+	if !strings.Contains(body, `sealbox_http_requests_total{code="5xx",method="GET",route="/boom",status="500"} 1`) {
 		t.Fatalf("metrics lack the 5xx for the panic:\n%s", body)
 	}
 }

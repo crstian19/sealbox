@@ -1,10 +1,13 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/crstian19/sealbox/internal/audit"
 )
@@ -23,8 +26,8 @@ func TestMetrics(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`sealbox_http_requests_total{code="2xx",method="GET",route="/healthz"} 1`,
-		`sealbox_http_requests_total{code="2xx",method="GET",route="spa"} 1`,
+		`sealbox_http_requests_total{code="2xx",method="GET",route="/healthz",status="200"} 1`,
+		`sealbox_http_requests_total{code="2xx",method="GET",route="spa",status="200"} 1`,
 		`method="other"`,
 		`sealbox_http_request_duration_seconds_bucket`,
 		`go_goroutines`,
@@ -37,6 +40,21 @@ func TestMetrics(t *testing.T) {
 		if strings.Contains(body, leak) {
 			t.Errorf("metrics output contains %q", leak)
 		}
+	}
+}
+
+func TestMetricsIncludeExactStatusCode(t *testing.T) {
+	h := newHandlers(Deps{Logger: slog.Default(), SPA: spaStub}, func(r chi.Router) {
+		r.Get("/limited", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+	})
+
+	get(t, h.Public, "/limited")
+	body := get(t, h.Metrics, "/metrics").Body.String()
+	want := `sealbox_http_requests_total{code="4xx",method="GET",route="/limited",status="429"} 1`
+	if !strings.Contains(body, want) {
+		t.Fatalf("metrics lack the exact 429 status:\n%s", body)
 	}
 }
 

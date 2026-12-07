@@ -37,8 +37,8 @@ func newMetrics() *metrics {
 		reg: prometheus.NewRegistry(),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "sealbox_http_requests_total",
-			Help: "HTTP requests by method, route pattern and status class.",
-		}, []string{"method", "route", "code"}),
+			Help: "HTTP requests by method, route pattern, status class and status code.",
+		}, []string{"method", "route", "code", "status"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "sealbox_http_request_duration_seconds",
 			Help:    "HTTP request duration by method and route pattern.",

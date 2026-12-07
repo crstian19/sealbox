@@ -335,7 +335,7 @@ func observe(logger *slog.Logger, m *metrics) func(http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			m.requests.WithLabelValues(method, route, strconv.Itoa(status/100)+"xx").Inc()
+			m.requests.WithLabelValues(method, route, strconv.Itoa(status/100)+"xx", strconv.Itoa(status)).Inc()
 			m.duration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
 
 			logger.LogAttrs(r.Context(), slog.LevelInfo, "request",

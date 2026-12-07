@@ -1,0 +1,24 @@
+{{- if .Values.grafanaDashboard.enabled }}
+{{- $dashboardLabels := merge (dict .Values.grafanaDashboard.label .Values.grafanaDashboard.labelValue) .Values.grafanaDashboard.labels }}
+{{- $annotations := merge (dict) .Values.grafanaDashboard.annotations }}
+{{- if .Values.grafanaDashboard.folder }}
+{{- $_ := set $annotations "grafana_folder" .Values.grafanaDashboard.folder }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "sealbox.fullname" . }}-dashboard
+  {{- with .Values.grafanaDashboard.namespace }}
+  namespace: {{ . | quote }}
+  {{- end }}
+  labels:
+    {{- include "sealbox.commonLabels" . | nindent 4 }}
+    {{- toYaml $dashboardLabels | nindent 4 }}
+  {{- with $annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  sealbox.json: |-
+{{ .Files.Get "dashboards/sealbox.json" | indent 4 }}
+{{- end }}

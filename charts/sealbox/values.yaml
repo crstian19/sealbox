@@ -253,6 +253,36 @@ serviceMonitor:
   # -- Labels for the ServiceMonitor (selector for the Prometheus rule).
   labels: {}
 
+grafanaDashboard:
+  # -- Create a ConfigMap for the Grafana dashboard sidecar.
+  enabled: false
+  # -- Namespace for the dashboard ConfigMap, empty uses the release namespace.
+  namespace: ""
+  # -- Label key watched by the Grafana dashboard sidecar.
+  label: grafana_dashboard
+  # -- Value of the sidecar discovery label.
+  labelValue: "1"
+  # -- Grafana folder annotation; empty leaves the dashboard in the default folder.
+  folder: ""
+  # -- Additional labels for the dashboard ConfigMap.
+  labels: {}
+  # -- Additional annotations for the dashboard ConfigMap.
+  annotations: {}
+
+prometheusRule:
+  # -- Create a Prometheus Operator PrometheusRule with on-call alerts.
+  enabled: false
+  # -- Namespace for the PrometheusRule, empty uses the release namespace.
+  namespace: ""
+  # -- Labels for the PrometheusRule (selector for the Prometheus instance).
+  labels: {}
+  # -- Ratio of 5xx responses that triggers the error alert.
+  errorRatioThreshold: 0.05
+  # -- p95 request latency in seconds that triggers the latency alert.
+  latencyP95Threshold: 1
+  # -- 429 responses per second that trigger the rate-limit alert.
+  rateLimitThreshold: 10
+
 ingress:
   # -- Create an Ingress for the main HTTP service.
   enabled: false

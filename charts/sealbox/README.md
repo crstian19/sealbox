@@ -106,6 +106,19 @@ The following table lists the configurable parameters.
 | serviceMonitor.namespace | string | `""` | Namespace where Prometheus lives. |
 | serviceMonitor.interval | string | `30s` | Scrape interval. |
 | serviceMonitor.labels | object | `{}` | Labels for the ServiceMonitor. |
+| grafanaDashboard.enabled | bool | `false` | Create a ConfigMap for the Grafana dashboard sidecar. |
+| grafanaDashboard.namespace | string | `""` | Dashboard ConfigMap namespace (empty uses the release namespace). |
+| grafanaDashboard.label | string | `grafana_dashboard` | Label key watched by the Grafana sidecar. |
+| grafanaDashboard.labelValue | string | `"1"` | Value of the sidecar discovery label. |
+| grafanaDashboard.folder | string | `""` | Grafana folder annotation (empty uses the default folder). |
+| grafanaDashboard.labels | object | `{}` | Additional dashboard ConfigMap labels. |
+| grafanaDashboard.annotations | object | `{}` | Additional dashboard ConfigMap annotations. |
+| prometheusRule.enabled | bool | `false` | Create a PrometheusRule with on-call alerts. |
+| prometheusRule.namespace | string | `""` | PrometheusRule namespace (empty uses the release namespace). |
+| prometheusRule.labels | object | `{}` | Labels for PrometheusRule selection. |
+| prometheusRule.errorRatioThreshold | float | `0.05` | 5xx response ratio that triggers the error alert. |
+| prometheusRule.latencyP95Threshold | float | `1` | p95 latency threshold in seconds. |
+| prometheusRule.rateLimitThreshold | float | `10` | 429 responses per second that trigger the rate-limit alert. |
 | ingress.enabled | bool | `false` | Create an Ingress. |
 | ingress.className | string | `""` | Ingress class name. |
 | ingress.hosts | list | `[]` | Host rules. |
@@ -182,6 +195,73 @@ The content-free audit log (`SEALBOX_AUDIT`, spec §10) is off by default. In Ku
 `brand.name`, `brand.defaultLang` and `brand.footerLinks` need no volume. `brand.logoKey`, `brand.faviconKey` and `brand.cssKey` name keys inside `brand.existingConfigMap`, which the chart mounts read-only at `/var/lib/sealbox/brand` and passes to the server as `SEALBOX_BRAND_LOGO`, `SEALBOX_BRAND_FAVICON` and `SEALBOX_BRAND_CSS`.
 
 The server reads the files once at startup and rejects one whose content is not png, webp or svg, so a bad file fails the rollout instead of showing a broken image.
+
+## Observability
+
+The metrics Service is enabled by default. Enable `serviceMonitor` when a
+Prometheus Operator instance scrapes the release, then enable the optional
+dashboard and alerts:
+
+```yaml
+serviceMonitor:
+  enabled: true
+  labels:
+    prometheus: main
+grafanaDashboard:
+  enabled: true
+  folder: Operations
+prometheusRule:
+  enabled: true
+  labels:
+    prometheus: main
+  errorRatioThreshold: 0.05
+  latencyP95Threshold: 1
+  rateLimitThreshold: 10
+```
+
+Configure the Grafana sidecar to watch `grafana_dashboard: "1"`, or change
+`grafanaDashboard.label` and `grafanaDashboard.labelValue` to match its
+configuration. `grafanaDashboard.namespace` places the ConfigMap in another
+namespace and `grafanaDashboard.folder` sets its `grafana_folder` annotation.
+The dashboard has datasource, namespace and job variables; it does not pin a
+Prometheus datasource UID.
+
+The PrometheusRule alerts on a missing scrape target, a 5xx ratio above its
+threshold for 10 minutes, p95 latency above its threshold for 10 minutes, and
+a 429 response-rate spike. Alert expressions select the release's metrics
+Service and namespace. Metric labels contain only route patterns, methods,
+status classes/codes and audit event types/outcomes, never secret ids, tokens
+or client IPs.
+
+### Alert runbooks
+
+#### SealboxTargetDown
+
+Check the sealbox pods and metrics Service, then confirm the ServiceMonitor
+matches the Service labels and that Prometheus can reach port `9090`. If
+`networkPolicy.enabled=true`, allow the Prometheus namespace through
+`networkPolicy.metricsNamespace`.
+
+#### SealboxHighErrorRatio
+
+Use the request panels to find the route and status class driving the 5xx
+ratio, then inspect the server logs for that route. Check Valkey and blob
+storage health. If the increase started with a rollout, roll back or fix that
+release before changing traffic limits.
+
+#### SealboxHighLatency
+
+Compare p50, p95 and p99 by route to identify the slow operation. Check
+process CPU, RSS, Go GC and the latency of Valkey or blob storage. Increase
+resources or scale replicas only after confirming that shared storage is
+available to every replica.
+
+#### SealboxRateLimitSpike
+
+Use the 429 panel to identify the affected route and determine whether the
+traffic is expected. Verify that `config.trustedProxies` includes the reverse
+proxy ranges; otherwise clients can share one rate-limit bucket. Tune the
+relevant `config.rateLimit` value only for confirmed legitimate traffic.
 
 ## Security
 

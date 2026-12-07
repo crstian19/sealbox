@@ -1,0 +1,65 @@
+suite: prometheus rule
+templates:
+  - prometheusrule.yaml
+tests:
+  - it: should not render alerts by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render all on-call alerts when enabled
+    set:
+      prometheusRule.enabled: true
+    asserts:
+      - isKind:
+          of: PrometheusRule
+      - lengthEqual:
+          path: spec.groups[0].rules
+          count: 4
+      - equal:
+          path: spec.groups[0].rules[0].alert
+          value: SealboxTargetDown
+      - equal:
+          path: spec.groups[0].rules[1].alert
+          value: SealboxHighErrorRatio
+      - equal:
+          path: spec.groups[0].rules[1].for
+          value: 10m
+      - equal:
+          path: spec.groups[0].rules[2].alert
+          value: SealboxHighLatency
+      - equal:
+          path: spec.groups[0].rules[3].alert
+          value: SealboxRateLimitSpike
+
+  - it: should render custom labels placement and thresholds
+    set:
+      prometheusRule.enabled: true
+      prometheusRule.namespace: monitoring
+      prometheusRule.labels.prometheus: main
+      prometheusRule.labels.team: sre
+      prometheusRule.errorRatioThreshold: 0.075
+      prometheusRule.latencyP95Threshold: 2.5
+      prometheusRule.rateLimitThreshold: 25
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: monitoring
+      - equal:
+          path: metadata.labels.prometheus
+          value: main
+      - equal:
+          path: metadata.labels.team
+          value: sre
+      - matchRegex:
+          path: spec.groups[0].rules[1].expr
+          pattern: '> 0.075$'
+      - matchRegex:
+          path: spec.groups[0].rules[2].expr
+          pattern: '> 2.5$'
+      - matchRegex:
+          path: spec.groups[0].rules[3].expr
+          pattern: '> 25$'
+      - equal:
+          path: spec.groups[0].rules[3].annotations.runbook
+          value: https://github.com/crstian19/sealbox/blob/main/charts/sealbox/README.md#sealboxratelimitspike
