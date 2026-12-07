@@ -99,6 +99,15 @@ type AuthConfig struct {
 	// GitHubClientSecret is the GitHub OAuth app secret, from
 	// SEALBOX_GITHUB_CLIENT_SECRET or SEALBOX_GITHUB_CLIENT_SECRET_FILE.
 	GitHubClientSecret string
+	// GitHubURL is the base URL of the GitHub web service (login, token
+	// exchange), from SEALBOX_GITHUB_URL (default https://github.com).
+	// Overridable only in dev (SEALBOX_DEV=true): an attacker-controlled
+	// override in production would hand them the OAuth code.
+	GitHubURL string
+	// GitHubAPIURL is the base URL of the GitHub REST API (/user, /user/emails,
+	// /user/memberships/orgs/{org}), from SEALBOX_GITHUB_API_URL (default
+	// https://api.github.com). Same dev-only rule as GitHubURL.
+	GitHubAPIURL string
 	// GitHubOrgs is the comma-separated list of allowed GitHub orgs, from
 	// SEALBOX_GITHUB_ORGS. Empty means "any GitHub user" only when
 	// GitHubAllowAny is true; otherwise it is a startup error.
@@ -227,7 +236,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
 	// §9 defaults: one view out of at most 100, 24 h out of at most 7 days.
 	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10}
-	cfg.Auth = AuthConfig{AuthMode: "off", OIDCScopes: DefaultOIDCScopes, SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout}
+	cfg.Auth = AuthConfig{AuthMode: "off", OIDCScopes: DefaultOIDCScopes, SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -547,6 +556,12 @@ func loadAuth(getenv func(string) string, ac *AuthConfig, dev bool) error {
 	if v := getenv("SEALBOX_GITHUB_ORGS"); v != "" {
 		ac.GitHubOrgs = v
 	}
+	if err := loadGitHubBaseURL(getenv, "SEALBOX_GITHUB_URL", &ac.GitHubURL, dev); err != nil {
+		return err
+	}
+	if err := loadGitHubBaseURL(getenv, "SEALBOX_GITHUB_API_URL", &ac.GitHubAPIURL, dev); err != nil {
+		return err
+	}
 	if v := getenv("SEALBOX_GITHUB_ALLOW_ANY"); v != "" {
 		switch strings.ToLower(v) {
 		case "1", "true", "yes", "on":
@@ -608,6 +623,29 @@ func readSecret(getenv func(string) string, inline, fileVar string) (string, err
 	return strings.TrimSpace(getenv(inline)), nil
 }
 
+// loadGitHubBaseURL reads and validates one GitHub base URL (SEALBOX_GITHUB_URL
+// or SEALBOX_GITHUB_API_URL). Outside dev, setting either one is an error: an
+// attacker-controlled override would hand them the OAuth code. Like
+// SEALBOX_OIDC_ISSUER, the URL must be valid, absolute and https (http is
+// allowed only in dev so the e2e fake provider works); the default is kept
+// when the var is unset.
+func loadGitHubBaseURL(getenv func(string) string, name string, dst *string, dev bool) error {
+	v := getenv(name)
+	if v == "" {
+		return nil
+	}
+	if !dev {
+		return fmt.Errorf("%s: only allowed with SEALBOX_DEV=true", name)
+	}
+	u, err := url.Parse(v)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
+		return fmt.Errorf("%s must be an https URL", name)
+	}
+	// The handlers append paths that start with "/".
+	*dst = strings.TrimRight(v, "/")
+	return nil
+}
+
 // validateAuthConfig enforces the cross-field rules of the auth settings:
 // every mode needs its provider credentials, the session key and the public
 // URL, and GitHub needs either an org list or the explicit allow-any switch.
@@ -636,6 +674,9 @@ func validateAuthConfig(ac AuthConfig) error {
 		}
 		if ac.GitHubOrgs == "" && !ac.GitHubAllowAny {
 			return fmt.Errorf("SEALBOX_AUTH=github requires SEALBOX_GITHUB_ORGS or SEALBOX_GITHUB_ALLOW_ANY=true")
+		}
+		if ac.GitHubURL == "" || ac.GitHubAPIURL == "" {
+			return fmt.Errorf("SEALBOX_AUTH=github requires both base URLs")
 		}
 	}
 

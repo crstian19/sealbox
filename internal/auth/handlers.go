@@ -98,7 +98,7 @@ func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo 
 	q.Set("code_challenge", fs.CodeChallenge)
 	q.Set("code_challenge_method", "S256")
 
-	authURL := "https://github.com/login/oauth/authorize?" + q.Encode()
+	authURL := h.auth.GitHubURL + "/login/oauth/authorize?" + q.Encode()
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
@@ -262,7 +262,7 @@ func (h *Handlers) exchangeGitHubCode(ctx context.Context, code, codeVerifier st
 	}
 
 	body := strings.NewReader(toJSON(values))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://github.com/login/oauth/access_token", body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.auth.GitHubURL+"/login/oauth/access_token", body)
 	if err != nil {
 		return "", err
 	}

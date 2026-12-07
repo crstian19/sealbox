@@ -34,10 +34,12 @@ var secretDefaults = SecretConfig{
 }
 
 var authDefaults = AuthConfig{
-	AuthMode:    "off",
-	OIDCScopes:  DefaultOIDCScopes,
-	SessionTTL:  DefaultSessionTTL,
-	SessionIdle: SessionIdleTimeout,
+	AuthMode:     "off",
+	OIDCScopes:   DefaultOIDCScopes,
+	SessionTTL:   DefaultSessionTTL,
+	SessionIdle:  SessionIdleTimeout,
+	GitHubURL:    "https://github.com",
+	GitHubAPIURL: "https://api.github.com",
 }
 
 var rateLimitDefaults = RateLimitConfig{
@@ -823,6 +825,8 @@ func TestLoadAuth(t *testing.T) {
 		SessionKey:       bytes.Repeat([]byte("k"), 32),
 		SessionTTL:       6 * time.Hour,
 		SessionIdle:      SessionIdleTimeout,
+		GitHubURL:        "https://github.com",
+		GitHubAPIURL:     "https://api.github.com",
 	}
 	validGitHub := map[string]string{
 		"SEALBOX_DEV":                  "true",
@@ -837,6 +841,8 @@ func TestLoadAuth(t *testing.T) {
 		AuthMode:           "github",
 		GitHubClientID:     "gh-id",
 		GitHubClientSecret: "gh-secret",
+		GitHubURL:          "https://github.com",
+		GitHubAPIURL:       "https://api.github.com",
 		GitHubOrgs:         "acme",
 		PublicURL:          "https://sealbox.example.com",
 		SessionKey:         bytes.Repeat([]byte("k"), 32),
@@ -884,7 +890,7 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name: "oidc issuer http is valid in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
-			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
 		},
 		{
 			name:    "oidc issuer http without dev is invalid",
@@ -894,7 +900,7 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name: "public url http is valid in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
-			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
 		},
 		{
 			name:    "public url http without dev is invalid",
@@ -944,6 +950,52 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name:    "github allow-any invalid value is invalid",
 			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ALLOW_ANY": "maybe", "SEALBOX_PUBLIC_URL": "https://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			wantErr: true,
+		},
+		{
+			name: "github base URLs https override in dev",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "https://gh.example.com", "SEALBOX_GITHUB_API_URL": "https://api.gh.example.com", "SEALBOX_PUBLIC_URL": "https://sealbox.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			want: func() AuthConfig {
+				a := wantGitHub
+				a.GitHubURL = "https://gh.example.com"
+				a.GitHubAPIURL = "https://api.gh.example.com"
+				return a
+			}(),
+		},
+		{
+			name: "github base URLs drop a trailing slash",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "https://gh.example.com/", "SEALBOX_GITHUB_API_URL": "https://api.gh.example.com/", "SEALBOX_PUBLIC_URL": "https://sealbox.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			want: func() AuthConfig {
+				a := wantGitHub
+				a.GitHubURL = "https://gh.example.com"
+				a.GitHubAPIURL = "https://api.gh.example.com"
+				return a
+			}(),
+		},
+		{
+			name: "github base URLs http accepted in dev",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "http://127.0.0.1:18094", "SEALBOX_GITHUB_API_URL": "http://127.0.0.1:18094", "SEALBOX_PUBLIC_URL": "http://127.0.0.1:18095", "SEALBOX_SESSION_KEY": sessionKey},
+			want: func() AuthConfig {
+				a := wantGitHub
+				a.GitHubURL = "http://127.0.0.1:18094"
+				a.GitHubAPIURL = "http://127.0.0.1:18094"
+				a.PublicURL = "http://127.0.0.1:18095"
+				return a
+			}(),
+		},
+		{
+			name:    "github base URL override without dev is invalid",
+			env:     map[string]string{"SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "https://gh.example.com", "SEALBOX_PUBLIC_URL": "https://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			wantErr: true,
+		},
+		{
+			name:    "github API URL override without dev is invalid",
+			env:     map[string]string{"SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_API_URL": "https://api.gh.example.com", "SEALBOX_PUBLIC_URL": "https://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
+			wantErr: true,
+		},
+		{
+			name:    "github base URL without a host is invalid",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "github", "SEALBOX_GITHUB_CLIENT_ID": "gh-id", "SEALBOX_GITHUB_CLIENT_SECRET": "gh-secret", "SEALBOX_GITHUB_ORGS": "acme", "SEALBOX_GITHUB_URL": "not a url", "SEALBOX_PUBLIC_URL": "https://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
 			wantErr: true,
 		},
 	}

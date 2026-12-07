@@ -148,7 +148,7 @@ func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMember
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"login": login})
+		_ = json.NewEncoder(w).Encode(map[string]any{"login": login, "id": float64(1001)})
 	})
 
 	mux.HandleFunc("/user/emails", func(w http.ResponseWriter, r *http.Request) {
@@ -162,18 +162,71 @@ func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMember
 		})
 	})
 
-	mux.HandleFunc("/orgs/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/user/memberships/orgs/", func(w http.ResponseWriter, r *http.Request) {
+		// Path: /user/memberships/orgs/{org}; the caller is identified by its
+		// Bearer token, not the path.
 		parts := strings.Split(r.URL.Path, "/")
-		if len(parts) < 5 {
+		if len(parts) < 5 || parts[1] != "user" || parts[2] != "memberships" {
 			http.NotFound(w, r)
 			return
 		}
-		org, member := parts[2], parts[4]
-		if s.orgMembers[org] && member == s.login {
-			w.WriteHeader(http.StatusOK)
-		} else {
-			w.WriteHeader(http.StatusNotFound)
+		org := parts[4]
+		if r.Header.Get("Authorization") == "" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
 		}
+		if s.orgMembers[org] {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"state": "active"})
+		} else {
+			http.NotFound(w, r)
+		}
+	})
+
+	// Authorize: mint a code bound to the redirect_uri and send the browser
+	// back to the sealbox callback with code + state.
+	codeStore := make(map[string]string)
+	mux.HandleFunc("/login/oauth/authorize", func(w http.ResponseWriter, r *http.Request) {
+		state := r.URL.Query().Get("state")
+		redirect := r.URL.Query().Get("redirect_uri")
+		if state == "" || redirect == "" {
+			http.Error(w, "missing state or redirect_uri", http.StatusBadRequest)
+			return
+		}
+		code := "gh-code-" + state
+		codeStore[code] = redirect
+		http.Redirect(w, r, redirect+"?code="+code+"&state="+state, http.StatusFound)
+	})
+
+	// Token exchange: the sealbox sends a JSON body (application/json),
+	// unlike POST forms.
+	mux.HandleFunc("/login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
+		var form struct {
+			ClientID     string `json:"client_id"`
+			ClientSecret string `json:"client_secret"`
+			Code         string `json:"code"`
+			RedirectURI  string `json:"redirect_uri"`
+			CodeVerifier string `json:"code_verifier"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&form); err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if form.ClientID != "gh-id" || form.ClientSecret != "gh-secret" {
+			http.Error(w, "invalid client", http.StatusUnauthorized)
+			return
+		}
+		if codeStore[form.Code] != form.RedirectURI {
+			http.Error(w, "invalid code", http.StatusUnauthorized)
+			return
+		}
+		if form.CodeVerifier == "" {
+			http.Error(w, "missing code_verifier", http.StatusUnauthorized)
+			return
+		}
+		delete(codeStore, form.Code)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "gh-token-1", "token_type": "Bearer"})
 	})
 
 	ts := httptest.NewServer(mux)
@@ -451,79 +504,106 @@ func TestOIDCWrongAudience(t *testing.T) {
 
 // ── GitHub integration tests ─────────────────────────────────────────
 
-func TestGitHubOrgMember(t *testing.T) {
-	fakeGitHub(t, "ghuser", "user@example.com", true, map[string]bool{"acme": true})
-	key := make([]byte, 32)
-	rand.Read(key)
-	store := NewMemStore(12*time.Hour, 0, time.Now)
-
-	auth := &Auth{
+// githubTestAuth builds the Auth config pointing GitHub at the given fake
+// (both the web service and the API base share the fake's URL).
+func githubTestAuth(fake *httptest.Server, key []byte, store SessionStore, org string) *Auth {
+	return &Auth{
 		Mode:         "github",
+		GitHubURL:    fake.URL,
+		GitHubAPIURL: fake.URL,
+		GitHubID:     "gh-id",
+		GitHubSecret: "gh-secret",
+		GitHubOrgs:   org,
 		PublicURL:    "https://sealbox.example.com",
 		SessionKey:   key,
 		SessionStore: store,
-		GitHubOrgs:   "acme",
-		GitHubSecret: "gh-secret",
 	}
-	h := NewHandlers(auth, nil)
+}
 
+// runGitHubFlow drives login → fake authorize → callback and returns the
+// callback recorder, so callers assert on its status and cookies.
+func runGitHubFlow(t *testing.T, h *Handlers) *httptest.ResponseRecorder {
+	t.Helper()
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
 	h.Login(loginRec, loginReq)
 	if loginRec.Code != http.StatusFound {
 		t.Fatalf("login status = %d", loginRec.Code)
 	}
-	location := loginRec.Header().Get("Location")
-	if !strings.Contains(location, "github.com/login/oauth/authorize") {
-		t.Fatalf("login redirect missing GitHub URL: %s", location)
+	flowCookies := loginRec.Result().Cookies()
+	if len(flowCookies) == 0 {
+		t.Fatal("no flow cookie")
+	}
+
+	// Follow the authorize redirect on the fake provider without following
+	// its redirect back to the callback URL.
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	authReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, loginRec.Header().Get("Location"), nil)
+	resp, err := noRedirect.Do(authReq)
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	resp.Body.Close()
+	callbackURL := resp.Header.Get("Location")
+
+	callbackRec := httptest.NewRecorder()
+	callbackReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, callbackURL, nil)
+	for _, c := range flowCookies {
+		callbackReq.AddCookie(c)
+	}
+	h.Callback(callbackRec, callbackReq)
+	return callbackRec
+}
+
+func TestGitHubOrgMember(t *testing.T) {
+	fake := fakeGitHub(t, "ghuser", "user@example.com", true, map[string]bool{"acme": true})
+	key := make([]byte, 32)
+	rand.Read(key)
+	store := NewMemStore(12*time.Hour, 0, time.Now)
+	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+
+	rec := runGitHubFlow(t, h)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("callback: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var sessionCookie bool
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == cookieName || c.Name == "sealbox_session" {
+			sessionCookie = true
+		}
+	}
+	if !sessionCookie {
+		t.Fatal("no session cookie set")
 	}
 }
 
 func TestGitHubNotMember(t *testing.T) {
-	fakeGitHub(t, "ghuser", "user@example.com", true, map[string]bool{"otherorg": true})
+	fake := fakeGitHub(t, "ghuser", "user@example.com", true, map[string]bool{"otherorg": true})
 	key := make([]byte, 32)
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
+	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
 
-	auth := &Auth{
-		Mode:         "github",
-		PublicURL:    "https://sealbox.example.com",
-		SessionKey:   key,
-		SessionStore: store,
-		GitHubOrgs:   "acme",
-		GitHubSecret: "gh-secret",
-	}
-	h := NewHandlers(auth, nil)
-
-	loginRec := httptest.NewRecorder()
-	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
-	h.Login(loginRec, loginReq)
-	if loginRec.Code != http.StatusFound {
-		t.Fatalf("login status = %d", loginRec.Code)
+	rec := runGitHubFlow(t, h)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("callback: expected 403, got %d", rec.Code)
 	}
 }
 
 func TestGitHubNoVerifiedEmail(t *testing.T) {
-	fakeGitHub(t, "ghuser", "user@example.com", false, map[string]bool{"acme": true})
+	fake := fakeGitHub(t, "ghuser", "user@example.com", false, map[string]bool{"acme": true})
 	key := make([]byte, 32)
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-
-	auth := &Auth{
-		Mode:         "github",
-		PublicURL:    "https://sealbox.example.com",
-		SessionKey:   key,
-		SessionStore: store,
-		GitHubOrgs:   "acme",
-		GitHubSecret: "gh-secret",
-	}
+	auth := githubTestAuth(fake, key, store, "acme")
+	// Without an allowlist an unverified email is accepted (empty email);
+	// with one it must be rejected.
+	auth.AllowedDomains = "example.com"
 	h := NewHandlers(auth, nil)
 
-	loginRec := httptest.NewRecorder()
-	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
-	h.Login(loginRec, loginReq)
-	if loginRec.Code != http.StatusFound {
-		t.Fatalf("login status = %d", loginRec.Code)
+	rec := runGitHubFlow(t, h)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("callback: expected 403, got %d", rec.Code)
 	}
 }
 func bigIntToBytes(e int) []byte {
