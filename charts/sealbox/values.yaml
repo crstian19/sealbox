@@ -38,8 +38,19 @@ config:
   defaultExpiry: 24h
   # Maximum secret lifetime as a Go duration (1s to 720h).
   maxExpiry: 168h
+  # Maximum lifetime a request-a-secret may ask for, as a Go duration
+  # (1s to 720h, never below the fixed 7 day default of a request).
+  requestMaxTTL: 720h
   # Failed read attempts before burn; 0 disables (0 to 20).
   maxFailedAttempts: 0
+  # Maximum plaintext size of one file in bytes (default 100 MiB, hard max
+  # 1 GiB). Bounds a request response too.
+  maxFileBytes: 104857600
+  # Maximum total declared padded size per secret in bytes (default 128 MiB,
+  # hard max 2 GiB). Bounds a request response too.
+  maxUploadBytes: 134217728
+  # Maximum declared file count per secret (1 to 50).
+  maxFiles: 10
   # -- CIDRs of the reverse proxies allowed to set X-Forwarded-For. Set this to
   # the ingress controller's pod or node range, or every client shares one
   # rate limit bucket (the proxy's address).
@@ -55,6 +66,128 @@ config:
 
 # -- Extra environment variables for the sealbox container (list of EnvVar).
 extraEnv: []
+
+# Login to create. Auth is off by default: reading a secret never needs a
+# login. Every auth secret (session key, provider client secret) is read from
+# an existing Secret; the chart never writes one into a ConfigMap.
+auth:
+  # -- Auth mode: off, oidc or github.
+  mode: "off"
+  # -- Public URL of the instance (https); required when mode is not off. It
+  # is the base of the OAuth redirect URI.
+  publicURL: ""
+  # -- Existing Secret holding the session key and the provider client
+  # secret. Required when mode is not off.
+  existingSecret: ""
+  # -- Key inside auth.existingSecret holding the base64 session signing key
+  # (at least 32 bytes).
+  sessionKeyKey: session-key
+  # -- Absolute session lifetime as a Go duration (0s to 168h).
+  sessionTTL: 12h
+  # -- Comma-separated allowed email domains (exact match, lowercase). Empty
+  # allows every verified email.
+  allowedDomains: ""
+  oidc:
+    # -- OIDC issuer URL (https).
+    issuer: ""
+    # -- OIDC client id.
+    clientID: ""
+    # -- Requested OIDC scopes.
+    scopes: openid email profile
+    # -- Key inside auth.existingSecret holding the client secret.
+    clientSecretKey: oidc-client-secret
+  github:
+    # -- GitHub OAuth app client id.
+    clientID: ""
+    # -- Comma-separated allowed GitHub organizations. Empty requires
+    # github.allowAny=true.
+    orgs: ""
+    # -- Allow any GitHub user when github.orgs is empty.
+    allowAny: false
+    # -- Key inside auth.existingSecret holding the app secret.
+    clientSecretKey: github-client-secret
+
+# Content-free audit log. Off by default. In Kubernetes stdout is the usual
+# choice: the log rides the container output and needs no writable volume.
+audit:
+  # -- Audit log mode: off, stdout or file.
+  mode: "off"
+  # -- Path of the JSON-lines log when mode is file. The chart mounts a
+  # writable volume at its directory.
+  file: /var/lib/sealbox/audit/audit.jsonl
+  # -- Include the client IP in every audit event. Personal data: document
+  # the decision before turning it on.
+  recordIP: false
+  # -- Existing PersistentVolumeClaim for the log. Empty keeps an emptyDir,
+  # so the log is lost with the pod.
+  existingClaim: ""
+  persistence:
+    # -- Keep the log across pod restarts on a chart-managed PVC.
+    enabled: false
+    # -- PVC storage request when persistence is enabled.
+    size: 1Gi
+    # -- Storage class for the PVC; empty uses the cluster default.
+    storageClass: ""
+
+# Blob store for the encrypted files (§6.2 of the spec).
+blob:
+  # -- Blob store backend: fs or s3.
+  backend: fs
+  # -- Root directory of the fs backend. The chart mounts a writable volume
+  # there, so a read-only root filesystem still accepts uploads.
+  dir: /var/lib/sealbox/blobs
+  # -- Janitor sweep interval as a Go duration (0s disables the sweep, max
+  # 1h).
+  janitorInterval: 5m
+  fs:
+    # -- Existing PersistentVolumeClaim mounted at blob.dir. Required when
+    # replicas > 1: every replica must see the same files.
+    existingClaim: ""
+    persistence:
+      # -- Keep the blobs across pod restarts on a chart-managed PVC.
+      enabled: false
+      # -- PVC storage request when persistence is enabled.
+      size: 10Gi
+      # -- Storage class for the PVC; empty uses the cluster default.
+      storageClass: ""
+  s3:
+    # -- S3 endpoint, host:port (required when backend is s3).
+    endpoint: ""
+    # -- S3 bucket (required when backend is s3).
+    bucket: ""
+    # -- S3 region.
+    region: ""
+    # -- Use HTTPS for S3.
+    useSSL: true
+    # -- Existing Secret holding the S3 credentials. Empty sends no
+    # credentials, which only works against an anonymous bucket.
+    existingSecret: ""
+    # -- Key inside blob.s3.existingSecret holding the access key.
+    accessKeyKey: access-key
+    # -- Key inside blob.s3.existingSecret holding the secret key.
+    secretKeyKey: secret-key
+
+# Instance branding. The sealbox mark in the footer always stays visible.
+brand:
+  # -- Instance name shown in the UI (1 to 40 characters). Empty keeps
+  # "sealbox".
+  name: ""
+  # -- Default UI language: en or es.
+  defaultLang: en
+  # -- Footer links as "Label|https://url" (at most 5, https only).
+  footerLinks: []
+  # -- Existing ConfigMap holding the brand files. It is mounted read-only
+  # at /var/lib/sealbox/brand.
+  existingConfigMap: ""
+  # -- Key inside brand.existingConfigMap holding the logo (png, webp or svg,
+  # at most 256 KiB). Empty keeps the embedded sealbox logo.
+  logoKey: ""
+  # -- Key inside brand.existingConfigMap holding the favicon (png, webp or
+  # svg, at most 64 KiB). Empty keeps the embedded sealbox favicon.
+  faviconKey: ""
+  # -- Key inside brand.existingConfigMap holding the stylesheet (at most
+  # 32 KiB). Empty adds no CSS.
+  cssKey: ""
 
 valkey:
   # Bundled Valkey StatefulSet, used unless an existing secret is given.
@@ -152,6 +285,10 @@ networkPolicy:
   # -- Extra podSelector labels for the ingress rule (e.g. the ingress
   # controller).
   ingressSelector: {}
+  # -- Extra egress rules (list of NetworkPolicyEgressRule). The policy only
+  # allows Valkey and DNS by default, so auth.mode=oidc/github needs a rule
+  # for the provider and blob.backend=s3 one for the endpoint.
+  extraEgress: []
 
 # -- PodDisruptionBudget, rendered only when replicas > 1.
 podDisruptionBudget:

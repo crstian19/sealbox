@@ -25,6 +25,49 @@ tests:
           value: "5000"
       - notExists:
           path: data.SEALBOX_READ_PER_MINUTE
+  - it: renders the request cap and the file limits
+    asserts:
+      - equal:
+          path: data.SEALBOX_REQUEST_MAX_TTL
+          value: 720h
+      - equal:
+          path: data.SEALBOX_MAX_FILE_BYTES
+          value: "104857600"
+      - equal:
+          path: data.SEALBOX_MAX_UPLOAD_BYTES
+          value: "134217728"
+      - equal:
+          path: data.SEALBOX_MAX_FILES
+          value: "10"
+
+  - it: renders the request cap and the file limits when they are set
+    set:
+      config.requestMaxTTL: 240h
+      config.maxFileBytes: 1048576
+      config.maxUploadBytes: 4194304
+      config.maxFiles: 3
+    asserts:
+      - equal:
+          path: data.SEALBOX_REQUEST_MAX_TTL
+          value: 240h
+      - equal:
+          path: data.SEALBOX_MAX_FILE_BYTES
+          value: "1048576"
+      - equal:
+          path: data.SEALBOX_MAX_UPLOAD_BYTES
+          value: "4194304"
+      - equal:
+          path: data.SEALBOX_MAX_FILES
+          value: "3"
+
+  - it: accepts a compound duration
+    set:
+      config.defaultExpiry: 1h30m
+    asserts:
+      - equal:
+          path: data.SEALBOX_DEFAULT_EXPIRY
+          value: 1h30m
+
   - it: rejects an unknown rate limit key
     set:
       config.rateLimit.perHour: 5

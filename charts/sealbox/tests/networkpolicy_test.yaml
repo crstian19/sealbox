@@ -16,3 +16,28 @@ tests:
     asserts:
       - isKind:
           of: NetworkPolicy
+  - it: appends extra egress rules
+    set:
+      valkey.bundled.enabled: true
+      networkPolicy.enabled: true
+      networkPolicy.extraEgress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: storage
+          ports:
+            - protocol: TCP
+              port: 9000
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: storage
+            ports:
+              - protocol: TCP
+                port: 9000
