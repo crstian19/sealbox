@@ -374,21 +374,26 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	nowT := time.UnixMilli(now)
 
 	// Pre-read the record to get file list and expiry for grant generation
-	// (§6.1, item 6): HMGET, not HGETALL.
+	// (§6.1, item 6): HMGET, not HGETALL. A missing record yields empty
+	// fields; the read still generates grants and runs the script once, so a
+	// missing id and a wrong token cost the same work (§5 uniform failures).
 	recKey := recordKey(id)
 	recRes, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field("expiresAt", "fileOrder").Build()).AsStrSlice()
 	if err != nil {
 		return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 	}
-	if len(recRes) < 2 || recRes[0] == "" {
-		return store.ReadResult{}, store.ErrNotFound
+	// A short result is treated as a missing record: empty fields.
+	if len(recRes) < 2 {
+		recRes = []string{"", ""}
 	}
 
-	// Clamp grant expiry to the record's expiry (mem.go semantics).
-	expiresAt := atoi64(recRes[0])
+	// Clamp grant expiry to the record's expiry (mem.go semantics). A missing
+	// record has no expiry to clamp to.
 	grantExpiry := nowT.Add(store.GrantTTL)
-	if expTime := msTime(expiresAt); grantExpiry.After(expTime) {
-		grantExpiry = expTime
+	if recRes[0] != "" {
+		if expTime := msTime(atoi64(recRes[0])); grantExpiry.After(expTime) {
+			grantExpiry = expTime
+		}
 	}
 	grantExpiryMs := grantExpiry.UnixMilli()
 
@@ -419,44 +424,53 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 		fileGrantHashes = append(fileGrantHashes, hashHex(hashToken(token)))
 	}
 
-	// Read the grant index size in Go (§6.1, item 3) so the script can verify
-	// the index hasn't changed between this read and the script execution.
-	gidxSize, err := b.client.Do(ctx, b.client.B().Scard().Key(grantIndexKey(id)).Build()).AsInt64()
-	if err != nil {
-		return store.ReadResult{}, fmt.Errorf("valkeystore: read: scard: %w", err)
-	}
-
-	// Build keys: record, receipt, tombstone, grantIndex, envelopeGrant, fileGrants...
-	keys := []string{
-		recKey,
-		receiptKey(id),
-		tombstoneKey(id),
-		grantIndexKey(id),
-		envelopeGrantKey(id, envGrantHash),
-	}
-	for _, h := range fileGrantHashes {
-		keys = append(keys, fileGrantKey(id, h))
-	}
-
-	args := []string{
-		strconv.FormatInt(now, 10),
-		hashHex(hashToken(readToken)),
-		strconv.FormatInt(grantExpiryMs, 10),
-		strconv.Itoa(len(fileGrants)),
-		envGrantHash,
-	}
-	args = append(args, fileGrantHashes...)
-	for _, fg := range fileGrants {
-		args = append(args, base64.RawURLEncoding.EncodeToString(fg.FileID))
-	}
-	// Append the grant index size for the burn-path verification.
-	args = append(args, strconv.FormatInt(gidxSize, 10))
-
 	// Execute the read script with bounded retries (§6.1, item 3). The script
-	// returns -1 if the grant index changed between Go's SCARD read and the
-	// script execution (only possible in the failed-attempt burn path).
+	// returns -1 if the grant index changed between Go's SMEMBERS read and the
+	// script execution (only possible in the failed-attempt burn path). The
+	// grant index members are read in Go so the burn branch deletes the actual
+	// outstanding grants, exactly like the explicit burn.
 	var res []valkey.ValkeyMessage
 	for attempt := 1; attempt <= 5; attempt++ {
+		members, err := b.client.Do(ctx, b.client.B().Smembers().Key(grantIndexKey(id)).Build()).AsStrSlice()
+		if err != nil {
+			return store.ReadResult{}, fmt.Errorf("valkeystore: read: smembers: %w", err)
+		}
+
+		// Keys: record, receipt, tombstone, grantIndex, the fresh grants for
+		// this read, then every existing grant key from the grant index.
+		keys := []string{
+			recKey,
+			receiptKey(id),
+			tombstoneKey(id),
+			grantIndexKey(id),
+			envelopeGrantKey(id, envGrantHash),
+		}
+		for _, h := range fileGrantHashes {
+			keys = append(keys, fileGrantKey(id, h))
+		}
+		for _, m := range members {
+			if len(m) > 2 && m[1] == ':' {
+				switch m[0] {
+				case 'e':
+					keys = append(keys, envelopeGrantKey(id, m[2:]))
+				case 'g':
+					keys = append(keys, fileGrantKey(id, m[2:]))
+				}
+			}
+		}
+
+		args := []string{
+			strconv.FormatInt(now, 10),
+			hashHex(hashToken(readToken)),
+			strconv.FormatInt(grantExpiryMs, 10),
+			strconv.Itoa(len(fileGrants)),
+			envGrantHash,
+		}
+		args = append(args, fileGrantHashes...)
+		for _, fg := range fileGrants {
+			args = append(args, base64.RawURLEncoding.EncodeToString(fg.FileID))
+		}
+
 		msg, err := readScript.Exec(ctx, b.client, keys, args).ToMessage()
 		if err != nil {
 			return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
@@ -468,12 +482,7 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 				return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 			}
 			if i == -1 {
-				// Index changed: re-read SCARD and retry.
-				gidxSize, err = b.client.Do(ctx, b.client.B().Scard().Key(grantIndexKey(id)).Build()).AsInt64()
-				if err != nil {
-					return store.ReadResult{}, fmt.Errorf("valkeystore: read: scard: %w", err)
-				}
-				args[len(args)-1] = strconv.FormatInt(gidxSize, 10)
+				// Index changed: re-read SMEMBERS and retry.
 				continue
 			}
 			// Other integer returns: treat as ErrNotFound.
