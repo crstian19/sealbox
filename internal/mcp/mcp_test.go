@@ -1,0 +1,343 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/crstian19/sealbox/internal/client"
+	"github.com/crstian19/sealbox/internal/client/clienttest"
+)
+
+// The tests drive the server the way a client does: over the SDK's in-memory
+// transport, against the real API (clienttest mounts the real handlers with the
+// in-memory stores). Nothing here trusts a stub.
+
+// session is one connected client of the MCP server, plus the sealbox client
+// the server was built with.
+type session struct {
+	t  *testing.T
+	cs *sdkmcp.ClientSession
+	// api is the client the server talks to the sealbox API with.
+	api *client.Client
+}
+
+// connect starts the real API, builds the MCP server and connects a client.
+func connect(t *testing.T, allowRead bool) *session {
+	t.Helper()
+	ts := httptest.NewServer(clienttest.NewHandler())
+	t.Cleanup(ts.Close)
+	api, err := client.New(ts.URL, nil)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+
+	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
+	ctx := context.Background()
+	srv := New(Config{Client: api, AllowRead: allowRead, Version: "test"})
+	serverSession, err := srv.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("connect the server: %v", err)
+	}
+	t.Cleanup(func() { _ = serverSession.Close() })
+
+	cs, err := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "client", Version: "test"}, nil).
+		Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("connect the client: %v", err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return &session{t: t, cs: cs, api: api}
+}
+
+// tools lists the tools the server advertises.
+func (s *session) tools() map[string]*sdkmcp.Tool {
+	s.t.Helper()
+	out := map[string]*sdkmcp.Tool{}
+	for tool, err := range s.cs.Tools(context.Background(), nil) {
+		if err != nil {
+			s.t.Fatalf("list tools: %v", err)
+		}
+		out[tool.Name] = tool
+	}
+	return out
+}
+
+// call invokes a tool and decodes the JSON payload of its result, whether it
+// is a success (structured output) or an error (the contract error object).
+func (s *session) call(name string, args map[string]any) (map[string]any, bool) {
+	s.t.Helper()
+	res, err := s.cs.CallTool(context.Background(), &sdkmcp.CallToolParams{Name: name, Arguments: args})
+	if err != nil {
+		s.t.Fatalf("%s: %v", name, err)
+	}
+	if len(res.Content) == 0 {
+		s.t.Fatalf("%s returned no content", name)
+	}
+	text, ok := res.Content[0].(*sdkmcp.TextContent)
+	if !ok {
+		s.t.Fatalf("%s returned %T, want text", name, res.Content[0])
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text.Text), &out); err != nil {
+		s.t.Fatalf("%s returned %q, which is not one JSON object: %v", name, text.Text, err)
+	}
+	return out, res.IsError
+}
+
+// ok calls a tool and fails the test if the tool reported an error.
+func (s *session) ok(name string, args map[string]any) map[string]any {
+	s.t.Helper()
+	out, isErr := s.call(name, args)
+	if isErr {
+		s.t.Fatalf("%s failed: %v", name, out)
+	}
+	return out
+}
+
+// fails calls a tool and checks the contract code of its error, plus the exit
+// status that code carries on the CLI.
+func (s *session) fails(name string, args map[string]any, want client.Code) map[string]any {
+	s.t.Helper()
+	out, isErr := s.call(name, args)
+	if !isErr {
+		s.t.Fatalf("%s succeeded, want the %s error: %v", name, want, out)
+	}
+	if got := out["code"]; got != string(want) {
+		s.t.Fatalf("%s error.code = %v, want %q (%v)", name, got, want, out)
+	}
+	exit, ok := out["exit"].(float64)
+	if !ok || int(exit) != exitForCode(want) {
+		s.t.Fatalf("%s error.exit = %v, want %d", name, out["exit"], exitForCode(want))
+	}
+	if msg, _ := out["message"].(string); msg == "" {
+		s.t.Fatalf("%s error has no message: %v", name, out)
+	}
+	return out
+}
+
+// exitForCode asks the client package what status a code maps to, so the test
+// cannot drift from the CLI contract.
+func exitForCode(code client.Code) int {
+	_, exit := client.Classify(client.Errorf(code, "probe"))
+	return exit
+}
+
+// TestReadToolsAreOffByDefault is the safety property of the server: without
+// --allow-read nothing can put a secret in the model's context.
+func TestReadToolsAreOffByDefault(t *testing.T) {
+	readTools := []string{"open_secret", "read_answer"}
+	writeTools := []string{"share_secret", "create_request", "respond_request", "secret_status"}
+
+	t.Run("without --allow-read", func(t *testing.T) {
+		s := connect(t, false)
+		have := s.tools()
+		for _, name := range writeTools {
+			if _, ok := have[name]; !ok {
+				t.Fatalf("tool %q is missing: %v", name, keys(have))
+			}
+			if have[name].Description == "" {
+				t.Fatalf("tool %q has no description for the model", name)
+			}
+		}
+		for _, name := range readTools {
+			if _, ok := have[name]; ok {
+				t.Fatalf("read tool %q is registered without --allow-read", name)
+			}
+		}
+		if len(have) != len(writeTools) {
+			t.Fatalf("tools = %v, want %v", keys(have), writeTools)
+		}
+	})
+
+	t.Run("with --allow-read", func(t *testing.T) {
+		s := connect(t, true)
+		have := s.tools()
+		for _, name := range append(append([]string{}, writeTools...), readTools...) {
+			tool, ok := have[name]
+			if !ok {
+				t.Fatalf("tool %q is missing with --allow-read: %v", name, keys(have))
+			}
+			if tool.InputSchema == nil || tool.OutputSchema == nil {
+				t.Fatalf("tool %q has no input or output schema", name)
+			}
+			if !strings.Contains(tool.Description, "secret") && !strings.Contains(tool.Description, "answer") {
+				t.Fatalf("tool %q does not describe what it does: %q", name, tool.Description)
+			}
+		}
+		// The read tools have to warn that reading puts the content in the
+		// model's context and burns a view.
+		for _, name := range readTools {
+			if !strings.Contains(have[name].Description, "logs") {
+				t.Fatalf("read tool %q does not warn about the model context: %q", name, have[name].Description)
+			}
+		}
+	})
+
+	t.Run("read tools are not callable without --allow-read", func(t *testing.T) {
+		s := connect(t, false)
+		if _, err := s.cs.CallTool(context.Background(), &sdkmcp.CallToolParams{
+			Name: "open_secret", Arguments: map[string]any{"link": "https://sealbox.example/s/x#1.y"},
+		}); err == nil {
+			t.Fatal("open_secret answered without --allow-read")
+		}
+	})
+}
+
+// TestShareOpenStatus walks a secret through the read tools.
+func TestShareOpenStatus(t *testing.T) {
+	s := connect(t, true)
+
+	shared := s.ok("share_secret", map[string]any{"text": "the launch code", "views": 2})
+	link, _ := shared["link"].(string)
+	manage, _ := shared["manage_link"].(string)
+	if !strings.HasPrefix(link, s.api.Server()+"/s/") || !strings.Contains(link, "#1.") {
+		t.Fatalf("link = %q", link)
+	}
+	if !strings.Contains(manage, "/manage#1.") {
+		t.Fatalf("manage_link = %q", manage)
+	}
+	if views, _ := shared["views"].(float64); views != 2 {
+		t.Fatalf("views = %v, want 2", shared["views"])
+	}
+	if expires, _ := shared["expires_at"].(string); expires == "" {
+		t.Fatal("share_secret returned no expiry")
+	}
+
+	status := s.ok("secret_status", map[string]any{"manage_link": manage})
+	if status["state"] != "ready" {
+		t.Fatalf("state = %v, want ready", status["state"])
+	}
+	if _, ok := status["text"]; ok {
+		t.Fatal("secret_status returned secret content")
+	}
+
+	opened := s.ok("open_secret", map[string]any{"link": link})
+	if opened["text"] != "the launch code" {
+		t.Fatalf("text = %v", opened["text"])
+	}
+	if left, _ := opened["views_left"].(float64); left != 1 {
+		t.Fatalf("views_left = %v, want 1", opened["views_left"])
+	}
+
+	// The second view works, the third is the uniform not found.
+	if out := s.ok("open_secret", map[string]any{"link": link}); out["text"] != "the launch code" {
+		t.Fatalf("second open = %v", out)
+	}
+	s.fails("open_secret", map[string]any{"link": link}, client.CodeNotFound)
+
+	status = s.ok("secret_status", map[string]any{"manage_link": manage})
+	if status["state"] != "read" || status["first_read_at"] == "" {
+		t.Fatalf("status after reading = %v, want read with a first_read_at", status)
+	}
+}
+
+// TestRequestRespondAnswer runs the request flow end to end through the tools.
+func TestRequestRespondAnswer(t *testing.T) {
+	s := connect(t, true)
+
+	created := s.ok("create_request", map[string]any{"ttl": "48h"})
+	public, _ := created["public_link"].(string)
+	private, _ := created["private_link"].(string)
+	if !strings.Contains(public, "#2.") || !strings.Contains(private, "/open#2.") {
+		t.Fatalf("links = %q, %q", public, private)
+	}
+	if created["expires_at"] == "" {
+		t.Fatal("create_request returned no expiry")
+	}
+
+	if out := s.ok("respond_request", map[string]any{"public_link": public, "text": "the answer is 42"}); out["sent"] != true {
+		t.Fatalf("sent = %v, want true", out["sent"])
+	}
+
+	// A second answer is the uniform not found, like the CLI.
+	s.fails("respond_request", map[string]any{"public_link": public, "text": "again"}, client.CodeNotFound)
+
+	if out := s.ok("read_answer", map[string]any{"private_link": private}); out["text"] != "the answer is 42" {
+		t.Fatalf("answer = %v", out["text"])
+	}
+	s.fails("read_answer", map[string]any{"private_link": private}, client.CodeNotFound)
+}
+
+// TestShareWithAPassword covers the optional password of share_secret and
+// open_secret.
+func TestShareWithAPassword(t *testing.T) {
+	s := connect(t, true)
+
+	shared := s.ok("share_secret", map[string]any{"text": "protected", "password": "correct horse"})
+	link := shared["link"].(string)
+
+	// The tool without the password cannot open it: the view is not spent.
+	s.fails("open_secret", map[string]any{"link": link}, client.CodeNoPrompt)
+
+	if out := s.ok("open_secret", map[string]any{"link": link, "password": "correct horse"}); out["text"] != "protected" {
+		t.Fatalf("text = %v", out["text"])
+	}
+}
+
+// TestLinksToAnotherHostAreRefused keeps the session on the server it was
+// configured with, whatever a link says.
+func TestLinksToAnotherHostAreRefused(t *testing.T) {
+	s := connect(t, true)
+	other := "https://other.example"
+
+	calls := map[string]struct {
+		tool string
+		args map[string]any
+	}{
+		"open":    {"open_secret", map[string]any{"link": other + "/s/AAAAAAAAAAAAAAAAAAAAAA#1." + strings.Repeat("A", 43)}},
+		"status":  {"secret_status", map[string]any{"manage_link": other + "/s/AAAAAAAAAAAAAAAAAAAAAA/manage#1." + strings.Repeat("A", 43)}},
+		"respond": {"respond_request", map[string]any{"public_link": other + "/r/AAAAAAAAAAAAAAAAAAAAAA#2." + strings.Repeat("A", 43) + "." + strings.Repeat("A", 43), "text": "x"}},
+		"answer":  {"read_answer", map[string]any{"private_link": other + "/r/AAAAAAAAAAAAAAAAAAAAAA/open#2." + strings.Repeat("A", 43)}},
+	}
+	for name, call := range calls {
+		t.Run(name, func(*testing.T) {
+			s.fails(call.tool, call.args, client.CodeWrongHost)
+		})
+	}
+}
+
+// TestErrorsCarryTheContractCodes keeps the MCP errors the same codes the CLI
+// JSON contract uses, so a model can match on one table.
+func TestErrorsCarryTheContractCodes(t *testing.T) {
+	s := connect(t, true)
+
+	t.Run("usage", func(*testing.T) {
+		s.fails("share_secret", map[string]any{"text": "x", "expiry": "not a duration"}, client.CodeUsage)
+	})
+	t.Run("invalid link", func(*testing.T) {
+		s.fails("respond_request", map[string]any{"public_link": "not a link", "text": "x"}, client.CodeInvalidLink)
+	})
+	t.Run("not found", func(*testing.T) {
+		manage := s.api.Server() + "/s/AAAAAAAAAAAAAAAAAAAAAA/manage#1." + strings.Repeat("A", 43)
+		s.fails("secret_status", map[string]any{"manage_link": manage}, client.CodeNotFound)
+	})
+	t.Run("missing required argument", func(*testing.T) {
+		// The input schema rejects a call without text before the handler
+		// runs, so no record is reserved.
+		res, err := s.cs.CallTool(context.Background(), &sdkmcp.CallToolParams{
+			Name: "share_secret", Arguments: map[string]any{"views": 2},
+		})
+		if err != nil {
+			t.Fatalf("call: %v", err)
+		}
+		if !res.IsError {
+			t.Fatalf("share_secret without text succeeded: %v", res.Content)
+		}
+	})
+}
+
+// keys returns the names of a tool map, sorted for a deterministic message.
+func keys(m map[string]*sdkmcp.Tool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
+}

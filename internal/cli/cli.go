@@ -164,7 +164,7 @@ labels, prompts, warnings and errors go to stderr.`,
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return client.Usagef("%v", sanitizeFlagError(err))
 	})
-	root.AddCommand(a.shareCmd(), a.openCmd(), a.requestCmd(), a.respondCmd(), a.answerCmd())
+	root.AddCommand(a.shareCmd(), a.openCmd(), a.requestCmd(), a.respondCmd(), a.answerCmd(), a.mcpCmd())
 	return root
 }
 
