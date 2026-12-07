@@ -482,6 +482,11 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		if len(res2.Srv) != store.TokenSize {
 			t.Fatalf("srv length = %d, want %d", len(res2.Srv), store.TokenSize)
 		}
+		// The creator derives file keys from the srv Reserve returned, so
+		// Read must hand the recipient the very same share.
+		if !bytes.Equal(res2.Srv, res.Srv) {
+			t.Fatal("read srv differs from the srv Reserve returned")
+		}
 		if len(res2.FileGrants) != 1 || !bytes.Equal(res2.FileGrants[0].FileID, fileID) {
 			t.Fatalf("file grants = %v", res2.FileGrants)
 		}

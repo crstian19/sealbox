@@ -334,14 +334,30 @@ describe('suite 1 (text) crypto', () => {
 					}),
 					{ minLength: 1, maxLength: 50 },
 				),
-				(files) => {
-					const payload: Payload = { kind: 'files', files }
+				fc.string(),
+				(files, text) => {
+					// A files payload keeps the text message next to the files.
+					const payload: Payload = { kind: 'files', text, files }
 					const bytes = marshal(payload)
 					const parsed = unmarshal(bytes)
 					expect(parsed.kind).toBe('files')
+					expect(parsed.text).toBe(text)
 					expect(parsed.files).toEqual(files)
 				},
 			),
+		)
+	})
+
+	it('marshals a files payload with text byte-identical to Go', () => {
+		// Output of Go suite1.MarshalPayload for the same payload: the text
+		// message travels with the files and is HTML-escaped like Go's encoder.
+		const payload: Payload = {
+			kind: 'files',
+			text: 'hi <x>',
+			files: [{ id: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'a', type: '', size: 1 }],
+		}
+		expect(new TextDecoder().decode(marshal(payload))).toBe(
+			'{"kind":"files","text":"hi \\u003cx\\u003e","files":[{"id":"AAAAAAAAAAAAAAAAAAAAAA","name":"a","type":"","size":1}]}',
 		)
 	})
 

@@ -34,7 +34,9 @@ test('file attachments: create, reveal, download', async ({
 	await expect(page.locator('.fname', { hasText: 'note1.txt' })).toBeVisible()
 	await expect(page.locator('.fname', { hasText: 'note2.txt' })).toBeVisible()
 
-	// Text stays optional when files are attached.
+	// A text message travels with the files in the same payload.
+	const message = 'the files are <attached> & ready'
+	await page.getByLabel('Secret', { exact: true }).fill(message)
 	await page.getByRole('button', { name: 'Create link' }).click()
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
@@ -52,6 +54,7 @@ test('file attachments: create, reveal, download', async ({
 	await page2.getByRole('button', { name: 'Reveal secret' }).click()
 	await expect(page2.locator('.fname', { hasText: 'note1.txt' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note2.txt' })).toBeVisible()
+	await expect(page2.locator('#secret-text')).toHaveText(message)
 	await expect(page2.getByRole('heading', { name: 'Your files' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note1.txt' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note2.txt' })).toBeVisible()

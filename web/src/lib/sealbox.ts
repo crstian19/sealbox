@@ -141,7 +141,7 @@ export async function createSecret(
 	}))
 	const payload: Payload =
 		files.length > 0
-			? { kind: 'files', files: manifest }
+			? { kind: 'files', text, files: manifest }
 			: { kind: 'text', text }
 	const envelope = await seal(keys.encKey, id, desc, marshal(payload))
 
