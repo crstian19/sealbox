@@ -55,6 +55,21 @@ type SecretConfig struct {
 	MaxFiles int
 }
 
+// RequestConfig holds the request-a-secret settings (§4.3). The default TTL
+// is fixed at 7 days; the instance caps what a client may ask for.
+type RequestConfig struct {
+	// DefaultTTL is the request lifetime when the client asks for none
+	// (7 days, §4.3).
+	DefaultTTL time.Duration
+	// MaxTTL bounds the TTL a client may ask for (default 30 days, hard max
+	// 30 days). SEALBOX_REQUEST_MAX_TTL.
+	MaxTTL time.Duration
+}
+
+// DefaultRequestTTL is the request lifetime when the client asks for none
+// (§4.3).
+const DefaultRequestTTL = 7 * 24 * time.Hour
+
 // BlobConfig holds the blob store settings (§6.2), loaded from env vars.
 type BlobConfig struct {
 	// Backend is the blob store backend: "fs" or "s3".
@@ -159,6 +174,9 @@ type Config struct {
 	Dev bool
 	// Secret holds the secret limits (§9). Always populated with defaults.
 	Secret SecretConfig
+	// Request holds the request-a-secret settings (§4.3). Always populated
+	// with defaults.
+	Request RequestConfig
 	// Auth holds the optional "login to create" settings. AuthMode is "off"
 	// unless SEALBOX_AUTH says otherwise.
 	Auth AuthConfig
@@ -314,6 +332,10 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if err := validateSecretConfig(cfg.Secret); err != nil {
+		return Config{}, err
+	}
+	cfg.Request = RequestConfig{DefaultTTL: DefaultRequestTTL, MaxTTL: store.MaxExpiry}
+	if err := loadRequestConfig(getenv, &cfg.Request); err != nil {
 		return Config{}, err
 	}
 	if err := loadAuth(getenv, &cfg.Auth, cfg.Dev); err != nil {
@@ -488,6 +510,26 @@ func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
 		sc.MaxFiles = n
 	}
 
+	return nil
+}
+
+// loadRequestConfig reads the request-a-secret env vars (§4.3).
+// SEALBOX_REQUEST_MAX_TTL is a Go duration in [1s, 30d] and may not be below
+// the fixed 7-day default request TTL.
+func loadRequestConfig(getenv func(string) string, rc *RequestConfig) error {
+	if v := getenv("SEALBOX_REQUEST_MAX_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("SEALBOX_REQUEST_MAX_TTL %q: not a duration", v)
+		}
+		if d < time.Second || d > store.MaxExpiry {
+			return fmt.Errorf("SEALBOX_REQUEST_MAX_TTL %q: want %s to %s", v, time.Second, store.MaxExpiry)
+		}
+		rc.MaxTTL = d
+	}
+	if rc.MaxTTL < rc.DefaultTTL {
+		return fmt.Errorf("SEALBOX_REQUEST_MAX_TTL (%s) must not be below the default request TTL (%s)", rc.MaxTTL, rc.DefaultTTL)
+	}
 	return nil
 }
 

@@ -789,11 +789,13 @@ func TestAuthGuardsCreation(t *testing.T) {
 		SessionStore: sessionStore,
 	}
 	h := New(Deps{
-		Logger:       logger,
-		SPA:          spaStub,
-		Store:        store.NewMemory(storetestClock{}),
-		SecretConfig: &secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour},
-		Auth:         authCfg,
+		Logger:        logger,
+		SPA:           spaStub,
+		Store:         store.NewMemory(storetestClock{}),
+		SecretConfig:  &secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour},
+		RequestStore:  store.NewRequestMemory(storetestClock{}),
+		RequestConfig: &secret.RequestConfig{MaxTextBytes: 65536, DefaultTTL: 7 * 24 * time.Hour, MaxTTL: 30 * 24 * time.Hour},
+		Auth:          authCfg,
 	})
 
 	// POST /api/secrets without session → 401.
@@ -805,6 +807,20 @@ func TestAuthGuardsCreation(t *testing.T) {
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Errorf("Content-Type = %q, want application/problem+json", ct)
+	}
+
+	// Creating a request is the same kind of write: both the reservation and
+	// the completion need a session when auth is on.
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodPost, "/api/requests"},
+		{http.MethodPut, "/api/requests/" + "AAAAAAAAAAAAAAAAAAAAAA"},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(t.Context(), rt.method, rt.path, nil)
+		h.Public.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s without session: status = %d, want 401", rt.method, rt.path, rec.Code)
+		}
 	}
 
 	// Read route (GET /api/secrets/{id}/meta) works without session.
@@ -825,6 +841,9 @@ func TestAuthGuardsCreation(t *testing.T) {
 		{http.MethodGet, "/api/secrets/" + id + "/status"},
 		{http.MethodDelete, "/api/secrets/" + id},
 		{http.MethodGet, "/api/secrets/" + id + "/files/" + id},
+		{http.MethodGet, "/api/requests/" + id},
+		{http.MethodPut, "/api/requests/" + id + "/response"},
+		{http.MethodPost, "/api/requests/" + id + "/read"},
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequestWithContext(t.Context(), rt.method, rt.path, nil)
