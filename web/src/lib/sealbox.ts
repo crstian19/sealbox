@@ -26,6 +26,9 @@ const enc = new TextEncoder()
 /** Any failure the reader must not be able to tell apart (spec §5). */
 export class NotFound extends Error {}
 
+/** The server requires a login (session expired or missing) to create. */
+export class Unauthorized extends Error {}
+
 /** A request limit was hit (spec §9). */
 export class RateLimited extends Error {
 	constructor(public retryAfter: number) {
@@ -60,6 +63,7 @@ async function api<T>(
 		credentials: 'same-origin',
 		referrerPolicy: 'no-referrer',
 	})
+	if (res.status === 401) throw new Unauthorized()
 	if (res.status === 404) throw new NotFound()
 	if (res.status === 429)
 		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))

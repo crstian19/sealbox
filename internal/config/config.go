@@ -316,7 +316,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
-	if err := loadAuth(getenv, &cfg.Auth); err != nil {
+	if err := loadAuth(getenv, &cfg.Auth, cfg.Dev); err != nil {
 		return Config{}, err
 	}
 	if err := validateAuthConfig(cfg.Auth); err != nil {
@@ -507,7 +507,7 @@ func validateSecretConfig(sc SecretConfig) error {
 // Secret values (client secrets, session key) never appear in errors; when a
 // _FILE variant is set it wins over the inline value and the file content is
 // read here so the caller only ever sees the config struct.
-func loadAuth(getenv func(string) string, ac *AuthConfig) error {
+func loadAuth(getenv func(string) string, ac *AuthConfig, dev bool) error {
 	if v := getenv("SEALBOX_AUTH"); v != "" {
 		switch strings.ToLower(v) {
 		case "off", "oidc", "github":
@@ -519,7 +519,7 @@ func loadAuth(getenv func(string) string, ac *AuthConfig) error {
 
 	if v := getenv("SEALBOX_OIDC_ISSUER"); v != "" {
 		u, err := url.Parse(v)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
+		if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
 			return fmt.Errorf("SEALBOX_OIDC_ISSUER must be an https URL")
 		}
 		ac.OIDCIssuer = v
@@ -564,7 +564,7 @@ func loadAuth(getenv func(string) string, ac *AuthConfig) error {
 
 	if v := getenv("SEALBOX_PUBLIC_URL"); v != "" {
 		u, err := url.Parse(v)
-		if err != nil || u.Scheme != "https" || u.Host == "" {
+		if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
 			return fmt.Errorf("SEALBOX_PUBLIC_URL must be an https URL")
 		}
 		ac.PublicURL = v

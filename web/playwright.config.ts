@@ -18,26 +18,72 @@ export default defineConfig({
 		trace: 'retain-on-failure',
 	},
 	projects: [
-		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-		{ name: 'mobile', use: { ...devices['Pixel 7'] } },
-	],
-	webServer: {
-		command: '../bin/sealbox',
-		url: 'http://127.0.0.1:18091/healthz',
-		reuseExistingServer: !process.env.CI,
-		env: {
-			SEALBOX_DEV: 'true',
-			SEALBOX_ADDR: '127.0.0.1:18091',
-			SEALBOX_METRICS_ADDR: '127.0.0.1:19091',
-			SEALBOX_SHUTDOWN_DRAIN: '0s',
-			SEALBOX_BLOB_DIR: blobDir,
-			SEALBOX_CREATE_PER_IP: '1000',
-			SEALBOX_PENDING_PER_IP: '100',
-			// Branded instance for branding e2e tests
-			SEALBOX_BRAND_NAME: 'Acme Corp',
-			SEALBOX_BRAND_CSS: '../testdata/brand.css',
-			SEALBOX_FOOTER_LINKS:
-				'Privacy|https://acme.example/legal,Status|https://status.acme.example',
+		{
+			name: 'chromium',
+			use: { ...devices['Desktop Chrome'] },
+			testIgnore: 'auth.spec.ts',
 		},
-	},
+		{
+			name: 'mobile',
+			use: { ...devices['Pixel 7'] },
+			testIgnore: 'auth.spec.ts',
+		},
+		{
+			name: 'auth',
+			use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:18093' },
+			testMatch: 'auth.spec.ts',
+		},
+	],
+	// webServer accepts an array: the fake OIDC provider and two sealbox
+	// instances (auth off on 18091 for the existing suite, auth on via OIDC
+	// on 18093 for the auth project). All three start before any test.
+	webServer: [
+		{
+			command: 'bun run e2e/oidc-provider.ts',
+			url: 'http://127.0.0.1:18092/.well-known/openid-configuration',
+			reuseExistingServer: !process.env.CI,
+			env: { OIDC_PORT: '18092' },
+		},
+		{
+			command: '../bin/sealbox',
+			url: 'http://127.0.0.1:18091/healthz',
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: '127.0.0.1:18091',
+				SEALBOX_METRICS_ADDR: '127.0.0.1:19091',
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				// Branded instance for branding e2e tests
+				SEALBOX_BRAND_NAME: 'Acme Corp',
+				SEALBOX_BRAND_CSS: '../testdata/brand.css',
+				SEALBOX_FOOTER_LINKS:
+					'Privacy|https://acme.example/legal,Status|https://status.acme.example',
+			},
+		},
+		{
+			command: '../bin/sealbox',
+			url: 'http://127.0.0.1:18093/healthz',
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: '127.0.0.1:18093',
+				SEALBOX_METRICS_ADDR: '127.0.0.1:19093',
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_AUTH: 'oidc',
+				SEALBOX_OIDC_ISSUER: 'http://127.0.0.1:18092',
+				SEALBOX_OIDC_CLIENT_ID: 'sealbox-e2e',
+				SEALBOX_OIDC_CLIENT_SECRET: 'test-only-not-a-real-secret',
+				SEALBOX_PUBLIC_URL: 'http://127.0.0.1:18093',
+				SEALBOX_SESSION_KEY: Buffer.from(
+					'e2e-test-session-key-32-bytes!!!',
+				).toString('base64'),
+			},
+		},
+	],
 })
