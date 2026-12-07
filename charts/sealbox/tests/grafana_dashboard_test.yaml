@@ -1,0 +1,53 @@
+suite: grafana dashboard
+templates:
+  - grafana-dashboard.yaml
+tests:
+  - it: should not render the dashboard by default
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: should render the dashboard with the default sidecar label
+    set:
+      grafanaDashboard.enabled: true
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-sealbox-dashboard
+      - equal:
+          path: metadata.labels.grafana_dashboard
+          value: "1"
+      - exists:
+          path: data
+      - notExists:
+          path: metadata.annotations.grafana_folder
+
+  - it: should render custom sidecar discovery and placement settings
+    set:
+      grafanaDashboard.enabled: true
+      grafanaDashboard.namespace: monitoring
+      grafanaDashboard.label: custom_dashboard
+      grafanaDashboard.labelValue: enabled
+      grafanaDashboard.folder: Operations/Secrets
+      grafanaDashboard.labels.team: sre
+      grafanaDashboard.annotations.owner: observability
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: monitoring
+      - equal:
+          path: metadata.labels.custom_dashboard
+          value: enabled
+      - equal:
+          path: metadata.labels.team
+          value: sre
+      - equal:
+          path: metadata.annotations.grafana_folder
+          value: Operations/Secrets
+      - equal:
+          path: metadata.annotations.owner
+          value: observability
+      - notExists:
+          path: metadata.labels.grafana_dashboard
