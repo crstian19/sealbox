@@ -111,3 +111,70 @@ func TestJanitorSweep(t *testing.T) {
 		t.Errorf("orphaned blob should be deleted, got err=%v", err)
 	}
 }
+
+// fakeRequests is a janitor.RequestChecker with injected state.
+type fakeRequests struct {
+	liveIDs      map[string]bool
+	tombstoneIDs map[string]bool
+}
+
+func (f *fakeRequests) ExistsRequest(_ context.Context, id store.ID) (bool, error) {
+	return f.liveIDs[string(id)], nil
+}
+
+func (f *fakeRequests) HasRequestTombstone(_ context.Context, id store.ID) (bool, error) {
+	return f.tombstoneIDs[string(id)], nil
+}
+
+// TestJanitorKeepsRequestBlobs verifies that the janitor does not treat a
+// response blob as a secret orphan: both flows share the blob key shape
+// "sb/<id>/<file-id>" (§4.3, §6.2).
+func TestJanitorKeepsRequestBlobs(t *testing.T) {
+	ctx := context.Background()
+	bs := fsblob.New(t.TempDir())
+
+	liveID := bytes.Repeat([]byte{0x11}, 16)
+	readID := bytes.Repeat([]byte{0x22}, 16)
+	orphanID := bytes.Repeat([]byte{0x33}, 16)
+	fileID := bytes.Repeat([]byte{0xAA}, 16)
+	for _, sid := range [][]byte{liveID, readID, orphanID} {
+		key, err := blob.NewKey(sid, fileID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := bs.Put(ctx, key.String(), bytes.NewReader([]byte("x")), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// No secret knows these ids; the request store does.
+	secrets := &fakeStore{liveIDs: map[string]bool{}, tombstoneIDs: map[string]bool{}}
+	requests := &fakeRequests{
+		liveIDs:      map[string]bool{string(liveID): true},
+		tombstoneIDs: map[string]bool{string(readID): true},
+	}
+	j := New(bs, secrets, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil))).WithRequests(requests)
+	j.sweep()
+
+	for _, tc := range []struct {
+		name string
+		id   []byte
+		keep bool
+	}{
+		{"live request", liveID, true},
+		{"read request with grants", readID, true},
+		{"orphan", orphanID, false},
+	} {
+		key, err := blob.NewKey(tc.id, fileID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, err = bs.Get(ctx, key.String(), 0)
+		if tc.keep && err != nil {
+			t.Errorf("%s: blob was deleted: %v", tc.name, err)
+		}
+		if !tc.keep && !errors.Is(err, blob.ErrNotFound) {
+			t.Errorf("%s: blob was kept, err=%v", tc.name, err)
+		}
+	}
+}

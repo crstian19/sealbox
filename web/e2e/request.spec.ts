@@ -1,3 +1,4 @@
+import * as fs from 'node:fs'
 import { expect, type Page, test } from '@playwright/test'
 
 // Request-a-secret e2e (spec §4): against the auth-off server on port 18091.
@@ -160,4 +161,128 @@ test('the private link without its fragment cannot open anything', async ({
 	await expect(
 		page.getByRole('heading', { name: 'This private link is not valid' }),
 	).toBeVisible()
+})
+
+test('respond with text and two files, open and download the same bytes', async ({
+	page,
+	browser,
+}) => {
+	const { publicLink, privateLink } = await createRequest(page)
+
+	const file1 = 'first response file content'
+	const file2 = 'second response file, a bit longer than the first one'
+	const senderContext = await browser.newContext()
+	const sender = await senderContext.newPage()
+	await sender.goto(publicLink)
+	// The file limits arrive from the server before the attach control.
+	await expect(sender.getByLabel('Attach files')).toBeVisible({
+		timeout: 5000,
+	})
+	await sender.locator('#attach-input').setInputFiles([
+		{
+			name: 'answer1.txt',
+			mimeType: 'text/plain',
+			buffer: Buffer.from(file1),
+		},
+		{
+			name: 'answer2.txt',
+			mimeType: 'text/plain',
+			buffer: Buffer.from(file2),
+		},
+	])
+	await expect(
+		sender.locator('.fname', { hasText: 'answer1.txt' }),
+	).toBeVisible()
+	await sender
+		.getByLabel('Secret', { exact: true })
+		.fill('the files you asked for')
+	await sender.getByRole('button', { name: 'Send response' }).click()
+	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible({
+		timeout: 20000,
+	})
+	await senderContext.close()
+
+	// First write wins with files too: the public link is gone for anyone else.
+	const secondContext = await browser.newContext()
+	const second = await secondContext.newPage()
+	await second.goto(publicLink)
+	await expect(
+		second.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
+	await secondContext.close()
+
+	// The requester opens the private link and downloads both files.
+	const openerContext = await browser.newContext()
+	const opener = await openerContext.newPage()
+	await opener.goto(privateLink)
+	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await expect(opener.locator('#answer-text')).toHaveText(
+		'the files you asked for',
+	)
+	await expect(
+		opener.locator('.fname', { hasText: 'answer1.txt' }),
+	).toBeVisible()
+	await expect(
+		opener.locator('.fname', { hasText: 'answer2.txt' }),
+	).toBeVisible()
+
+	const download1 = opener.waitForEvent('download')
+	await opener.getByRole('button', { name: /Download answer1\.txt/ }).click()
+	const dl1 = await download1
+	expect(fs.readFileSync(await dl1.path(), 'utf-8')).toBe(file1)
+
+	const download2 = opener.waitForEvent('download')
+	await opener.getByRole('button', { name: /Download answer2\.txt/ }).click()
+	const dl2 = await download2
+	expect(fs.readFileSync(await dl2.path(), 'utf-8')).toBe(file2)
+
+	// One view: the answer is gone after it was opened.
+	await opener.goto(privateLink)
+	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	await expect(
+		opener.getByRole('heading', { name: 'This answer is not available' }),
+	).toBeVisible()
+	await openerContext.close()
+})
+
+test('file-only response works (no text)', async ({ page, browser }) => {
+	const { publicLink, privateLink } = await createRequest(page)
+	const content = 'file-only response content'
+
+	const senderContext = await browser.newContext()
+	const sender = await senderContext.newPage()
+	await sender.goto(publicLink)
+	await expect(sender.getByLabel('Attach files')).toBeVisible({
+		timeout: 5000,
+	})
+	await sender.locator('#attach-input').setInputFiles([
+		{
+			name: 'only.txt',
+			mimeType: 'text/plain',
+			buffer: Buffer.from(content),
+		},
+	])
+	// No text entered: the button is still enabled with a file attached.
+	await expect(
+		sender.getByRole('button', { name: 'Send response' }),
+	).toBeEnabled()
+	await sender.getByRole('button', { name: 'Send response' }).click()
+	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible({
+		timeout: 20000,
+	})
+	await senderContext.close()
+
+	const openerContext = await browser.newContext()
+	const opener = await openerContext.newPage()
+	await opener.goto(privateLink)
+	await opener.getByRole('button', { name: 'Reveal answer' }).click()
+	// The {#if answer} guard hides the text block; the file list remains.
+	await expect(opener.locator('#answer-text')).not.toBeVisible()
+	await expect(opener.locator('.fname', { hasText: 'only.txt' })).toBeVisible()
+
+	const download = opener.waitForEvent('download')
+	await opener.getByRole('button', { name: /Download only\.txt/ }).click()
+	const dl = await download
+	expect(fs.readFileSync(await dl.path(), 'utf-8')).toBe(content)
+	await openerContext.close()
 })

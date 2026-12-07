@@ -64,8 +64,8 @@ func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) st
 		if err != nil {
 			t.Fatalf("read response: %v", err)
 		}
-		if !bytes.Equal(got, envelope) {
-			t.Fatalf("envelope = %x, want %x", got, envelope)
+		if !bytes.Equal(got.Envelope, envelope) {
+			t.Fatalf("envelope = %x, want %x", got.Envelope, envelope)
 		}
 
 		// The record is gone after the read.
@@ -91,8 +91,8 @@ func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) st
 		if err != nil {
 			t.Fatalf("read response: %v", err)
 		}
-		if !bytes.Equal(got, first) {
-			t.Fatalf("envelope = %x, want the first write %x", got, first)
+		if !bytes.Equal(got.Envelope, first) {
+			t.Fatalf("envelope = %x, want the first write %x", got.Envelope, first)
 		}
 	})
 
@@ -154,8 +154,8 @@ func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) st
 		if err != nil {
 			t.Fatalf("read with the right token after a wrong one: %v", err)
 		}
-		if !bytes.Equal(got, envelope) {
-			t.Fatalf("envelope = %x, want %x", got, envelope)
+		if !bytes.Equal(got.Envelope, envelope) {
+			t.Fatalf("envelope = %x, want %x", got.Envelope, envelope)
 		}
 	})
 
@@ -278,13 +278,13 @@ func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) st
 		}
 		found := false
 		for _, env := range envelopes {
-			if bytes.Equal(got, env) {
+			if bytes.Equal(got.Envelope, env) {
 				found = true
 				break
 			}
 		}
 		if !found {
-			t.Fatalf("stored envelope %x is not one of the writes", got)
+			t.Fatalf("stored envelope %x is not one of the writes", got.Envelope)
 		}
 	})
 
@@ -379,4 +379,362 @@ func setupRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) 
 	t.Helper()
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	return newStore(t, clk), clk
+}
+
+// requestFiles builds a valid declaration of n response files with distinct
+// ids and padded sizes.
+func requestFiles(n int) []store.DeclaredFile {
+	files := make([]store.DeclaredFile, n)
+	for i := range files {
+		files[i] = store.DeclaredFile{
+			FileID:     bytes.Repeat([]byte{byte(0x70 + i)}, store.IDSize),
+			PaddedSize: uint64(512 + 256*i),
+		}
+	}
+	return files
+}
+
+// reserveResponse reserves the response of an open request and returns the
+// upload token.
+func reserveResponse(t *testing.T, s store.RequestStore, rec requestRec, files []store.DeclaredFile) []byte {
+	t.Helper()
+	res, err := s.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, store.PendingTTL)
+	if err != nil {
+		t.Fatalf("reserve response: %v", err)
+	}
+	if res.ExpiresAt.IsZero() {
+		t.Fatal("reserve response returned a zero expiry")
+	}
+	return res.UploadToken
+}
+
+// completeFileResponse uploads every blob marker and completes the response.
+func completeFileResponse(t *testing.T, s store.RequestStore, rec requestRec, files []store.DeclaredFile, upload []byte, envelope []byte) {
+	t.Helper()
+	ctx := t.Context()
+	for _, f := range files {
+		size, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, f.FileID)
+		if err != nil {
+			t.Fatalf("declared size: %v", err)
+		}
+		if size != f.PaddedSize {
+			t.Fatalf("declared size = %d, want %d", size, f.PaddedSize)
+		}
+		if err := s.MarkResponseFileUploaded(ctx, rec.id, upload, f.FileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+	}
+	if err := s.CompleteResponse(ctx, rec.id, upload, envelope); err != nil {
+		t.Fatalf("complete response: %v", err)
+	}
+}
+
+// RunRequestsFiles executes the file-response conformance cases (first write
+// wins with files, uploads, grants and expiry) against a fresh RequestStore.
+func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore) {
+	t.Helper()
+
+	t.Run("file response: declare, upload, complete, read with grants", func(t *testing.T) {
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(2)
+		upload := reserveResponse(t, s, rec, files)
+
+		// The response is in progress: the public key is no longer served and
+		// a text response is rejected (first write wins).
+		if _, err := s.RequestKey(ctx, rec.id, rec.respondToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("key while responding: %v, want ErrNotFound", err)
+		}
+		if err := s.Respond(ctx, rec.id, rec.respondToken, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("text respond while responding: %v, want ErrNotFound", err)
+		}
+		// No metadata before the response is complete.
+		if _, err := s.ResponseMeta(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta before complete: %v, want ErrNotFound", err)
+		}
+		// Complete without every blob is rejected.
+		if err := s.CompleteResponse(ctx, rec.id, upload, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete without uploads: %v, want ErrNotFound", err)
+		}
+
+		envelope := []byte{0x01, 0x02, 0xAA, 0xBB, 0xCC}
+		completeFileResponse(t, s, rec, files, upload, envelope)
+
+		// The upload token died with the reservation.
+		if err := s.CompleteResponse(ctx, rec.id, upload, envelope); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete twice: %v, want ErrNotFound", err)
+		}
+		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("declared size after complete: %v, want ErrNotFound", err)
+		}
+
+		// The metadata exposes the padded sizes before the single view.
+		meta, err := s.ResponseMeta(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("response meta: %v", err)
+		}
+		if len(meta.Files) != len(files) {
+			t.Fatalf("meta files = %d, want %d", len(meta.Files), len(files))
+		}
+		for i, f := range files {
+			if !bytes.Equal(meta.Files[i].FileID, f.FileID) || meta.Files[i].PaddedSize != f.PaddedSize {
+				t.Fatalf("meta file %d = %+v, want %+v", i, meta.Files[i], f)
+			}
+		}
+
+		res, err := s.ReadResponse(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		if !bytes.Equal(res.Envelope, envelope) {
+			t.Fatalf("envelope = %x, want %x", res.Envelope, envelope)
+		}
+		if len(res.FileGrants) != len(files) {
+			t.Fatalf("grants = %d, want %d", len(res.FileGrants), len(files))
+		}
+		for i, g := range res.FileGrants {
+			if !bytes.Equal(g.FileID, files[i].FileID) {
+				t.Fatalf("grant %d file = %x, want %x", i, g.FileID, files[i].FileID)
+			}
+			if len(g.Grant.Token) != store.TokenSize {
+				t.Fatalf("grant %d token = %d bytes, want %d", i, len(g.Grant.Token), store.TokenSize)
+			}
+			if err := s.RequestFileGrant(ctx, rec.id, g.FileID, g.Grant.Token); err != nil {
+				t.Fatalf("grant %d lookup: %v", i, err)
+			}
+			// Wrong file, wrong grant and another id are all not found.
+			if err := s.RequestFileGrant(ctx, rec.id, files[(i+1)%len(files)].FileID, g.Grant.Token); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("grant for the wrong file: %v, want ErrNotFound", err)
+			}
+			wrong := bytes.Repeat([]byte{0xEE}, store.TokenSize)
+			if err := s.RequestFileGrant(ctx, rec.id, g.FileID, wrong); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("wrong grant: %v, want ErrNotFound", err)
+			}
+			other := store.ID(bytes.Repeat([]byte{0x55}, store.IDSize))
+			if err := s.RequestFileGrant(ctx, other, g.FileID, g.Grant.Token); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("grant used on another id: %v, want ErrNotFound", err)
+			}
+		}
+
+		// The record is gone, the tombstone keeps the blobs for the grants.
+		if _, err := s.ReadResponse(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("second read: %v, want ErrNotFound", err)
+		}
+		if alive, err := s.ExistsRequest(ctx, rec.id); err != nil || alive {
+			t.Fatalf("exists after read = %v, %v; want false, nil", alive, err)
+		}
+		if ok, err := s.HasRequestTombstone(ctx, rec.id); err != nil || !ok {
+			t.Fatalf("tombstone after read = %v, %v; want true, nil", ok, err)
+		}
+		clk.Advance(store.GrantTTL)
+		if ok, err := s.HasRequestTombstone(ctx, rec.id); err != nil || ok {
+			t.Fatalf("tombstone after grant TTL = %v, %v; want false, nil", ok, err)
+		}
+		if err := s.RequestFileGrant(ctx, rec.id, files[0].FileID, res.FileGrants[0].Grant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("grant after TTL: %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("file response: first write wins on the reservation", func(t *testing.T) {
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(1)
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); err != nil {
+			t.Fatalf("first reserve: %v", err)
+		}
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("second reserve: %v, want ErrNotFound", err)
+		}
+		if err := s.Respond(ctx, rec.id, rec.respondToken, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("text respond after a file reserve: %v, want ErrNotFound", err)
+		}
+		if _, err := s.ReadResponse(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read of an in-progress response: %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("file response: concurrent reservations have exactly one winner", func(t *testing.T) {
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(1)
+
+		const n = 20
+		var wins atomic.Int32
+		var wg sync.WaitGroup
+		wg.Add(n)
+		for range n {
+			go func() {
+				defer wg.Done()
+				if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); err == nil {
+					wins.Add(1)
+				} else if !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("reserve: %v, want nil or ErrNotFound", err)
+				}
+			}()
+		}
+		wg.Wait()
+		if got := wins.Load(); got != 1 {
+			t.Fatalf("winners = %d, want exactly 1", got)
+		}
+	})
+
+	t.Run("file response: an abandoned reservation is open again", func(t *testing.T) {
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(1)
+		window := 5 * time.Minute
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, window); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		clk.Advance(window)
+		if _, err := s.RequestKey(ctx, rec.id, rec.respondToken); err != nil {
+			t.Fatalf("key after the window lapsed: %v", err)
+		}
+		upload, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, window)
+		if err != nil {
+			t.Fatalf("reserve after the window lapsed: %v", err)
+		}
+		// The lapsed reservation's token must not work on the new one.
+		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, bytes.Repeat([]byte{0xEE}, store.TokenSize), files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("stale upload token: %v, want ErrNotFound", err)
+		}
+		completeFileResponse(t, s, rec, files, upload.UploadToken, []byte{0x01, 0x02})
+	})
+
+	t.Run("file response: the reservation window never outlives the request", func(t *testing.T) {
+		s, clk := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequestTTL(t, s, time.Hour)
+		files := requestFiles(1)
+		res, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 24*time.Hour)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		clk.Advance(time.Hour)
+		if err := s.CompleteResponse(ctx, rec.id, res.UploadToken, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete after the request expired: %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("file response: wrong tokens at every step", func(t *testing.T) {
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(1)
+		wrong := bytes.Repeat([]byte{0xEE}, store.TokenSize)
+
+		// A wrong respond token cannot reserve.
+		if _, err := s.ReserveResponse(ctx, rec.id, wrong, files, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("reserve with wrong respond token: %v, want ErrNotFound", err)
+		}
+		upload := reserveResponse(t, s, rec, files)
+
+		// The respond token cannot upload or complete.
+		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, rec.respondToken, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("declared size with respond token: %v, want ErrNotFound", err)
+		}
+		if err := s.MarkResponseFileUploaded(ctx, rec.id, rec.respondToken, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark with respond token: %v, want ErrNotFound", err)
+		}
+		if err := s.CompleteResponse(ctx, rec.id, rec.respondToken, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete with respond token: %v, want ErrNotFound", err)
+		}
+		// Unknown file id and wrong upload token are not found.
+		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, bytes.Repeat([]byte{0x99}, store.IDSize)); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("unknown file id: %v, want ErrNotFound", err)
+		}
+		if err := s.MarkResponseFileUploaded(ctx, rec.id, wrong, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark with wrong upload token: %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("file response: unknown id is not found everywhere", func(t *testing.T) {
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		unknown := store.ID(bytes.Repeat([]byte{0xAA}, store.IDSize))
+		token := bytes.Repeat([]byte{0xBB}, store.TokenSize)
+		files := requestFiles(1)
+		if _, err := s.ReserveResponse(ctx, unknown, token, files, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("reserve unknown id: %v, want ErrNotFound", err)
+		}
+		if _, err := s.ResponseMeta(ctx, unknown, token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("meta unknown id: %v, want ErrNotFound", err)
+		}
+		if _, err := s.DeclaredResponseFilePaddedSize(ctx, unknown, token, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("declared size unknown id: %v, want ErrNotFound", err)
+		}
+		if err := s.MarkResponseFileUploaded(ctx, unknown, token, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark unknown id: %v, want ErrNotFound", err)
+		}
+		if err := s.CompleteResponse(ctx, unknown, token, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("complete unknown id: %v, want ErrNotFound", err)
+		}
+		if _, err := s.ReadResponse(ctx, unknown, token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read unknown id: %v, want ErrNotFound", err)
+		}
+		if err := s.RequestFileGrant(ctx, unknown, files[0].FileID, token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("grant unknown id: %v, want ErrNotFound", err)
+		}
+		if alive, err := s.ExistsRequest(ctx, unknown); err != nil || alive {
+			t.Fatalf("exists unknown id = %v, %v; want false, nil", alive, err)
+		}
+		if ok, err := s.HasRequestTombstone(ctx, unknown); err != nil || ok {
+			t.Fatalf("tombstone unknown id = %v, %v; want false, nil", ok, err)
+		}
+	})
+
+	t.Run("file response: bad declarations are invalid", func(t *testing.T) {
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		cases := []struct {
+			name  string
+			files []store.DeclaredFile
+		}{
+			{"no files", nil},
+			{"short file id", []store.DeclaredFile{{FileID: []byte{1, 2, 3}, PaddedSize: 512}}},
+			{"zero padded size", []store.DeclaredFile{{FileID: bytes.Repeat([]byte{1}, store.IDSize)}}},
+			{"padded size over the hard max", []store.DeclaredFile{{
+				FileID:     bytes.Repeat([]byte{1}, store.IDSize),
+				PaddedSize: store.MaxDeclaredSize + 1,
+			}}},
+			{"duplicate file id", []store.DeclaredFile{
+				{FileID: bytes.Repeat([]byte{1}, store.IDSize), PaddedSize: 512},
+				{FileID: bytes.Repeat([]byte{1}, store.IDSize), PaddedSize: 512},
+			}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, tc.files, store.PendingTTL); !errors.Is(err, store.ErrInvalid) {
+					t.Fatalf("reserve: %v, want ErrInvalid", err)
+				}
+			})
+		}
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, requestFiles(1), 0); !errors.Is(err, store.ErrInvalid) {
+			t.Fatalf("zero window: %v, want ErrInvalid", err)
+		}
+	})
+
+	t.Run("text-only response has no grants or tombstone", func(t *testing.T) {
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		if err := s.Respond(ctx, rec.id, rec.respondToken, []byte{0x01, 0x02}); err != nil {
+			t.Fatalf("respond: %v", err)
+		}
+		res, err := s.ReadResponse(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if len(res.FileGrants) != 0 {
+			t.Fatalf("grants = %d, want 0", len(res.FileGrants))
+		}
+		if ok, err := s.HasRequestTombstone(ctx, rec.id); err != nil || ok {
+			t.Fatalf("tombstone = %v, %v; want false, nil", ok, err)
+		}
+	})
 }

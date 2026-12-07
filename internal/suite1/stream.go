@@ -119,6 +119,46 @@ func fileAAD(secretID, fileID []byte) ([]byte, error) {
 	return aad, nil
 }
 
+// StreamParams carries the two per-file inputs of a STREAM blob (§3.6): how
+// the AES-256 key follows from the 16-byte file nonce, and the constant AAD.
+// Suite 1 builds it from FileKey and the secret AAD; suite 2 builds it from
+// suite2.FileKey and the request AAD (§4.3). The chunk rules themselves are
+// shared by both suites, so there is exactly one implementation of them.
+type StreamParams struct {
+	// FileKey derives the 32-byte AES-256-GCM key from the 16-byte file
+	// nonce. It is called once per stream, after the nonce is read.
+	FileKey func(fileNonce []byte) ([]byte, error)
+	// AAD is the constant per-file AAD of every chunk. It must not be empty.
+	AAD []byte
+}
+
+// validate rejects an unusable StreamParams before any byte is written or
+// read, so a wiring mistake is an error and never a stream with a wrong key.
+func (p StreamParams) validate() error {
+	if p.FileKey == nil {
+		return errors.New("suite1: stream params: nil file key function")
+	}
+	if len(p.AAD) == 0 {
+		return errors.New("suite1: stream params: empty aad")
+	}
+	return nil
+}
+
+// suite1Params builds the STREAM parameters of one suite 1 file (§3.3,
+// §3.6): the file key from root || srv and the secret AAD.
+func suite1Params(root, srv, secretID, fileID []byte) (StreamParams, error) {
+	aad, err := fileAAD(secretID, fileID)
+	if err != nil {
+		return StreamParams{}, err
+	}
+	return StreamParams{
+		FileKey: func(fileNonce []byte) ([]byte, error) {
+			return FileKey(root, srv, fileNonce, fileID)
+		},
+		AAD: aad,
+	}, nil
+}
+
 // chunkNonce builds the nonce of chunk j (§3.6): an 11-byte big-endian counter
 // followed by the last-chunk flag (0x01 on the last chunk, 0x00 otherwise).
 func chunkNonce(j uint64, last bool) []byte {
@@ -145,25 +185,66 @@ func chunkNonce(j uint64, last bool) []byte {
 // by chunk. The file nonce is drawn from crypto/rand and written as the
 // 16-byte blob header.
 func NewFileEncryptor(root, srv, secretID, fileID []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
+	p, err := suite1Params(root, srv, secretID, fileID)
+	if err != nil {
+		return nil, err
+	}
+	return NewStreamEncryptor(p, w, fileLen)
+}
+
+// NewStreamEncryptor returns an io.WriteCloser that encrypts one STREAM blob
+// (§3.6) to w with the given per-file parameters. It is the shared engine of
+// suite 1 and suite 2: the caller supplies the key derivation and the AAD.
+//
+// fileLen is the declared plaintext length; the encryptor pads exactly that
+// many bytes and rejects every other count. The file nonce is drawn from
+// crypto/rand and written as the 16-byte blob header. Memory stays
+// O(chunkSize): each full chunk is encrypted and written as it fills, and the
+// padding is emitted chunk by chunk at Close.
+func NewStreamEncryptor(p StreamParams, w io.Writer, fileLen int64) (io.WriteCloser, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
 	nonce := make([]byte, fileNonceSize)
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return nil, fmt.Errorf("suite1: file nonce: %w", err)
 	}
-	return newFileEncryptor(root, srv, secretID, fileID, nonce, w, fileLen)
+	return newStreamEncryptor(p, nonce, w, fileLen)
 }
 
-// newFileEncryptor is the deterministic core of NewFileEncryptor: the nonce is
+// newFileEncryptor is the deterministic suite 1 core: the nonce is
 // caller-provided so test vectors are reproducible. Production code must use
 // NewFileEncryptor, which draws the nonce itself.
 func newFileEncryptor(root, srv, secretID, fileID, nonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
-	if fileLen < 0 || fileLen > maxPayloadLen {
-		return nil, errors.New("suite1: file length out of range")
-	}
-	key, err := FileKey(root, srv, nonce, fileID)
+	p, err := suite1Params(root, srv, secretID, fileID)
 	if err != nil {
 		return nil, err
 	}
-	aad, err := fileAAD(secretID, fileID)
+	return newStreamEncryptor(p, nonce, w, fileLen)
+}
+
+// NewStreamEncryptorWithNonce is the deterministic core of
+// NewStreamEncryptor: the nonce is caller-provided, so the blob is
+// reproducible for test vectors. Production code must use NewStreamEncryptor,
+// which draws a fresh nonce from crypto/rand; reusing a nonce under the same
+// file key breaks AES-GCM (§3.6).
+func NewStreamEncryptorWithNonce(p StreamParams, nonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
+	return newStreamEncryptor(p, nonce, w, fileLen)
+}
+
+// newStreamEncryptor is the deterministic core of NewStreamEncryptor: the
+// nonce is caller-provided so test vectors are reproducible.
+func newStreamEncryptor(p StreamParams, nonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
+	if len(nonce) != fileNonceSize {
+		return nil, ErrInvalidLength
+	}
+	if fileLen < 0 || fileLen > maxPayloadLen {
+		return nil, errors.New("suite1: file length out of range")
+	}
+	key, err := p.FileKey(nonce)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +263,7 @@ func newFileEncryptor(root, srv, secretID, fileID, nonce []byte, w io.Writer, fi
 	enc := &fileEncryptor{
 		w:         w,
 		gcm:       gcm,
-		aad:       aad,
+		aad:       p.AAD,
 		fileLen:   fileLen,
 		paddedLen: int64(paddedLen),
 		buf:       make([]byte, 0, chunkSize),
@@ -342,6 +423,26 @@ func (e *fileEncryptor) flushBytes(plain []byte, last bool) error {
 // must not offer it as complete (§3.6). After the first error every later Read
 // returns the same error and no bytes.
 func NewFileDecryptor(root, srv, secretID, fileID []byte, fileLen int64, r io.Reader) (io.Reader, error) {
+	p, err := suite1Params(root, srv, secretID, fileID)
+	if err != nil {
+		return nil, err
+	}
+	return NewStreamDecryptor(p, fileLen, r)
+}
+
+// NewStreamDecryptor returns an io.Reader that decrypts one STREAM blob (§3.6)
+// with the given per-file parameters. It is the shared engine of suite 1 and
+// suite 2: the caller supplies the key derivation and the AAD.
+//
+// fileLen is the declared plaintext length from the decrypted manifest (§3.4).
+// The reader releases at most fileLen bytes and validates the 0x80 marker and
+// the zeros after it, even when the padding spans several chunks. The output
+// is untrusted until Read returns io.EOF (§3.6), and the first error is
+// sticky.
+func NewStreamDecryptor(p StreamParams, fileLen int64, r io.Reader) (io.Reader, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
 	if fileLen < 0 || fileLen > maxPayloadLen {
 		return nil, errors.New("suite1: file length out of range")
 	}
@@ -355,10 +456,7 @@ func NewFileDecryptor(root, srv, secretID, fileID []byte, fileLen int64, r io.Re
 	}
 	return &fileDecryptor{
 		r:          r,
-		root:       root,
-		srv:        srv,
-		secretID:   secretID,
-		fileID:     fileID,
+		params:     p,
 		fileLen:    fileLen,
 		paddedLen:  int64(paddedLen),
 		chunkCount: cc,
@@ -377,6 +475,23 @@ func NewFileDecryptor(root, srv, secretID, fileID []byte, fileLen int64, r io.Re
 // not from firstChunk*ChunkSize. The same untrusted-until-EOF
 // and sticky-error rules apply.
 func NewFileDecryptorAt(root, srv, secretID, fileID, fileNonce []byte, fileLen int64, firstChunk int64, r io.Reader) (io.Reader, error) {
+	p, err := suite1Params(root, srv, secretID, fileID)
+	if err != nil {
+		return nil, err
+	}
+	return NewStreamDecryptorAt(p, fileNonce, fileLen, firstChunk, r)
+}
+
+// NewStreamDecryptorAt returns an io.Reader that decrypts a resumed STREAM
+// read (§3.6): the blob starts at ChunkOffset(firstChunk) and carries no file
+// nonce header, because the caller resumes the download with HTTP Range. The
+// caller passes the file nonce it already has, the original file length so the
+// padding can be validated (§3.4) and the chunk index at which the resume
+// starts. The untrusted-until-EOF and sticky-error rules apply.
+func NewStreamDecryptorAt(p StreamParams, fileNonce []byte, fileLen int64, firstChunk int64, r io.Reader) (io.Reader, error) {
+	if err := p.validate(); err != nil {
+		return nil, err
+	}
 	if len(fileNonce) != fileNonceSize {
 		return nil, ErrInvalidLength
 	}
@@ -401,10 +516,7 @@ func NewFileDecryptorAt(root, srv, secretID, fileID, fileNonce []byte, fileLen i
 	copy(nonce, fileNonce)
 	return &fileDecryptor{
 		r:          r,
-		root:       root,
-		srv:        srv,
-		secretID:   secretID,
-		fileID:     fileID,
+		params:     p,
 		fileNonce:  nonce,
 		fileLen:    fileLen,
 		paddedLen:  int64(paddedLen),
@@ -427,10 +539,7 @@ func NewFileDecryptorAt(root, srv, secretID, fileID, fileNonce []byte, fileLen i
 type fileDecryptor struct {
 	r          io.Reader
 	br         *bufio.Reader
-	root       []byte
-	srv        []byte
-	secretID   []byte
-	fileID     []byte
+	params     StreamParams
 	fileNonce  []byte // nil until the header is read
 	fileLen    int64
 	paddedLen  int64
@@ -546,14 +655,11 @@ func (d *fileDecryptor) ensureKey() error {
 		}
 		d.fileNonce = nonce
 	}
-	key, err := FileKey(d.root, d.srv, d.fileNonce, d.fileID)
+	key, err := d.params.FileKey(d.fileNonce)
 	if err != nil {
 		return err
 	}
-	d.aad, err = fileAAD(d.secretID, d.fileID)
-	if err != nil {
-		return err
-	}
+	d.aad = d.params.AAD
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return fmt.Errorf("suite1: aes: %w", err)

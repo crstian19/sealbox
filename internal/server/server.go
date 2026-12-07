@@ -208,6 +208,9 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 			reqCfgCopy := *reqCfg
 			reqCfgCopy.Auditor = aud
 			secret.RegisterRequests(apiHuma, reqStore, reqCfgCopy, rl, rlCfg)
+			// Response file routes share the /api middleware stack, exactly
+			// like the secret file routes.
+			secret.MountRequestFileRoutes(api, reqStore, bs, reqCfgCopy, rl, rlCfg)
 		}
 	})
 

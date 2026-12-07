@@ -1,10 +1,25 @@
 <script lang="ts">
 import { onMount } from 'svelte'
+import Attach from '#lib/Attach.svelte'
 import { decode, marshal } from '#lib/crypto/index.ts'
+import { type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
-import { fetchRequestKey, MAX_TEXT_BYTES, sendResponse } from '#lib/requests.ts'
-import { NotFound, RateLimited, takeFragment } from '#lib/sealbox.ts'
+import {
+	completeResponse,
+	declareResponseFiles,
+	fetchLimits,
+	fetchRequestKey,
+	MAX_TEXT_BYTES,
+	sendResponse,
+	uploadResponseFile,
+} from '#lib/requests.ts'
+import {
+	type Limits,
+	NotFound,
+	RateLimited,
+	takeFragment,
+} from '#lib/sealbox.ts'
 import { page } from '$app/state'
 
 type Phase = 'checking' | 'ready' | 'ratelimited' | 'sent' | 'mismatch' | 'gone'
@@ -22,6 +37,11 @@ let respondToken: Uint8Array | null = null
 let text = $state('')
 let busy = $state(false)
 let error = $state('')
+// Files attached to the response (§4.3): declared first, uploaded with the
+// response upload token, then the envelope completes the response.
+let pickedFiles = $state<PickedFile[]>([])
+let limits = $state<Limits | null>(null)
+let progress = $state('')
 
 let bytes = $derived(new TextEncoder().encode(text).length)
 let tooLong = $derived(bytes > MAX_TEXT_BYTES)
@@ -37,7 +57,18 @@ onMount(() => {
 	const restart = () => location.reload()
 	window.addEventListener('hashchange', restart)
 	void readLink()
+	void loadLimits()
 })
+
+/** loadLimits fetches the §9 file limits. A failure only disables the
+ * attachments: the response can still be text. */
+async function loadLimits() {
+	try {
+		limits = await fetchLimits()
+	} catch {
+		limits = null
+	}
+}
 
 /** readLink parses the fragment once (the URL then loses it, §3.2) and
  * pulls the key. Parsing never touches the API, the fetch does. */
@@ -95,22 +126,99 @@ async function fetchKey() {
 	}
 }
 
+/** streamToBlob drains an encrypted stream so fetch can send an exact
+ * Content-Length, which the upload route requires (§4.3). */
+async function streamToBlob(stream: ReadableStream<Uint8Array>): Promise<Blob> {
+	const chunks: BlobPart[] = []
+	const reader = stream.getReader()
+	for (;;) {
+		const { done, value } = await reader.read()
+		if (done) break
+		chunks.push(value as BlobPart)
+	}
+	return new Blob(chunks)
+}
+
 async function attemptSend() {
-	if (busy || !text.trim() || tooLong || !pk || !r || !respondToken) return
+	const files = pickedFiles
+	const hasFiles = files.length > 0
+	if (
+		busy ||
+		(!text.trim() && !hasFiles) ||
+		tooLong ||
+		!pk ||
+		!r ||
+		!respondToken
+	)
+		return
 	busy = true
 	error = ''
+	progress = ''
 	try {
 		const s2 = await import('#lib/crypto/suite2.ts')
-		const envelope = await s2.seal(
-			pk,
-			r,
-			decode(id),
-			marshal({ kind: 'text', text }),
+		const requestId = decode(id)
+		// One HPKE context per response: the envelope and every file key
+		// derive from the same root (§4.3).
+		const sender = await s2.senderContext(pk, r, requestId)
+		const manifest = files.map((f) => ({
+			id: f.fileId,
+			name: f.file.name,
+			type: f.file.type,
+			size: f.file.size,
+		}))
+		const envelope = await s2.sealWithSender(
+			sender,
+			requestId,
+			marshal(
+				hasFiles
+					? { kind: 'files', text, files: manifest }
+					: { kind: 'text', text },
+			),
 		)
-		await sendResponse(id, respondToken, envelope)
+		if (!hasFiles) {
+			await sendResponse(id, respondToken, envelope)
+		} else {
+			// Declare first, so this sender owns the response (§4.3).
+			const reservation = await declareResponseFiles(
+				id,
+				respondToken,
+				files.map((f) => ({
+					fileId: f.fileId,
+					paddedSize: f.paddedSize,
+				})),
+			)
+			let done = 0
+			for (const f of files) {
+				progress = t('uploadingFile', { name: f.file.name })
+				const data = await readFileBytes(f.file)
+				const stream = await s2.encryptRequestFile(
+					sender.root,
+					requestId,
+					decode(f.fileId),
+					f.file.size,
+					data,
+				)
+				await uploadResponseFile(
+					id,
+					f.fileId,
+					reservation.uploadToken,
+					await streamToBlob(stream),
+				)
+				done++
+				progress = t('fileDone', {
+					name: f.file.name,
+					done: String(done),
+					total: String(files.length),
+				})
+			}
+			await completeResponse(id, reservation.uploadToken, envelope)
+		}
 		text = ''
+		pickedFiles = []
+		progress = ''
 		phase = 'sent'
 	} catch (err) {
+		progress = ''
 		if (err instanceof NotFound) {
 			// Already answered, expired or the link broken: first write
 			// wins (§4.3).
@@ -181,11 +289,15 @@ function onKeydown(e: KeyboardEvent) {
 				<p id="respond-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT_BYTES - bytes })}</p>
 			{/if}
 		</div>
+		{#if limits}
+			<Attach limits={limits} bind:files={pickedFiles} />
+		{/if}
+		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<button
 			class="btn btn-primary btn-block"
 			type="submit"
-			disabled={!text.trim() || tooLong || busy}
+			disabled={(!text.trim() && pickedFiles.length === 0) || tooLong || busy}
 			aria-busy={busy}
 		>
 			{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('respondButton')}{/if}

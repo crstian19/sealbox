@@ -1110,6 +1110,14 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 		writeUniform404(w)
 		return
 	}
+	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)
+}
+
+// serveBlob streams one blob to the client, honouring Range resumes (§3.6).
+// The caller has already authenticated the request: the secret route checks a
+// download grant, the request route a response file grant.
+func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transferTimeout time.Duration, sid, fid store.ID) {
+	ctx := req.Context()
 
 	// Key validation.
 	key, err := blob.NewKey(sid, fid)
@@ -1121,12 +1129,12 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 	// Check for Range header.
 	rangeHdr := req.Header.Get("Range")
 	if rangeHdr != "" {
-		h.handleRange(w, req, key, rangeHdr)
+		handleRange(w, req, bs, transferTimeout, key, rangeHdr)
 		return
 	}
 
 	// No range: stream the whole file.
-	r, size, err := h.bs.Get(ctx, key.String(), 0)
+	r, size, err := bs.Get(ctx, key.String(), 0)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
 			writeUniform404(w)
@@ -1141,8 +1149,8 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 
 	// Transfer deadline (§9): 10-minute write deadline via ResponseController.
 	rc := http.NewResponseController(w)
-	if h.TransferTimeout > 0 {
-		_ = rc.SetWriteDeadline(time.Now().Add(h.TransferTimeout))
+	if transferTimeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(transferTimeout))
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -1160,7 +1168,7 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 // equal to the blob size returns 416 with "Content-Range: bytes */<size>"
 // carrying the real size; a leading "+" is rejected; the meaningless
 // maxBlob+16 bound is gone.
-func (h *handler) handleRange(w http.ResponseWriter, req *http.Request, key blob.Key, rangeHdr string) {
+func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transferTimeout time.Duration, key blob.Key, rangeHdr string) {
 	ctx := req.Context()
 
 	// Parse Range: bytes=<start>-. Only open-ended single ranges are
@@ -1191,7 +1199,7 @@ func (h *handler) handleRange(w http.ResponseWriter, req *http.Request, key blob
 
 	// Get the blob and the total size first: the 416 body must carry the
 	// real size, and the boundary check compares against the chunk layout.
-	r, totalSize, err := h.bs.Get(ctx, key.String(), 0)
+	r, totalSize, err := bs.Get(ctx, key.String(), 0)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
 			writeUniform404(w)
@@ -1230,7 +1238,7 @@ func (h *handler) handleRange(w http.ResponseWriter, req *http.Request, key blob
 	if err := r.Close(); err != nil {
 		slog.Error("secret: blob close failed", "error_type", fmt.Sprintf("%T", err))
 	}
-	r, _, err = h.bs.Get(ctx, key.String(), start)
+	r, _, err = bs.Get(ctx, key.String(), start)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
 			writeUniform404(w)
@@ -1244,8 +1252,8 @@ func (h *handler) handleRange(w http.ResponseWriter, req *http.Request, key blob
 
 	// Transfer deadline (§9): 10-minute write deadline via ResponseController.
 	rc := http.NewResponseController(w)
-	if h.TransferTimeout > 0 {
-		_ = rc.SetWriteDeadline(time.Now().Add(h.TransferTimeout))
+	if transferTimeout > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(transferTimeout))
 	}
 
 	w.Header().Set("Content-Type", "application/octet-stream")

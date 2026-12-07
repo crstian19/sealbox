@@ -13,12 +13,24 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
+// RequestChecker reports whether a request-a-secret id still needs its blobs
+// (§4.3). The request store implements it; the janitor keeps a request blob
+// while the request exists in any state or while its response grants live.
+type RequestChecker interface {
+	// ExistsRequest reports whether the request has a live record.
+	ExistsRequest(ctx context.Context, id store.ID) (bool, error)
+	// HasRequestTombstone reports whether the request has a live tombstone.
+	HasRequestTombstone(ctx context.Context, id store.ID) (bool, error)
+}
+
 // Janitor sweeps the blob store periodically, deleting orphaned blobs.
-// A blob is orphaned if its secret record is gone and there is no live
-// tombstone. Blobs of live records or records with a tombstone are kept.
+// A blob is orphaned if its secret record is gone, there is no live
+// tombstone and, when a request store is configured, no live request record
+// or request tombstone either. Blobs of live records are always kept.
 type Janitor struct {
 	blobStore blob.Store
 	store     store.Store
+	requests  RequestChecker
 	interval  time.Duration
 	logger    *slog.Logger
 	quit      chan struct{}
@@ -35,6 +47,15 @@ func New(blobStore blob.Store, store store.Store, interval time.Duration, logger
 		logger:    logger,
 		quit:      make(chan struct{}),
 	}
+}
+
+// WithRequests makes the janitor aware of request-a-secret blobs (§4.3).
+// Both flows share the blob key shape "sb/<id>/<file-id>", so a sweep must
+// ask the request store before it deletes a blob whose secret it does not
+// know. Without it, request blobs would be deleted as orphans.
+func (j *Janitor) WithRequests(rc RequestChecker) *Janitor {
+	j.requests = rc
+	return j
 }
 
 // Start begins the periodic sweep. If interval is 0 the janitor is disabled
@@ -128,6 +149,26 @@ func (j *Janitor) shouldDelete(ctx context.Context, key string) bool {
 	if err != nil {
 		return false
 	}
-	// Blob is orphaned if no record and no tombstone.
-	return !hasTombstone
+	if hasTombstone {
+		return false
+	}
+	// The id may belong to a request instead of a secret (§4.3).
+	if j.requests != nil {
+		alive, err := j.requests.ExistsRequest(ctx, id)
+		if err != nil {
+			return false
+		}
+		if alive {
+			return false
+		}
+		granted, err := j.requests.HasRequestTombstone(ctx, id)
+		if err != nil {
+			return false
+		}
+		if granted {
+			return false
+		}
+	}
+	// Blob is orphaned if no record and no tombstone in either flow.
+	return true
 }

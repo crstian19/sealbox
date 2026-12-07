@@ -4,7 +4,7 @@
 // the bundle of the share pages — this module must not import it.
 
 import { decode, encode, tokenHash } from '#lib/crypto/index.ts'
-import { api } from './sealbox'
+import { api, type Limits, NotFound } from './sealbox'
 
 /** The plain-text byte limit of a response payload (§9), as the create page
  * enforces for secrets: 64 KiB by default. */
@@ -86,6 +86,15 @@ export async function completeRequest(
 }
 
 /**
+ * fetchLimits reads the §9 limits (GET /api/limits), the same server
+ * variables the secret pages use. The respond page needs the file limits
+ * before it can attach anything; the endpoint creates nothing.
+ */
+export async function fetchLimits(): Promise<Limits> {
+	return api<Limits>('GET', '/limits')
+}
+
+/**
  * fetchRequestKey reads the X-Wing public key the requester published
  * (GET /api/requests/{id}, respond token, §4.2). The caller must check the
  * H(pk) carried by its link with `checkKey` before encrypting.
@@ -112,19 +121,179 @@ export async function sendResponse(
 	})
 }
 
-/** readResponse spends the request's single view and returns the envelope. */
+/** One file of a response declaration (§4.3): id and padded blob size. */
+export interface DeclaredFile {
+	fileId: string
+	paddedSize: number
+}
+
+/** One response upload reservation: the upload token of the sender (§4.3). */
+export interface ResponseReservation {
+	uploadToken: Uint8Array
+	expiresAt: Date
+}
+
+/**
+ * declareResponseFiles claims the response for this sender when it carries
+ * files (POST /api/requests/{id}/response, respond token, §4.3). It is the
+ * first write: another sender gets the uniform NotFound until the window
+ * lapses.
+ */
+export async function declareResponseFiles(
+	idText: string,
+	respondToken: Uint8Array,
+	files: DeclaredFile[],
+): Promise<ResponseReservation> {
+	const r = await api<{ upload_token: string; expires_at: string }>(
+		'POST',
+		`/requests/${idText}/response`,
+		{
+			token: respondToken,
+			body: {
+				files: files.map((f) => ({
+					file_id: f.fileId,
+					padded_size: f.paddedSize,
+				})),
+			},
+		},
+	)
+	return {
+		uploadToken: decode(r.upload_token),
+		expiresAt: new Date(r.expires_at),
+	}
+}
+
+/**
+ * uploadResponseFile streams one encrypted blob with the response upload
+ * token (PUT /api/requests/{id}/response/files/{file_id}, §4.3). The server
+ * requires an exact Content-Length: the caller buffers the encrypted blob
+ * into a Blob, as the secret create page does.
+ */
+export async function uploadResponseFile(
+	idText: string,
+	fileId: string,
+	uploadToken: Uint8Array,
+	blob: Blob,
+	signal?: AbortSignal,
+): Promise<void> {
+	const res = await fetch(`/api/requests/${idText}/response/files/${fileId}`, {
+		method: 'PUT',
+		headers: {
+			Authorization: `Sealbox ${encode(uploadToken)}`,
+			'Content-Type': 'application/octet-stream',
+		},
+		body: blob,
+		cache: 'no-store',
+		credentials: 'same-origin',
+		referrerPolicy: 'no-referrer',
+		signal,
+	})
+	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
+}
+
+/**
+ * completeResponse stores the response envelope and finishes the file
+ * response (PUT /api/requests/{id}/response/complete, upload token, §4.3).
+ */
+export async function completeResponse(
+	idText: string,
+	uploadToken: Uint8Array,
+	envelope: Uint8Array,
+): Promise<void> {
+	await api('PUT', `/requests/${idText}/response/complete`, {
+		token: uploadToken,
+		body: { envelope: encode(envelope) },
+	})
+}
+
+/** Public metadata of a completed response (§3.6, §4.3). */
+export interface ResponseMeta {
+	/** Sum of the declared padded blob sizes; 0 for a text-only response. */
+	filesPaddedTotal: number
+	expiresAt: Date
+}
+
+/**
+ * fetchResponseMeta reads the declared padded sizes with the read token
+ * (GET /api/requests/{id}/response/meta, §4.3). It never burns the response,
+ * so the open page can refuse a download before spending its single view.
+ */
+export async function fetchResponseMeta(
+	idText: string,
+	readToken: Uint8Array,
+): Promise<ResponseMeta> {
+	const r = await api<{
+		expires_at: string
+		files?: { padded_size: number }[]
+	}>('GET', `/requests/${idText}/response/meta`, { token: readToken })
+	const filesPaddedTotal = (r.files ?? []).reduce(
+		(sum, f) => sum + (Number(f.padded_size) || 0),
+		0,
+	)
+	return {
+		filesPaddedTotal,
+		expiresAt: new Date(r.expires_at),
+	}
+}
+
+/** One download grant of a response file (§4.3). */
+export interface ResponseFileGrant {
+	fileId: string
+	token: Uint8Array
+}
+
+/** What a read returns: the envelope and one grant per declared file. */
+export interface ResponseRead {
+	envelope: Uint8Array
+	fileGrants: ResponseFileGrant[]
+}
+
+/**
+ * readResponse spends the request's single view and returns the envelope and
+ * the download grants of its files (§4.3). A text-only response has no
+ * grants.
+ */
 export async function readResponse(
 	idText: string,
 	readToken: Uint8Array,
-): Promise<Uint8Array> {
-	const r = await api<{ envelope: string }>(
-		'POST',
-		`/requests/${idText}/read`,
-		{
-			token: readToken,
-		},
-	)
-	return decode(r.envelope)
+): Promise<ResponseRead> {
+	const r = await api<{
+		envelope: string
+		file_grants?: { token: string; file_id: string }[]
+	}>('POST', `/requests/${idText}/read`, { token: readToken })
+	return {
+		envelope: decode(r.envelope),
+		fileGrants: (r.file_grants ?? []).map((g) => ({
+			fileId: g.file_id,
+			token: decode(g.token),
+		})),
+	}
+}
+
+/**
+ * fetchResponseBlob opens the encrypted bytes of one response file with its
+ * download grant (GET /api/requests/{id}/response/files/{file_id}, §4.3).
+ * The caller decrypts the stream with suite 2; this module never imports the
+ * HPKE library.
+ */
+export async function fetchResponseBlob(
+	idText: string,
+	fileId: string,
+	grantToken: Uint8Array,
+	signal?: AbortSignal,
+): Promise<ReadableStream<Uint8Array>> {
+	const res = await fetch(`/api/requests/${idText}/response/files/${fileId}`, {
+		method: 'GET',
+		headers: { Authorization: `Sealbox ${encode(grantToken)}` },
+		cache: 'no-store',
+		credentials: 'same-origin',
+		referrerPolicy: 'no-referrer',
+		signal,
+	})
+	if (res.status === 404) throw new NotFound()
+	if (!res.ok) throw new Error(`download failed: ${res.status}`)
+	if (!res.body) throw new Error('download: empty body')
+	return res.body
 }
 
 // ── Pure glue ───────────────────────────────────────────────────────────────

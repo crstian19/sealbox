@@ -1,23 +1,34 @@
 // Request-a-secret storage on Valkey (§4, §6.1).
 //
-// Every request lives under one key, sb:{<id>}:q, so the hash tag keeps it in
-// the same slot as the other keys of the id on Valkey / Redis Cluster. The
-// fields are documented in the protocol spec §6.1:
+// Every request lives under one hash tag, so the hash tag keeps it in the
+// same slot as the other keys of the id on Valkey / Redis Cluster:
 //
-//	state        pending | open | answered
-//	ch           H(creator_token), hex
-//	rh           H(read_token), hex
-//	ph           H(respond_token), hex
-//	pk           X-Wing public key, base64url
-//	env          response envelope, base64url
-//	createdAt    epoch ms
-//	pendingUntil epoch ms
-//	expiresAt    epoch ms
+//	sb:{<id>}:q          the request record
+//	sb:{<id>}:qg:<hash>  one response file grant
+//	sb:{<id>}:qgi        the set of grant hashes of the request
+//	sb:{<id>}:qt         the request tombstone, alive while a grant is
+//
+// Record fields (the protocol spec §6.1):
+//
+//	state            pending | open | responding | answered
+//	ch               H(creator_token), hex
+//	rh               H(read_token), hex
+//	ph               H(respond_token), hex
+//	uh               H(response_upload_token), hex, while responding
+//	pk               X-Wing public key, base64url
+//	env              response envelope, base64url
+//	createdAt        epoch ms
+//	pendingUntil     epoch ms
+//	expiresAt        epoch ms
+//	respondingUntil  epoch ms, the window of the response reservation
+//	fileCount        declared response files
+//	uploadedCount    how many of them have a blob
+//	fileOrder        comma-separated declared file ids (base64url)
+//	f:<file-id>      "<padded size>:<0|1>", the declared size and upload flag
 //
 // Token comparisons in the scripts compare token hashes, as the secret
 // scripts do: the hashes are of 256-bit random values, so a timing leak
-// reveals nothing. RequestKey reads one key in Go and compares with
-// subtle.ConstantTimeCompare.
+// reveals nothing.
 
 package valkeystore
 
@@ -26,8 +37,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/valkey-io/valkey-go"
 
@@ -49,6 +63,18 @@ func NewRequests(client valkey.Client, clock store.Clock) store.RequestStore {
 // requestKey is the record key (§6.1): the hash tag {<id>} keeps every key
 // of one id in the same cluster slot.
 func requestKey(id store.ID) string { return "sb:{" + id.String() + "}:q" }
+
+// requestTombstoneKey is the tombstone that keeps response blobs alive while
+// their download grants live (§6.2).
+func requestTombstoneKey(id store.ID) string { return "sb:{" + id.String() + "}:qt" }
+
+// requestGrantIndexKey is the set of outstanding grant hashes of a request.
+func requestGrantIndexKey(id store.ID) string { return "sb:{" + id.String() + "}:qgi" }
+
+// requestFileGrantKey is one response file grant.
+func requestFileGrantKey(id store.ID, grantHash string) string {
+	return "sb:{" + id.String() + "}:qg:" + grantHash
+}
 
 // hashHexEq compares a stored hex hash with the SHA-256 of raw bytes in
 // constant time.
@@ -134,33 +160,37 @@ func (b *requestBackend) RequestKey(ctx context.Context, id store.ID, respondTok
 	}
 
 	now := nowMs(b.clock)
-	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(requestKey(id)).Field(
-		"state", "ph", "expiresAt", "pk",
-	).Build()).AsStrSlice()
+	keys := []string{requestKey(id)}
+	args := []string{
+		strconv.FormatInt(now, 10),
+		hashHex(hashToken(respondToken)),
+	}
+	msg, err := requestKeyScript.Exec(ctx, b.client, keys, args).ToMessage()
 	if err != nil {
 		return nil, fmt.Errorf("valkeystore: request key: %w", err)
 	}
-	if len(res) < 4 || res[0] == "" {
+	arr, err := msg.ToArray()
+	if err != nil {
+		return nil, fmt.Errorf("valkeystore: request key: %w", err)
+	}
+	if len(arr) == 0 {
 		return nil, store.ErrNotFound
 	}
-	if now >= atoi64(res[2]) {
+	strs, err := msgsToStr(arr)
+	if err != nil {
+		return nil, fmt.Errorf("valkeystore: request key: %w", err)
+	}
+	if len(strs) == 0 || strs[0] == "" {
 		return nil, store.ErrNotFound
 	}
-	if res[0] != string(store.RequestStateOpen) {
-		return nil, store.ErrNotFound
-	}
-	if !hashHexEq(res[1], respondToken) {
-		return nil, store.ErrNotFound
-	}
-
-	pk, err := base64.RawURLEncoding.DecodeString(res[3])
+	pk, err := base64.RawURLEncoding.DecodeString(strs[0])
 	if err != nil {
 		return nil, fmt.Errorf("valkeystore: request key: decode pk: %w", err)
 	}
 	return pk, nil
 }
 
-// Respond stores the first response and turns the record answered (§4.3).
+// Respond stores a text-only response and turns the record answered (§4.3).
 // The check-and-write is one Lua script, so exactly one responder wins.
 func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken []byte, envelope []byte) error {
 	if err := ctx.Err(); err != nil {
@@ -191,46 +221,387 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 	return nil
 }
 
-// ReadResponse returns the envelope and deletes the record (§4.3, one view).
-func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToken []byte) ([]byte, error) {
+// ReserveResponse claims the response for one sender (§4.3) and returns the
+// upload token of the reservation. One Lua script makes it the first write:
+// a second reservation while the first lives gets ErrNotFound.
+func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respondToken []byte, files []store.DeclaredFile, window time.Duration) (store.ResponseReserved, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return store.ResponseReserved{}, err
 	}
 	if len(id) != store.IDSize {
-		return nil, store.ErrNotFound
+		return store.ResponseReserved{}, store.ErrNotFound
+	}
+	if window <= 0 {
+		return store.ResponseReserved{}, store.ErrInvalidf("response window out of range")
+	}
+	if err := store.ValidateResponseFiles(files); err != nil {
+		return store.ResponseReserved{}, err
+	}
+	upload, err := randomBytes(store.TokenSize)
+	if err != nil {
+		return store.ResponseReserved{}, err
 	}
 
+	now := nowMs(b.clock)
+	order := make([]string, 0, len(files))
+	args := []string{
+		strconv.FormatInt(now, 10),
+		hashHex(hashToken(respondToken)),
+		strconv.FormatInt(window.Milliseconds(), 10),
+		hashHex(hashToken(upload)),
+		strconv.Itoa(len(files)),
+	}
+	// The file order placeholder is filled below, once every id is known.
+	args = append(args, "")
+	for _, f := range files {
+		fid := base64.RawURLEncoding.EncodeToString(f.FileID)
+		order = append(order, fid)
+		args = append(args, fid, strconv.FormatUint(f.PaddedSize, 10))
+	}
+	args[5] = strings.Join(order, ",")
+
+	endMs, err := reserveResponseScript.Exec(ctx, b.client, []string{requestKey(id)}, args).ToInt64()
+	if err != nil {
+		return store.ResponseReserved{}, fmt.Errorf("valkeystore: reserve response: %w", err)
+	}
+	if endMs == 0 {
+		return store.ResponseReserved{}, store.ErrNotFound
+	}
+	return store.ResponseReserved{
+		UploadToken: upload,
+		ExpiresAt:   msTime(endMs),
+	}, nil
+}
+
+// ResponseMeta returns the declared padded sizes for the read token once the
+// response is complete (§4.3). It never burns and never returns the envelope.
+func (b *requestBackend) ResponseMeta(ctx context.Context, id store.ID, readToken []byte) (store.ResponseMeta, error) {
+	if err := ctx.Err(); err != nil {
+		return store.ResponseMeta{}, err
+	}
+	if len(id) != store.IDSize {
+		return store.ResponseMeta{}, store.ErrNotFound
+	}
+	now := nowMs(b.clock)
+	key := requestKey(id)
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(key).Field(
+		"state", "rh", "expiresAt", "fileOrder",
+	).Build()).AsStrSlice()
+	if err != nil {
+		return store.ResponseMeta{}, fmt.Errorf("valkeystore: response meta: %w", err)
+	}
+	if len(res) < 4 || res[0] == "" {
+		return store.ResponseMeta{}, store.ErrNotFound
+	}
+	if now >= atoi64(res[2]) {
+		return store.ResponseMeta{}, store.ErrNotFound
+	}
+	if res[0] != string(store.RequestStateAnswered) {
+		return store.ResponseMeta{}, store.ErrNotFound
+	}
+	if !hashHexEq(res[1], readToken) {
+		return store.ResponseMeta{}, store.ErrNotFound
+	}
+	order := parseFileOrder(res[3])
+	meta := store.ResponseMeta{ExpiresAt: msTime(atoi64(res[2]))}
+	for _, fidB64 := range order {
+		val, err := b.client.Do(ctx, b.client.B().Hget().Key(key).Field("f:"+fidB64).Build()).ToString()
+		if err != nil {
+			if errors.Is(err, valkey.Nil) {
+				return store.ResponseMeta{}, store.ErrNotFound
+			}
+			return store.ResponseMeta{}, fmt.Errorf("valkeystore: response meta: %w", err)
+		}
+		sizeText, _, found := strings.Cut(val, ":")
+		if !found {
+			return store.ResponseMeta{}, store.ErrNotFound
+		}
+		fid, err := base64.RawURLEncoding.DecodeString(fidB64)
+		if err != nil || len(fid) != store.IDSize {
+			return store.ResponseMeta{}, store.ErrNotFound
+		}
+		meta.Files = append(meta.Files, store.MetaFile{
+			FileID:     fid,
+			PaddedSize: parseUint64(sizeText),
+		})
+	}
+	return meta, nil
+}
+
+// DeclaredResponseFilePaddedSize returns the declared size of one file of the
+// in-progress response (§4.3).
+func (b *requestBackend) DeclaredResponseFilePaddedSize(ctx context.Context, id store.ID, uploadToken []byte, fileID []byte) (uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if len(id) != store.IDSize || len(fileID) != store.IDSize {
+		return 0, store.ErrNotFound
+	}
+	now := nowMs(b.clock)
+	fidB64 := base64.RawURLEncoding.EncodeToString(fileID)
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(requestKey(id)).Field(
+		"state", "uh", "respondingUntil", "expiresAt", "f:"+fidB64,
+	).Build()).AsStrSlice()
+	if err != nil {
+		return 0, fmt.Errorf("valkeystore: declared response file: %w", err)
+	}
+	if len(res) < 5 || res[0] == "" {
+		return 0, store.ErrNotFound
+	}
+	if now >= atoi64(res[3]) || now >= atoi64(res[2]) {
+		return 0, store.ErrNotFound
+	}
+	if res[0] != string(store.RequestStateResponding) {
+		return 0, store.ErrNotFound
+	}
+	if !hashHexEq(res[1], uploadToken) {
+		return 0, store.ErrNotFound
+	}
+	sizeText, _, found := strings.Cut(res[4], ":")
+	if !found {
+		return 0, store.ErrNotFound
+	}
+	return parseUint64(sizeText), nil
+}
+
+// MarkResponseFileUploaded marks one declared response file uploaded (§4.3).
+func (b *requestBackend) MarkResponseFileUploaded(ctx context.Context, id store.ID, uploadToken []byte, fileID []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(id) != store.IDSize || len(fileID) != store.IDSize {
+		return store.ErrNotFound
+	}
 	now := nowMs(b.clock)
 	keys := []string{requestKey(id)}
 	args := []string{
 		strconv.FormatInt(now, 10),
-		hashHex(hashToken(readToken)),
+		hashHex(hashToken(uploadToken)),
+		base64.RawURLEncoding.EncodeToString(fileID),
+	}
+	res, err := markResponseUploadedScript.Exec(ctx, b.client, keys, args).ToInt64()
+	if err != nil {
+		return fmt.Errorf("valkeystore: mark response file: %w", err)
+	}
+	if res != 1 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// CompleteResponse stores the response envelope and turns the record answered
+// (§4.3), only when every declared file is uploaded.
+func (b *requestBackend) CompleteResponse(ctx context.Context, id store.ID, uploadToken []byte, envelope []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(id) != store.IDSize {
+		return store.ErrNotFound
+	}
+	if len(envelope) == 0 {
+		return store.ErrInvalidf("envelope is empty")
+	}
+	now := nowMs(b.clock)
+	keys := []string{requestKey(id)}
+	args := []string{
+		strconv.FormatInt(now, 10),
+		hashHex(hashToken(uploadToken)),
+		base64.RawURLEncoding.EncodeToString(envelope),
+	}
+	res, err := completeResponseScript.Exec(ctx, b.client, keys, args).ToInt64()
+	if err != nil {
+		return fmt.Errorf("valkeystore: complete response: %w", err)
+	}
+	if res != 1 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// ReadResponse returns the envelope, mints one download grant per declared
+// file and deletes the record (§4.3, one view) in one Lua script, so two
+// concurrent readers cannot both win and the grants exist before the record
+// disappears.
+func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToken []byte) (store.ResponseRead, error) {
+	if err := ctx.Err(); err != nil {
+		return store.ResponseRead{}, err
+	}
+	if len(id) != store.IDSize {
+		return store.ResponseRead{}, store.ErrNotFound
 	}
 
-	msg, err := readResponseScript.Exec(ctx, b.client, keys, args).ToMessage()
+	now := nowMs(b.clock)
+	recKey := requestKey(id)
+	// The file order and the expiry are read first so the script receives
+	// every grant key through KEYS, never building a key name itself.
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field(
+		"expiresAt", "fileOrder",
+	).Build()).AsStrSlice()
 	if err != nil {
-		return nil, fmt.Errorf("valkeystore: read response: %w", err)
+		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
 	}
-	res, err := msg.ToArray()
+	if len(res) < 2 {
+		return store.ResponseRead{}, store.ErrNotFound
+	}
+	expiresAt := atoi64(res[0])
+	if expiresAt <= now {
+		return store.ResponseRead{}, store.ErrNotFound
+	}
+	order := parseFileOrder(res[1])
+
+	grantExpiry := now + store.GrantTTL.Milliseconds()
+	if expiresAt < grantExpiry {
+		grantExpiry = expiresAt
+	}
+
+	// Draw every raw grant token before the script: a random failure must
+	// not spend the single view.
+	type grantKey struct {
+		hash  string
+		file  string
+		raw   []byte
+		fileB []byte
+	}
+	grantKeys := make([]grantKey, 0, len(order))
+	keys := []string{recKey, requestTombstoneKey(id), requestGrantIndexKey(id)}
+	for _, fidB64 := range order {
+		fid, err := base64.RawURLEncoding.DecodeString(fidB64)
+		if err != nil || len(fid) != store.IDSize {
+			return store.ResponseRead{}, store.ErrNotFound
+		}
+		raw, err := randomBytes(store.TokenSize)
+		if err != nil {
+			return store.ResponseRead{}, err
+		}
+		h := hashHex(hashToken(raw))
+		grantKeys = append(grantKeys, grantKey{hash: h, file: fidB64, raw: raw, fileB: fid})
+		keys = append(keys, requestFileGrantKey(id, h))
+	}
+	args := []string{
+		strconv.FormatInt(now, 10),
+		hashHex(hashToken(readToken)),
+		strconv.FormatInt(grantExpiry, 10),
+		strconv.Itoa(len(grantKeys)),
+	}
+	for _, g := range grantKeys {
+		args = append(args, g.hash, g.file)
+	}
+
+	msg, err := readResponseGrantsScript.Exec(ctx, b.client, keys, args).ToMessage()
 	if err != nil {
-		return nil, fmt.Errorf("valkeystore: read response: %w", err)
+		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
 	}
-	if len(res) == 0 {
-		return nil, store.ErrNotFound
-	}
-	strs, err := msgsToStr(res)
+	arr, err := msg.ToArray()
 	if err != nil {
-		return nil, fmt.Errorf("valkeystore: read response: %w", err)
+		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
+	}
+	if len(arr) == 0 {
+		return store.ResponseRead{}, store.ErrNotFound
+	}
+	strs, err := msgsToStr(arr)
+	if err != nil {
+		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
 	}
 	if len(strs) == 0 || strs[0] == "" {
-		return nil, store.ErrNotFound
+		return store.ResponseRead{}, store.ErrNotFound
 	}
-
 	envelope, err := base64.RawURLEncoding.DecodeString(strs[0])
 	if err != nil {
-		return nil, fmt.Errorf("valkeystore: read response: decode envelope: %w", err)
+		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: decode envelope: %w", err)
 	}
-	return envelope, nil
+
+	out := store.ResponseRead{Envelope: envelope}
+	for _, g := range grantKeys {
+		out.FileGrants = append(out.FileGrants, store.FileGrant{
+			FileID: g.fileB,
+			Grant:  store.Grant{Token: g.raw, ExpiresAt: msTime(grantExpiry)},
+		})
+	}
+	return out, nil
+}
+
+// RequestFileGrant reports whether the grant is a live download grant for
+// exactly this request id and file id (§4.3). It reuses the secret grant
+// lookup script: the script only reads its single key and compares fileId.
+func (b *requestBackend) RequestFileGrant(ctx context.Context, id store.ID, fileID []byte, grant []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(id) != store.IDSize || len(fileID) != store.IDSize {
+		return store.ErrNotFound
+	}
+	now := nowMs(b.clock)
+	keys := []string{requestFileGrantKey(id, hashHex(hashToken(grant)))}
+	args := []string{
+		strconv.FormatInt(now, 10),
+		base64.RawURLEncoding.EncodeToString(fileID),
+	}
+	res, err := fileGrantLookup.Exec(ctx, b.client, keys, args).ToArray()
+	if err != nil {
+		return fmt.Errorf("valkeystore: request file grant: %w", err)
+	}
+	if len(res) == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// ExistsRequest reports whether the request has a live record in any state
+// (§6.2).
+func (b *requestBackend) ExistsRequest(ctx context.Context, id store.ID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if len(id) != store.IDSize {
+		return false, nil
+	}
+	now := nowMs(b.clock)
+	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(requestKey(id)).Field(
+		"state", "expiresAt", "pendingUntil", "respondingUntil",
+	).Build()).AsStrSlice()
+	if err != nil {
+		return false, fmt.Errorf("valkeystore: request exists: %w", err)
+	}
+	if len(res) < 4 || res[0] == "" {
+		return false, nil
+	}
+	if !liveRequest(res[0], atoi64(res[1]), atoi64(res[2]), now) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// HasRequestTombstone reports whether the request has a live tombstone
+// (§6.1, §6.2).
+func (b *requestBackend) HasRequestTombstone(ctx context.Context, id store.ID) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if len(id) != store.IDSize {
+		return false, store.ErrNotFound
+	}
+	val, err := b.client.Do(ctx, b.client.B().Get().Key(requestTombstoneKey(id)).Build()).ToString()
+	if err != nil {
+		if errors.Is(err, valkey.Nil) {
+			return false, nil
+		}
+		return false, fmt.Errorf("valkeystore: request tombstone: %w", err)
+	}
+	expiresAt := atoi64(val)
+	now := nowMs(b.clock)
+	return now < expiresAt, nil
+}
+
+// liveRequest applies the logical expiry rules of a request record to a
+// state read from Valkey.
+func liveRequest(state string, expiresAt, pendingUntil, now int64) bool {
+	if state == "" {
+		return false
+	}
+	if state == string(store.RequestStatePending) && now >= pendingUntil {
+		return false
+	}
+	return now < expiresAt
 }
 
 // Compile-time assertion: requestBackend implements store.RequestStore.

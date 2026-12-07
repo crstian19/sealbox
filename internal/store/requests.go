@@ -34,7 +34,11 @@ const (
 	RequestStatePending RequestState = "pending"
 	// RequestStateOpen is a completed request that can be answered (§4.2).
 	RequestStateOpen RequestState = "open"
-	// RequestStateAnswered is a request whose first response has landed (§4.3).
+	// RequestStateResponding is a request whose response a sender has
+	// reserved: the response is in progress, its files are being uploaded
+	// and only the holder of the response upload token may finish it (§4.3).
+	RequestStateResponding RequestState = "responding"
+	// RequestStateAnswered is a request whose response is complete (§4.3).
 	RequestStateAnswered RequestState = "answered"
 )
 
@@ -86,14 +90,128 @@ type RequestStore interface {
 	// while the record is open (§4.2). It never burns and never answers.
 	RequestKey(ctx context.Context, id ID, respondToken []byte) ([]byte, error)
 
-	// Respond stores the response envelope and turns the record answered,
-	// authorised by the respond token, only while open. First write wins:
-	// a second respond returns ErrNotFound (§4.3).
+	// Respond stores a text-only response envelope and turns the record
+	// answered, authorised by the respond token, only while open. First write
+	// wins: a second respond returns ErrNotFound (§4.3).
 	Respond(ctx context.Context, id ID, respondToken []byte, envelope []byte) error
 
+	// ReserveResponse claims the response for one sender when the response
+	// carries files (§4.3): it turns an open record responding, declares the
+	// files and returns a fresh upload token that authorises the uploads of
+	// that reservation. First write wins: only one sender can reserve, and a
+	// second reservation returns ErrNotFound. A reservation that is not
+	// completed within window lapses and the record is open again, so an
+	// abandoned upload never locks the request until its TTL.
+	ReserveResponse(ctx context.Context, id ID, respondToken []byte, files []DeclaredFile, window time.Duration) (ResponseReserved, error)
+
+	// ResponseMeta returns the public metadata of a completed response for
+	// the read token: the declared padded sizes the reader needs to choose a
+	// sink before it spends the single view (§3.6, §4.3). It never burns and
+	// never returns the envelope. Only an answered record has metadata.
+	ResponseMeta(ctx context.Context, id ID, readToken []byte) (ResponseMeta, error)
+
+	// DeclaredResponseFilePaddedSize returns the declared padded size of one
+	// file of the in-progress response, authorised by the response upload
+	// token, while the response is being uploaded (§4.3). It returns
+	// ErrNotFound for unknown id, wrong token, wrong file id, a lapsed
+	// reservation or a record that is not responding.
+	DeclaredResponseFilePaddedSize(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (uint64, error)
+
+	// MarkResponseFileUploaded marks one declared response file uploaded,
+	// authorised by the response upload token, while the response is being
+	// uploaded (§4.3).
+	MarkResponseFileUploaded(ctx context.Context, id ID, uploadToken []byte, fileID []byte) error
+
+	// CompleteResponse stores the response envelope and turns the record
+	// answered, authorised by the response upload token, only while
+	// responding and only when every declared file is uploaded (§4.3).
+	CompleteResponse(ctx context.Context, id ID, uploadToken []byte, envelope []byte) error
+
 	// ReadResponse returns the envelope and deletes the record (one view),
-	// authorised by the read token, only when answered (§4.3).
-	ReadResponse(ctx context.Context, id ID, readToken []byte) ([]byte, error)
+	// authorised by the read token, only when answered (§4.3). With files it
+	// also returns one download grant per declared file and keeps the blobs
+	// alive for GrantTTL through a request tombstone.
+	ReadResponse(ctx context.Context, id ID, readToken []byte) (ResponseRead, error)
+
+	// RequestFileGrant reports whether the grant is a live download grant for
+	// exactly this request id and file id, and returns nil if it is. The
+	// download route and the janitor use it (§4.3, §6.2).
+	RequestFileGrant(ctx context.Context, id ID, fileID []byte, grant []byte) error
+
+	// ExistsRequest reports whether the request has a live record in any
+	// state (§6.2). The janitor uses it to keep blobs of a request that is
+	// still open or answering.
+	ExistsRequest(ctx context.Context, id ID) (bool, error)
+
+	// HasRequestTombstone reports whether the request has a live tombstone
+	// (§6.1, §6.2). The janitor uses it to keep blobs of a response that was
+	// read less than GrantTTL ago, so the downloads can finish.
+	HasRequestTombstone(ctx context.Context, id ID) (bool, error)
+}
+
+// ResponseReserved is the output of ReserveResponse (§4.3). The upload token
+// authorises every blob upload of the response and its completion; only its
+// hash is stored, and it is useless once the response is complete.
+type ResponseReserved struct {
+	// UploadToken is the raw response upload token, returned exactly once.
+	UploadToken []byte
+	// ExpiresAt is when the reservation lapses (min of the response window
+	// and the request expiry); after it the request is open again.
+	ExpiresAt time.Time
+}
+
+// ResponseMeta is the public metadata of a completed response (§4.3). It
+// carries only the declared padded sizes, never a file name, envelope or
+// blob content.
+type ResponseMeta struct {
+	// Files lists the declared files in declaration order.
+	Files []MetaFile
+	// ExpiresAt is when the request expires.
+	ExpiresAt time.Time
+}
+
+// ResponseRead is the output of a successful ReadResponse (§4.3). The grant
+// tokens are raw bytes returned once; only their hashes are stored.
+type ResponseRead struct {
+	// Envelope is the response envelope bytes (§4.3).
+	Envelope []byte
+	// FileGrants[i].FileID matches the declared file order; Grant is the raw
+	// download credential.
+	FileGrants []FileGrant
+}
+
+// ValidateResponseFiles is the shared validation of the files a response
+// declares (§4.3, §9). It uses the same bounds as a secret: count, per-file
+// padded size and total declared size. Bad input is ErrInvalid, never
+// ErrNotFound.
+func ValidateResponseFiles(files []DeclaredFile) error {
+	if len(files) == 0 {
+		return ErrInvalidf("a file response declares at least one file")
+	}
+	if len(files) > MaxFiles {
+		return ErrInvalidf("too many declared files")
+	}
+	seen := make(map[[IDSize]byte]struct{}, len(files))
+	var total uint64
+	for _, f := range files {
+		if len(f.FileID) != IDSize {
+			return ErrInvalidf("file id must be %d bytes", IDSize)
+		}
+		if f.PaddedSize == 0 || f.PaddedSize > MaxDeclaredSize {
+			return ErrInvalidf("declared padded size out of range")
+		}
+		total += f.PaddedSize
+		if total > MaxTotalDeclaredSize {
+			return ErrInvalidf("total declared size exceeds %d bytes", MaxTotalDeclaredSize)
+		}
+		key := [IDSize]byte{}
+		copy(key[:], f.FileID)
+		if _, dup := seen[key]; dup {
+			return ErrInvalidf("duplicate declared file id")
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
 }
 
 // ValidateRequestCompletion is the shared input validation used by every
