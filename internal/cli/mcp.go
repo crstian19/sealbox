@@ -13,8 +13,8 @@ func (a *app) mcpCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mcp",
 		Short: "Run a Model Context Protocol server on stdio, for an AI agent",
-		Long: `mcp speaks the Model Context Protocol on stdin and stdout, so a client such as
-An MCP client can call sealbox as tools:
+		Long: `mcp speaks the Model Context Protocol on stdin and stdout, so an MCP client (a
+coding agent or a desktop assistant) can call sealbox as tools:
 
   share_secret      seal a text secret and return the link and manage link
   create_request    create a request-a-secret link pair

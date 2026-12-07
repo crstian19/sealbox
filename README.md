@@ -95,7 +95,7 @@ leaking:
 ### MCP server
 
 `sealbox-cli mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io) on stdin and
-stdout, so an MCP client can call sealbox as tools. Point it at your server (or set
+stdout, so an MCP client (a coding agent or a desktop assistant) can call sealbox as tools. Point it at your server (or set
 `SEALBOX_SERVER`); the URL is fixed for the session and a link that names another host is refused.
 
 ```json
