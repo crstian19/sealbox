@@ -242,8 +242,8 @@ function formatBytes(n: number): string {
 			/>
 			{#if keyError}<p id="key-error" class="hint danger">{t('keyInvalid')}</p>{/if}
 		</div>
-		<div class="key-wrap" inert={!keyInput.trim()} aria-disabled={!keyInput.trim()} data-testid="key-submit">
-			<ActionKey label={t('keyContinue')} onrun={submitKey} />
+		<div class="key-wrap" data-testid="key-submit">
+			<ActionKey label={t('keyContinue')} onrun={submitKey} disabled={!keyInput.trim()} />
 		</div>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
@@ -275,18 +275,15 @@ function formatBytes(n: number): string {
 			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<div
-			class="key-wrap"
-			inert={tooLarge || (meta?.hasPassword === true && !password)}
-			aria-disabled={tooLarge || (meta?.hasPassword === true && !password)}
-			data-testid="reveal-submit"
-		>
+		<div class="key-wrap" data-testid="reveal-submit">
 			<ActionKey
 				label={t('revealButton')}
 				savingLabel={t('revealing')}
 				failedLabel={t('revealButton')}
 				retryLabel={t('tryAgain')}
 				onrun={reveal}
+				variant="primary"
+				disabled={tooLarge || (meta?.hasPassword === true && !password)}
 			/>
 		</div>
 	</form>

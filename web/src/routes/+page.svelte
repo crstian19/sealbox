@@ -387,12 +387,14 @@ const fmtWhen = (d: Date) =>
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-wrap" inert={!canSubmit} aria-disabled={!canSubmit} data-testid="create-submit">
+			<div class="key-wrap" data-testid="create-submit">
 				<ActionKey
 					label={t('createButton')}
 					savingLabel={t('creating')}
 					failedLabel={t('createFailed')}
 					onrun={submit}
+					variant="primary"
+					disabled={!canSubmit}
 				/>
 			</div>
 			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>

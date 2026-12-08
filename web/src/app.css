@@ -206,9 +206,6 @@ a {
 .file .key {
 	max-width: 100%;
 }
-.key-wrap[aria-disabled="true"] {
-	opacity: 0.55;
-}
 
 /* A navigation that reads as an action but stays a link: aurora keys run
  * actions, they never navigate. */

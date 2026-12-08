@@ -301,18 +301,15 @@ function onKeydown(e: KeyboardEvent) {
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<div
-			class="key-wrap"
-			inert={(!text.trim() && pickedFiles.length === 0) || tooLong}
-			aria-disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
-			data-testid="send-submit"
-		>
+		<div class="key-wrap" data-testid="send-submit">
 			<ActionKey
 				label={t('respondButton')}
 				savingLabel={t('creating')}
 				failedLabel={t('respondFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={runSend}
+				variant="primary"
+				disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
 			/>
 		</div>
 		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>

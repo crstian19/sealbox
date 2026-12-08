@@ -12,6 +12,8 @@ let {
 	failedLabel,
 	retryLabel,
 	onrun,
+	variant = 'default',
+	disabled = false,
 }: {
 	/** Idle label, and the fallback for the other three phases. */
 	label: string
@@ -19,40 +21,23 @@ let {
 	savedLabel?: string
 	failedLabel?: string
 	retryLabel?: string
-	/** Runs the action; resolve false to show the failure. */
+	/** Runs the action; resolve false to show the failure and the retry. */
 	// biome-ignore lint/suspicious/noConfusingVoidType: it mirrors aurora's own onrun type, where a returning handler resolves void.
 	onrun?: () => boolean | void | Promise<boolean | void>
+	/** `primary` fills the key with the accent: one per page, the main action. */
+	variant?: 'default' | 'primary'
+	/** Takes no pointer, touch or keyboard input and dims the key. */
+	disabled?: boolean
 } = $props()
-
-// aurora 0.0.3 draws a Retry key after a failure, but its click cannot start
-// the action again (the press handler only accepts idle or saved). A failed run
-// remounts the key instead, so it comes back ready to be pressed and the page's
-// own error message explains what happened.
-let attempt = $state(0)
-
-// biome-ignore lint/suspicious/noConfusingVoidType: a handler may resolve nothing, like aurora's onrun.
-async function run(): Promise<boolean | void> {
-	try {
-		const result = await onrun?.()
-		if (result === false) {
-			attempt += 1
-			return false
-		}
-		return result
-	} catch {
-		attempt += 1
-		return false
-	}
-}
 </script>
 
-{#key attempt}
-	<ActionButton
-		{label}
-		savingLabel={savingLabel ?? label}
-		savedLabel={savedLabel ?? label}
-		failedLabel={failedLabel ?? label}
-		retryLabel={retryLabel ?? label}
-		onrun={run}
-	/>
-{/key}
+<ActionButton
+	{label}
+	savingLabel={savingLabel ?? label}
+	savedLabel={savedLabel ?? label}
+	failedLabel={failedLabel ?? label}
+	retryLabel={retryLabel ?? label}
+	{onrun}
+	{variant}
+	{disabled}
+/>

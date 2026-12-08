@@ -253,18 +253,15 @@ function onCopyAnswer() {
 			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<div
-			class="key-wrap"
-			inert={tooLarge}
-			aria-disabled={tooLarge}
-			data-testid="open-submit"
-		>
+		<div class="key-wrap" data-testid="open-submit">
 			<ActionKey
 				label={t('openButton')}
 				savingLabel={t('revealing')}
 				failedLabel={t('openButton')}
 				retryLabel={t('tryAgain')}
 				onrun={runReveal}
+				variant="primary"
+				disabled={tooLarge}
 			/>
 		</div>
 	</form>

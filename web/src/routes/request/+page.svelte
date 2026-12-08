@@ -184,13 +184,15 @@ async function finish(): Promise<boolean> {
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-wrap" inert={busy} aria-disabled={busy} data-testid="ttl-submit">
+			<div class="key-wrap" data-testid="ttl-submit">
 				<ActionKey
 					label={t('requestTtlButton')}
 					savingLabel={t('creating')}
 					failedLabel={t('requestFailed')}
 					retryLabel={t('tryAgain')}
 					onrun={finish}
+					variant="primary"
+					disabled={busy}
 				/>
 			</div>
 		{/if}
@@ -209,13 +211,15 @@ async function finish(): Promise<boolean> {
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-wrap" inert={busy} aria-disabled={busy} data-testid="request-submit">
+			<div class="key-wrap" data-testid="request-submit">
 				<ActionKey
 					label={t('createRequestButton')}
 					savingLabel={t('creating')}
 					failedLabel={t('requestFailed')}
 					retryLabel={t('tryAgain')}
 					onrun={begin}
+					variant="primary"
+					disabled={busy}
 				/>
 			</div>
 		{/if}
