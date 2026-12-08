@@ -219,11 +219,11 @@ function formatBytes(n: number): string {
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
-	<section class="card loading appear page-reveal" aria-live="polite">
+	<section class="card loading appear" aria-live="polite">
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'needKey'}
-	<form class="card flow appear page-reveal" onsubmit={onKeyForm} aria-labelledby="key-title" novalidate>
+	<form class="card flow appear" onsubmit={onKeyForm} aria-labelledby="key-title" novalidate>
 		<div class="head">
 			<h1 id="key-title">{t('revealTitle')}</h1>
 			<p class="lead">{t('keyNeeded')}</p>
@@ -247,7 +247,7 @@ function formatBytes(n: number): string {
 		</div>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card flow appear page-reveal" onsubmit={onRevealForm} aria-labelledby="reveal-title">
+	<form class="card flow appear" onsubmit={onRevealForm} aria-labelledby="reveal-title">
 		<div class="head">
 			<h1 id="reveal-title">{t('revealTitle')}</h1>
 			{#if meta}
@@ -288,7 +288,7 @@ function formatBytes(n: number): string {
 		</div>
 	</form>
 {:else if phase === 'revealed'}
-	<section class="card flow appear page-reveal" aria-labelledby="secret-title">
+	<section class="card flow appear" aria-labelledby="secret-title">
 		<h1 id="secret-title">{t('secretRevealed')}</h1>
 		{#if secret}
 			<pre id="secret-text" class="secret mono unveil">{secret}</pre>
@@ -318,7 +318,7 @@ function formatBytes(n: number): string {
 		<p class="hint" role="status">{viewsLeft === 0 ? t('revealedGone') : viewsLeft === 1 ? t('revealedLeftOne') : t('revealedLeft', { n: viewsLeft })}</p>
 	</section>
 {:else}
-	<section class="card flow appear page-reveal" aria-labelledby="gone-title">
+	<section class="card flow appear" aria-labelledby="gone-title">
 		<div>
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>

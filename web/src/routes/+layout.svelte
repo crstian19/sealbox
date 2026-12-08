@@ -1,14 +1,8 @@
 <script lang="ts">
 import '../app.css'
-// One file per direction: deleting a direction is deleting its folder and the
-// import line below it (see lib/directions/direction.svelte.ts).
-import '#lib/directions/a/a.css'
-import '#lib/directions/b/b.css'
-import '#lib/directions/c/c.css'
 import ActionKey from '#lib/ActionKey.svelte'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
-import { startDirection } from '#lib/directions/direction.svelte.ts'
 import Icon from '#lib/Icon.svelte'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
@@ -24,11 +18,6 @@ loadBranding()
 
 // The Material You palette: apply the stored seed before the first paint.
 initTheme()
-
-// A direction is a development preview picked with ?direction=a|b|c. It
-// writes html[data-direction] before the first paint, and does nothing at all
-// in a production build.
-startDirection()
 
 // Auth: me() runs at startup and updates the exported state. The header
 // reads it reactively via getMe().

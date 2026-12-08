@@ -10,8 +10,6 @@ import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
-import Intro from '#lib/directions/a/Intro.svelte'
-import { direction } from '#lib/directions/direction.svelte.ts'
 import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
@@ -219,7 +217,7 @@ const fmtWhen = (d: Date) =>
 </script>
 
 {#if created && deleted}
-	<section class="card flow appear page-created" aria-labelledby="deleted-title">
+	<section class="card flow appear" aria-labelledby="deleted-title">
 		<div class="head">
 			<span class="badge badge-soft">{t('stateBurned')}</span>
 			<h1 id="deleted-title" class="deleted-title" tabindex="-1" bind:this={deletedHeading}>{t('deleted')}</h1>
@@ -230,7 +228,7 @@ const fmtWhen = (d: Date) =>
 		</div>
 	</section>
 {:else if created}
-	<section class="card flow appear page-created" aria-labelledby="ready-title">
+	<section class="card flow appear" aria-labelledby="ready-title">
 		<div class="head">
 			<h1 id="ready-title">{t('readyTitle')}</h1>
 			<p class="lead">
@@ -241,9 +239,7 @@ const fmtWhen = (d: Date) =>
 			</p>
 		</div>
 
-		<div class="link-block">
-			<CopyField id="link" label={t('copyLink')} value={created.link} primary />
-		</div>
+		<CopyField id="link" label={t('copyLink')} value={created.link} primary />
 
 		<div class="manage">
 			<CopyField id="manage" label={t('manageTitle')} value={created.manageLink} />
@@ -282,15 +278,11 @@ const fmtWhen = (d: Date) =>
 {:else if authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} />
 {:else}
-	<form class="card flow appear page-home" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
+	<form class="card flow appear" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
 		<div class="head">
 			<h1 id="create-title">{t('createTitle')}</h1>
 			<p class="lead">{t('createLead')}</p>
 		</div>
-
-		{#if direction.current === 'a'}
-			<Intro />
-		{/if}
 
 		<div class="body">
 		<div class="secret-block">
@@ -317,13 +309,11 @@ const fmtWhen = (d: Date) =>
 
 		<div class="options-row">
 		{#if limits}
-			<div class="attach-block">
-				<Attach bind:files {limits} />
-			</div>
+			<Attach bind:files {limits} />
 		{/if}
 
 		<div class="options">
-			<div class="opt-expiry">
+			<div>
 				<span class="field-label">{t('expiresLabel')}</span>
 				<Select
 					label=""
@@ -333,9 +323,9 @@ const fmtWhen = (d: Date) =>
 					onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
 				/>
 			</div>
-			<div class="opt-views">
+			<div>
 				<span class="field-label">{t('viewsLabel')}</span>
-				{#if roomy.current && direction.current !== 'b'}
+				{#if roomy.current}
 					<!-- aurora measures the tray in pixels. The wrapper keeps a resize
 						from the wide layout to a narrow one from widening the page
 						before the phone control mounts. -->
@@ -406,8 +396,7 @@ const fmtWhen = (d: Date) =>
 {/if}
 
 <style>
-	/* The card's own rhythm: what the page says, then the form itself. A
-	 * direction may replace this composition from its own file. */
+	/* The card's own rhythm: what the page says, then the form itself. */
 	.head,
 	.body {
 		display: grid;

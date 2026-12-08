@@ -9,15 +9,6 @@ const en = {
 	createTitle: 'Share a secret',
 	createLead:
 		'The link works for the number of views you choose, then the secret is deleted. It is encrypted before it leaves this page.',
-	// The left column of the calm direction (development preview only).
-	calmLead:
-		'A secret only the person you send it to can read. Nothing to install, no account to open it.',
-	calmBrowser: 'Encrypted in your browser',
-	calmBrowserLead: 'The key is made here and never leaves this page.',
-	calmServer: 'The server never sees it',
-	calmServerLead: 'It keeps a sealed box it has no way to open.',
-	calmGone: 'Deleted after reading',
-	calmGoneLead: 'When the last view is used, the secret is gone.',
 	secretLabel: 'Secret',
 	secretPlaceholder: 'Paste a password, a key, a note…',
 	expiresLabel: 'Expires after',
@@ -222,15 +213,6 @@ const es: Partial<Record<I18nKey, string>> = {
 	createTitle: 'Comparte un secreto',
 	createLead:
 		'El enlace sirve las veces que elijas y después el secreto se borra. Se cifra antes de salir de esta página.',
-	// La columna izquierda de la dirección calmada (solo vista previa).
-	calmLead:
-		'Un secreto que solo puede leer la persona a la que se lo envías. Sin instalar nada y sin cuenta para abrirlo.',
-	calmBrowser: 'Cifrado en tu navegador',
-	calmBrowserLead: 'La clave se crea aquí y no sale de esta página.',
-	calmServer: 'El servidor nunca lo ve',
-	calmServerLead: 'Guarda una caja cerrada que no puede abrir.',
-	calmGone: 'Se borra al leerlo',
-	calmGoneLead: 'Cuando se usa la última vista, el secreto desaparece.',
 	secretLabel: 'Secreto',
 	secretPlaceholder: 'Pega una contraseña, una clave, una nota…',
 	expiresLabel: 'Caduca en',
