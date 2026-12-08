@@ -11,7 +11,7 @@ function onClick(): void {
 }
 </script>
 
-<section class="card stack appear" aria-labelledby="sign-in-title">
+<section class="card flow appear" aria-labelledby="sign-in-title">
 	<div>
 		<h1 id="sign-in-title">{t('signInTitle')}</h1>
 		<p class="lead">{t('signInLead')}</p>

@@ -126,11 +126,14 @@ const en = {
 	deleteNow: 'Delete secret now',
 	deleteConfirm: 'Delete it? The link will stop working for everyone.',
 	deleteYes: 'Yes, delete it',
+	deleteFailed: 'The secret could not be deleted. Try again in a moment.',
 	cancel: 'Cancel',
 	// ConfirmSheet on the manage page: the sheet heading and the hold key.
 	holdToDelete: 'Hold to delete permanently',
 	holdHint: 'Press and hold Space or Enter.',
 	deleted: 'The secret has been deleted.',
+	deletedLead:
+		'The secret is gone from the server, so neither link works anymore. You can share another secret now.',
 	manageGone: 'This manage link is not valid anymore, or it is incomplete.',
 	refresh: 'Refresh',
 	// ActionButton feedback on the manage page.
@@ -317,6 +320,8 @@ const es: Partial<Record<Key, string>> = {
 	holdToDelete: 'Mantén pulsado para borrar definitivamente',
 	holdHint: 'Mantén pulsado Espacio o Intro.',
 	deleted: 'El secreto se ha borrado.',
+	deletedLead:
+		'El secreto ya no está en el servidor, así que ninguno de los dos enlaces funciona. Puedes compartir otro secreto.',
 	manageGone: 'Este enlace de gestión ya no es válido o está incompleto.',
 	refresh: 'Actualizar',
 	// ActionButton feedback on the manage page.

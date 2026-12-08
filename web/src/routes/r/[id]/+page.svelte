@@ -260,20 +260,20 @@ function onKeydown(e: KeyboardEvent) {
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
-	<section class="card status appear" aria-live="polite">
+	<section class="card loading appear" aria-live="polite">
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'ready'}
-	<form class="card stack appear" onsubmit={send} aria-labelledby="respond-title" novalidate>
+	<form class="card flow appear" onsubmit={send} aria-labelledby="respond-title" novalidate>
 		<div>
 			<h1 id="respond-title">{t('respondTitle')}</h1>
 			<p class="lead">{t('respondLead')}</p>
 		</div>
 		<div>
-			<label class="label" for="respond-text">{t('secretLabel')}</label>
+			<label class="field-label" for="respond-text">{t('secretLabel')}</label>
 			<textarea
 				id="respond-text"
-				class="input mono secret"
+				class="textarea mono secret"
 				bind:value={text}
 				placeholder={t('secretPlaceholder')}
 				rows="7"
@@ -294,7 +294,7 @@ function onKeydown(e: KeyboardEvent) {
 			<Attach limits={limits} bind:files={pickedFiles} />
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<button
 			class="btn btn-primary btn-block"
 			type="submit"
@@ -306,39 +306,39 @@ function onKeydown(e: KeyboardEvent) {
 		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
 	</form>
 {:else if phase === 'ratelimited'}
-	<section class="card stack appear" aria-labelledby="respond-rl-title">
+	<section class="card flow appear" aria-labelledby="respond-rl-title">
 		<div>
 			<h1 id="respond-rl-title">{t('respondTitle')}</h1>
 		</div>
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<ActionButton label={t('tryAgain')} savingLabel={t('checking')} failedLabel={t('respondFailed')} onrun={retry} />
 	</section>
 {:else if phase === 'sent'}
-	<section class="card stack appear" aria-labelledby="sent-title">
+	<section class="card flow appear" aria-labelledby="sent-title">
 		<div>
 			<h1 id="sent-title">{t('sentTitle')}</h1>
 			<p class="lead">{t('sentLead')}</p>
 		</div>
 	</section>
 {:else if phase === 'mismatch'}
-	<section class="card stack appear" aria-labelledby="mismatch-title">
+	<section class="card flow appear" aria-labelledby="mismatch-title">
 		<div>
 			<h1 id="mismatch-title">{t('keyMismatchTitle')}</h1>
 			<p class="lead">{t('keyMismatchLead')}</p>
 		</div>
 	</section>
 {:else}
-	<section class="card stack appear" aria-labelledby="gone-title">
+	<section class="card flow appear" aria-labelledby="gone-title">
 		<div>
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
-		<a class="btn btn-secondary" href="/">{t('createTitle')}</a>
+		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
 	</section>
 {/if}
 
 <style>
-	.status {
+	.loading {
 		display: flex;
 		align-items: center;
 		gap: 10px;

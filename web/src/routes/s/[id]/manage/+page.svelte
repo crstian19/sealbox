@@ -89,7 +89,7 @@ async function doBurn() {
 		error =
 			err instanceof RateLimited
 				? t('tooMany', { s: err.retryAfter })
-				: t('createFailed')
+				: t('deleteFailed')
 	} finally {
 		burning = false
 	}
@@ -143,18 +143,18 @@ let canBurn = $derived(
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if gone}
-	<section class="card stack appear" aria-labelledby="gone-title">
+	<section class="card flow appear" aria-labelledby="gone-title">
 		<h1 id="gone-title">{t('goneTitle')}</h1>
 		<p class="lead">{t('manageGone')}</p>
-		<a class="btn btn-secondary" href="/">{t('createTitle')}</a>
+		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
 	</section>
 {:else if loading && !status}
-	<section class="card status appear" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>
+	<section class="card loading appear" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>
 {:else if status}
-	<section class="card stack appear" aria-labelledby="manage-title">
+	<section class="card flow appear" aria-labelledby="manage-title">
 		<div class="head">
 			<h1 id="manage-title">{t('manageHeading')}</h1>
-			<span class="badge" data-state={status.state}>{stateBadge()}</span>
+			<span class="badge badge-soft" data-state={status.state}>{stateBadge()}</span>
 		</div>
 
 		<dl class="facts tabular">
@@ -165,7 +165,7 @@ let canBurn = $derived(
 			{#if status.burnedAt}<div><dt>{t('deletedAt')}</dt><dd>{fmt(status.burnedAt)}</dd></div>{/if}
 		</dl>
 
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		<div class="actions">
 			<button
@@ -195,14 +195,16 @@ let canBurn = $derived(
 					cancelLabel={t('cancel')}
 					onleave={doBurn}
 					contained
-				/>
+				>
+					{#snippet icon()}<Icon name="trash" />{/snippet}
+				</ConfirmSheet>
 			{/if}
 		</div>
 	</section>
 {/if}
 
 <style>
-	.status {
+	.loading {
 		display: flex;
 		align-items: center;
 		gap: 10px;
@@ -215,24 +217,10 @@ let canBurn = $derived(
 		gap: 12px;
 		flex-wrap: wrap;
 	}
+	/* daisyUI draws the badge; only the per-state colour is ours. */
 	.badge {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		padding: 4px 10px;
-		border-radius: 999px;
 		font-size: 13px;
 		font-weight: 500;
-		background: var(--surface-sunken);
-		border: 1px solid var(--border);
-		color: var(--text-muted);
-	}
-	.badge::before {
-		content: '';
-		width: 6px;
-		height: 6px;
-		border-radius: 50%;
-		background: currentColor;
 	}
 	.badge[data-state='ready'] {
 		color: var(--brand);
@@ -249,16 +237,16 @@ let canBurn = $derived(
 	.facts {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		overflow: hidden;
 	}
 	.facts div {
 		padding: 12px 14px;
-		border-bottom: 1px solid var(--border);
+		border-bottom: 1px solid var(--line);
 	}
 	.facts div:nth-child(odd) {
-		border-right: 1px solid var(--border);
+		border-right: 1px solid var(--line);
 	}
 	/* The last row sits on the panel's own border. */
 	.facts div:last-child,
@@ -281,25 +269,18 @@ let canBurn = $derived(
 			border-right: 0;
 		}
 		.facts div:nth-last-child(2):nth-child(odd) {
-			border-bottom: 1px solid var(--border);
+			border-bottom: 1px solid var(--line);
 		}
 	}
 	.actions {
 		display: flex;
-		gap: 10px;
+		gap: 12px;
 		flex-wrap: wrap;
 		align-items: center;
 	}
-	/*
-	 * aurora-ui 0.0.2 hard-codes a log-out glyph on the ConfirmSheet trigger,
-	 * which does not read as 'delete'. Until the icon prop lands, mask the
-	 * trash icon over it instead (the glyph is 16x16, so is its slot).
-	 */
-	.actions :global(.key.trigger .icon) {
-		background-color: currentColor;
-		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6h18'/%3E%3Cpath d='M8 6V4h8v2'/%3E%3Cpath d='M19 6l-1 14H6L5 6'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
-	}
-	.actions :global(.key.trigger .icon svg) {
-		display: none;
+	@media (max-width: 480px) {
+		.actions > .btn {
+			width: 100%;
+		}
 	}
 </style>

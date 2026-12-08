@@ -211,17 +211,17 @@ function formatBytes(n: number): string {
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
-	<section class="card status appear" aria-live="polite">
+	<section class="card loading appear" aria-live="polite">
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'needKey'}
-	<form class="card stack appear" onsubmit={submitKey} aria-labelledby="key-title" novalidate>
+	<form class="card flow appear" onsubmit={submitKey} aria-labelledby="key-title" novalidate>
 		<div>
 			<h1 id="key-title">{t('revealTitle')}</h1>
 			<p class="lead">{t('keyNeeded')}</p>
 		</div>
 		<div>
-			<label class="label" for="key">{t('keyLabel')}</label>
+			<label class="field-label" for="key">{t('keyLabel')}</label>
 			<input
 				id="key"
 				class="input mono"
@@ -237,7 +237,7 @@ function formatBytes(n: number): string {
 		<button class="btn btn-primary btn-block" type="submit" disabled={!keyInput.trim()}><Icon name="key" />{t('keyContinue')}</button>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card stack appear" onsubmit={reveal} aria-labelledby="reveal-title">
+	<form class="card flow appear" onsubmit={reveal} aria-labelledby="reveal-title">
 		<div>
 			<h1 id="reveal-title">{t('revealTitle')}</h1>
 			{#if meta}
@@ -248,7 +248,7 @@ function formatBytes(n: number): string {
 		</div>
 		{#if meta?.hasPassword}
 			<div>
-				<label class="label" for="pw">{t('passwordLabel')}</label>
+				<label class="field-label" for="pw">{t('passwordLabel')}</label>
 				<input
 					id="pw"
 					class="input"
@@ -262,9 +262,9 @@ function formatBytes(n: number): string {
 			</div>
 		{/if}
 		{#if tooLarge}
-			<p class="error" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
+			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<button
 			class="btn btn-primary btn-block"
 			type="submit"
@@ -275,7 +275,7 @@ function formatBytes(n: number): string {
 		</button>
 	</form>
 {:else if phase === 'revealed'}
-	<section class="card stack appear" aria-labelledby="secret-title">
+	<section class="card flow appear" aria-labelledby="secret-title">
 		<h1 id="secret-title">{t('secretRevealed')}</h1>
 		{#if secret}
 			<pre id="secret-text" class="secret mono unveil">{secret}</pre>
@@ -315,17 +315,17 @@ function formatBytes(n: number): string {
 		<p class="hint" role="status">{viewsLeft === 0 ? t('revealedGone') : viewsLeft === 1 ? t('revealedLeftOne') : t('revealedLeft', { n: viewsLeft })}</p>
 	</section>
 {:else}
-	<section class="card stack appear" aria-labelledby="gone-title">
+	<section class="card flow appear" aria-labelledby="gone-title">
 		<div>
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
-		<a class="btn btn-secondary" href="/">{t('createTitle')}</a>
+		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
 	</section>
 {/if}
 
 <style>
-	.status {
+	.loading {
 		display: flex;
 		align-items: center;
 		gap: 10px;
@@ -347,7 +347,7 @@ function formatBytes(n: number): string {
 	.secret {
 		margin: 0;
 		padding: 16px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		white-space: pre-wrap;
@@ -371,9 +371,10 @@ function formatBytes(n: number): string {
 	.file {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 10px;
 		padding: 8px 10px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		font-size: 14px;
@@ -391,9 +392,13 @@ function formatBytes(n: number): string {
 		flex: none;
 	}
 	.btn-sm {
-		min-height: 32px;
+		min-height: 44px;
 		padding: 0 12px;
 		font-size: 13px;
-		flex: none;
+	}
+	@media (max-width: 480px) {
+		.file .btn {
+			width: 100%;
+		}
 	}
 </style>

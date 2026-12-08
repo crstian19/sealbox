@@ -28,7 +28,7 @@ async function oncopy() {
 <div class="field">
 	<label for={id}>{label}</label>
 	<div class="row" class:primary>
-		<input {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} />
+		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} />
 		<CopyButton {value} showValue={false} label={t('copy')} copiedLabel={t('copied')} oncopy={oncopy} />
 	</div>
 	<span class="sr-only" role="status">{copied ? t('copied') : ''}</span>
@@ -52,8 +52,8 @@ async function oncopy() {
 	input {
 		flex: 1;
 		min-width: 0;
-		min-height: 44px;
-		border: 1px solid var(--border);
+		min-height: 54px;
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface);
 		padding: 10px 12px;
@@ -64,7 +64,7 @@ async function oncopy() {
 	}
 	@media (hover: hover) {
 		input:hover:not(:focus-visible) {
-			border-color: var(--border-strong);
+			border-color: var(--line-strong);
 		}
 	}
 	input:focus-visible {
@@ -72,8 +72,14 @@ async function oncopy() {
 		border-color: var(--brand);
 		box-shadow: 0 0 0 3px var(--brand-soft);
 	}
+	.primary {
+		--aurora-fill: var(--brand);
+		--aurora-fill-hover: var(--brand-hover);
+		--aurora-ink: var(--brand-contrast);
+		--aurora-edge: var(--brand);
+	}
 	.primary input {
-		border-color: var(--brand-soft);
+		border-color: var(--brand);
 	}
 	.primary input:focus-visible {
 		border-color: var(--brand);

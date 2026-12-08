@@ -240,33 +240,33 @@ function onCopyAnswer() {
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
-	<section class="card status appear" aria-live="polite">
+	<section class="card loading appear" aria-live="polite">
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card stack appear" onsubmit={reveal} aria-labelledby="open-title" novalidate>
+	<form class="card flow appear" onsubmit={reveal} aria-labelledby="open-title" novalidate>
 		<div>
 			<h1 id="open-title">{t('openTitle')}</h1>
 			<p class="lead">{t('openLead')}</p>
 		</div>
 		{#if tooLarge}
-			<p class="error" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
+			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<button class="btn btn-primary btn-block" type="submit" disabled={tooLarge || phase === 'revealing'} aria-busy={phase === 'revealing'}>
 			{#if phase === 'revealing'}<span class="spinner" aria-hidden="true"></span>{t('revealing')}{:else}<Icon name="eye" />{t('openButton')}{/if}
 		</button>
 	</form>
 {:else if phase === 'ratelimited'}
-	<section class="card stack appear" aria-labelledby="open-rl-title">
+	<section class="card flow appear" aria-labelledby="open-rl-title">
 		<div>
 			<h1 id="open-rl-title">{t('openTitle')}</h1>
 		</div>
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<ActionButton label={t('tryAgain')} savingLabel={t('checking')} failedLabel={t('respondFailed')} onrun={attemptReveal} />
 	</section>
 {:else if phase === 'revealed'}
-	<section class="card stack appear" aria-labelledby="answer-title">
+	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
 		{#if answer}
 			<pre id="answer-text" class="answer mono unveil">{answer}</pre>
@@ -305,14 +305,14 @@ function onCopyAnswer() {
 		{/if}
 	</section>
 {:else if phase === 'gone'}
-	<section class="card stack appear" aria-labelledby="open-gone-title">
+	<section class="card flow appear" aria-labelledby="open-gone-title">
 		<div>
 			<h1 id="open-gone-title">{t('openGoneTitle')}</h1>
 			<p class="lead">{t('openGoneLead')}</p>
 		</div>
 	</section>
 {:else}
-	<section class="card stack appear" aria-labelledby="broken-title">
+	<section class="card flow appear" aria-labelledby="broken-title">
 		<div>
 			<h1 id="broken-title">{t('brokenTitle')}</h1>
 			<p class="lead">{t('brokenLead')}</p>
@@ -321,7 +321,7 @@ function onCopyAnswer() {
 {/if}
 
 <style>
-	.status {
+	.loading {
 		display: flex;
 		align-items: center;
 		gap: 10px;
@@ -352,9 +352,10 @@ function onCopyAnswer() {
 	.file {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 10px;
 		padding: 8px 10px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		font-size: 14px;
@@ -372,15 +373,19 @@ function onCopyAnswer() {
 		flex: none;
 	}
 	.btn-sm {
-		min-height: 32px;
+		min-height: 44px;
 		padding: 0 12px;
 		font-size: 13px;
-		flex: none;
+	}
+	@media (max-width: 480px) {
+		.file .btn {
+			width: 100%;
+		}
 	}
 	.answer {
 		margin: 0;
 		padding: 16px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		white-space: pre-wrap;

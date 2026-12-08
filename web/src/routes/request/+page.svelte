@@ -125,7 +125,7 @@ async function finish(e: SubmitEvent) {
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if step === 'ready' && links}
-	<section class="card stack appear" aria-labelledby="req-ready-title">
+	<section class="card flow appear" aria-labelledby="req-ready-title">
 		<div>
 			<h1 id="req-ready-title">{t('requestReadyTitle')}</h1>
 			<p class="lead">{t('requestReadyLead')}</p>
@@ -139,20 +139,20 @@ async function finish(e: SubmitEvent) {
 			<p class="hint">{t('privateLinkLead')}</p>
 		</div>
 
-		<hr class="divider" />
+		<hr class="rule" />
 		<a class="quiet" href="/">{t('shareInstead')}</a>
 	</section>
 {:else if step === 'form' && authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} />
 {:else if step === 'ttl' && reserved}
-	<form class="card stack appear" onsubmit={finish} aria-labelledby="req-ttl-title" novalidate>
+	<form class="card flow appear" onsubmit={finish} aria-labelledby="req-ttl-title" novalidate>
 		<div>
 			<h1 id="req-ttl-title">{t('requestTtlTitle')}</h1>
 			<p class="lead">{t('requestTtlLead')}</p>
 		</div>
 
 		<div>
-			<span class="label">{t('expiresLabel')}</span>
+			<span class="field-label">{t('expiresLabel')}</span>
 			<Select
 				label=""
 				ariaLabel={t('expiresLabel')}
@@ -162,7 +162,7 @@ async function finish(e: SubmitEvent) {
 			/>
 		</div>
 
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		{#if sessionExpired}
 			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/request">
@@ -175,13 +175,13 @@ async function finish(e: SubmitEvent) {
 		{/if}
 	</form>
 {:else}
-	<form class="card stack appear" onsubmit={begin} aria-labelledby="req-title" novalidate>
+	<form class="card flow appear" onsubmit={begin} aria-labelledby="req-title" novalidate>
 		<div>
 			<h1 id="req-title">{t('requestTitle')}</h1>
 			<p class="lead">{t('requestLead')}</p>
 		</div>
 
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		{#if sessionExpired}
 			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/request">
