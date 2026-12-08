@@ -226,6 +226,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		RateLimitConfig: rlCfg,
 		BlobStore:       blobStore,
 		Auth:            authCfg,
+		CreateAllowed:   cfg.Networks.CreateAllowed,
 		Auditor:         auditor,
 	})
 
