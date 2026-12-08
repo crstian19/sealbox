@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
+import { chooseViews } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 async function create(
@@ -8,10 +9,7 @@ async function create(
 ) {
 	await page.goto('/')
 	await page.getByLabel('Secret', { exact: true }).fill(text)
-	if (opts.views)
-		// The views choice is an aurora SegmentedControl: a row of tabs that
-		// keeps the accessible name of the option as its tab label.
-		await touchTap(page.getByRole('tab', { name: opts.views }))
+	if (opts.views) await chooseViews(page, opts.views)
 	if (opts.password) {
 		await touchTap(page.getByText('Password').first())
 		// The password field is an aurora PasswordField: a closed key that
@@ -85,6 +83,52 @@ test('split delivery: link without key asks for the key', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Continue' }))
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('two channels')
+})
+
+test('created page deletes the secret with a mouse hold', async ({ page }) => {
+	const { link } = await create(page, 'delete-from-created-mouse')
+
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	const box = await settledBox(hold)
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+	await page.mouse.down()
+	await page.waitForTimeout(2200)
+	await page.mouse.up()
+
+	await expect(
+		page.getByRole('heading', { name: 'The secret has been deleted.' }),
+	).toBeVisible()
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
+})
+
+test('created page deletes the secret with the keyboard', async ({ page }) => {
+	const { link } = await create(page, 'delete-from-created-keyboard')
+
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+
+	const deleted = page.getByRole('heading', {
+		name: 'The secret has been deleted.',
+	})
+	await expect(deleted).toBeVisible()
+	await expect(deleted).toBeFocused()
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
 })
 
 test('manage link shows the status and deletes the secret', async ({

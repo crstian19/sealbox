@@ -16,6 +16,12 @@ test('signed out: the create page shows the sign-in gate', async ({ page }) => {
 	await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
 	// The secret form is not shown while signed out.
 	await expect(page.getByLabel('Secret', { exact: true })).not.toBeVisible()
+	await page.setViewportSize({ width: 320, height: 800 })
+	expect(
+		await page.evaluate(
+			() => (document.scrollingElement?.scrollWidth ?? 0) <= window.innerWidth,
+		),
+	).toBe(true)
 })
 
 test('sign in lands back on / signed in with the email in the header', async ({

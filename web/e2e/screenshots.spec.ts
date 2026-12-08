@@ -1,17 +1,18 @@
 import { mkdirSync } from 'node:fs'
 import { devices, expect, type Page, test } from '@playwright/test'
+import { chooseViews } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 /**
- * Capture the restyled pages for visual review: light and dark, desktop
- * 1280x800 and a Pixel 7. Skipped unless SEALBOX_SCREENSHOTS=1, so CI never
+ * Capture the daisyUI pages for visual review: light and dark, desktop
+ * 1280x800, a Pixel 7 and a 320px phone. Skipped unless SEALBOX_SCREENSHOTS=1, so CI never
  * runs it. Run it with:
  *
  *   SEALBOX_SCREENSHOTS=1 bunx playwright test screenshots.spec.ts
  *
- * The shots land in test-results/aurora/ (gitignored).
+ * The shots land in test-results/daisy/ (gitignored).
  */
-const OUT = 'test-results/aurora'
+const OUT = 'test-results/daisy'
 
 async function shot(
 	page: Page,
@@ -23,13 +24,18 @@ async function shot(
 	// catches a card mid-flight.
 	await page.evaluate(() => document.fonts.ready.then(() => true))
 	await page.waitForTimeout(650)
+	expect(
+		await page.evaluate(
+			() => (document.scrollingElement?.scrollWidth ?? 0) <= window.innerWidth,
+		),
+	).toBe(true)
 	await page.screenshot({
 		path: `${OUT}/${name}-${scheme}-${device}.png`,
 		fullPage: true,
 	})
 }
 
-test('aurora page screenshots', async ({ browser }) => {
+test('daisyUI page screenshots', async ({ browser }) => {
 	// Four context walks through whole create/reveal/delete flows: the
 	// default 30 s budget does not cover them.
 	test.setTimeout(180_000)
@@ -47,6 +53,7 @@ test('aurora page screenshots', async ({ browser }) => {
 	const devicesUnderTest = [
 		{ name: 'desktop', options: { viewport: { width: 1280, height: 800 } } },
 		{ name: 'mobile', options: { ...devices['Pixel 7'] } },
+		{ name: 'small', options: { viewport: { width: 320, height: 800 } } },
 	]
 
 	for (const device of devicesUnderTest) {
@@ -70,7 +77,7 @@ test('aurora page screenshots', async ({ browser }) => {
 			await page
 				.getByLabel('Secret', { exact: true })
 				.fill('Meet me at the old mill at nine. Bring the small key.')
-			await touchTap(page.getByRole('tab', { name: '2 times' }))
+			await chooseViews(page, '2 times')
 			await touchTap(page.getByRole('button', { name: 'Create link' }))
 			await expect(
 				page.getByRole('heading', { name: 'Your link is ready' }),
@@ -140,6 +147,29 @@ test('aurora page screenshots', async ({ browser }) => {
 				page.getByRole('button', { name: 'Reveal answer' }),
 			).toBeVisible()
 			await shot(page, 'open-answer', device.name, scheme)
+
+			// Delete directly from the created page and verify its terminal state.
+			await page.goto('/')
+			await page.getByLabel('Secret', { exact: true }).fill('Delete me now.')
+			await touchTap(page.getByRole('button', { name: 'Create link' }))
+			const deletedLink = await page.locator('#link').inputValue()
+			await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+			const hold = page.getByRole('button', {
+				name: /Hold to delete permanently/,
+			})
+			await expect(hold).toBeFocused()
+			await page.keyboard.down('Space')
+			await page.waitForTimeout(2200)
+			await page.keyboard.up('Space')
+			await expect(
+				page.getByRole('heading', { name: 'The secret has been deleted.' }),
+			).toBeVisible()
+			await shot(page, 'created-deleted', device.name, scheme)
+			await page.goto(deletedLink)
+			await expect(
+				page.getByRole('heading', { name: 'This secret is not available' }),
+			).toBeVisible()
+			await shot(page, 'secret-gone', device.name, scheme)
 
 			await context.close()
 		}
