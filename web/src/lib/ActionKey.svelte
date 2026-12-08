@@ -20,6 +20,7 @@ let {
 	failedLabel?: string
 	retryLabel?: string
 	/** Runs the action; resolve false to show the failure. */
+	// biome-ignore lint/suspicious/noConfusingVoidType: it mirrors aurora's own onrun type, where a returning handler resolves void.
 	onrun?: () => boolean | void | Promise<boolean | void>
 } = $props()
 
@@ -29,6 +30,7 @@ let {
 // own error message explains what happened.
 let attempt = $state(0)
 
+// biome-ignore lint/suspicious/noConfusingVoidType: a handler may resolve nothing, like aurora's onrun.
 async function run(): Promise<boolean | void> {
 	try {
 		const result = await onrun?.()
