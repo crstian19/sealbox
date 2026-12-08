@@ -4,12 +4,14 @@
 // role is a tone of the seed and each text/background pair keeps Material's
 // contrast guarantees (WCAG AA for normal text at contrast level 0).
 
+import type { DynamicScheme } from '@material/material-color-utilities'
 import {
 	argbFromHex,
 	type DynamicColor,
 	Hct,
 	hexFromArgb,
 	MaterialDynamicColors,
+	SchemeFidelity,
 	SchemeTonalSpot,
 	TonalPalette,
 } from '@material/material-color-utilities'
@@ -42,14 +44,39 @@ const SUCCESS = { hue: 152, chroma: 38 }
 const WARNING = { hue: 75, chroma: 62 }
 
 /**
+ * ThemeScheme is which Material scheme builds the palette.
+ *
+ * TonalSpot is the Android default: every role is a tone of the seed, and the
+ * primary is a tone of it rather than the colour itself. Fidelity is for the
+ * instance brand: it keeps the brand's own colour (and its hue) as the primary
+ * role, so a company colour still looks like that company through the theme.
+ */
+export type ThemeScheme = 'tonal' | 'fidelity'
+
+/** schemeFor picks the Material scheme for the choice. */
+function schemeFor(
+	source: Hct,
+	dark: boolean,
+	scheme: ThemeScheme,
+): DynamicScheme {
+	return scheme === 'fidelity'
+		? new SchemeFidelity(source, dark, 0)
+		: new SchemeTonalSpot(source, dark, 0)
+}
+
+/**
  * generateTheme turns one seed colour into every token the app paints with:
  * the daisyUI theme variables, the sealbox tokens in app.css and the
  * aurora-ui aliases. Deterministic: the same seed and mode always give the
  * same strings.
  */
-export function generateTheme(seed: string, dark: boolean): ThemeTokens {
+export function generateTheme(
+	seed: string,
+	dark: boolean,
+	schemeName: ThemeScheme = 'tonal',
+): ThemeTokens {
 	const source = Hct.fromInt(argbFromHex(seed))
-	const scheme = new SchemeTonalSpot(source, dark, 0)
+	const scheme = schemeFor(source, dark, schemeName)
 	/** role resolves one Material role through the scheme. */
 	const role = (color: DynamicColor): string =>
 		hexFromArgb(color.getArgb(scheme))

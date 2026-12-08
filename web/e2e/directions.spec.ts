@@ -122,15 +122,19 @@ function painted(page: Page): Promise<string> {
 	})
 }
 
-/** seededTheme stores a theme choice before the app loads, the same value the
- * picker writes, and waits for the palette to land. */
-async function seededTheme(page: Page, seed: string): Promise<void> {
-	await page.addInitScript(
-		(value) => {
-			localStorage.setItem('sealbox.theme', value)
-		},
+/** seededTheme stores a theme choice the way the picker does and reloads, so
+ * the palette is painted from that seed before the first frame. */
+async function seededTheme(
+	page: Page,
+	direction: string,
+	seed: string,
+): Promise<void> {
+	await page.goto(`/?direction=${direction}`)
+	await page.evaluate(
+		(value) => localStorage.setItem('sealbox.theme', value),
 		JSON.stringify({ seed, mode: 'light' }),
 	)
+	await page.reload()
 	await expect
 		.poll(() =>
 			page.evaluate(() =>
@@ -150,8 +154,7 @@ test('every direction paints with the theme palette', async ({ page }) => {
 	)
 
 	for (const direction of DIRECTIONS) {
-		await page.goto(`/?direction=${direction}`)
-		await seededTheme(page, '#2e7d32')
+		await seededTheme(page, direction, '#2e7d32')
 		const green = await painted(page)
 		const greenAccent = await page.evaluate(() =>
 			getComputedStyle(document.documentElement)
@@ -159,7 +162,7 @@ test('every direction paints with the theme palette', async ({ page }) => {
 				.trim(),
 		)
 
-		await seededTheme(page, '#7b1fa2')
+		await seededTheme(page, direction, '#7b1fa2')
 		const purple = await painted(page)
 		const purpleAccent = await page.evaluate(() =>
 			getComputedStyle(document.documentElement)

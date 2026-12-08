@@ -108,11 +108,19 @@ async function firstPaint(): Promise<void> {
 	apply()
 }
 
-/** apply repaints the palette for the current choice. */
+/**
+ * apply repaints the palette for the current choice.
+ *
+ * A colour the person picked is a mood, so it goes through the tonal scheme.
+ * The instance brand is a promise: it keeps the brand's own colour as the
+ * primary role (fidelity), so a branded instance still looks like the
+ * company after the palette is generated.
+ */
 function apply(): void {
 	if (typeof document === 'undefined') return
 	const dark = resolvesDark(theme.mode)
-	applyTokens(generateTheme(activeSeed(), dark), dark)
+	const scheme = theme.seed === null ? 'fidelity' : 'tonal'
+	applyTokens(generateTheme(activeSeed(), dark, scheme), dark)
 }
 
 /**

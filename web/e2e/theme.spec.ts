@@ -44,9 +44,14 @@ test('opens with the keyboard and applies a preset', async ({ page }) => {
 	await page.keyboard.press('Enter')
 	await expect(page.getByTestId('theme-panel')).toBeVisible()
 
+	// The panel fills its content on the toggle event, after the popover is
+	// already visible: wait for the swatches, or the first Tab walks past the
+	// still-empty panel and out of it.
+	await expect(page.getByTestId('theme-preset-blue')).toBeAttached()
+
 	// Tab walks into the popover: the brand swatch first, then the presets.
 	let focused = ''
-	for (let presses = 0; presses < 4; presses++) {
+	for (let presses = 0; presses < 6; presses++) {
 		await page.keyboard.press('Tab')
 		focused = await page.evaluate(
 			() =>
