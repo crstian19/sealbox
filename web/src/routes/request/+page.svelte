@@ -12,7 +12,7 @@ import {
 	ttlChoices,
 } from '#lib/requests.ts'
 import SignIn from '#lib/SignIn.svelte'
-import { RateLimited, Unauthorized } from '#lib/sealbox.ts'
+import { CreateRestricted, RateLimited, Unauthorized } from '#lib/sealbox.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
 // state, like the create page does.
@@ -56,9 +56,11 @@ async function begin(e: SubmitEvent) {
 			error = t('sessionExpired')
 		} else {
 			error =
-				err instanceof RateLimited
-					? t('tooMany', { s: err.retryAfter })
-					: t('requestFailed')
+				err instanceof CreateRestricted
+					? t('createRestricted')
+					: err instanceof RateLimited
+						? t('tooMany', { s: err.retryAfter })
+						: t('requestFailed')
 		}
 	} finally {
 		busy = false
@@ -102,9 +104,11 @@ async function finish(e: SubmitEvent) {
 			error = t('sessionExpired')
 		} else {
 			error =
-				err instanceof RateLimited
-					? t('tooMany', { s: err.retryAfter })
-					: t('requestFailed')
+				err instanceof CreateRestricted
+					? t('createRestricted')
+					: err instanceof RateLimited
+						? t('tooMany', { s: err.retryAfter })
+						: t('requestFailed')
 		}
 	} finally {
 		busy = false

@@ -9,6 +9,7 @@ import { duration, t } from '#lib/i18n.svelte.ts'
 import SignIn from '#lib/SignIn.svelte'
 import {
 	type Created,
+	CreateRestricted,
 	createSecret,
 	type FileInput,
 	type Limits,
@@ -125,9 +126,11 @@ async function submit(e: SubmitEvent) {
 			return
 		}
 		error =
-			err instanceof RateLimited
-				? t('tooMany', { s: err.retryAfter })
-				: t('createFailed')
+			err instanceof CreateRestricted
+				? t('createRestricted')
+				: err instanceof RateLimited
+					? t('tooMany', { s: err.retryAfter })
+					: t('createFailed')
 	} finally {
 		busy = false
 		uploadProgress = null
