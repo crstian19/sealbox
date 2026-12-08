@@ -1,40 +1,32 @@
 /*
  * Direction A — calm and space (Linear / Vercel feel).
  *
- * Light first: a plain near-white page, one column of short copy on the left
- * (what sealbox is, then three small promises), the form on a single crisp
- * panel on the right. Large type, a lot of air, almost no shadow. A phone
- * stacks the three parts: heading, form, promises.
+ * Light first: a plain page, one column of short copy on the left (what
+ * sealbox is, then three small promises), the form on a single crisp panel on
+ * the right. Large type, a lot of air, almost no shadow. A phone stacks the
+ * three parts: heading, form, promises.
+ *
+ * Every colour comes from the theme the person picked (the daisyUI --color-*
+ * roles and the --aurora-* aliases in app.css): a brand seed or a custom
+ * pick repaints this direction like it repaints the rest of the app.
  *
  * Only the development query string ?direction=a sets html[data-direction],
  * so nothing here is reachable in production.
  */
 
-@media (prefers-color-scheme: light) {
-	html[data-direction="a"] {
-		--bg: color-mix(in oklch, oklch(0.995 0.001 275) 96%, var(--brand));
-		--surface: oklch(1 0 0);
-		--surface-sunken: color-mix(
-			in oklch,
-			oklch(0.98 0.002 275) 90%,
-			var(--brand)
-		);
-		--line: color-mix(in oklch, oklch(0.93 0.004 275) 90%, var(--brand));
-		--line-strong: color-mix(in oklch, oklch(0.86 0.006 275) 88%, var(--brand));
-		--text: oklch(0.17 0.01 275);
-		--text-muted: oklch(0.44 0.012 275);
-		--text-faint: oklch(0.58 0.01 275);
-		--shadow-card:
-			0 1px 1px oklch(0.2 0.02 275 / 0.04),
-			0 28px 60px -48px oklch(0.2 0.02 275 / 0.45);
-		--shadow-panel:
-			0 1px 1px oklch(0.2 0.02 275 / 0.04),
-			0 22px 48px -36px oklch(0.2 0.02 275 / 0.35);
-	}
-}
-
 html[data-direction="a"] {
 	--a-max: 1100px;
+	--a-wash: color-mix(in oklch, var(--color-primary) 7%, transparent);
+	--a-panel-shadow: 0 1px 1px
+		color-mix(in oklch, var(--color-base-content) 4%, transparent);
+
+	background-color: var(--bg);
+	background-image: radial-gradient(
+		120% 55% at 50% -18%,
+		var(--a-wash),
+		transparent 70%
+	);
+	background-repeat: no-repeat;
 }
 
 /* The page breathes: more room above the content, a wider column. */
@@ -42,8 +34,8 @@ html[data-direction="a"] main {
 	padding: clamp(32px, 8vh, 88px) 24px 72px;
 }
 
-/* There is no card any more: the copy sits on the page, the form on a
- * panel. Each screen decides what that panel holds. */
+/* There is no card any more: the copy sits on the page, the form on a panel.
+ * Each screen decides what that panel holds. */
 html[data-direction="a"] .card {
 	max-width: var(--a-max);
 	padding: 0;
@@ -65,6 +57,10 @@ html[data-direction="a"] .page-home {
 	margin-inline: auto;
 }
 
+html[data-direction="a"] .page-home > .head {
+	gap: 14px;
+}
+
 html[data-direction="a"] .page-home > .head h1 {
 	font-size: clamp(30px, 4.2vw, 46px);
 	font-weight: 600;
@@ -72,17 +68,13 @@ html[data-direction="a"] .page-home > .head h1 {
 	letter-spacing: -0.035em;
 }
 
-html[data-direction="a"] .page-home > .head {
-	gap: 14px;
-}
-
 html[data-direction="a"] .page-home .body {
 	gap: 20px;
 	padding: clamp(20px, 3vw, 28px);
-	border: 1px solid var(--line);
+	border: 1px solid var(--color-base-300);
 	border-radius: 18px;
-	background: var(--surface);
-	box-shadow: var(--shadow-panel);
+	background: var(--color-base-100);
+	box-shadow: var(--shadow-card), var(--a-panel-shadow);
 }
 
 html[data-direction="a"] .page-home .options-row {
@@ -100,7 +92,7 @@ html[data-direction="a"] .page-home .secret {
 	border-radius: 12px;
 }
 
-html[data-direction="a"] .key-row {
+html[data-direction="a"] .key-wrap {
 	padding-top: 4px;
 }
 
@@ -168,9 +160,9 @@ html[data-direction="a"] .page-reveal {
 	max-width: 600px;
 	margin-inline: auto;
 	padding: clamp(24px, 4vw, 40px);
-	border: 1px solid var(--line);
+	border: 1px solid var(--color-base-300);
 	border-radius: 18px;
-	background: var(--surface);
+	background: var(--color-base-100);
 	box-shadow: var(--shadow-card);
 }
 
@@ -215,9 +207,7 @@ html[data-direction="a"] .page-created .more {
 		flex-direction: column;
 		align-items: stretch;
 	}
-}
 
-@media (max-width: 640px) {
 	html[data-direction="a"] .page-created,
 	html[data-direction="a"] .page-reveal {
 		padding: 22px 18px;

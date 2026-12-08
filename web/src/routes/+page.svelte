@@ -1,13 +1,12 @@
 <script lang="ts">
 import {
-	ActionButton,
 	ConfirmSheet,
 	PasswordField,
-	ProgressButton,
 	SegmentedControl,
 	Select,
 } from '@crstian/aurora-ui'
 import { onMount, tick } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
@@ -16,7 +15,6 @@ import { direction } from '#lib/directions/direction.svelte.ts'
 import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
-import { keyDisabled } from '#lib/keys.ts'
 import { mediaQuery } from '#lib/media.svelte.ts'
 import SignIn from '#lib/SignIn.svelte'
 import {
@@ -73,6 +71,8 @@ let burning = $state(false)
 let files = $state<PickedFile[]>([])
 let fileError = $state('')
 let limits = $state<Limits | null>(null)
+let uploadProgress = $state<{ done: number; total: number } | null>(null)
+let cancelController = $state<AbortController | null>(null)
 // True when a create attempt got a 401: the session expired while the user
 // was drafting. The draft stays in memory; the card offers Sign in.
 let sessionExpired = $state(false)
@@ -111,19 +111,22 @@ let canSubmit = $derived(
 		(!usePassword || password.length > 0),
 )
 
-/** create runs the whole flow for the ProgressButton: it reports how much
- * of the upload is done (the key fills with it) and reads the key's own
- * cancel signal, so one control owns start, progress and cancel. */
-async function create(
-	report: (progress: number) => void = () => {},
-	signal?: AbortSignal,
-): Promise<boolean> {
+/** onSubmit keeps the form's own Ctrl+Enter shortcut working: the aurora key
+ * is the submit control, so this only forwards. */
+function onSubmit(e: SubmitEvent) {
+	e.preventDefault()
+	void submit()
+}
+
+/** submit creates the secret; false puts the aurora key in its failure state. */
+async function submit(): Promise<boolean> {
 	if (!canSubmit || !limits) return false
 	busy = true
 	error = ''
 	fileError = ''
+	cancelController = new AbortController()
+	uploadProgress = files.length > 0 ? { done: 0, total: files.length } : null
 	sessionExpired = false
-	const total = files.length
 	try {
 		// Read every file into memory first: the encryptor needs the exact
 		// bytes to declare the padded size (spec §3.6).
@@ -138,7 +141,6 @@ async function create(
 				data: await readFileBytes(f.file),
 			})
 		}
-		report(0)
 		created = await createSecret(
 			text,
 			views,
@@ -146,15 +148,15 @@ async function create(
 			usePassword ? password : '',
 			{
 				files: inputs,
-				onProgress: (done) => report(total > 0 ? done / total : 0.5),
-				signal,
+				onProgress: (done, total) => {
+					uploadProgress = { done, total }
+				},
+				signal: cancelController.signal,
 			},
 		)
-		report(1)
 		text = ''
 		password = ''
 		files = []
-		return true
 	} catch (err) {
 		if (err instanceof Unauthorized) {
 			// Session expired mid-draft: keep the text, offer Sign in.
@@ -169,14 +171,14 @@ async function create(
 		return false
 	} finally {
 		busy = false
+		uploadProgress = null
+		cancelController = null
 	}
+	return true
 }
 
-/** submit keeps the keyboard shortcut and Enter working: the ProgressButton
- * and the form call the same flow. */
-function submit(e: SubmitEvent) {
-	e.preventDefault()
-	if (canSubmit) void create()
+function cancelUpload() {
+	cancelController?.abort()
 }
 
 /** doBurn uses the same manage capability as the manage page. The hold
@@ -223,14 +225,8 @@ const fmtWhen = (d: Date) =>
 			<h1 id="deleted-title" class="deleted-title" tabindex="-1" bind:this={deletedHeading}>{t('deleted')}</h1>
 			<p class="lead">{t('deletedLead')}</p>
 		</div>
-		<div class="key-row key-primary">
-			<ActionButton
-				label={t('newSecret')}
-				savingLabel={t('newSecret')}
-				savedLabel={t('newSecret')}
-				failedLabel={t('newSecret')}
-				onrun={reset}
-			/>
+		<div class="key-wrap">
+			<ActionKey label={t('newSecret')} onrun={reset} />
 		</div>
 	</section>
 {:else if created}
@@ -267,15 +263,7 @@ const fmtWhen = (d: Date) =>
 
 		<hr class="rule" />
 		<div class="created-actions">
-			<div class="key-row">
-				<ActionButton
-					label={t('newSecret')}
-					savingLabel={t('newSecret')}
-					savedLabel={t('newSecret')}
-					failedLabel={t('newSecret')}
-					onrun={reset}
-				/>
-			</div>
+			<ActionKey label={t('newSecret')} onrun={reset} />
 			<ConfirmSheet
 				label={t('deleteNow')}
 				title={t('deleteConfirm')}
@@ -294,7 +282,7 @@ const fmtWhen = (d: Date) =>
 {:else if authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} />
 {:else}
-	<form class="card flow appear page-home" onsubmit={submit} aria-labelledby="create-title" novalidate>
+	<form class="card flow appear page-home" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
 		<div class="head">
 			<h1 id="create-title">{t('createTitle')}</h1>
 			<p class="lead">{t('createLead')}</p>
@@ -305,107 +293,112 @@ const fmtWhen = (d: Date) =>
 		{/if}
 
 		<div class="body">
-			<div class="secret-block">
-				<label class="field-label" for="secret">{t('secretLabel')}</label>
-				<textarea
-					id="secret"
-					class="textarea mono secret"
-					bind:value={text}
-					placeholder={t('secretPlaceholder')}
-					rows="7"
-					spellcheck="false"
-					autocomplete="off"
-					aria-invalid={tooLong}
-					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
-					onkeydown={onKeydown}
-					required
-				></textarea>
-				{#if tooLong}
-					<p id="secret-error" class="hint danger">{t('tooLong', { n: MAX_TEXT })}</p>
-				{:else if nearLimit}
-					<p id="secret-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT - bytes })}</p>
-				{/if}
+		<div class="secret-block">
+			<label class="field-label" for="secret">{t('secretLabel')}</label>
+			<textarea
+				id="secret"
+				class="textarea mono secret"
+				bind:value={text}
+				placeholder={t('secretPlaceholder')}
+				rows="7"
+				spellcheck="false"
+				autocomplete="off"
+				aria-invalid={tooLong}
+				aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
+				onkeydown={onKeydown}
+				required
+			></textarea>
+			{#if tooLong}
+				<p id="secret-error" class="hint danger">{t('tooLong', { n: MAX_TEXT })}</p>
+			{:else if nearLimit}
+				<p id="secret-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT - bytes })}</p>
+			{/if}
+		</div>
+
+		<div class="options-row">
+		{#if limits}
+			<div class="attach-block">
+				<Attach bind:files {limits} />
 			</div>
+		{/if}
 
-			<div class="options-row">
-				{#if limits}
-					<div class="attach-block">
-						<Attach bind:files {limits} />
-					</div>
-				{/if}
-
-				<div class="options">
-					<div class="opt-expiry">
-						<span class="field-label">{t('expiresLabel')}</span>
-						<Select
-							label=""
-							ariaLabel={t('expiresLabel')}
-							options={expiryOptions}
-							value={expiryOptions[expiryIndex]}
-							onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
+		<div class="options">
+			<div class="opt-expiry">
+				<span class="field-label">{t('expiresLabel')}</span>
+				<Select
+					label=""
+					ariaLabel={t('expiresLabel')}
+					options={expiryOptions}
+					value={expiryOptions[expiryIndex]}
+					onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
+				/>
+			</div>
+			<div class="opt-views">
+				<span class="field-label">{t('viewsLabel')}</span>
+				{#if roomy.current && direction.current !== 'b'}
+					<!-- aurora measures the tray in pixels. The wrapper keeps a resize
+						from the wide layout to a narrow one from widening the page
+						before the phone control mounts. -->
+					<div class="wide">
+						<SegmentedControl
+							label={t('viewsLabel')}
+							options={viewOptions}
+							bind:selected={viewsIndex}
 						/>
 					</div>
-					<div class="opt-views">
-						<span class="field-label">{t('viewsLabel')}</span>
-						{#if roomy.current && direction.current !== 'b'}
-							<!-- aurora measures the tray in pixels. The wrapper keeps a resize
-								from the wide layout to a narrow one from widening the page
-								before the phone control mounts. -->
-							<div class="wide">
-								<SegmentedControl
-									label={t('viewsLabel')}
-									options={viewOptions}
-									bind:selected={viewsIndex}
-								/>
-							</div>
-						{:else}
-							<Select
-								label=""
-								ariaLabel={t('viewsLabel')}
-								options={viewOptions}
-								value={viewOptions[viewsIndex] ?? ''}
-								onchange={(v) => (viewsIndex = Math.max(0, viewOptions.indexOf(v)))}
-							/>
-						{/if}
-					</div>
-				</div>
-
-				<div class="toggle-wrap">
-					<label class="password-toggle">
-						<input class="toggle toggle-primary toggle-lg" type="checkbox" bind:checked={usePassword} />
-						<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
-					</label>
-					{#if usePassword}
-					<div class="pw">
-						<PasswordField label={t('passwordLabel')} closedLabel={t('passwordLabel')} bind:value={password} autocomplete="new-password" strength={false} width={280} />
-						<p class="hint">{t('passwordHint')}</p>
-					</div>
-					{/if}
-				</div>
-			</div>
-
-			{#if error}
-				<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>
-			{/if}
-
-			{#if sessionExpired}
-				<a class="link-action" href="/auth/login?return_to=/">
-					<Icon name="shield" />{t('signInButton')}
-				</a>
-			{:else}
-				<div class="key-row key-primary" use:keyDisabled={!canSubmit}>
-					<ProgressButton
-						label={t('createButton')}
-						meta=""
-						doneLabel={t('createButton')}
-						retryLabel={t('tryAgain')}
-						cancelLabel={t('cancel')}
-						run={create}
+				{:else}
+					<Select
+						label=""
+						ariaLabel={t('viewsLabel')}
+						options={viewOptions}
+						value={viewOptions[viewsIndex] ?? ''}
+						onchange={(v) => (viewsIndex = Math.max(0, viewOptions.indexOf(v)))}
 					/>
-				</div>
-				<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+				{/if}
+			</div>
+		</div>
+
+		<div class="toggle-wrap">
+			<label class="password-toggle">
+				<input class="toggle toggle-primary toggle-lg" type="checkbox" bind:checked={usePassword} />
+				<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
+			</label>
+			{#if usePassword}
+			<div class="pw">
+				<PasswordField label={t('passwordLabel')} closedLabel={t('passwordLabel')} bind:value={password} autocomplete="new-password" strength={false} width={280} />
+				<p class="hint">{t('passwordHint')}</p>
+			</div>
 			{/if}
-			<a class="instead" href="/request">{t('requestInstead')}</a>
+		</div>
+
+		{#if error}
+			<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>
+		{/if}
+
+		{#if uploadProgress}
+			<div class="upload-progress" role="status" aria-live="polite">
+				<progress value={uploadProgress.done} max={uploadProgress.total}></progress>
+				<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
+				<ActionKey label={t('cancel')} onrun={cancelUpload} />
+			</div>
+		{/if}
+		{#if sessionExpired}
+			<a class="cta" href="/auth/login?return_to=/">
+				<Icon name="shield" />{t('signInButton')}
+			</a>
+		{:else}
+			<div class="key-wrap" inert={!canSubmit} aria-disabled={!canSubmit} data-testid="create-submit">
+				<ActionKey
+					label={t('createButton')}
+					savingLabel={t('creating')}
+					failedLabel={t('createFailed')}
+					onrun={submit}
+				/>
+			</div>
+			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+		{/if}
+		<a class="instead" href="/request">{t('requestInstead')}</a>
+		</div>
 		</div>
 	</form>
 {/if}
@@ -540,6 +533,23 @@ const fmtWhen = (d: Date) =>
 		justify-content: space-between;
 		gap: 12px;
 		flex-wrap: wrap;
+	}
+
+	.upload-progress {
+		display: grid;
+		gap: 8px;
+	}
+	.upload-progress progress {
+		width: 100%;
+		height: 6px;
+		border: none;
+		border-radius: 999px;
+		overflow: hidden;
+		accent-color: var(--brand);
+	}
+	.progress-text {
+		font-size: 13px;
+		color: var(--text-muted);
 	}
 	.instead {
 		display: block;

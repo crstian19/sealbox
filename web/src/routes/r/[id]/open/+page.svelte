@@ -1,6 +1,7 @@
 <script lang="ts">
-import { ActionButton, CopyButton } from '@crstian/aurora-ui'
+import { CopyButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
 import {
@@ -15,7 +16,6 @@ import {
 import { sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
-import { keyDisabled } from '#lib/keys.ts'
 import {
 	fetchResponseBlob,
 	fetchResponseMeta,
@@ -156,9 +156,9 @@ async function attemptReveal() {
 	}
 }
 
-/** downloadOne streams one response file through the suite 2 decryptor and
- * saves it, with the same sinks as the secret reveal page (§3.6). It answers
- * the aurora key: false puts it in its failed state with a retry. */
+// downloadOne streams one response file through the suite 2 decryptor and
+// saves it, with the same sinks as the secret reveal page (§3.6).
+/** downloadOne writes one file; false shows the aurora key's failure label. */
 async function downloadOne(file: FileEntry): Promise<boolean> {
 	const grant = fileGrants.get(file.id)
 	if (!grant || !rootKey || !requestIdBytes) return false
@@ -219,14 +219,13 @@ function formatBytes(n: number): string {
 
 function reveal(e: SubmitEvent) {
 	e.preventDefault()
-	void attemptReveal()
+	attemptReveal()
 }
 
-/** revealAnswer wraps the reveal for the aurora key, which wants a result.
- * A success unmounts the key: the answer card replaces the form. */
-async function revealAnswer(): Promise<boolean> {
+/** runReveal drives the aurora key: false shows its failure label. */
+async function runReveal(): Promise<boolean> {
 	await attemptReveal()
-	return true
+	return error === ''
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard.
@@ -254,13 +253,18 @@ function onCopyAnswer() {
 			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<div class="key-row key-primary" use:keyDisabled={tooLarge || phase === 'revealing'}>
-			<ActionButton
+		<div
+			class="key-wrap"
+			inert={tooLarge}
+			aria-disabled={tooLarge}
+			data-testid="open-submit"
+		>
+			<ActionKey
 				label={t('openButton')}
 				savingLabel={t('revealing')}
-				savedLabel={t('openButton')}
 				failedLabel={t('openButton')}
-				onrun={revealAnswer}
+				retryLabel={t('tryAgain')}
+				onrun={runReveal}
 			/>
 		</div>
 	</form>
@@ -270,7 +274,12 @@ function onCopyAnswer() {
 			<h1 id="open-rl-title">{t('openTitle')}</h1>
 		</div>
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<ActionButton label={t('tryAgain')} savingLabel={t('checking')} failedLabel={t('respondFailed')} onrun={attemptReveal} />
+		<ActionKey
+			label={t('tryAgain')}
+			savingLabel={t('checking')}
+			failedLabel={t('respondFailed')}
+			onrun={attemptReveal}
+		/>
 	</section>
 {:else if phase === 'revealed'}
 	<section class="card flow appear" aria-labelledby="answer-title">
@@ -287,15 +296,14 @@ function onCopyAnswer() {
 						<li class="file">
 							<span class="fname">{sanitiseFileName(file.name)}</span>
 							<span class="fsize tabular">{formatBytes(file.size)}</span>
-							<div class="key-row">
-								<ActionButton
-									label={t('downloadFile', { name: sanitiseFileName(file.name) })}
-									savingLabel={t('downloading')}
-									savedLabel={t('downloadDone')}
-									failedLabel={t('downloadFailed')}
-									onrun={() => downloadOne(file)}
-								/>
-							</div>
+							<ActionKey
+								label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								savingLabel={t('downloading')}
+								savedLabel={t('downloadDone')}
+								failedLabel={t('downloadFailed')}
+								retryLabel={t('tryAgain')}
+								onrun={() => downloadOne(file)}
+							/>
 						</li>
 					{/each}
 				</ul>
@@ -369,11 +377,6 @@ function onCopyAnswer() {
 		color: var(--text-faint);
 		font-size: 13px;
 		flex: none;
-	}
-	@media (max-width: 480px) {
-		.file .key-row {
-			width: 100%;
-		}
 	}
 	.answer {
 		margin: 0;

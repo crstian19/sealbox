@@ -1,11 +1,11 @@
 <script lang="ts">
-import { ActionButton, Select } from '@crstian/aurora-ui'
+import { Select } from '@crstian/aurora-ui'
+import ActionKey from '#lib/ActionKey.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
-import { keyDisabled } from '#lib/keys.ts'
 import {
 	completeRequest,
 	type RequestReservation,
@@ -41,10 +41,21 @@ let error = $state('')
 let sessionExpired = $state(false)
 
 /** begin reserves a record; the second card then asks for the TTL (the
- * cap and the default only become known here, §4.3). The aurora key and the
- * form's Enter both call it. */
-async function begin(): Promise<void> {
-	if (busy) return
+ * cap and the default only become known here, §4.3). */
+/** onBegin and onFinish keep Enter in the fields working: the aurora key is
+ * the submit control, so the forms forward. */
+function onBegin(e: SubmitEvent) {
+	e.preventDefault()
+	void begin()
+}
+
+function onFinish(e: SubmitEvent) {
+	e.preventDefault()
+	void finish()
+}
+
+async function begin(): Promise<boolean> {
+	if (busy) return false
 	busy = true
 	error = ''
 	sessionExpired = false
@@ -61,6 +72,7 @@ async function begin(): Promise<void> {
 			),
 		)
 		step = 'ttl'
+		return true
 	} catch (err) {
 		if (err instanceof Unauthorized) {
 			sessionExpired = true
@@ -71,6 +83,7 @@ async function begin(): Promise<void> {
 					? t('tooMany', { s: err.retryAfter })
 					: t('requestFailed')
 		}
+		return false
 	} finally {
 		busy = false
 	}
@@ -78,8 +91,8 @@ async function begin(): Promise<void> {
 
 /** finish derives M and the whole requester key schedule in the browser
  * (§4.2) and completes the pending record (§4.1). */
-async function finish(): Promise<void> {
-	if (busy || !reserved || !ttl) return
+async function finish(): Promise<boolean> {
+	if (busy || !reserved || !ttl) return false
 	busy = true
 	error = ''
 	sessionExpired = false
@@ -106,6 +119,7 @@ async function finish(): Promise<void> {
 		// The creator token is useless from here on: drop it.
 		reserved = null
 		step = 'ready'
+		return true
 	} catch (err) {
 		if (err instanceof Unauthorized) {
 			sessionExpired = true
@@ -116,6 +130,7 @@ async function finish(): Promise<void> {
 					? t('tooMany', { s: err.retryAfter })
 					: t('requestFailed')
 		}
+		return false
 	} finally {
 		busy = false
 	}
@@ -145,7 +160,7 @@ async function finish(): Promise<void> {
 {:else if step === 'form' && authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} />
 {:else if step === 'ttl' && reserved}
-	<form class="card flow appear" onsubmit={(e) => { e.preventDefault(); void finish() }} aria-labelledby="req-ttl-title" novalidate>
+	<form class="card flow appear" onsubmit={onFinish} aria-labelledby="req-ttl-title" novalidate>
 		<div>
 			<h1 id="req-ttl-title">{t('requestTtlTitle')}</h1>
 			<p class="lead">{t('requestTtlLead')}</p>
@@ -165,23 +180,23 @@ async function finish(): Promise<void> {
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		{#if sessionExpired}
-			<a class="link-action" href="/auth/login?return_to=/request">
+			<a class="cta" href="/auth/login?return_to=/request">
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-row key-primary" use:keyDisabled={busy}>
-				<ActionButton
+			<div class="key-wrap" inert={busy} aria-disabled={busy} data-testid="ttl-submit">
+				<ActionKey
 					label={t('requestTtlButton')}
 					savingLabel={t('creating')}
-					savedLabel={t('requestTtlButton')}
-					failedLabel={t('requestTtlButton')}
+					failedLabel={t('requestFailed')}
+					retryLabel={t('tryAgain')}
 					onrun={finish}
 				/>
 			</div>
 		{/if}
 	</form>
 {:else}
-	<form class="card flow appear" onsubmit={(e) => { e.preventDefault(); void begin() }} aria-labelledby="req-title" novalidate>
+	<form class="card flow appear" onsubmit={onBegin} aria-labelledby="req-title" novalidate>
 		<div>
 			<h1 id="req-title">{t('requestTitle')}</h1>
 			<p class="lead">{t('requestLead')}</p>
@@ -190,16 +205,16 @@ async function finish(): Promise<void> {
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		{#if sessionExpired}
-			<a class="link-action" href="/auth/login?return_to=/request">
+			<a class="cta" href="/auth/login?return_to=/request">
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-row key-primary" use:keyDisabled={busy}>
-				<ActionButton
+			<div class="key-wrap" inert={busy} aria-disabled={busy} data-testid="request-submit">
+				<ActionKey
 					label={t('createRequestButton')}
 					savingLabel={t('creating')}
-					savedLabel={t('createRequestButton')}
-					failedLabel={t('createRequestButton')}
+					failedLabel={t('requestFailed')}
+					retryLabel={t('tryAgain')}
 					onrun={begin}
 				/>
 			</div>

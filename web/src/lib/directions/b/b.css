@@ -2,13 +2,22 @@
  * Direction B — one focus.
  *
  * The secret is the hero: one large field in the middle of an empty page,
- * the four options reduced to a single row of chips under it, one big
- * button, and everything else (the limits, the keyboard hint) folded away.
- * The created screen does the same with the link.
+ * the four options reduced to a single row of chips under it, one key, and
+ * everything else (the limits, the keyboard hint) folded away. The created
+ * screen does the same with the link.
+ *
+ * Every colour comes from the theme the person picked (the daisyUI --color-*
+ * roles and the --aurora-* aliases): a brand seed or a custom pick repaints
+ * this direction like it repaints the rest of the app.
  *
  * Only the development query string ?direction=b sets html[data-direction],
  * so nothing here is reachable in production.
  */
+
+html[data-direction="b"] {
+	--b-hero-shadow: 0 24px 50px -44px
+		color-mix(in oklch, var(--color-base-content) 40%, transparent);
+}
 
 html[data-direction="b"] main {
 	align-items: flex-start;
@@ -73,22 +82,22 @@ html[data-direction="b"] .page-home .secret-block .field-label {
 html[data-direction="b"] .page-home .secret {
 	min-height: clamp(180px, 30vh, 280px);
 	padding: 20px;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--color-base-300);
 	border-radius: 18px;
-	background: var(--surface);
-	box-shadow: 0 24px 50px -44px oklch(0.2 0.02 275 / 0.5);
+	background: var(--color-base-100);
+	box-shadow: var(--b-hero-shadow);
 	font-size: 16px;
 	line-height: 1.6;
 }
 
 html[data-direction="b"] .page-home .secret:focus-visible {
-	border-color: var(--brand);
+	border-color: var(--color-primary);
 	outline: none;
 	box-shadow: 0 0 0 4px var(--brand-soft);
 }
 
-/* One row of chips: expiry, views, password, files. Each wrapper steps
- * out of the flow so its control becomes a chip of the row. */
+/* One row of chips: expiry, views, password, files. Each wrapper steps out
+ * of the flow so its control becomes a chip of the row. */
 html[data-direction="b"] .page-home .options-row {
 	display: flex;
 	flex-wrap: wrap;
@@ -170,26 +179,26 @@ html[data-direction="b"] .page-home .drop {
 	flex: 0 0 auto;
 	min-height: 41px;
 	padding: 0 14px;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--color-base-300);
 	border-style: solid;
 	border-radius: 999px;
-	background: var(--surface);
+	background: var(--color-base-100);
 	font-size: 13px;
 	font-weight: 500;
 }
 
 html[data-direction="b"] .page-home .drop:hover,
 html[data-direction="b"] .page-home .drop.over {
-	border-color: var(--brand);
+	border-color: var(--color-primary);
 	background: var(--brand-soft);
 }
 
 html[data-direction="b"] .page-home .password-toggle {
 	min-height: 41px;
 	padding: 0 14px 0 8px;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--color-base-300);
 	border-radius: 999px;
-	background: var(--surface);
+	background: var(--color-base-100);
 	font-size: 13px;
 	gap: 8px;
 }
@@ -211,7 +220,7 @@ html[data-direction="b"] .page-home .pw .hint {
 }
 
 /* The one key on the page stands a little apart from the chips. */
-html[data-direction="b"] .page-home .key-row {
+html[data-direction="b"] .page-home .key-wrap {
 	padding-top: 6px;
 }
 
@@ -244,24 +253,19 @@ html[data-direction="b"] .page-created .link-block .field > label {
 html[data-direction="b"] .page-created #link {
 	min-height: 64px;
 	padding: 16px;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--color-base-300);
 	border-radius: 16px;
-	background: var(--surface);
-	box-shadow: 0 24px 50px -44px oklch(0.2 0.02 275 / 0.5);
+	background: var(--color-base-100);
+	box-shadow: var(--b-hero-shadow);
 	font-size: 15px;
 	text-align: center;
 }
 
-html[data-direction="b"] .page-created .more {
-	margin: 0;
-	padding: 0;
-}
-
 html[data-direction="b"] .page-created .manage {
 	padding: 12px 14px;
-	border: 1px solid var(--line);
+	border: 1px solid var(--color-base-300);
 	border-radius: 14px;
-	background: var(--surface-sunken);
+	background: var(--color-base-200);
 }
 
 html[data-direction="b"] .page-created .manage #manage {
@@ -271,6 +275,11 @@ html[data-direction="b"] .page-created .manage #manage {
 
 html[data-direction="b"] .page-created .manage .hint {
 	font-size: 12px;
+}
+
+html[data-direction="b"] .page-created .more {
+	margin: 0;
+	padding: 0;
 }
 
 html[data-direction="b"] .page-created .created-actions {
@@ -298,7 +307,7 @@ html[data-direction="b"] .page-reveal .lead {
 	font-size: 14px;
 }
 
-html[data-direction="b"] .page-reveal .key-row {
+html[data-direction="b"] .page-reveal .key-wrap {
 	padding-top: 6px;
 }
 
@@ -308,9 +317,9 @@ html[data-direction="b"] .page-reveal .shortcut {
 
 html[data-direction="b"] .page-reveal #secret-text {
 	padding: 20px;
-	border: 1px solid var(--line-strong);
+	border: 1px solid var(--color-base-300);
 	border-radius: 18px;
-	background: var(--surface);
+	background: var(--color-base-100);
 	font-size: 15px;
 	line-height: 1.65;
 }

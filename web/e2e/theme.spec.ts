@@ -1,0 +1,176 @@
+import { expect, type Page, test } from '@playwright/test'
+
+// The Material You picker: one seed colour generates the palette. These tests
+// drive the real picker on the default instance (chromium and mobile) and
+// check the tokens the browser actually painted. The appearance switch is
+// aurora's SegmentedControl, so its options are tabs.
+
+/** token reads one custom property the palette set on <html>. */
+async function token(page: Page, name: string): Promise<string> {
+	return page.evaluate(
+		(property) =>
+			getComputedStyle(document.documentElement)
+				.getPropertyValue(property)
+				.trim(),
+		name,
+	)
+}
+
+/** accent is the colour the aurora keys light up with (--aurora-accent). */
+async function accent(page: Page): Promise<string> {
+	return token(page, '--aurora-accent')
+}
+
+/** applied waits for the palette: --theme-seed only exists once the theme
+ * read the brand colour (the stylesheet the layout mounts) and painted. */
+async function applied(page: Page): Promise<void> {
+	await expect.poll(() => token(page, '--theme-seed')).toMatch(/^#[0-9a-f]{6}$/)
+}
+
+/** storedChoice reads the persisted theme choice. */
+async function storedChoice(page: Page): Promise<string | null> {
+	return page.evaluate(() => localStorage.getItem('sealbox.theme'))
+}
+
+test('opens with the keyboard and applies a preset', async ({ page }) => {
+	await page.goto('/')
+	await applied(page)
+	const trigger = page.getByRole('button', { name: 'Theme', exact: true })
+	await expect(trigger).toBeVisible()
+	const before = await token(page, '--color-primary')
+	const accentBefore = await accent(page)
+
+	await trigger.focus()
+	await page.keyboard.press('Enter')
+	await expect(page.getByTestId('theme-panel')).toBeVisible()
+
+	// Tab walks into the popover: the brand swatch first, then the presets.
+	let focused = ''
+	for (let presses = 0; presses < 4; presses++) {
+		await page.keyboard.press('Tab')
+		focused = await page.evaluate(
+			() =>
+				(document.activeElement as HTMLElement | null)?.dataset.testid ?? '',
+		)
+		if (focused === 'theme-preset-blue') break
+	}
+	expect(focused, 'the keyboard reaches the preset swatches').toBe(
+		'theme-preset-blue',
+	)
+	await page.keyboard.press('Enter')
+
+	// The palette and the accent the aurora keys use both follow the seed.
+	await expect.poll(() => token(page, '--color-primary')).not.toBe(before)
+	await expect.poll(() => accent(page)).not.toBe(accentBefore)
+	await expect(page.getByTestId('theme-preset-blue')).toHaveAttribute(
+		'aria-pressed',
+		'true',
+	)
+
+	// Reloading keeps the choice.
+	const chosen = await token(page, '--color-primary')
+	const stored = await storedChoice(page)
+	expect(stored).toContain('#0b57d0')
+	await page.reload()
+	await applied(page)
+	await expect.poll(() => token(page, '--color-primary')).toBe(chosen)
+	// The panel is only built while it is open, so reopen it to read the mark.
+	await page.getByTestId('theme-picker').click()
+	await expect(page.getByTestId('theme-preset-blue')).toHaveAttribute(
+		'aria-pressed',
+		'true',
+	)
+})
+
+test('switches between light, dark and the system', async ({ page }) => {
+	await page.goto('/')
+	await applied(page)
+	await page.getByTestId('theme-picker').click()
+
+	await page.getByRole('tab', { name: 'Dark' }).click()
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => getComputedStyle(document.documentElement).colorScheme,
+			),
+		)
+		.toBe('dark')
+	const dark = await token(page, '--color-base-100')
+
+	await page.getByRole('tab', { name: 'Light' }).click()
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => getComputedStyle(document.documentElement).colorScheme,
+			),
+		)
+		.toBe('light')
+	const light = await token(page, '--color-base-100')
+	expect(light).not.toBe(dark)
+
+	// The mode survives a reload, and System follows the emulated OS.
+	expect(await storedChoice(page)).toContain('"mode":"light"')
+	await page.emulateMedia({ colorScheme: 'dark' })
+	await page.getByRole('tab', { name: 'System' }).click()
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => getComputedStyle(document.documentElement).colorScheme,
+			),
+		)
+		.toBe('dark')
+	await page.reload()
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => getComputedStyle(document.documentElement).colorScheme,
+			),
+		)
+		.toBe('dark')
+	await page.emulateMedia({ colorScheme: 'light' })
+	await expect
+		.poll(() =>
+			page.evaluate(
+				() => getComputedStyle(document.documentElement).colorScheme,
+			),
+		)
+		.toBe('light')
+})
+
+test('generates a palette from a custom colour', async ({ page }) => {
+	await page.goto('/')
+	await applied(page)
+	const before = await token(page, '--color-primary')
+	await page.getByTestId('theme-picker').click()
+
+	await page.getByTestId('theme-custom').fill('#2e7d32')
+	await expect.poll(() => token(page, '--theme-seed')).toBe('#2e7d32')
+	await expect.poll(() => token(page, '--color-primary')).not.toBe(before)
+
+	// The picker marks no preset as pressed: the seed is a custom one.
+	await expect(page.getByTestId('theme-preset-brand')).toHaveAttribute(
+		'aria-pressed',
+		'false',
+	)
+
+	const chosen = await token(page, '--color-primary')
+	await page.reload()
+	await applied(page)
+	await expect.poll(() => token(page, '--color-primary')).toBe(chosen)
+})
+
+test('returns to the brand colour', async ({ page }) => {
+	await page.goto('/')
+	await applied(page)
+	const brand = await token(page, '--color-primary')
+	await page.getByTestId('theme-picker').click()
+	await page.getByTestId('theme-preset-teal').click()
+	await expect.poll(() => token(page, '--color-primary')).not.toBe(brand)
+
+	await page.getByTestId('theme-preset-brand').click()
+	await expect.poll(() => token(page, '--color-primary')).toBe(brand)
+	await expect(page.getByTestId('theme-preset-brand')).toHaveAttribute(
+		'aria-pressed',
+		'true',
+	)
+})

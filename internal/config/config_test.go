@@ -71,6 +71,7 @@ var auditDefaults = AuditConfig{
 var brandDefaults = BrandConfig{
 	Name:        "sealbox",
 	DefaultLang: "en",
+	ThemePicker: true,
 }
 
 func TestLoadRateLimits(t *testing.T) {
@@ -336,7 +337,7 @@ func TestLoadBrand(t *testing.T) {
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
 			check: func(t *testing.T, b BrandConfig) {
-				if b.Name != "sealbox" || b.DefaultLang != "en" || len(b.Logo) != 0 || len(b.Favicon) != 0 || len(b.CSS) != 0 || len(b.FooterLinks) != 0 {
+				if b.Name != "sealbox" || b.DefaultLang != "en" || !b.ThemePicker || len(b.Logo) != 0 || len(b.Favicon) != 0 || len(b.CSS) != 0 || len(b.FooterLinks) != 0 {
 					t.Errorf("defaults wrong: %+v", b)
 				}
 			},
@@ -382,6 +383,30 @@ func TestLoadBrand(t *testing.T) {
 					t.Errorf("DefaultLang = %q, want es", b.DefaultLang)
 				}
 			},
+		},
+		{
+			name: "theme picker off",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_PICKER": "false"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.ThemePicker {
+					t.Error("ThemePicker = true, want false")
+				}
+			},
+		},
+		{
+			name: "theme picker on",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_PICKER": "yes"},
+			check: func(t *testing.T, b BrandConfig) {
+				if !b.ThemePicker {
+					t.Error("ThemePicker = false, want true")
+				}
+			},
+		},
+		{
+			name:    "theme picker with a non-boolean is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_PICKER": "maybe"},
+			wantErr: true,
+			errText: "SEALBOX_THEME_PICKER",
 		},
 		{
 			name:    "default lang invalid is error",

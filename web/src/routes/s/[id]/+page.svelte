@@ -1,6 +1,7 @@
 <script lang="ts">
-import { ActionButton, CopyButton } from '@crstian/aurora-ui'
+import { CopyButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -14,7 +15,6 @@ import {
 import { sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
-import { keyDisabled } from '#lib/keys.ts'
 import {
 	downloadFile,
 	fetchMeta,
@@ -92,36 +92,40 @@ async function useKey(raw: string) {
 		} else {
 			phase = 'gone'
 		}
+		return false
 	}
 }
 
 let fragmentWasGiven = true
-/** submitKey reads the key the user typed. The key-component and the form
- * both call it, so Enter and a press follow the same path. A malformed key is
- * reported next to the field; the key itself always completes. */
-async function submitKey(): Promise<void> {
+/** onKeyForm keeps Enter in the key field working: the aurora key is the
+ * submit control, so the form only forwards. */
+function onKeyForm(e: SubmitEvent) {
+	e.preventDefault()
+	submitKey()
+}
+
+function submitKey() {
 	fragmentWasGiven = false
 	keyError = false
 	if (!parseKey(keyInput)) {
 		keyError = true
 		return
 	}
-	await useKey(keyInput)
+	void useKey(keyInput)
 }
 
-function onKeySubmit(e: SubmitEvent) {
+/** onRevealForm keeps Enter in the password field working. */
+function onRevealForm(e: SubmitEvent) {
 	e.preventDefault()
-	void submitKey()
+	void reveal()
 }
 
-/** revealSecret opens the secret. The form and the aurora key both call it:
- * the key shows the spinner, the form keeps Enter working. A failure is the
- * page's own message, so the key never needs to offer a retry of its own. */
-async function revealSecret(): Promise<void> {
-	if (!key || !meta) return
+/** reveal decrypts the secret; false puts the aurora key in its failure state. */
+async function reveal(): Promise<boolean> {
+	if (!key || !meta) return false
 	// Refuse before spending a view (spec §3.6): above the budget and no
 	// File System Access API, read is never called.
-	if (tooLarge) return
+	if (tooLarge) return false
 	phase = 'revealing'
 	passwordWrong = false
 	error = ''
@@ -135,6 +139,7 @@ async function revealSecret(): Promise<void> {
 		rootKey = r.root
 		password = ''
 		phase = 'revealed'
+		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
@@ -148,16 +153,12 @@ async function revealSecret(): Promise<void> {
 		} else {
 			phase = 'gone'
 		}
+		return false
 	}
 }
 
-function reveal(e: SubmitEvent) {
-	e.preventDefault()
-	void revealSecret()
-}
-
-/** downloadOne streams one file through decryptFile and saves it. It answers
- * the aurora key: false puts it in its failed state with a retry. */
+// downloadOne streams one file through decryptFile and saves it.
+/** downloadOne writes one file; false shows the aurora key's failure label. */
 async function downloadOne(file: FileEntry): Promise<boolean> {
 	const grant = fileGrants.get(file.id)
 	if (!grant || !srv || !rootKey) return false
@@ -222,7 +223,7 @@ function formatBytes(n: number): string {
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'needKey'}
-	<form class="card flow appear page-reveal" onsubmit={onKeySubmit} aria-labelledby="key-title" novalidate>
+	<form class="card flow appear page-reveal" onsubmit={onKeyForm} aria-labelledby="key-title" novalidate>
 		<div class="head">
 			<h1 id="key-title">{t('revealTitle')}</h1>
 			<p class="lead">{t('keyNeeded')}</p>
@@ -241,18 +242,12 @@ function formatBytes(n: number): string {
 			/>
 			{#if keyError}<p id="key-error" class="hint danger">{t('keyInvalid')}</p>{/if}
 		</div>
-		<div class="key-row key-primary" use:keyDisabled={!keyInput.trim()}>
-			<ActionButton
-				label={t('keyContinue')}
-				savingLabel={t('checking')}
-				savedLabel={t('keyContinue')}
-				failedLabel={t('keyContinue')}
-				onrun={submitKey}
-			/>
+		<div class="key-wrap" inert={!keyInput.trim()} aria-disabled={!keyInput.trim()} data-testid="key-submit">
+			<ActionKey label={t('keyContinue')} onrun={submitKey} />
 		</div>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card flow appear page-reveal" onsubmit={reveal} aria-labelledby="reveal-title">
+	<form class="card flow appear page-reveal" onsubmit={onRevealForm} aria-labelledby="reveal-title">
 		<div class="head">
 			<h1 id="reveal-title">{t('revealTitle')}</h1>
 			{#if meta}
@@ -281,15 +276,17 @@ function formatBytes(n: number): string {
 		{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<div
-			class="key-row key-primary"
-			use:keyDisabled={tooLarge || phase === 'revealing' || Boolean(meta?.hasPassword && !password)}
+			class="key-wrap"
+			inert={tooLarge || (meta?.hasPassword === true && !password)}
+			aria-disabled={tooLarge || (meta?.hasPassword === true && !password)}
+			data-testid="reveal-submit"
 		>
-			<ActionButton
+			<ActionKey
 				label={t('revealButton')}
 				savingLabel={t('revealing')}
-				savedLabel={t('revealButton')}
 				failedLabel={t('revealButton')}
-				onrun={revealSecret}
+				retryLabel={t('tryAgain')}
+				onrun={reveal}
 			/>
 		</div>
 	</form>
@@ -308,15 +305,14 @@ function formatBytes(n: number): string {
 						<li class="file">
 							<span class="fname">{sanitiseFileName(file.name)}</span>
 							<span class="fsize tabular">{formatBytes(file.size)}</span>
-							<div class="key-row">
-								<ActionButton
-									label={t('downloadFile', { name: sanitiseFileName(file.name) })}
-									savingLabel={t('downloading')}
-									savedLabel={t('downloadDone')}
-									failedLabel={t('downloadFailed')}
-									onrun={() => downloadOne(file)}
-								/>
-							</div>
+							<ActionKey
+								label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								savingLabel={t('downloading')}
+								savedLabel={t('downloadDone')}
+								failedLabel={t('downloadFailed')}
+								retryLabel={t('tryAgain')}
+								onrun={() => downloadOne(file)}
+							/>
 						</li>
 					{/each}
 				</ul>
@@ -330,7 +326,7 @@ function formatBytes(n: number): string {
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
-		<a class="link-action" href="/">{t('createTitle')}</a>
+		<a class="cta" href="/">{t('createTitle')}</a>
 	</section>
 {/if}
 
@@ -400,10 +396,5 @@ function formatBytes(n: number): string {
 		color: var(--text-faint);
 		font-size: 13px;
 		flex: none;
-	}
-	@media (max-width: 480px) {
-		.file .key-row {
-			width: 100%;
-		}
 	}
 </style>

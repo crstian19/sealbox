@@ -6,16 +6,13 @@ import { t } from '#lib/i18n.svelte.ts'
 
 let { authMode }: { authMode: string } = $props()
 
-/** onrun hands the browser to the identity provider: the promise never
- * resolves, so the key keeps its spinner until the page is replaced. */
-function onrun(): Promise<void> {
-	signIn('/')
-	return new Promise(() => {})
-}
-
-const label = $derived(
+let label = $derived(
 	authMode === 'github' ? t('signInGitHub') : t('signInButton'),
 )
+
+function onClick(): void {
+	signIn('/')
+}
 </script>
 
 <section class="card flow appear" aria-labelledby="sign-in-title">
@@ -24,7 +21,20 @@ const label = $derived(
 		<p class="lead">{t('signInLead')}</p>
 	</div>
 
-	<div class="key-row key-primary">
-		<ActionButton {label} savingLabel={t('signingIn')} savedLabel={label} failedLabel={t('signInButton')} {onrun} />
+	<div class="actions">
+		<ActionButton
+			{label}
+			savingLabel={label}
+			savedLabel={label}
+			failedLabel={label}
+			onrun={onClick}
+		/>
 	</div>
 </section>
+
+<style>
+	.actions {
+		display: flex;
+		justify-content: center;
+	}
+</style>

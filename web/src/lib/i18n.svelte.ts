@@ -193,11 +193,29 @@ const en = {
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
 	copyAnswer: 'Copy answer',
+
+	// Theme picker (Material You dynamic colour).
+	theme: 'Theme',
+	themePresets: 'Colour',
+	themeBrand: 'Brand colour',
+	themeBlue: 'Blue',
+	themeTeal: 'Teal',
+	themeGreen: 'Green',
+	themeAmber: 'Amber',
+	themeOrange: 'Orange',
+	themeRose: 'Rose',
+	themeViolet: 'Violet',
+	themeCustom: 'Custom colour',
+	themeAppearance: 'Appearance',
+	themeLight: 'Light',
+	themeDark: 'Dark',
+	themeSystem: 'System',
 } as const
 
-type Key = keyof typeof en
+/** I18nKey names one string of the dictionary. */
+export type I18nKey = keyof typeof en
 
-const es: Partial<Record<Key, string>> = {
+const es: Partial<Record<I18nKey, string>> = {
 	footer: 'Cifrado en tu navegador',
 	language: 'Idioma',
 
@@ -392,6 +410,23 @@ const es: Partial<Record<Key, string>> = {
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
 	answerTitle: 'Aquí tienes tu respuesta',
 	copyAnswer: 'Copiar respuesta',
+
+	// Theme picker (Material You dynamic colour).
+	theme: 'Tema',
+	themePresets: 'Color',
+	themeBrand: 'Color de marca',
+	themeBlue: 'Azul',
+	themeTeal: 'Turquesa',
+	themeGreen: 'Verde',
+	themeAmber: 'Ámbar',
+	themeOrange: 'Naranja',
+	themeRose: 'Rosa',
+	themeViolet: 'Violeta',
+	themeCustom: 'Color propio',
+	themeAppearance: 'Apariencia',
+	themeLight: 'Claro',
+	themeDark: 'Oscuro',
+	themeSystem: 'Sistema',
 }
 
 export type Lang = 'en' | 'es'
@@ -423,7 +458,7 @@ export function setLang(lang: Lang): void {
 
 /** t returns the string for key in the current language, filling {name} slots. */
 export function t(
-	key: Key,
+	key: I18nKey,
 	vars: Record<string, string | number> = {},
 ): string {
 	const table = i18n.lang === 'es' ? es : {}

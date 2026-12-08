@@ -111,20 +111,38 @@ test('one screenshot set per direction and scheme', async ({ browser }) => {
 	}
 })
 
-/** brandOf reads the colour `var(--brand)` resolves to on the page. */
-function brandOf(page: Page): Promise<string> {
+/** painted reads what the page actually paints: the page background, the
+ * wash or glow over it, and the hairline of the card. */
+function painted(page: Page): Promise<string> {
 	return page.evaluate(() => {
-		const probe = document.createElement('span')
-		probe.style.cssText =
-			'position:absolute;width:1px;height:1px;background:var(--brand)'
-		document.body.appendChild(probe)
-		const colour = getComputedStyle(probe).backgroundColor
-		probe.remove()
-		return colour
+		const html = getComputedStyle(document.documentElement)
+		const card = document.querySelector('.card')
+		const border = card ? getComputedStyle(card).borderColor : ''
+		return [html.backgroundColor, html.backgroundImage, border].join('|')
 	})
 }
 
-test('branding recolours every direction', async ({ page }) => {
+/** seededTheme stores a theme choice before the app loads, the same value the
+ * picker writes, and waits for the palette to land. */
+async function seededTheme(page: Page, seed: string): Promise<void> {
+	await page.addInitScript(
+		(value) => {
+			localStorage.setItem('sealbox.theme', value)
+		},
+		JSON.stringify({ seed, mode: 'light' }),
+	)
+	await expect
+		.poll(() =>
+			page.evaluate(() =>
+				getComputedStyle(document.documentElement)
+					.getPropertyValue('--theme-seed')
+					.trim(),
+			),
+		)
+		.toBe(seed.toLowerCase())
+}
+
+test('every direction paints with the theme palette', async ({ page }) => {
 	test.setTimeout(120_000)
 	test.skip(
 		process.env.SEALBOX_SCREENSHOTS !== '1',
@@ -133,37 +151,28 @@ test('branding recolours every direction', async ({ page }) => {
 
 	for (const direction of DIRECTIONS) {
 		await page.goto(`/?direction=${direction}`)
-		await expect(
-			page.getByRole('heading', { name: 'Share a secret' }),
-		).toBeVisible()
+		await seededTheme(page, '#2e7d32')
+		const green = await painted(page)
+		const greenAccent = await page.evaluate(() =>
+			getComputedStyle(document.documentElement)
+				.getPropertyValue('--aurora-accent')
+				.trim(),
+		)
 
-		// A disabled button is painted with the muted surface, so type a
-		// secret first: this reads the live primary colour. Buttons animate
-		// their colour, so every read is polled until it settles.
-		await page.getByLabel('Secret', { exact: true }).fill('brand check')
-		const primary = page.getByRole('button', { name: 'Create link' })
-		await expect(primary).toBeEnabled()
-		const colour = () =>
-			primary.evaluate((el) => getComputedStyle(el).backgroundColor)
+		await seededTheme(page, '#7b1fa2')
+		const purple = await painted(page)
+		const purpleAccent = await page.evaluate(() =>
+			getComputedStyle(document.documentElement)
+				.getPropertyValue('--aurora-accent')
+				.trim(),
+		)
 
-		// The direction paints the primary action with the brand itself.
-		await expect
-			.poll(colour, {
-				message: `direction ${direction} paints the primary action with --brand`,
-			})
-			.toBe(await brandOf(page))
-		const before = await colour()
-
-		// Brand CSS and SEALBOX_BRAND_* both work by overriding --brand on
-		// :root; a mounted stylesheet does exactly this.
-		await page.addStyleTag({
-			content: ':root { --brand: oklch(0.52 0.19 145); }',
-		})
-		await expect
-			.poll(colour, {
-				message: `direction ${direction} follows a branded accent`,
-			})
-			.toBe(await brandOf(page))
-		expect(await colour()).not.toBe(before)
+		expect(greenAccent, `${direction} follows the theme accent`).not.toBe(
+			purpleAccent,
+		)
+		expect(
+			green,
+			`direction ${direction} repaints when the theme seed changes`,
+		).not.toBe(purple)
 	}
 })

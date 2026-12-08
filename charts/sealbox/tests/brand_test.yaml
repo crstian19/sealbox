@@ -18,6 +18,10 @@ tests:
       - notExists:
           path: data.SEALBOX_BRAND_LOGO
         template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_THEME_PICKER
+          value: "true"
+        template: configmap.yaml
       - notContains:
           path: spec.template.spec.volumes
           content:
@@ -43,6 +47,15 @@ tests:
       - equal:
           path: data.SEALBOX_FOOTER_LINKS
           value: Acme|https://acme.example,Docs|https://docs.example
+        template: configmap.yaml
+
+  - it: hides the theme picker when the operator fixes the palette
+    set:
+      brand.themePicker: false
+    asserts:
+      - equal:
+          path: data.SEALBOX_THEME_PICKER
+          value: "false"
         template: configmap.yaml
 
   - it: points the brand files at the mounted ConfigMap

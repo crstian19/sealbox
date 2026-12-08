@@ -192,6 +192,40 @@ a {
 	color: var(--brand);
 	text-underline-offset: 3px;
 }
+/* An aurora key the form gates: `inert` keeps it out of the tab order and out
+ * of the pointer's way until the form is valid (aurora keys have no disabled
+ * switch of their own). */
+.key-wrap {
+	display: flex;
+	justify-content: center;
+}
+/* A row with a file name and its key: a long name must not push the key past
+ * the card (the key measures its own width). */
+.file .px,
+.file .tray,
+.file .key {
+	max-width: 100%;
+}
+.key-wrap[aria-disabled="true"] {
+	opacity: 0.55;
+}
+
+/* A navigation that reads as an action but stays a link: aurora keys run
+ * actions, they never navigate. */
+.cta {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 44px;
+	color: var(--brand);
+	font-weight: 600;
+	text-decoration: none;
+}
+@media (hover: hover) {
+	.cta:hover {
+		text-decoration: underline;
+	}
+}
 
 /* Preflight already inherits the font and colour of a control; only the
  * caret needs the brand colour. daisyUI keeps ownership of the rest. */
@@ -297,58 +331,25 @@ textarea {
 	border-radius: var(--radius-sm);
 	font-size: 14px;
 }
-/*
- * Buttons are aurora keys (ActionButton, ProgressButton, ConfirmSheet,
- * HoldToConfirm, CopyButton). The page only owns where a key sits, whether a
- * primary one takes the brand colour, and the disabled look: aurora's
- * ProgressButton has no disabled state of its own, so lib/keys.ts sets the
- * attribute and these rules say what it means.
- */
-.key-row {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: center;
-	gap: 10px;
-}
-.key-primary {
-	--aurora-fill: var(--brand);
-	--aurora-fill-hover: var(--brand-hover);
-	--aurora-ink: var(--brand-contrast);
-	--aurora-edge: var(--brand);
-}
-/* A row with a file name and its key: a long name must not push the key past
- * the card (the key measures its own width). */
-.file .px,
-.file .tray,
-.file .key {
-	max-width: 100%;
-}
-/* A disabled key goes back to the muted surface: at full brand colour with a
- * veil of opacity it reads as a dead control with unreadable text. */
-.key-row .key:disabled {
-	--fill: var(--surface-sunken);
-	--fill-hover: var(--surface-sunken);
-	color: var(--text-faint);
-	cursor: not-allowed;
-}
-/* A link that acts like a button stays a link: aurora has no anchor key. */
-.link-action {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 6px;
+.btn {
 	min-height: 44px;
-	padding: 8px 2px;
-	font-size: 14px;
 	font-weight: 600;
-	color: var(--brand);
 	text-decoration: none;
 }
-@media (hover: hover) {
-	.link-action:hover {
-		text-decoration: underline;
-	}
+.btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+/* A disabled primary keeps a readable label: brand at 55% opacity leaves
+ * grey on grey. */
+.btn-primary:disabled {
+	background: var(--surface-sunken);
+	border-color: var(--line);
+	color: var(--text-muted);
+	opacity: 1;
+}
+.btn:active:not(:disabled) {
+	transform: translateY(1px);
 }
 .rule {
 	height: 1px;

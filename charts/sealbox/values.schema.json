@@ -146,6 +146,7 @@
       "properties": {
         "name": { "type": "string", "maxLength": 40, "pattern": "^(\\S|\\S.*\\S)?$" },
         "defaultLang": { "type": "string", "enum": ["en", "es"] },
+        "themePicker": { "type": "boolean" },
         "footerLinks": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[^|]+\\|https://.+" } },
         "existingConfigMap": { "type": "string" },
         "logoKey": { "type": "string" },

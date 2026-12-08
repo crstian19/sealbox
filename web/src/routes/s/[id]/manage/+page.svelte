@@ -1,6 +1,7 @@
 <script lang="ts">
-import { ActionButton, ConfirmSheet } from '@crstian/aurora-ui'
+import { ConfirmSheet } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
@@ -60,9 +61,6 @@ async function refresh(): Promise<boolean> {
 	await load()
 	return !gone && error === ''
 }
-
-// The refresh key shows its own feedback: idle, saving, a short 'Updated'
-// or a 'Refresh failed' with a retry next to it.
 
 /** doBurn deletes the secret; it runs only after the ConfirmSheet hold
  * completed, so a stray click can never burn by accident. */
@@ -133,7 +131,7 @@ let canBurn = $derived(
 	<section class="card flow appear" aria-labelledby="gone-title">
 		<h1 id="gone-title">{t('goneTitle')}</h1>
 		<p class="lead">{t('manageGone')}</p>
-		<a class="link-action" href="/">{t('createTitle')}</a>
+		<a class="cta" href="/">{t('createTitle')}</a>
 	</section>
 {:else if loading && !status}
 	<section class="card loading appear" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>
@@ -155,16 +153,14 @@ let canBurn = $derived(
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		<div class="actions">
-			<div class="key-row">
-				<ActionButton
-					label={t('refresh')}
-					savingLabel={t('checking')}
-					savedLabel={t('refreshSaved')}
-					failedLabel={t('refreshFailed')}
-					retryLabel={t('tryAgain')}
-					onrun={refresh}
-				/>
-			</div>
+			<ActionKey
+				label={t('refresh')}
+				savingLabel={t('checking')}
+				savedLabel={t('refreshSaved')}
+				failedLabel={t('refreshFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={refresh}
+			/>
 			{#if canBurn}
 				<ConfirmSheet
 					label={t('deleteNow')}
@@ -258,10 +254,5 @@ let canBurn = $derived(
 		gap: 12px;
 		flex-wrap: wrap;
 		align-items: center;
-	}
-	@media (max-width: 480px) {
-		.actions > .key-row {
-			width: 100%;
-		}
 	}
 </style>
