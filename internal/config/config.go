@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -215,6 +216,10 @@ type Config struct {
 	Brand BrandConfig
 }
 
+// brandLangs lists the interface languages the web UI ships, one per
+// dictionary in web/src/lib/i18n. SEALBOX_DEFAULT_LANG accepts these codes.
+var brandLangs = []string{"en", "es", "fr", "de", "pt"}
+
 // BrandConfig holds the instance branding.
 // A company brands its sealbox by configuration only; the sealbox mark in the
 // footer stays visible always.
@@ -239,8 +244,9 @@ type BrandConfig struct {
 	// at startup from the SEALBOX_BRAND_CSS path. It may override the --brand*
 	// custom properties. Empty means no extra CSS.
 	CSS []byte
-	// DefaultLang is the instance default language: "en" or "es" (default
-	// "en"), from SEALBOX_DEFAULT_LANG.
+	// DefaultLang is the instance default language: one of the language codes
+	// the web UI ships (en, es, fr, de, pt; default "en"), from
+	// SEALBOX_DEFAULT_LANG.
 	DefaultLang string
 	// FooterLinks are the instance footer links (at most 5, https only;
 	// http is allowed only with Dev), from SEALBOX_FOOTER_LINKS.
@@ -867,8 +873,8 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 	}
 
 	if v := getenv("SEALBOX_DEFAULT_LANG"); v != "" {
-		if v != "en" && v != "es" {
-			return fmt.Errorf("SEALBOX_DEFAULT_LANG %q: want en or es", v)
+		if !slices.Contains(brandLangs, v) {
+			return fmt.Errorf("SEALBOX_DEFAULT_LANG %q: want one of %s", v, strings.Join(brandLangs, ", "))
 		}
 		b.DefaultLang = v
 	}
