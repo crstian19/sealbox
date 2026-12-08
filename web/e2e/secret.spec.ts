@@ -105,10 +105,44 @@ test('manage link shows the status and deletes the secret', async ({
 	).toBeVisible()
 })
 
-test('Spanish interface', async ({ page }) => {
-	await page.goto('/')
-	await page.getByLabel('Language').selectOption('es')
-	await expect(
-		page.getByRole('heading', { name: 'Comparte un secreto' }),
-	).toBeVisible()
+test.describe('interface languages', () => {
+	// expiries holds the option labels duration() must produce: 1 hour,
+	// 4 hours, 1 day, 3 days, 1 week. views holds the plural forms for
+	// 1, 2, 3, 5 and 10 openings.
+	const languages = [
+		{
+			code: 'es',
+			heading: 'Comparte un secreto',
+			expiries: ['1 hora', '4 horas', '1 día', '3 días', '1 semana'],
+			views: ['1 vez', '2 veces', '3 veces', '5 veces', '10 veces'],
+		},
+		{
+			code: 'fr',
+			heading: 'Partagez un secret',
+			expiries: ['1 heure', '4 heures', '1 jour', '3 jours', '1 semaine'],
+			views: ['1 fois', '2 fois', '3 fois', '5 fois', '10 fois'],
+		},
+		{
+			code: 'de',
+			heading: 'Geheimnis teilen',
+			expiries: ['1 Stunde', '4 Stunden', '1 Tag', '3 Tage', '1 Woche'],
+			views: ['1 Mal', '2 Mal', '3 Mal', '5 Mal', '10 Mal'],
+		},
+		{
+			code: 'pt',
+			heading: 'Partilhar um segredo',
+			expiries: ['1 hora', '4 horas', '1 dia', '3 dias', '1 semana'],
+			views: ['1 vez', '2 vezes', '3 vezes', '5 vezes', '10 vezes'],
+		},
+	]
+
+	for (const { code, heading, expiries, views } of languages) {
+		test(`${code} interface`, async ({ page }) => {
+			await page.goto('/')
+			await page.getByLabel('Language').selectOption(code)
+			await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+			await expect(page.locator('#expiry option')).toHaveText(expiries)
+			await expect(page.locator('#views option')).toHaveText(views)
+		})
+	}
 })

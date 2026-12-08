@@ -1,0 +1,181 @@
+// Spanish (Spain). Typed against en, so a missing key is a type error.
+
+import type { en } from './en'
+
+export const es: Record<keyof typeof en, string> = {
+	appName: 'sealbox',
+	footer: 'Cifrado en tu navegador',
+	language: 'Idioma',
+
+	createTitle: 'Comparte un secreto',
+	createLead:
+		'El enlace sirve las veces que elijas y después el secreto se borra. Se cifra antes de salir de esta página.',
+	secretLabel: 'Secreto',
+	secretPlaceholder: 'Pega una contraseña, una clave, una nota…',
+	expiresLabel: 'Caduca en',
+	viewsLabel: 'Se puede abrir',
+	passwordLabel: 'Contraseña',
+	passwordOptional: 'opcional',
+	passwordHint:
+		'Quien lo reciba también la necesitará. Envíasela por otra vía.',
+	createButton: 'Crear enlace',
+	shortcut: 'o pulsa {keys}',
+	creating: 'Cifrando…',
+	tooLong: 'El secreto es demasiado largo. El límite es de {n} caracteres.',
+	createFailed:
+		'No se pudo crear el secreto. Inténtalo de nuevo en un momento.',
+	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',
+	attachLabel: 'Adjuntar archivos',
+	attachButton: 'Añadir archivos',
+	attachDrop: 'Suelta los archivos aquí',
+	attachHint: 'Hasta {count} archivos, {maxSize} cada uno. Total {maxTotal}.',
+	attachRemove: 'Quitar {name}',
+	fileTooBig: '{name} es demasiado grande. El límite es {size}.',
+	fileTooMany: 'Demasiados archivos. El límite es {count}.',
+	totalTooBig: 'El tamaño total supera el límite. Quita algunos archivos.',
+	fileReadFailed: 'No se pudo leer el archivo. Inténtalo de nuevo.',
+	uploadFailed: 'No se pudieron subir los archivos. No se ha compartido nada.',
+	updating: 'Cifrando archivos…',
+	fileDone: '{name}: {done} de {total}',
+	uploadingFile: 'Subiendo {name}…',
+	uploadDone: 'Subido',
+	fileError: 'Algo ha fallado con los archivos.',
+	filesRevealed: 'Tus archivos',
+	downloadFile: 'Descargar {name}',
+	downloading: 'Descargando…',
+	downloadDone: 'Descargado',
+	downloadFailed: 'La descarga ha fallado. Inténtalo de nuevo.',
+	fileSaving: 'Guardando {name}…',
+	fileSaved: 'Guardado',
+	fileSaveFailed: 'No se pudo guardar {name}.',
+
+	hour: '1 hora',
+	hours: '{n} horas',
+	day: '1 día',
+	days: '{n} días',
+	week: '1 semana',
+	once: '1 vez',
+	times: '{n} veces',
+
+	readyTitle: 'Tu enlace está listo',
+	readyLead:
+		'Cualquiera con este enlace puede abrir el secreto {views}. Caduca {when}.',
+	readyOnce: 'una vez',
+	readyTimes: '{n} veces',
+	copy: 'Copiar',
+	copied: 'Copiado',
+	copyLink: 'Enlace',
+	splitTitle: 'Envía el enlace y la clave por separado',
+	splitLead:
+		'Más seguro: manda cada uno por un canal distinto, por ejemplo el enlace por correo y la clave por chat.',
+	linkNoKey: 'Enlace sin clave',
+	keyOnly: 'Clave',
+	manageTitle: 'Enlace de gestión',
+	manageLead:
+		'Guarda este enlace privado para ver si se ha leído o para borrarlo. Solo se muestra una vez.',
+	newSecret: 'Compartir otro secreto',
+
+	revealTitle: 'Alguien ha compartido un secreto contigo',
+	revealLead:
+		'Se puede abrir {views}. Al revelarlo puede desaparecer para siempre, así que cópialo en un lugar seguro.',
+	revealOnceLeft: 'una vez más',
+	revealTimesLeft: '{n} veces más',
+	revealButton: 'Revelar secreto',
+	tooLargeNoFSA:
+		'Estos archivos son demasiado grandes para abrirlos en este navegador. Usa Chrome, Edge u otro navegador Chromium de escritorio o Android.',
+	revealing: 'Descifrando…',
+	passwordNeeded: 'Este secreto está protegido con contraseña.',
+	passwordWrong: 'Esa contraseña no ha funcionado. Revísala y vuelve a probar.',
+	keyNeeded:
+		'Escribe la clave que te han enviado por separado para abrir este secreto.',
+	keyLabel: 'Clave',
+	keyPlaceholder: '43 caracteres',
+	keyContinue: 'Continuar',
+	keyInvalid: 'Eso no parece una clave de sealbox. Tiene 43 caracteres.',
+	secretRevealed: 'Aquí tienes tu secreto',
+	revealedGone: 'Era la última vista: el secreto se ha borrado del servidor.',
+	revealedLeftOne: 'Se puede abrir una vez más hasta que caduque.',
+	revealedLeft: 'Se puede abrir {n} veces más hasta que caduque.',
+	copySecret: 'Copiar secreto',
+	goneTitle: 'Este secreto no está disponible',
+	goneLead:
+		'Puede que ya se haya abierto, haya caducado o se haya borrado, o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
+	checking: 'Comprobando el enlace…',
+
+	// Login UI
+	signInTitle: 'Inicia sesión para crear un secreto',
+	signInLead:
+		'Inicia sesión con tu cuenta de empresa para crear un secreto. Abrir un secreto nunca necesita cuenta.',
+	signInButton: 'Iniciar sesión',
+	signInGitHub: 'Iniciar sesión con GitHub',
+	signOut: 'Cerrar sesión',
+	sessionExpired:
+		'Tu sesión ha caducado. Vuelve a iniciar sesión para crear el secreto.',
+
+	manageHeading: 'Estado del secreto',
+	stateReady: 'Aún sin abrir',
+	stateRead: 'Abierto',
+	stateReadGone: 'Abierto · borrado del servidor',
+	charsLeft: 'Quedan {n} caracteres',
+	statePending: 'Creándose',
+	stateBurned: 'Borrado',
+	stateExpired: 'Caducado',
+	viewsLeft: 'Vistas restantes',
+	created: 'Creado',
+	expires: 'Caduca',
+	firstOpened: 'Abierto por primera vez',
+	deletedAt: 'Borrado',
+	never: 'Todavía no',
+	deleteNow: 'Borrar el secreto ahora',
+	deleteConfirm: '¿Borrarlo? El enlace dejará de funcionar para todos.',
+	deleteYes: 'Sí, borrarlo',
+	cancel: 'Cancelar',
+	deleted: 'El secreto se ha borrado.',
+	manageGone: 'Este enlace de gestión ya no es válido o está incompleto.',
+	refresh: 'Actualizar',
+
+	requestInstead: 'Pedir un secreto',
+	shareInstead: 'Compartir un secreto',
+	requestTitle: 'Pide un secreto',
+	requestLead:
+		'Recibes un enlace para enviar a quien tenga el secreto. La respuesta llega una vez y solo se abre con un enlace privado que tú guardas.',
+	createRequestButton: 'Crear petición',
+	requestTtlTitle: '¿Cuánto tiempo sigue abierta la petición?',
+	requestTtlLead: 'Pasado este tiempo ya nadie puede responder.',
+	requestTtlButton: 'Crear los enlaces',
+	requestFailed:
+		'No se pudo crear la petición. Inténtalo de nuevo en un momento.',
+	requestReadyTitle: 'Tus enlaces de petición están listos',
+	requestReadyLead:
+		'Dos enlaces: el público para enviar y el privado para guardar.',
+	copyPublicLink: 'Enlace público',
+	publicLinkLead:
+		'Envía este enlace a quien tenga el secreto. Cualquiera con él puede responderte una vez.',
+	copyPrivateLink: 'Enlace privado',
+	privateLinkLead:
+		'Este enlace es la única forma de abrir la respuesta más tarde y no se guarda en ningún sitio. Guárdalo en un lugar seguro.',
+	respondTitle: 'Alguien te ha pedido un secreto',
+	respondLead:
+		'Escribe abajo lo que necesita. Solo la persona que lo pidió puede abrirlo.',
+	respondButton: 'Enviar respuesta',
+	respondFailed:
+		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',
+	keyMismatchTitle: 'Este enlace no coincide con la petición',
+	keyMismatchLead:
+		'Algo ha modificado el enlace al llegar aquí. No se ha enviado nada. No lo uses: pide uno nuevo.',
+	sentTitle: 'Enviada',
+	sentLead:
+		'Solo la persona que lo pidió puede leerlo. Se borra cuando la abra una vez.',
+	tryAgain: 'Reintentar',
+	openTitle: 'Alguien ha respondido a tu petición',
+	openLead: 'La respuesta se puede abrir una vez y se borra justo después.',
+	openButton: 'Revelar respuesta',
+	openGoneTitle: 'Esta respuesta no está disponible',
+	openGoneLead:
+		'Puede que aún no la hayan respondido, que ya se haya abierto o que la petición haya caducado.',
+	brokenTitle: 'Este enlace privado no es válido',
+	brokenLead:
+		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
+	answerTitle: 'Aquí tienes tu respuesta',
+	copyAnswer: 'Copiar respuesta',
+}

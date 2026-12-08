@@ -3,7 +3,7 @@ import '../app.css'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
 import Icon from '#lib/Icon.svelte'
-import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
+import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
 
 let { children } = $props()
@@ -60,8 +60,9 @@ let auth = $derived.by(() => getMe())
 			<label class="lang">
 				<span class="sr-only">{t('language')}</span>
 				<select value={i18n.lang} onchange={(e) => setLang(e.currentTarget.value as Lang)}>
-					<option value="en">English</option>
-					<option value="es">Español</option>
+					{#each LANGS as lang (lang.code)}
+						<option value={lang.code}>{lang.label}</option>
+					{/each}
 				</select>
 			</label>
 		</div>
