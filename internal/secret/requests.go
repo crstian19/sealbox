@@ -242,19 +242,22 @@ type requestReserveOutput struct {
 }
 
 // reserve handles POST /api/requests: one create limit per IP and one
-// concurrent pending slot per IP, like secret creation (§9).
+// concurrent pending slot per IP, like secret creation (§9). An exempt
+// network skips both.
 func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestReserveOutput, error) {
-	ip := ratelimit.IPKey(ipFromCtx(ctx))
-	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), h.rlCfg.CreatePerIP, time.Hour); err != nil {
-		return nil, err
-	}
-	if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
-		ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
-		if err != nil {
-			return nil, storeError(err)
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		ip := ratelimit.IPKey(ipFromCtx(ctx))
+		if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), h.rlCfg.CreatePerIP, time.Hour); err != nil {
+			return nil, err
 		}
-		if !ok {
-			return nil, rateLimitError(retry)
+		if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
+			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			if !ok {
+				return nil, rateLimitError(retry)
+			}
 		}
 	}
 
@@ -438,12 +441,15 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 		return nil, err
 	}
 
-	// Per-(token, IP) read limit (§9), then the failed-attempt counter that
-	// only counts failures. Both keys use hashes, never raw ids or tokens.
-	if err := allowLimit(ctx, h.rl,
-		ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx))),
-		h.rlCfg.ReadPerMinute, time.Minute); err != nil {
-		return nil, err
+	// Per-(token, IP) read limit (§9), skipped for an exempt network, then the
+	// failed-attempt counter that only counts failures. Both keys use hashes,
+	// never raw ids or tokens.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		if err := allowLimit(ctx, h.rl,
+			ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx))),
+			h.rlCfg.ReadPerMinute, time.Minute); err != nil {
+			return nil, err
+		}
 	}
 	ipKey, idKey := h.failedKeys(ctx, id, "read")
 	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {

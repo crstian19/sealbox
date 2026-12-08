@@ -21,6 +21,8 @@ const en = {
 	creating: 'Encrypting…',
 	tooLong: 'This secret is too long. The limit is {n} characters.',
 	createFailed: 'The secret could not be created. Try again in a moment.',
+	createRestricted:
+		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',
 	attachLabel: 'Attach files',
 	attachButton: 'Add files',
@@ -197,6 +199,8 @@ const es: Partial<Record<Key, string>> = {
 	tooLong: 'El secreto es demasiado largo. El límite es de {n} caracteres.',
 	createFailed:
 		'No se pudo crear el secreto. Inténtalo de nuevo en un momento.',
+	createRestricted:
+		'Crear secretos está restringido a la red de la empresa en esta instancia.',
 	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',
 	attachLabel: 'Adjuntar archivos',
 	attachButton: 'Añadir archivos',

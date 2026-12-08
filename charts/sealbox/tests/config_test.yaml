@@ -66,6 +66,23 @@ tests:
           path: data.SEALBOX_MAX_FILES
           value: "3"
 
+  - it: leaves the creation allow-list and the exemption list unset by default
+    asserts:
+      - notExists:
+          path: data.SEALBOX_CREATE_ALLOWED_CIDRS
+      - notExists:
+          path: data.SEALBOX_RATELIMIT_EXEMPT_CIDRS
+  - it: renders the creation allow-list and the exemption list
+    set:
+      config.createAllowedCIDRs: ["10.0.0.0/8", "2001:db8:1::/48"]
+      config.rateLimitExemptCIDRs: ["192.168.0.0/16"]
+    asserts:
+      - equal:
+          path: data.SEALBOX_CREATE_ALLOWED_CIDRS
+          value: "10.0.0.0/8,2001:db8:1::/48"
+      - equal:
+          path: data.SEALBOX_RATELIMIT_EXEMPT_CIDRS
+          value: "192.168.0.0/16"
   - it: accepts a compound duration
     set:
       config.defaultExpiry: 1h30m

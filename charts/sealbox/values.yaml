@@ -55,6 +55,15 @@ config:
   # the ingress controller's pod or node range, or every client shares one
   # rate limit bucket (the proxy's address).
   trustedProxies: []
+  # -- CIDRs (or bare IPs) allowed to create a secret or a request. Empty, the
+  # default, lets every client create. Outside these ranges creation answers
+  # 403; reading, responding and managing stay open to everyone. It combines
+  # with auth: both must pass.
+  createAllowedCIDRs: []
+  # -- CIDRs (or bare IPs) that skip the per-IP creation and read rate limits,
+  # for a reverse proxy or a shared NAT range. The failed-attempt counters
+  # still apply. Empty, the default, exempts nobody.
+  rateLimitExemptCIDRs: []
   # -- Per-IP rate limits. Unset keys keep the server defaults.
   rateLimit: {}
     # createPerIP: 30
