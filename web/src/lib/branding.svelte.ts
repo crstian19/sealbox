@@ -1,6 +1,8 @@
 // Runtime branding metadata, loaded from /branding.json at app startup.
 // Falls back to defaults when the server is unreachable.
 
+import { isLang } from './i18n.svelte'
+
 export interface BrandConfig {
 	name: string
 	defaultLang: string
@@ -28,7 +30,7 @@ export async function loadBranding(): Promise<void> {
 		if (typeof data !== 'object' || data === null) return
 		if (typeof data.name === 'string' && data.name)
 			brandingData.name = data.name
-		if (data.defaultLang === 'es' || data.defaultLang === 'en')
+		if (typeof data.defaultLang === 'string' && isLang(data.defaultLang))
 			brandingData.defaultLang = data.defaultLang
 		brandingData.hasLogo = Boolean(data.hasLogo)
 		brandingData.hasFavicon = Boolean(data.hasFavicon)

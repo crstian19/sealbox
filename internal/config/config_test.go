@@ -397,8 +397,40 @@ func TestLoadBrand(t *testing.T) {
 			},
 		},
 		{
-			name:    "default lang invalid is error",
-			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "fr"},
+			name: "default lang fr",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "fr"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.DefaultLang != "fr" {
+					t.Errorf("DefaultLang = %q, want fr", b.DefaultLang)
+				}
+			},
+		},
+		{
+			name: "default lang de",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "de"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.DefaultLang != "de" {
+					t.Errorf("DefaultLang = %q, want de", b.DefaultLang)
+				}
+			},
+		},
+		{
+			name: "default lang pt",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "pt"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.DefaultLang != "pt" {
+					t.Errorf("DefaultLang = %q, want pt", b.DefaultLang)
+				}
+			},
+		},
+		{
+			name:    "default lang unknown is error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "it"},
+			wantErr: true,
+		},
+		{
+			name:    "default lang region tag is error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "pt-BR"},
 			wantErr: true,
 		},
 		{
