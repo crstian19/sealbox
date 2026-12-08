@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { de } from './i18n/de'
 import { en } from './i18n/en'
 import { es } from './i18n/es'
@@ -45,5 +45,19 @@ describe.each(Object.entries(dictionaries))('%s dictionary', (code, dict) => {
 			.filter(([, value]) => value.trim() === '')
 			.map(([key]) => key)
 		expect(blank).toEqual([])
+	})
+})
+
+describe('initial language without navigator.language', () => {
+	it('falls back to English instead of throwing', async () => {
+		// Node and some test runtimes expose a navigator with no language.
+		vi.resetModules()
+		vi.stubGlobal('navigator', {})
+		try {
+			const mod = await import('./i18n.svelte.ts')
+			expect(mod.i18n.lang).toBe('en')
+		} finally {
+			vi.unstubAllGlobals()
+		}
 	})
 })

@@ -37,8 +37,11 @@ function initialLang(): Lang {
 	} catch {
 		// Storage can be blocked; fall through to the browser language.
 	}
+	// Node and some test runtimes expose a navigator without a language.
 	const browser =
-		typeof navigator !== 'undefined' ? navigator.language.toLowerCase() : ''
+		typeof navigator !== 'undefined'
+			? (navigator.language ?? '').toLowerCase()
+			: ''
 	const base = browser.split('-')[0] ?? ''
 	return isLang(base) ? base : 'en'
 }
