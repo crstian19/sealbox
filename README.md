@@ -92,9 +92,19 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` (10× `SEALBOX_FAILED_READS_PER_MINUTE`) | Failed reads allowed per id per minute across every client, so a distributed guesser is bounded without letting one client lock the recipient out. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
 | `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
 | `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps. | `1000` to `10000000`. |
-| `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs. Empty means the header is ignored. |
+| `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs or bare IPs. Empty means the header is ignored. |
 
 The limiter counts in memory on each replica, so the effective limit grows with the replica count.
+
+### Networks
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_CREATE_ALLOWED_CIDRS` | empty | Networks allowed to create a secret or a request. Outside them creation returns `403` and the UI says so; reading, responding, managing and every other route stay open to everyone. Combines with login: both must pass. | Comma-separated CIDRs or bare IPs (IPv4 and IPv6). Empty allows every client. |
+| `SEALBOX_RATELIMIT_EXEMPT_CIDRS` | empty | Networks that skip the per-IP creation and read rate limits, for a reverse proxy or a shared NAT address. The failed-attempt counters still apply, so guessing stays bounded. | Comma-separated CIDRs or bare IPs. Empty exempts nobody. |
+
+Both lists use the same client address as the rate limits, so `SEALBOX_TRUSTED_PROXIES` decides whether
+`X-Forwarded-For` counts. The ranges are never sent to a client and never logged.
 
 ### Files and blob storage
 

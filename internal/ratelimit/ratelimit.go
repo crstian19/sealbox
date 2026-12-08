@@ -280,33 +280,64 @@ func peerIP(r *http.Request) string {
 }
 
 func isTrusted(ip string, trusted []netip.Prefix) bool {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil {
-		return false
-	}
-	addr = addr.Unmap()
-	for _, p := range trusted {
-		if p.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return Contains(trusted, ip)
 }
 
-// ParseTrustedProxies parses a comma-separated list of CIDRs. An invalid
-// entry is an error, so a typo never silently disables or widens trust.
+// ParseTrustedProxies parses a comma-separated list of CIDRs or bare IPs. An
+// invalid entry is an error, so a typo never silently disables or widens
+// trust.
 func ParseTrustedProxies(s string) ([]netip.Prefix, error) {
+	out, err := ParsePrefixes(s)
+	if err != nil {
+		return nil, fmt.Errorf("ratelimit: %w", err)
+	}
+	return out, nil
+}
+
+// ParsePrefixes parses a comma-separated list of CIDR prefixes. IPv4 and IPv6
+// are accepted, and a bare address is read as its single-address prefix (/32
+// or /128). Every prefix is masked, so 10.1.2.3/8 becomes 10.0.0.0/8, and an
+// invalid entry is an error: a typo never silently disables or widens a
+// network rule. An empty or all-empty-entries string yields an empty list.
+func ParsePrefixes(s string) ([]netip.Prefix, error) {
 	var out []netip.Prefix
 	for _, part := range strings.Split(s, ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
 		}
+		if !strings.Contains(part, "/") {
+			addr, err := netip.ParseAddr(part)
+			if err != nil {
+				return nil, fmt.Errorf("invalid CIDR or IP %q: %w", part, err)
+			}
+			addr = addr.Unmap()
+			out = append(out, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
 		p, err := netip.ParsePrefix(part)
 		if err != nil {
-			return nil, fmt.Errorf("ratelimit: invalid CIDR %q: %w", part, err)
+			return nil, fmt.Errorf("invalid CIDR %q: %w", part, err)
 		}
 		out = append(out, p.Masked())
 	}
 	return out, nil
+}
+
+// Contains reports whether the address ip (an IP string, optional port-free)
+// falls inside one of the prefixes. An empty list contains nothing, and an
+// unparsable address is never inside: a caller that gets false errs on the
+// strict side.
+func Contains(prefixes []netip.Prefix, ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }

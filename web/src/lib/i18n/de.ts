@@ -24,6 +24,8 @@ export const de: Record<keyof typeof en, string> = {
 	tooLong: 'Dieses Geheimnis ist zu lang. Das Limit liegt bei {n} Zeichen.',
 	createFailed:
 		'Das Geheimnis konnte nicht erstellt werden. Versuchen Sie es gleich noch einmal.',
+	createRestricted:
+		'Auf dieser Instanz können Geheimnisse nur aus dem Firmennetz erstellt werden.',
 	tooMany: 'Zu viele Anfragen. Versuchen Sie es in {s} Sekunden noch einmal.',
 	attachLabel: 'Dateien anhängen',
 	attachButton: 'Dateien hinzufügen',

@@ -21,6 +21,8 @@ export const en = {
 	creating: 'Encrypting…',
 	tooLong: 'This secret is too long. The limit is {n} characters.',
 	createFailed: 'The secret could not be created. Try again in a moment.',
+	createRestricted:
+		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',
 	attachLabel: 'Attach files',
 	attachButton: 'Add files',

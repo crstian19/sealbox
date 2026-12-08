@@ -41,6 +41,8 @@ The following table lists the configurable parameters.
 | config.maxUploadBytes | int | `134217728` | Maximum total declared padded size per secret in bytes. |
 | config.maxFiles | int | `10` | Maximum declared file count per secret. |
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
+| config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
+| config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
 | config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. |
 | extraEnv | list | `[]` | Extra environment variables for the container. |
 | auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
@@ -181,6 +183,21 @@ kubectl create secret generic seal-auth \
 `auth.publicURL` is required when auth is on: it is the base of the OAuth redirect URI, so it must match the URL the provider is configured with. The pod reads the Secret at startup, so rotate the values and restart the pod to pick a new one.
 
 When `networkPolicy.enabled=true`, the policy allows egress to Valkey and DNS only: add `networkPolicy.extraEgress` rules for the OIDC issuer (discovery and token endpoints) or GitHub.
+
+## Creation networks and rate-limit exemptions
+
+`config.createAllowedCIDRs` restricts creation to a set of networks, e.g. the company office or a VPN range. A client outside them gets `403` and the UI says creation is restricted on this instance. Reading, responding, managing and burning stay open to everyone, so a recipient on a phone outside the office can still open the link. The list combines with `auth.mode`: when both are set, a client must be inside the ranges **and** logged in.
+
+`config.rateLimitExemptCIDRs` lists networks that skip the per-IP creation and read limits. Use it for the reverse proxy's own address or a shared NAT range, where many clients land on one key. The failed-attempt counters are never exempt, so guessing stays bounded.
+
+Both lists use the client address the rate limits use, so `config.trustedProxies` also decides here whether `X-Forwarded-For` counts. Without it every client shares the ingress controller's address, and an allow-list would either refuse everyone or admit everyone.
+
+```yaml
+config:
+  trustedProxies: ["10.42.0.0/16"]
+  createAllowedCIDRs: ["203.0.113.0/24", "2001:db8:1::/48"]
+  rateLimitExemptCIDRs: ["10.42.0.0/16"]
+```
 
 ## Audit log
 

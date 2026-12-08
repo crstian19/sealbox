@@ -80,6 +80,10 @@ type RateLimitConfig struct {
 	PendingTTL                time.Duration
 	// TrustedProxies may set X-Forwarded-For; empty means the TCP peer.
 	TrustedProxies []netip.Prefix
+	// RateLimitExempt lists the client networks that skip the per-IP
+	// creation and read limits (SEALBOX_RATELIMIT_EXEMPT_CIDRS, §9). The
+	// failed-attempt counters are never exempt.
+	RateLimitExempt []netip.Prefix
 }
 
 // Register adds every text-secret endpoint to api, backed by st. Call it
@@ -174,6 +178,15 @@ func WithClientIP(trusted []netip.Prefix) func(http.Handler) http.Handler {
 func ipFromCtx(ctx context.Context) string {
 	ip, _ := ctx.Value(ctxKeyIP{}).(string)
 	return ip
+}
+
+// limitsExempt reports whether the client address skips the per-IP creation
+// and read limits (SEALBOX_RATELIMIT_EXEMPT_CIDRS, §9): a reverse proxy's own
+// address, or an internal subnet whose clients all share one NAT address. The
+// failed-attempt counters and the meta limit are never exempt, so guessing
+// and enumeration stay bounded for every client.
+func limitsExempt(ctx context.Context, exempt []netip.Prefix) bool {
+	return len(exempt) > 0 && ratelimit.Contains(exempt, ipFromCtx(ctx))
 }
 
 type handler struct {
@@ -423,18 +436,21 @@ func (h *handler) allow(ctx context.Context, key string, limit int, window time.
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
 
-	// Per-IP create limit and concurrent pending quota (§9).
-	ip := ratelimit.IPKey(ipFromCtx(ctx))
-	if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), h.rlCfg.CreatePerIP, time.Hour); err != nil {
-		return nil, err
-	}
-	if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
-		ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
-		if err != nil {
-			return nil, storeError(err)
+	// Per-IP create limit and concurrent pending quota (§9). An exempt network
+	// skips both; the failed-read counters still bound it.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		ip := ratelimit.IPKey(ipFromCtx(ctx))
+		if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), h.rlCfg.CreatePerIP, time.Hour); err != nil {
+			return nil, err
 		}
-		if !ok {
-			return nil, rateLimitError(retry)
+		if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
+			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
+			if err != nil {
+				return nil, storeError(err)
+			}
+			if !ok {
+				return nil, rateLimitError(retry)
+			}
 		}
 	}
 
@@ -785,10 +801,13 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 		return nil, storeError(err)
 	}
 
-	// Per-(token, IP) read limit (§9).
-	readKey := ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx)))
-	if err := h.allow(ctx, readKey, h.rlCfg.ReadPerMinute, time.Minute); err != nil {
-		return nil, err
+	// Per-(token, IP) read limit (§9), skipped for an exempt network. The
+	// failed-read counters below still apply.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		readKey := ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx)))
+		if err := h.allow(ctx, readKey, h.rlCfg.ReadPerMinute, time.Minute); err != nil {
+			return nil, err
+		}
 	}
 
 	// Failed reads (§5, §9): two counters, both checked before the store and

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -76,6 +77,10 @@ type Deps struct {
 	// /auth/callback, /auth/logout and /api/v1/me, and guards secret creation
 	// behind a valid session.
 	Auth *auth.Auth
+	// CreateAllowed, when not empty, limits secret and request creation to
+	// clients inside those ranges (SEALBOX_CREATE_ALLOWED_CIDRS, §5). Reads,
+	// responses, management and every other route stay open to everyone.
+	CreateAllowed []netip.Prefix
 	// Auditor records the content-free audit events (§10). Nil records
 	// nothing; the Prometheus counter still counts every event.
 	Auditor audit.Auditor
@@ -158,6 +163,12 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		// the Authorization header and the client IP.
 		api.Use(secret.WithRequest)
 		api.Use(secret.WithClientIP(rlCfg.TrustedProxies))
+
+		// Creation network gate (§5): when SEALBOX_CREATE_ALLOWED_CIDRS is
+		// set, only clients inside those ranges may create. It runs before the
+		// login gate so an outside client is refused without a login, and it
+		// shares the trusted-proxy rules of the rate limits.
+		api.Use(auth.CreateNetworkGuard(dep.CreateAllowed, rlCfg.TrustedProxies))
 
 		hc := huma.DefaultConfig("sealbox", Version)
 		hc.OpenAPIPath = "/openapi"

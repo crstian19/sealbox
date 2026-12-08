@@ -159,6 +159,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		MetaPerMinute:             cfg.RateLimit.MetaPerMinute,
 		PendingTTL:                store.PendingTTL,
 		TrustedProxies:            cfg.RateLimit.TrustedProxies,
+		RateLimitExempt:           cfg.Networks.RateLimitExempt,
 	}
 
 	// Blob store (§6.2): use the configured backend.
@@ -226,6 +227,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		RateLimitConfig: rlCfg,
 		BlobStore:       blobStore,
 		Auth:            authCfg,
+		CreateAllowed:   cfg.Networks.CreateAllowed,
 		Auditor:         auditor,
 	})
 

@@ -27,6 +27,8 @@ export const pt: Record<keyof typeof en, string> = {
 	tooLong: 'Este segredo é demasiado longo. O limite é de {n} caracteres.',
 	createFailed:
 		'Não foi possível criar o segredo. Tente novamente daqui a pouco.',
+	createRestricted:
+		'Nesta instância, só é possível criar segredos a partir da rede da empresa.',
 	tooMany: 'Demasiados pedidos. Tente novamente em {s} segundos.',
 	attachLabel: 'Anexar ficheiros',
 	attachButton: 'Adicionar ficheiros',

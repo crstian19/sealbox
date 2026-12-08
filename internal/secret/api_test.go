@@ -1174,6 +1174,10 @@ func doFrom(h http.Handler, ip, method, path string, body string, headers map[st
 		rd = strings.NewReader(body)
 	}
 	req := httptest.NewRequestWithContext(context.Background(), method, path, rd)
+	// IPv6 peers need the brackets of a dial address.
+	if strings.Contains(ip, ":") {
+		ip = "[" + ip + "]"
+	}
 	req.RemoteAddr = ip + ":40000"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
