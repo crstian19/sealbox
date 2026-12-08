@@ -82,6 +82,7 @@ data:
   # Branding: the files come from brand.existingConfigMap, mounted at
   # sealbox.brand.dir.
   SEALBOX_DEFAULT_LANG: {{ .Values.brand.defaultLang | quote }}
+  SEALBOX_THEME_PICKER: {{ .Values.brand.themePicker | quote }}
   {{- with .Values.brand.name }}
   SEALBOX_BRAND_NAME: {{ . | quote }}
   {{- end }}

@@ -369,7 +369,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &bmap); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil {
+	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true {
 		t.Errorf("branding.json body = %v", bmap)
 	}
 
@@ -405,6 +405,7 @@ func TestBrandRoutes(t *testing.T) {
 			Favicon:     svgData,
 			FaviconType: "image/svg+xml",
 			CSS:         cssData,
+			ThemePicker: true,
 			FooterLinks: []config.FooterLink{
 				{Label: "Acme", URL: "https://acme.example"},
 			},
@@ -420,8 +421,28 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &brandOut); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || !brandOut.HasLogo || !brandOut.HasFavicon || len(brandOut.FooterLinks) != 1 {
+	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
 		t.Errorf("branding.json = %+v", brandOut)
+	}
+
+	// The picker is part of the branding: an operator turns it off with
+	// SEALBOX_THEME_PICKER=false and the UI stops offering other palettes.
+	h3 := New(Deps{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SPA:    spaStub,
+		Store:  store.NewMemory(storetestClock{}),
+		Brand:  config.BrandConfig{Name: "Fixed", DefaultLang: "en", ThemePicker: false},
+	})
+	rec = get(t, h3.Public, "/branding.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("branding.json status = %d, want 200", rec.Code)
+	}
+	var fixedOut brandingJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &fixedOut); err != nil {
+		t.Fatalf("branding.json unmarshal: %v", err)
+	}
+	if fixedOut.ThemePicker {
+		t.Error("branding.json themePicker = true, want false with SEALBOX_THEME_PICKER=false")
 	}
 
 	// Logo: 200, correct type, ETag, nosniff.
