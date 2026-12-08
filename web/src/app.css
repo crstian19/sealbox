@@ -192,9 +192,32 @@ a {
 	color: var(--brand);
 	text-underline-offset: 3px;
 }
-/* A link that wears a daisyUI button keeps the button's own text colour. */
-a.btn {
-	color: var(--btn-fg, inherit);
+/* An aurora key the form gates: `inert` keeps it out of the tab order and out
+ * of the pointer's way until the form is valid (aurora keys have no disabled
+ * switch of their own). */
+.key-wrap {
+	display: flex;
+	justify-content: center;
+}
+.key-wrap[aria-disabled="true"] {
+	opacity: 0.55;
+}
+
+/* A navigation that reads as an action but stays a link: aurora keys run
+ * actions, they never navigate. */
+.cta {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 44px;
+	color: var(--brand);
+	font-weight: 600;
+	text-decoration: none;
+}
+@media (hover: hover) {
+	.cta:hover {
+		text-decoration: underline;
+	}
 }
 
 /* Preflight already inherits the font and colour of a control; only the

@@ -3,6 +3,7 @@
 // panel is a native popover, so Escape, the light dismiss and the top layer
 // come from the platform; the triggers stay ordinary buttons and radios, so
 // the keyboard and a screen reader work without a focus trap.
+import { SegmentedControl } from '@crstian/aurora-ui'
 import { brandingData } from '#lib/branding.svelte.ts'
 import { type I18nKey, t } from '#lib/i18n.svelte.ts'
 import { PRESETS } from '#lib/theme/presets.ts'
@@ -25,13 +26,25 @@ const MODE_LABELS: Record<ThemeMode, I18nKey> = {
 
 /** seedValue is the colour input value: the chosen seed or the brand one. */
 let seedValue = $derived(activeSeed())
+/** open follows the native popover: aurora's controls measure their own
+ * pixels on mount, and inside a closed popover every measurement is zero. */
+let open = $state(false)
+
+/** modeOptions and modeIndex drive aurora's SegmentedControl. */
+const modeOptions = $derived(MODES.map((mode) => t(MODE_LABELS[mode])))
+const modeIndex = $derived(MODES.indexOf(theme.mode))
+/** chooseMode maps the segmented row back to the stored mode. */
+function chooseMode(index: number): void {
+	const mode = MODES[index]
+	if (mode) setThemeMode(mode)
+}
 </script>
 
 {#if brandingData.themePicker}
 	<div class="picker">
 		<button
 			type="button"
-			class="btn btn-ghost btn-sm trigger"
+			class="trigger"
 			popovertarget={PANEL_ID}
 			aria-label={t('theme')}
 			title={t('theme')}
@@ -43,10 +56,13 @@ let seedValue = $derived(activeSeed())
 		<div
 			id={PANEL_ID}
 			popover="auto"
+			role="dialog"
+			ontoggle={(event) => (open = event.newState === 'open')}
 			class="panel"
 			aria-label={t('theme')}
 			data-testid="theme-panel"
 		>
+			{#if open}
 			<div class="group">
 				<p class="group-label" id="theme-presets-label">
 					{t('themePresets')}
@@ -77,24 +93,16 @@ let seedValue = $derived(activeSeed())
 				/>
 			</label>
 
-			<fieldset class="group modes">
-				<legend class="group-label">{t('themeAppearance')}</legend>
-				<div class="mode-row">
-					{#each MODES as mode (mode)}
-						<label class="mode">
-							<input
-								type="radio"
-								name="theme-mode"
-								value={mode}
-								checked={theme.mode === mode}
-								data-testid="theme-mode-{mode}"
-								onchange={() => setThemeMode(mode)}
-							/>
-							<span>{t(MODE_LABELS[mode])}</span>
-						</label>
-					{/each}
-				</div>
-			</fieldset>
+			<div class="group">
+				<p class="group-label">{t('themeAppearance')}</p>
+				<SegmentedControl
+					options={modeOptions}
+					selected={modeIndex}
+					label={t('themeAppearance')}
+					onchange={chooseMode}
+				/>
+			</div>
+			{/if}
 		</div>
 	</div>
 {/if}
@@ -104,10 +112,28 @@ let seedValue = $derived(activeSeed())
 		display: inline-flex;
 		align-items: center;
 	}
+	/* aurora ships no custom-content popover trigger, so the key that opens
+	 * the panel is a plain button on the app tokens, not a daisy one. */
 	.trigger {
-		min-height: 44px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
 		min-width: 36px;
+		min-height: 44px;
 		padding: 0 8px;
+		border: 0;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		cursor: pointer;
+	}
+	@media (hover: hover) {
+		.trigger:hover {
+			background: var(--surface-sunken);
+		}
+	}
+	.trigger:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
 	}
 	.dot {
 		width: 18px;
@@ -213,44 +239,8 @@ let seedValue = $derived(activeSeed())
 		background: var(--surface);
 		cursor: pointer;
 	}
-	.modes {
-		margin-top: 14px;
-	}
-	.mode-row {
-		display: grid;
-		grid-template-columns: repeat(3, 1fr);
-		gap: 4px;
-		padding: 3px;
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
-	}
-	.mode {
-		position: relative;
-		display: flex;
-	}
-	.mode input {
-		position: absolute;
-		inset: 0;
-		margin: 0;
-		opacity: 0;
-		cursor: pointer;
-	}
-	.mode span {
-		width: 100%;
-		padding: 7px 4px;
-		border-radius: 8px;
-		text-align: center;
-		font-size: 13px;
-		color: var(--text-muted);
-	}
-	.mode input:checked + span {
-		background: var(--surface);
-		color: var(--text);
-		box-shadow: inset 0 0 0 1px var(--line);
-	}
-	.mode input:focus-visible + span {
-		outline: 2px solid var(--brand);
-		outline-offset: 2px;
+	.group + .group {
+		margin-top: 16px;
 	}
 	@media (max-width: 639px) {
 		.panel {

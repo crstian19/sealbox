@@ -1,10 +1,14 @@
 <!-- Sign-in card: used on the create page when auth is on but the user is not logged in. -->
 <script lang="ts">
+import { ActionButton } from '@crstian/aurora-ui'
 import { signIn } from '#lib/auth.svelte.ts'
-import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 
 let { authMode }: { authMode: string } = $props()
+
+let label = $derived(
+	authMode === 'github' ? t('signInGitHub') : t('signInButton'),
+)
 
 function onClick(): void {
 	signIn('/')
@@ -17,8 +21,20 @@ function onClick(): void {
 		<p class="lead">{t('signInLead')}</p>
 	</div>
 
-	<button class="btn btn-primary btn-block" type="button" onclick={onClick}>
-		<Icon name="shield" />
-		{authMode === 'github' ? t('signInGitHub') : t('signInButton')}
-	</button>
+	<div class="actions">
+		<ActionButton
+			{label}
+			savingLabel={label}
+			savedLabel={label}
+			failedLabel={label}
+			onrun={onClick}
+		/>
+	</div>
 </section>
+
+<style>
+	.actions {
+		display: flex;
+		justify-content: center;
+	}
+</style>

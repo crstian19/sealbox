@@ -33,14 +33,18 @@ test('applies the brand colour with no picker', async ({ page }) => {
 	await expect.poll(() => token(page, '--theme-seed')).not.toBe('#4e56d3')
 	await expect.poll(() => token(page, '--theme-seed')).toMatch(/^#[0-9a-f]{6}$/)
 
-	const background = await page
-		.locator('.btn-primary')
-		.first()
-		.evaluate((element) => getComputedStyle(element).backgroundColor)
-	const [r, g, b] = (background.match(/\d+/g) ?? []).map(Number)
+	// The aurora keys are themed from the same palette, so the accent they
+	// light up with is the green the brand stylesheet asked for.
+	const accent = await token(page, '--aurora-accent')
+	expect(accent).toMatch(/^#[0-9a-f]{6}$/)
+	const [r, g, b] = [1, 3, 5].map((i) =>
+		Number.parseInt(accent.slice(i, i + 2), 16),
+	)
 	expect(
 		g,
-		`primary button ${background} follows the green brand`,
+		`--aurora-accent ${accent} follows the green brand`,
 	).toBeGreaterThan(r ?? 0)
 	expect(g).toBeGreaterThan(b ?? 0)
+	// The create key is there and usable: only the picker is gone.
+	await expect(page.getByRole('button', { name: 'Create link' })).toBeVisible()
 })

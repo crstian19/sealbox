@@ -1,6 +1,7 @@
 <script lang="ts">
 import { ConfirmSheet } from '@crstian/aurora-ui'
-import { onDestroy, onMount } from 'svelte'
+import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
@@ -60,22 +61,6 @@ async function refresh(): Promise<boolean> {
 	await load()
 	return !gone && error === ''
 }
-
-// The refresh button shows its own feedback (like the old ActionButton):
-// idle, saving, a short 'Updated' or a 'Refresh failed' until the next try.
-let refreshState = $state<'idle' | 'saving' | 'saved' | 'failed'>('idle')
-let refreshTimer: ReturnType<typeof setTimeout> | undefined
-
-async function onRefresh() {
-	if (refreshState === 'saving') return
-	clearTimeout(refreshTimer)
-	refreshState = 'saving'
-	const ok = await refresh()
-	refreshState = ok ? 'saved' : 'failed'
-	refreshTimer = setTimeout(() => (refreshState = 'idle'), 1800)
-}
-
-onDestroy(() => clearTimeout(refreshTimer))
 
 /** doBurn deletes the secret; it runs only after the ConfirmSheet hold
  * completed, so a stray click can never burn by accident. */
@@ -146,7 +131,7 @@ let canBurn = $derived(
 	<section class="card flow appear" aria-labelledby="gone-title">
 		<h1 id="gone-title">{t('goneTitle')}</h1>
 		<p class="lead">{t('manageGone')}</p>
-		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
+		<a class="cta" href="/">{t('createTitle')}</a>
 	</section>
 {:else if loading && !status}
 	<section class="card loading appear" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>
@@ -168,22 +153,14 @@ let canBurn = $derived(
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		<div class="actions">
-			<button
-				class="btn btn-secondary"
-				type="button"
-				onclick={onRefresh}
-				aria-busy={refreshState === 'saving'}
-			>
-				{#if refreshState === 'saving'}
-					<span class="spinner" aria-hidden="true"></span>{t('checking')}
-				{:else if refreshState === 'saved'}
-					<Icon name="check" />{t('refreshSaved')}
-				{:else if refreshState === 'failed'}
-					<Icon name="alert" />{t('refreshFailed')}
-				{:else}
-					<Icon name="refresh" />{t('refresh')}
-				{/if}
-			</button>
+			<ActionKey
+				label={t('refresh')}
+				savingLabel={t('checking')}
+				savedLabel={t('refreshSaved')}
+				failedLabel={t('refreshFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={refresh}
+			/>
 			{#if canBurn}
 				<ConfirmSheet
 					label={t('deleteNow')}
@@ -277,10 +254,5 @@ let canBurn = $derived(
 		gap: 12px;
 		flex-wrap: wrap;
 		align-items: center;
-	}
-	@media (max-width: 480px) {
-		.actions > .btn {
-			width: 100%;
-		}
 	}
 </style>

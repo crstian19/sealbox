@@ -6,6 +6,7 @@ import {
 	Select,
 } from '@crstian/aurora-ui'
 import { onMount, tick } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
@@ -108,9 +109,16 @@ let canSubmit = $derived(
 		(!usePassword || password.length > 0),
 )
 
-async function submit(e: SubmitEvent) {
+/** onSubmit keeps the form's own Ctrl+Enter shortcut working: the aurora key
+ * is the submit control, so this only forwards. */
+function onSubmit(e: SubmitEvent) {
 	e.preventDefault()
-	if (!canSubmit || !limits) return
+	void submit()
+}
+
+/** submit creates the secret; false puts the aurora key in its failure state. */
+async function submit(): Promise<boolean> {
+	if (!canSubmit || !limits) return false
 	busy = true
 	error = ''
 	fileError = ''
@@ -152,17 +160,19 @@ async function submit(e: SubmitEvent) {
 			// Session expired mid-draft: keep the text, offer Sign in.
 			sessionExpired = true
 			error = t('sessionExpired')
-			return
+			return false
 		}
 		error =
 			err instanceof RateLimited
 				? t('tooMany', { s: err.retryAfter })
 				: t('createFailed')
+		return false
 	} finally {
 		busy = false
 		uploadProgress = null
 		cancelController = null
 	}
+	return true
 }
 
 function cancelUpload() {
@@ -213,7 +223,9 @@ const fmtWhen = (d: Date) =>
 			<h1 id="deleted-title" class="deleted-title" tabindex="-1" bind:this={deletedHeading}>{t('deleted')}</h1>
 			<p class="lead">{t('deletedLead')}</p>
 		</div>
-		<button class="btn btn-primary btn-block" type="button" onclick={reset}>{t('newSecret')}</button>
+		<div class="key-wrap">
+			<ActionKey label={t('newSecret')} onrun={reset} />
+		</div>
 	</section>
 {:else if created}
 	<section class="card flow appear" aria-labelledby="ready-title">
@@ -247,7 +259,7 @@ const fmtWhen = (d: Date) =>
 
 		<hr class="rule" />
 		<div class="created-actions">
-			<button class="btn btn-secondary" type="button" onclick={reset}>{t('newSecret')}</button>
+			<ActionKey label={t('newSecret')} onrun={reset} />
 			<ConfirmSheet
 				label={t('deleteNow')}
 				title={t('deleteConfirm')}
@@ -266,7 +278,7 @@ const fmtWhen = (d: Date) =>
 {:else if authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} />
 {:else}
-	<form class="card flow appear" onsubmit={submit} aria-labelledby="create-title" novalidate>
+	<form class="card flow appear" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
 		<div>
 			<h1 id="create-title">{t('createTitle')}</h1>
 			<p class="lead">{t('createLead')}</p>
@@ -355,17 +367,22 @@ const fmtWhen = (d: Date) =>
 			<div class="upload-progress" role="status" aria-live="polite">
 				<progress value={uploadProgress.done} max={uploadProgress.total}></progress>
 				<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
-				<button class="btn btn-secondary" type="button" onclick={cancelUpload}>{t('cancel')}</button>
+				<ActionKey label={t('cancel')} onrun={cancelUpload} />
 			</div>
 		{/if}
 		{#if sessionExpired}
-			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/">
+			<a class="cta" href="/auth/login?return_to=/">
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<button class="btn btn-primary btn-block" type="submit" disabled={!canSubmit} aria-busy={busy}>
-				{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('createButton')}{/if}
-			</button>
+			<div class="key-wrap" inert={!canSubmit} aria-disabled={!canSubmit} data-testid="create-submit">
+				<ActionKey
+					label={t('createButton')}
+					savingLabel={t('creating')}
+					failedLabel={t('createFailed')}
+					onrun={submit}
+				/>
+			</div>
 			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
 		{/if}
 		<a class="instead" href="/request">{t('requestInstead')}</a>

@@ -68,6 +68,8 @@ test('password: a wrong guess does not burn, the right one reveals', async ({
 	await page.getByLabel('Password').fill('wrong')
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.getByText('That password did not work')).toBeVisible()
+	// The failing key comes back ready (ActionKey remounts it), so the right
+	// password goes through the same key.
 	await page.getByLabel('Password').fill('correct horse')
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('behind a password')

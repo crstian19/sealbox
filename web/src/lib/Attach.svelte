@@ -111,7 +111,7 @@ function formatBytes(n: number): string {
 					<span class="fsize tabular">{formatBytes(f.file.size)}</span>
 					<button
 						type="button"
-						class="remove btn btn-ghost btn-square"
+						class="remove"
 						aria-label={t('attachRemove', { name: sanitiseFileName(f.file.name) })}
 						onclick={() => remove(i)}
 					>

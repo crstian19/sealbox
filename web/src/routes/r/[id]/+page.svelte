@@ -1,6 +1,6 @@
 <script lang="ts">
-import { ActionButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { decode, marshal } from '#lib/crypto/index.ts'
 import { type PickedFile, readFileBytes } from '#lib/files.ts'
@@ -240,6 +240,12 @@ function send(e: SubmitEvent) {
 	attemptSend()
 }
 
+/** runSend drives the aurora key: false shows its failure label. */
+async function runSend(): Promise<boolean> {
+	await attemptSend()
+	return error === ''
+}
+
 /** retry repeats the step that was rate limited: the key fetch or the send. */
 async function retry() {
 	if (pk && r && respondToken) {
@@ -295,14 +301,20 @@ function onKeydown(e: KeyboardEvent) {
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button
-			class="btn btn-primary btn-block"
-			type="submit"
-			disabled={(!text.trim() && pickedFiles.length === 0) || tooLong || busy}
-			aria-busy={busy}
+		<div
+			class="key-wrap"
+			inert={(!text.trim() && pickedFiles.length === 0) || tooLong}
+			aria-disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
+			data-testid="send-submit"
 		>
-			{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('respondButton')}{/if}
-		</button>
+			<ActionKey
+				label={t('respondButton')}
+				savingLabel={t('creating')}
+				failedLabel={t('respondFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={runSend}
+			/>
+		</div>
 		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
 	</form>
 {:else if phase === 'ratelimited'}
@@ -311,7 +323,12 @@ function onKeydown(e: KeyboardEvent) {
 			<h1 id="respond-rl-title">{t('respondTitle')}</h1>
 		</div>
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<ActionButton label={t('tryAgain')} savingLabel={t('checking')} failedLabel={t('respondFailed')} onrun={retry} />
+		<ActionKey
+			label={t('tryAgain')}
+			savingLabel={t('checking')}
+			failedLabel={t('respondFailed')}
+			onrun={retry}
+		/>
 	</section>
 {:else if phase === 'sent'}
 	<section class="card flow appear" aria-labelledby="sent-title">
@@ -333,7 +350,7 @@ function onKeydown(e: KeyboardEvent) {
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
-		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
+		<a class="cta" href="/">{t('createTitle')}</a>
 	</section>
 {/if}
 

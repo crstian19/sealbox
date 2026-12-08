@@ -36,10 +36,31 @@ test('sealbox signature stays visible on a branded instance', async ({
 
 test('brand css overrides the accent colour', async ({ page }) => {
 	await page.goto('/')
-	const color = await page
-		.locator('.btn-primary')
-		.evaluate((el) => getComputedStyle(el).backgroundColor)
 	// The brand CSS sets --brand to oklch(0.52 0.19 145) — a green, not the
-	// default blue-violet. The computed rgb must differ from the default accent.
-	expect(color).not.toBe('rgb(78, 86, 211)') // default --brand oklch(0.52 0.19 275)
+	// default blue-violet — and the palette is generated from it: the accent
+	// the aurora keys light up with is green, never the default.
+	// The palette is generated from --brand once the brand stylesheet is in
+	// place, so wait for the seed token before reading the accent.
+	await expect
+		.poll(() =>
+			page.evaluate(() =>
+				getComputedStyle(document.documentElement)
+					.getPropertyValue('--theme-seed')
+					.trim(),
+			),
+		)
+		.toMatch(/^#[0-9a-f]{6}$/)
+	const brand = await page.evaluate(() =>
+		getComputedStyle(document.documentElement)
+			.getPropertyValue('--aurora-accent')
+			.trim(),
+	)
+	expect(brand).toMatch(/^#[0-9a-f]{6}$/)
+	const [r, g, b] = [1, 3, 5].map((i) =>
+		Number.parseInt(brand.slice(i, i + 2), 16),
+	)
+	expect(g, `--aurora-accent ${brand} follows the green brand`).toBeGreaterThan(
+		r ?? 0,
+	)
+	expect(g).toBeGreaterThan(b ?? 0)
 })

@@ -1,5 +1,6 @@
 <script lang="ts">
 import '../app.css'
+import ActionKey from '#lib/ActionKey.svelte'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
 import Icon from '#lib/Icon.svelte'
@@ -56,9 +57,7 @@ let auth = $derived.by(() => getMe())
 		<div class="controls">
 			{#if auth && auth.authenticated && auth.email}
 				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
-				<button class="btn btn-secondary btn-sm" type="button" onclick={() => logout()}>
-					{t('signOut')}
-				</button>
+				<ActionKey label={t('signOut')} onrun={() => logout()} />
 			{:else if auth && !auth.authenticated}
 				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
 			{/if}

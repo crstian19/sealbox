@@ -1,6 +1,7 @@
 <script lang="ts">
 import { CopyButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -50,10 +51,6 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let srv = $state<Uint8Array | null>(null)
 let rootKey = $state<Uint8Array | null>(null)
-// Per-file download state: 'idle' | 'downloading' | 'done' | 'error'.
-let downloadState = $state<
-	Map<string, 'idle' | 'downloading' | 'done' | 'error'>
->(new Map())
 
 // Whether this browser may reveal the files at all (spec §3.6): above the
 // in-memory budget and without the File System Access API, the client must
@@ -95,27 +92,40 @@ async function useKey(raw: string) {
 		} else {
 			phase = 'gone'
 		}
+		return false
 	}
 }
 
 let fragmentWasGiven = true
-function submitKey(e: SubmitEvent) {
+/** onKeyForm keeps Enter in the key field working: the aurora key is the
+ * submit control, so the form only forwards. */
+function onKeyForm(e: SubmitEvent) {
 	e.preventDefault()
+	submitKey()
+}
+
+function submitKey() {
 	fragmentWasGiven = false
 	keyError = false
 	if (!parseKey(keyInput)) {
 		keyError = true
 		return
 	}
-	useKey(keyInput)
+	void useKey(keyInput)
 }
 
-async function reveal(e: SubmitEvent) {
+/** onRevealForm keeps Enter in the password field working. */
+function onRevealForm(e: SubmitEvent) {
 	e.preventDefault()
-	if (!key || !meta) return
+	void reveal()
+}
+
+/** reveal decrypts the secret; false puts the aurora key in its failure state. */
+async function reveal(): Promise<boolean> {
+	if (!key || !meta) return false
 	// Refuse before spending a view (spec §3.6): above the budget and no
 	// File System Access API, read is never called.
-	if (tooLarge) return
+	if (tooLarge) return false
 	phase = 'revealing'
 	passwordWrong = false
 	error = ''
@@ -129,6 +139,7 @@ async function reveal(e: SubmitEvent) {
 		rootKey = r.root
 		password = ''
 		phase = 'revealed'
+		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
@@ -142,13 +153,15 @@ async function reveal(e: SubmitEvent) {
 		} else {
 			phase = 'gone'
 		}
+		return false
 	}
 }
 
 // downloadOne streams one file through decryptFile and saves it.
-async function downloadOne(file: FileEntry) {
+/** downloadOne writes one file; false shows the aurora key's failure label. */
+async function downloadOne(file: FileEntry): Promise<boolean> {
 	const grant = fileGrants.get(file.id)
-	if (!grant || !srv || !rootKey) return
+	if (!grant || !srv || !rootKey) return false
 	const name = sanitiseFileName(file.name)
 	// Pick the sink from the decrypted size (spec §3.6): Blob in memory up
 	// to the budget, File System Access API above it. The picker opens
@@ -157,12 +170,10 @@ async function downloadOne(file: FileEntry) {
 	let handle: FileSystemFileHandle | null = null
 	if (sink === 'file-system') {
 		handle = await pickSaveFile(name)
-		if (!handle) return
+		if (!handle) return false
 	} else if (sink === 'none') {
-		downloadState = new Map(downloadState).set(file.id, 'error')
-		return
+		return false
 	}
-	downloadState = new Map(downloadState).set(file.id, 'downloading')
 	try {
 		const stream = await downloadFile(
 			id,
@@ -173,10 +184,7 @@ async function downloadOne(file: FileEntry) {
 			file.size,
 		)
 		if (handle) {
-			if (!(await writeToFile(handle, stream))) {
-				downloadState = new Map(downloadState).set(file.id, 'error')
-				return
-			}
+			if (!(await writeToFile(handle, stream))) return false
 		} else {
 			const chunks: Uint8Array[] = []
 			const reader = stream.getReader()
@@ -187,9 +195,9 @@ async function downloadOne(file: FileEntry) {
 			}
 			saveBlob(new Blob(chunks as BlobPart[]), name)
 		}
-		downloadState = new Map(downloadState).set(file.id, 'done')
+		return true
 	} catch {
-		downloadState = new Map(downloadState).set(file.id, 'error')
+		return false
 	}
 }
 
@@ -215,7 +223,7 @@ function formatBytes(n: number): string {
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'needKey'}
-	<form class="card flow appear" onsubmit={submitKey} aria-labelledby="key-title" novalidate>
+	<form class="card flow appear" onsubmit={onKeyForm} aria-labelledby="key-title" novalidate>
 		<div>
 			<h1 id="key-title">{t('revealTitle')}</h1>
 			<p class="lead">{t('keyNeeded')}</p>
@@ -234,10 +242,12 @@ function formatBytes(n: number): string {
 			/>
 			{#if keyError}<p id="key-error" class="hint danger">{t('keyInvalid')}</p>{/if}
 		</div>
-		<button class="btn btn-primary btn-block" type="submit" disabled={!keyInput.trim()}><Icon name="key" />{t('keyContinue')}</button>
+		<div class="key-wrap" inert={!keyInput.trim()} aria-disabled={!keyInput.trim()} data-testid="key-submit">
+			<ActionKey label={t('keyContinue')} onrun={submitKey} />
+		</div>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card flow appear" onsubmit={reveal} aria-labelledby="reveal-title">
+	<form class="card flow appear" onsubmit={onRevealForm} aria-labelledby="reveal-title">
 		<div>
 			<h1 id="reveal-title">{t('revealTitle')}</h1>
 			{#if meta}
@@ -265,14 +275,20 @@ function formatBytes(n: number): string {
 			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button
-			class="btn btn-primary btn-block"
-			type="submit"
-			disabled={tooLarge || phase === 'revealing' || (meta?.hasPassword && !password)}
-			aria-busy={phase === 'revealing'}
+		<div
+			class="key-wrap"
+			inert={tooLarge || (meta?.hasPassword === true && !password)}
+			aria-disabled={tooLarge || (meta?.hasPassword === true && !password)}
+			data-testid="reveal-submit"
 		>
-			{#if phase === 'revealing'}<span class="spinner" aria-hidden="true"></span>{t('revealing')}{:else}<Icon name="eye" />{t('revealButton')}{/if}
-		</button>
+			<ActionKey
+				label={t('revealButton')}
+				savingLabel={t('revealing')}
+				failedLabel={t('revealButton')}
+				retryLabel={t('tryAgain')}
+				onrun={reveal}
+			/>
+		</div>
 	</form>
 {:else if phase === 'revealed'}
 	<section class="card flow appear" aria-labelledby="secret-title">
@@ -286,27 +302,17 @@ function formatBytes(n: number): string {
 				<h2 class="files-title">{t('filesRevealed')}</h2>
 				<ul class="filelist">
 					{#each revealedFiles as file (file.id)}
-						{@const state = downloadState.get(file.id) ?? 'idle'}
 						<li class="file">
 							<span class="fname">{sanitiseFileName(file.name)}</span>
 							<span class="fsize tabular">{formatBytes(file.size)}</span>
-							<button
-								class="btn btn-secondary btn-sm"
-								type="button"
-								disabled={state === 'downloading'}
-								aria-label={t('downloadFile', { name: sanitiseFileName(file.name) })}
-								onclick={() => downloadOne(file)}
-							>
-								{#if state === 'downloading'}
-									<span class="spinner" aria-hidden="true"></span>{t('downloading')}
-								{:else if state === 'done'}
-									<Icon name="check" />{t('downloadDone')}
-								{:else if state === 'error'}
-									<Icon name="alert" />{t('downloadFailed')}
-								{:else}
-									<Icon name="link" />{t('downloadFile', { name: sanitiseFileName(file.name) })}
-								{/if}
-							</button>
+							<ActionKey
+								label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								savingLabel={t('downloading')}
+								savedLabel={t('downloadDone')}
+								failedLabel={t('downloadFailed')}
+								retryLabel={t('tryAgain')}
+								onrun={() => downloadOne(file)}
+							/>
 						</li>
 					{/each}
 				</ul>
@@ -320,7 +326,7 @@ function formatBytes(n: number): string {
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
-		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
+		<a class="cta" href="/">{t('createTitle')}</a>
 	</section>
 {/if}
 
@@ -390,15 +396,5 @@ function formatBytes(n: number): string {
 		color: var(--text-faint);
 		font-size: 13px;
 		flex: none;
-	}
-	.btn-sm {
-		min-height: 44px;
-		padding: 0 12px;
-		font-size: 13px;
-	}
-	@media (max-width: 480px) {
-		.file .btn {
-			width: 100%;
-		}
 	}
 </style>
