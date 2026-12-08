@@ -1,12 +1,24 @@
 <script lang="ts">
+import { ActionButton } from '@crstian/aurora-ui'
 import '../app.css'
+// One file per direction: deleting a direction is deleting its folder and
+// the import line below it (see lib/directions/direction.svelte.ts).
+import '#lib/directions/a/a.css'
+import '#lib/directions/b/b.css'
+import '#lib/directions/c/c.css'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
+import { startDirection } from '#lib/directions/direction.svelte.ts'
 import Icon from '#lib/Icon.svelte'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
 
 let { children } = $props()
+
+// A direction is a development preview picked with ?direction=a|b|c. It
+// writes html[data-direction] before the first paint, and does nothing at
+// all in a production build.
+startDirection()
 
 // Start the branding fetch as soon as the layout module runs, before the
 // first paint: fire-and-forget, brandingData updates reactively when it
@@ -51,9 +63,15 @@ let auth = $derived.by(() => getMe())
 		<div class="controls">
 			{#if auth && auth.authenticated && auth.email}
 				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
-				<button class="btn btn-secondary btn-sm" type="button" onclick={() => logout()}>
-					{t('signOut')}
-				</button>
+				<div class="key-row">
+					<ActionButton
+						label={t('signOut')}
+						savingLabel={t('signOut')}
+						savedLabel={t('signOut')}
+						failedLabel={t('signOut')}
+						onrun={() => logout()}
+					/>
+				</div>
 			{:else if auth && !auth.authenticated}
 				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
 			{/if}

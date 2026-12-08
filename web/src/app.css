@@ -192,10 +192,6 @@ a {
 	color: var(--brand);
 	text-underline-offset: 3px;
 }
-/* A link that wears a daisyUI button keeps the button's own text colour. */
-a.btn {
-	color: var(--btn-fg, inherit);
-}
 
 /* Preflight already inherits the font and colour of a control; only the
  * caret needs the brand colour. daisyUI keeps ownership of the rest. */
@@ -301,25 +297,58 @@ textarea {
 	border-radius: var(--radius-sm);
 	font-size: 14px;
 }
-.btn {
-	min-height: 44px;
-	font-weight: 600;
-	text-decoration: none;
+/*
+ * Buttons are aurora keys (ActionButton, ProgressButton, ConfirmSheet,
+ * HoldToConfirm, CopyButton). The page only owns where a key sits, whether a
+ * primary one takes the brand colour, and the disabled look: aurora's
+ * ProgressButton has no disabled state of its own, so lib/keys.ts sets the
+ * attribute and these rules say what it means.
+ */
+.key-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
 }
-.btn:disabled {
-	opacity: 0.55;
+.key-primary {
+	--aurora-fill: var(--brand);
+	--aurora-fill-hover: var(--brand-hover);
+	--aurora-ink: var(--brand-contrast);
+	--aurora-edge: var(--brand);
+}
+/* A row with a file name and its key: a long name must not push the key past
+ * the card (the key measures its own width). */
+.file .px,
+.file .tray,
+.file .key {
+	max-width: 100%;
+}
+/* A disabled key goes back to the muted surface: at full brand colour with a
+ * veil of opacity it reads as a dead control with unreadable text. */
+.key-row .key:disabled {
+	--fill: var(--surface-sunken);
+	--fill-hover: var(--surface-sunken);
+	color: var(--text-faint);
 	cursor: not-allowed;
 }
-/* A disabled primary keeps a readable label: brand at 55% opacity leaves
- * grey on grey. */
-.btn-primary:disabled {
-	background: var(--surface-sunken);
-	border-color: var(--line);
-	color: var(--text-muted);
-	opacity: 1;
+/* A link that acts like a button stays a link: aurora has no anchor key. */
+.link-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 44px;
+	padding: 8px 2px;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--brand);
+	text-decoration: none;
 }
-.btn:active:not(:disabled) {
-	transform: translateY(1px);
+@media (hover: hover) {
+	.link-action:hover {
+		text-decoration: underline;
+	}
 }
 .rule {
 	height: 1px;

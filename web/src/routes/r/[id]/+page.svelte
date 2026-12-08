@@ -1,11 +1,12 @@
 <script lang="ts">
-import { ActionButton } from '@crstian/aurora-ui'
+import { ActionButton, ProgressButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import Attach from '#lib/Attach.svelte'
 import { decode, marshal } from '#lib/crypto/index.ts'
 import { type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
+import { keyDisabled } from '#lib/keys.ts'
 import {
 	completeResponse,
 	declareResponseFiles,
@@ -140,7 +141,12 @@ async function streamToBlob(stream: ReadableStream<Uint8Array>): Promise<Blob> {
 	return new Blob(chunks)
 }
 
-async function attemptSend() {
+/** sendAnswer runs the whole response for the ProgressButton: it reports
+ * the upload fraction the key fills with and reads the key's cancel signal. */
+async function sendAnswer(
+	report: (progress: number) => void = () => {},
+	signal?: AbortSignal,
+): Promise<boolean> {
 	const files = pickedFiles
 	const hasFiles = files.length > 0
 	if (
@@ -151,10 +157,11 @@ async function attemptSend() {
 		!r ||
 		!respondToken
 	)
-		return
+		return false
 	busy = true
 	error = ''
 	progress = ''
+	const total = files.length
 	try {
 		const s2 = await import('#lib/crypto/suite2.ts')
 		const requestId = decode(id)
@@ -189,7 +196,9 @@ async function attemptSend() {
 				})),
 			)
 			let done = 0
+			report(0)
 			for (const f of files) {
+				if (signal?.aborted) throw new DOMException('aborted', 'AbortError')
 				progress = t('uploadingFile', { name: f.file.name })
 				const data = await readFileBytes(f.file)
 				const stream = await s2.encryptRequestFile(
@@ -204,8 +213,10 @@ async function attemptSend() {
 					f.fileId,
 					reservation.uploadToken,
 					await streamToBlob(stream),
+					signal,
 				)
 				done++
+				report(total > 0 ? done / total : 1)
 				progress = t('fileDone', {
 					name: f.file.name,
 					done: String(done),
@@ -214,10 +225,12 @@ async function attemptSend() {
 			}
 			await completeResponse(id, reservation.uploadToken, envelope)
 		}
+		report(1)
 		text = ''
 		pickedFiles = []
 		progress = ''
 		phase = 'sent'
+		return true
 	} catch (err) {
 		progress = ''
 		if (err instanceof NotFound) {
@@ -230,20 +243,23 @@ async function attemptSend() {
 		} else {
 			error = t('respondFailed')
 		}
+		return false
 	} finally {
 		busy = false
 	}
 }
 
+/** send keeps the form's Enter and the keyboard shortcut on the same flow
+ * the key runs. */
 function send(e: SubmitEvent) {
 	e.preventDefault()
-	attemptSend()
+	if (!busy) void sendAnswer()
 }
 
 /** retry repeats the step that was rate limited: the key fetch or the send. */
 async function retry() {
 	if (pk && r && respondToken) {
-		await attemptSend()
+		await sendAnswer()
 	} else {
 		await fetchKey()
 	}
@@ -295,14 +311,19 @@ function onKeydown(e: KeyboardEvent) {
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button
-			class="btn btn-primary btn-block"
-			type="submit"
-			disabled={(!text.trim() && pickedFiles.length === 0) || tooLong || busy}
-			aria-busy={busy}
+		<div
+			class="key-row key-primary"
+			use:keyDisabled={((!text.trim() && pickedFiles.length === 0) || tooLong) && !busy}
 		>
-			{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="lock" />{t('respondButton')}{/if}
-		</button>
+			<ProgressButton
+				label={t('respondButton')}
+				meta=""
+				doneLabel={t('sentTitle')}
+				retryLabel={t('tryAgain')}
+				cancelLabel={t('cancel')}
+				run={sendAnswer}
+			/>
+		</div>
 		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
 	</form>
 {:else if phase === 'ratelimited'}
@@ -333,7 +354,7 @@ function onKeydown(e: KeyboardEvent) {
 			<h1 id="gone-title">{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
-		<a class="btn btn-primary" href="/">{t('createTitle')}</a>
+		<a class="link-action" href="/">{t('createTitle')}</a>
 	</section>
 {/if}
 

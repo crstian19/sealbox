@@ -109,9 +109,11 @@ function formatBytes(n: number): string {
 				<li class="file">
 					<span class="fname">{sanitiseFileName(f.file.name)}</span>
 					<span class="fsize tabular">{formatBytes(f.file.size)}</span>
+					<!-- aurora has no icon-only key; this stays a plain button
+						(see the report in the PR). -->
 					<button
 						type="button"
-						class="remove btn btn-ghost btn-square"
+						class="remove"
 						aria-label={t('attachRemove', { name: sanitiseFileName(f.file.name) })}
 						onclick={() => remove(i)}
 					>

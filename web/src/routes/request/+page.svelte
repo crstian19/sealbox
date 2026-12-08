@@ -1,10 +1,11 @@
 <script lang="ts">
-import { Select } from '@crstian/aurora-ui'
+import { ActionButton, Select } from '@crstian/aurora-ui'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
+import { keyDisabled } from '#lib/keys.ts'
 import {
 	completeRequest,
 	type RequestReservation,
@@ -40,9 +41,9 @@ let error = $state('')
 let sessionExpired = $state(false)
 
 /** begin reserves a record; the second card then asks for the TTL (the
- * cap and the default only become known here, §4.3). */
-async function begin(e: SubmitEvent) {
-	e.preventDefault()
+ * cap and the default only become known here, §4.3). The aurora key and the
+ * form's Enter both call it. */
+async function begin(): Promise<void> {
 	if (busy) return
 	busy = true
 	error = ''
@@ -77,8 +78,7 @@ async function begin(e: SubmitEvent) {
 
 /** finish derives M and the whole requester key schedule in the browser
  * (§4.2) and completes the pending record (§4.1). */
-async function finish(e: SubmitEvent) {
-	e.preventDefault()
+async function finish(): Promise<void> {
 	if (busy || !reserved || !ttl) return
 	busy = true
 	error = ''
@@ -145,7 +145,7 @@ async function finish(e: SubmitEvent) {
 {:else if step === 'form' && authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} />
 {:else if step === 'ttl' && reserved}
-	<form class="card flow appear" onsubmit={finish} aria-labelledby="req-ttl-title" novalidate>
+	<form class="card flow appear" onsubmit={(e) => { e.preventDefault(); void finish() }} aria-labelledby="req-ttl-title" novalidate>
 		<div>
 			<h1 id="req-ttl-title">{t('requestTtlTitle')}</h1>
 			<p class="lead">{t('requestTtlLead')}</p>
@@ -165,17 +165,23 @@ async function finish(e: SubmitEvent) {
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		{#if sessionExpired}
-			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/request">
+			<a class="link-action" href="/auth/login?return_to=/request">
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<button class="btn btn-primary btn-block" type="submit" disabled={busy} aria-busy={busy}>
-				{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="link" />{t('requestTtlButton')}{/if}
-			</button>
+			<div class="key-row key-primary" use:keyDisabled={busy}>
+				<ActionButton
+					label={t('requestTtlButton')}
+					savingLabel={t('creating')}
+					savedLabel={t('requestTtlButton')}
+					failedLabel={t('requestTtlButton')}
+					onrun={finish}
+				/>
+			</div>
 		{/if}
 	</form>
 {:else}
-	<form class="card flow appear" onsubmit={begin} aria-labelledby="req-title" novalidate>
+	<form class="card flow appear" onsubmit={(e) => { e.preventDefault(); void begin() }} aria-labelledby="req-title" novalidate>
 		<div>
 			<h1 id="req-title">{t('requestTitle')}</h1>
 			<p class="lead">{t('requestLead')}</p>
@@ -184,13 +190,19 @@ async function finish(e: SubmitEvent) {
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 
 		{#if sessionExpired}
-			<a class="btn btn-primary btn-block" href="/auth/login?return_to=/request">
+			<a class="link-action" href="/auth/login?return_to=/request">
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<button class="btn btn-primary btn-block" type="submit" disabled={busy} aria-busy={busy}>
-				{#if busy}<span class="spinner" aria-hidden="true"></span>{t('creating')}{:else}<Icon name="link" />{t('createRequestButton')}{/if}
-			</button>
+			<div class="key-row key-primary" use:keyDisabled={busy}>
+				<ActionButton
+					label={t('createRequestButton')}
+					savingLabel={t('creating')}
+					savedLabel={t('createRequestButton')}
+					failedLabel={t('createRequestButton')}
+					onrun={begin}
+				/>
+			</div>
 		{/if}
 
 		<a class="quiet" href="/">{t('shareInstead')}</a>

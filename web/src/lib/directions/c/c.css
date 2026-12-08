@@ -1,0 +1,256 @@
+/*
+ * Direction C — vault.
+ *
+ * Dark first: a deep neutral room, a hairline box, a thin brand glow over the
+ * top edge and the brand colour only where it means something (the primary
+ * action, focus, the marks). Tight corners, mono labels, no neon and no
+ * decorative gradients. In a light colour scheme the same box reads as
+ * brushed steel: same geometry, same restraint, worth opening in daylight.
+ *
+ * Only the development query string ?direction=c sets html[data-direction],
+ * so nothing here is reachable in production.
+ */
+
+@media (prefers-color-scheme: dark) {
+	html[data-direction="c"] {
+		color-scheme: dark;
+
+		--bg: color-mix(in oklch, oklch(0.115 0.008 275) 92%, var(--brand));
+		--surface: oklch(0.16 0.011 275);
+		--surface-sunken: oklch(0.128 0.009 275);
+		--line: oklch(0.25 0.012 275);
+		--line-strong: oklch(0.33 0.014 275);
+		--text: oklch(0.93 0.005 275);
+		--text-muted: oklch(0.7 0.01 275);
+		--text-faint: oklch(0.56 0.011 275);
+		--shadow-card: 0 30px 60px -50px oklch(0 0 0 / 0.9);
+		--c-glow-strength: 20%;
+		--c-edge-glow: 46%;
+	}
+}
+
+@media (prefers-color-scheme: light) {
+	html[data-direction="c"] {
+		color-scheme: light;
+
+		--bg: color-mix(in oklch, oklch(0.955 0.004 275) 94%, var(--brand));
+		--surface: oklch(0.988 0.002 275);
+		--surface-sunken: oklch(0.945 0.004 275);
+		--line: oklch(0.87 0.006 275);
+		--line-strong: oklch(0.79 0.008 275);
+		--text: oklch(0.19 0.012 275);
+		--text-muted: oklch(0.45 0.012 275);
+		--text-faint: oklch(0.57 0.01 275);
+		--shadow-card:
+			0 1px 2px oklch(0.2 0.02 275 / 0.08),
+			0 20px 40px -40px oklch(0.2 0.02 275 / 0.5);
+		--c-glow-strength: 10%;
+		--c-edge-glow: 22%;
+	}
+}
+
+html[data-direction="c"] {
+	--radius-box: 10px;
+	--radius: 10px;
+	--radius-sm: 6px;
+	--c-glow: color-mix(
+		in oklch,
+		var(--brand) var(--c-glow-strength),
+		transparent
+	);
+
+	background-color: var(--bg);
+	background-image: radial-gradient(
+		100% 55% at 50% -12%,
+		var(--c-glow),
+		transparent 70%
+	);
+	background-repeat: no-repeat;
+	background-attachment: fixed;
+}
+
+html[data-direction="c"] main {
+	padding: clamp(28px, 7vh, 72px) 20px 56px;
+}
+
+/* The box. A hairline that catches the brand along its top edge is the one
+ * allowed flourish: it is what a lit safe door looks like. */
+html[data-direction="c"] .card {
+	position: relative;
+	max-width: 640px;
+	padding: clamp(22px, 3vw, 32px);
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background: var(--surface);
+	box-shadow: var(--shadow-card);
+}
+
+html[data-direction="c"] .card::after {
+	content: "";
+	position: absolute;
+	inset: -1px;
+	border-radius: inherit;
+	border: 1px solid
+		color-mix(in oklch, var(--brand) var(--c-edge-glow), transparent);
+	mask-image: linear-gradient(180deg, #000 0%, transparent 45%);
+	pointer-events: none;
+}
+
+/* The box is narrower than the card was: the two choices stack, so the
+ * views row keeps the room its tray needs. */
+html[data-direction="c"] .page-home .options {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+html[data-direction="c"] .card h1 {
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 1.25;
+	letter-spacing: -0.01em;
+}
+
+html[data-direction="c"] .card .lead {
+	font-size: 14px;
+	line-height: 1.6;
+}
+
+/* Mono, spaced micro-labels: the machine voice of the box. */
+html[data-direction="c"] .field-label,
+html[data-direction="c"] .card .badge {
+	margin-bottom: 8px;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--text-faint);
+}
+
+html[data-direction="c"] .field-label .opt {
+	letter-spacing: 0.04em;
+	text-transform: none;
+}
+
+html[data-direction="c"] .input,
+html[data-direction="c"] .textarea,
+html[data-direction="c"] .select {
+	border-radius: 6px;
+	border-color: var(--line);
+	background-color: var(--surface-sunken);
+}
+
+html[data-direction="c"] .input:focus-visible,
+html[data-direction="c"] .textarea:focus-visible,
+html[data-direction="c"] .select:focus-visible {
+	border-color: var(--brand);
+	outline: 1px solid var(--brand);
+	outline-offset: 1px;
+}
+
+html[data-direction="c"] .page-home .secret {
+	min-height: 168px;
+	font-size: 13px;
+	line-height: 1.7;
+}
+
+/* Tight corners everywhere the box has them, keys included. */
+html[data-direction="c"] .card .key {
+	border-radius: 6px;
+	font-size: 14px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+}
+
+html[data-direction="c"] .key-primary .key {
+	box-shadow: 0 10px 26px -18px var(--brand);
+}
+
+html[data-direction="c"] .rule {
+	background: var(--line);
+}
+
+html[data-direction="c"] .alert {
+	border-radius: 6px;
+}
+
+html[data-direction="c"] .drop {
+	border-radius: 6px;
+	border-color: var(--line-strong);
+	background: var(--surface-sunken);
+}
+
+html[data-direction="c"] .card .mark,
+html[data-direction="c"] .card .hint {
+	color: var(--text-faint);
+}
+
+/* The revealed secret is a plate of text, not a card inside the card. */
+html[data-direction="c"] .page-reveal #secret-text {
+	padding: 18px;
+	border-radius: 6px;
+	border-color: var(--line);
+	background: var(--surface-sunken);
+	font-size: 13px;
+	line-height: 1.7;
+}
+
+html[data-direction="c"] .page-created .manage {
+	padding: 14px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
+	background: var(--surface-sunken);
+}
+
+html[data-direction="c"] .page-created .more {
+	margin: 0;
+	padding: 0;
+	border-top-color: var(--line);
+}
+
+/* The shell keeps the same restraint: hairlines and a machine voice. */
+html[data-direction="c"] .shell > header {
+	border-bottom: 1px solid var(--line);
+}
+
+html[data-direction="c"] .shell > footer {
+	border-top: 1px solid var(--line);
+}
+
+html[data-direction="c"] .shell .brand {
+	font-family: var(--font-mono);
+	font-size: 13px;
+	font-weight: 500;
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+}
+
+html[data-direction="c"] .shell .lang-select {
+	border-radius: 6px;
+	border-color: var(--line);
+	background: transparent;
+	font-family: var(--font-mono);
+	font-size: 11px;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+}
+
+@media (max-width: 639px) {
+	html[data-direction="c"] .card {
+		border-inline: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+
+	html[data-direction="c"] .card::after {
+		display: none;
+	}
+
+	html[data-direction="c"] .shell > header {
+		border-bottom: 0;
+	}
+
+	html[data-direction="c"] .created-actions {
+		flex-direction: column;
+		align-items: stretch;
+	}
+}

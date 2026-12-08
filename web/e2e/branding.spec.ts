@@ -37,7 +37,8 @@ test('sealbox signature stays visible on a branded instance', async ({
 test('brand css overrides the accent colour', async ({ page }) => {
 	await page.goto('/')
 	const color = await page
-		.locator('.btn-primary')
+		.locator('.key-primary .key')
+		.first()
 		.evaluate((el) => getComputedStyle(el).backgroundColor)
 	// The brand CSS sets --brand to oklch(0.52 0.19 145) — a green, not the
 	// default blue-violet. The computed rgb must differ from the default accent.
