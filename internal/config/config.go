@@ -20,6 +20,7 @@ import (
 
 	"github.com/valkey-io/valkey-go"
 
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 )
 
@@ -206,6 +207,9 @@ type Config struct {
 	Auth AuthConfig
 	// RateLimit holds the request limits (§9). Always populated with defaults.
 	RateLimit RateLimitConfig
+	// Networks holds the optional creation allow-list and rate-limit
+	// exemption lists (§9). Empty lists mean "no restriction".
+	Networks NetworksConfig
 	// Blob holds the blob store settings (§6.2). Always populated with defaults.
 	Blob BlobConfig
 	// Audit holds the audit log settings (§10). Always populated with
@@ -251,6 +255,19 @@ type BrandConfig struct {
 type FooterLink struct {
 	Label string
 	URL   string
+}
+
+// NetworksConfig holds the optional client-network rules (§9). An empty list
+// means "no restriction".
+type NetworksConfig struct {
+	// CreateAllowed lists the networks allowed to create a secret or a
+	// request, from SEALBOX_CREATE_ALLOWED_CIDRS. Empty (the default) allows
+	// every client. Reading, responding and managing are never restricted.
+	CreateAllowed []netip.Prefix
+	// RateLimitExempt lists the networks that skip the per-IP creation and
+	// read rate limits, from SEALBOX_RATELIMIT_EXEMPT_CIDRS. The failed-attempt
+	// counters still apply: guessing stays bounded for everyone.
+	RateLimitExempt []netip.Prefix
 }
 
 // RateLimitConfig holds the §9 request limits. Each value is validated
@@ -354,6 +371,9 @@ func Load(getenv func(string) string) (Config, error) {
 
 	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000}
 	if err := loadRateLimits(getenv, &cfg.RateLimit); err != nil {
+		return Config{}, err
+	}
+	if err := loadNetworks(getenv, &cfg.Networks); err != nil {
 		return Config{}, err
 	}
 	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
@@ -830,17 +850,11 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 		}
 		*l.dst = n
 	}
-	for _, part := range strings.Split(getenv("SEALBOX_TRUSTED_PROXIES"), ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		p, err := netip.ParsePrefix(part)
-		if err != nil {
-			return fmt.Errorf("SEALBOX_TRUSTED_PROXIES %q: invalid CIDR: %w", part, err)
-		}
-		rl.TrustedProxies = append(rl.TrustedProxies, p.Masked())
+	trusted, err := ratelimit.ParsePrefixes(getenv("SEALBOX_TRUSTED_PROXIES"))
+	if err != nil {
+		return fmt.Errorf("SEALBOX_TRUSTED_PROXIES: %w", err)
 	}
+	rl.TrustedProxies = trusted
 
 	// The per-id failed-read ceiling defaults to 10× the per-(id, IP) limit, so
 	// one client's wrong guesses fill their own bucket long before a distributed
@@ -851,6 +865,27 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 	if rl.FailedReadsPerIDPerMinute <= rl.FailedReadsPerMinute {
 		return fmt.Errorf("SEALBOX_FAILED_READS_PER_ID_PER_MINUTE must be above SEALBOX_FAILED_READS_PER_MINUTE so one client cannot lock out the recipient")
 	}
+	return nil
+}
+
+// loadNetworks reads the optional client-network rules (§9):
+// SEALBOX_CREATE_ALLOWED_CIDRS and SEALBOX_RATELIMIT_EXEMPT_CIDRS. Both are
+// comma-separated CIDR lists that also accept bare addresses as /32 or /128,
+// parsed exactly like SEALBOX_TRUSTED_PROXIES; an invalid entry is a startup
+// error so a typo never silently opens or narrows a rule. Empty disables the
+// rule.
+func loadNetworks(getenv func(string) string, nc *NetworksConfig) error {
+	allowed, err := ratelimit.ParsePrefixes(getenv("SEALBOX_CREATE_ALLOWED_CIDRS"))
+	if err != nil {
+		return fmt.Errorf("SEALBOX_CREATE_ALLOWED_CIDRS: %w", err)
+	}
+	nc.CreateAllowed = allowed
+
+	exempt, err := ratelimit.ParsePrefixes(getenv("SEALBOX_RATELIMIT_EXEMPT_CIDRS"))
+	if err != nil {
+		return fmt.Errorf("SEALBOX_RATELIMIT_EXEMPT_CIDRS: %w", err)
+	}
+	nc.RateLimitExempt = exempt
 	return nil
 }
 

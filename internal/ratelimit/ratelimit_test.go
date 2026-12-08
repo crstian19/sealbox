@@ -271,3 +271,80 @@ func TestParseTrustedProxies(t *testing.T) {
 		t.Fatalf("got %v, %v; want [10.0.0.0/8]", got, err)
 	}
 }
+
+// TestParsePrefixes covers the parser the network lists share: CIDRs and bare
+// addresses, IPv4 and IPv6, masking, and an error for anything else.
+func TestParsePrefixes(t *testing.T) {
+	tests := []struct {
+		name  string
+		in    string
+		want  []string
+		isErr bool
+	}{
+		{name: "empty", in: "", want: nil},
+		{name: "only separators", in: " , ,", want: nil},
+		{name: "IPv4 CIDR", in: "10.0.0.0/8", want: []string{"10.0.0.0/8"}},
+		{name: "IPv6 CIDR", in: "2001:db8::/32", want: []string{"2001:db8::/32"}},
+		{name: "bare IPv4 is a /32", in: "203.0.113.7", want: []string{"203.0.113.7/32"}},
+		{name: "bare IPv6 is a /128", in: "2001:db8::5", want: []string{"2001:db8::5/128"}},
+		{name: "masked", in: "10.1.2.3/8", want: []string{"10.0.0.0/8"}},
+		{name: "surrounding spaces", in: " 10.0.0.0/8 , 192.168.0.0/16 ", want: []string{"10.0.0.0/8", "192.168.0.0/16"}},
+		{name: "hostname is not an address", in: "office", isErr: true},
+		{name: "prefix too long", in: "10.0.0.0/33", isErr: true},
+		{name: "bad CIDR", in: "10.0.0.0/8/8", isErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParsePrefixes(tt.in)
+			if (err != nil) != tt.isErr {
+				t.Fatalf("ParsePrefixes(%q) err = %v, want error %v", tt.in, err, tt.isErr)
+			}
+			if tt.isErr {
+				return
+			}
+			gotText := make([]string, len(got))
+			for i, p := range got {
+				gotText[i] = p.String()
+			}
+			if len(gotText) != len(tt.want) {
+				t.Fatalf("ParsePrefixes(%q) = %v, want %v", tt.in, gotText, tt.want)
+			}
+			for i := range tt.want {
+				if gotText[i] != tt.want[i] {
+					t.Fatalf("ParsePrefixes(%q) = %v, want %v", tt.in, gotText, tt.want)
+				}
+			}
+		})
+	}
+}
+
+// TestContains covers the membership check of the network lists: IPv4, IPv6,
+// the IPv4-mapped form, an empty list and an unparsable address.
+func TestContains(t *testing.T) {
+	list, err := ParsePrefixes("10.0.0.0/8,2001:db8::/32,192.0.2.10")
+	if err != nil {
+		t.Fatalf("ParsePrefixes: %v", err)
+	}
+	tests := []struct {
+		ip   string
+		want bool
+	}{
+		{"10.1.2.3", true},
+		{"2001:db8::1", true},
+		{"192.0.2.10", true},
+		{"192.0.2.11", false},
+		{"11.0.0.1", false},
+		{"2001:db9::1", false},
+		{"::ffff:10.1.2.3", true}, // IPv4-mapped form of an IPv4 in the list
+		{"not-an-ip", false},
+		{"", false},
+	}
+	for _, tt := range tests {
+		if got := Contains(list, tt.ip); got != tt.want {
+			t.Errorf("Contains(%q) = %v, want %v", tt.ip, got, tt.want)
+		}
+	}
+	if Contains(nil, "10.1.2.3") {
+		t.Error("an empty list must contain nothing")
+	}
+}
