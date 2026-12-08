@@ -7,14 +7,24 @@ import { defineConfig, devices } from '@playwright/test'
 const blobDir = mkdtempSync(join(tmpdir(), 'sealbox-e2e-blobs-'))
 
 // End-to-end tests run against the real Go binary with the web UI embedded
-// and the in-memory store (`just build` first). Port 18091 avoids clashing
-// with a dev server on 8080.
+// and the in-memory store (`just build` first). The block of ports below
+// avoids clashing with a dev server on 8080, and SEALBOX_E2E_PORT moves the
+// whole block so a second checkout can run this suite at the same time.
+const port = Number(process.env.SEALBOX_E2E_PORT ?? 18091)
+const apiPort = port
+const oidcPort = port + 1
+const authPort = port + 2
+const githubPort = port + 3
+const githubAuthPort = port + 4
+/** Metrics ride their own ports, one per instance. */
+const metricsAddr = (servicePort: number) => `127.0.0.1:${servicePort + 1000}`
+
 export default defineConfig({
 	testDir: 'e2e',
 	fullyParallel: true,
 	retries: process.env.CI ? 1 : 0,
 	use: {
-		baseURL: 'http://127.0.0.1:18091',
+		baseURL: `http://127.0.0.1:${apiPort}`,
 		trace: 'retain-on-failure',
 	},
 	projects: [
@@ -30,38 +40,49 @@ export default defineConfig({
 		},
 		{
 			name: 'auth',
-			use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:18093' },
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${authPort}`,
+			},
 			testMatch: 'auth.spec.ts',
 		},
 		{
 			name: 'github',
-			use: { ...devices['Desktop Chrome'], baseURL: 'http://127.0.0.1:18095' },
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${githubAuthPort}`,
+			},
 			testMatch: 'github.spec.ts',
 		},
 	],
 	// webServer accepts an array: the fake OIDC provider, the fake GitHub
-	// provider and the sealbox instances (auth off on 18091 for the existing
-	// suite, auth on via OIDC on 18093 for the auth project, auth on via
-	// GitHub on 18095 for the github project). All start before any test.
+	// provider and the sealbox instances (auth off on the first port for the
+	// existing suite, auth on via OIDC on the third for the auth project,
+	// auth on via GitHub on the fifth for the github project). All start
+	// before any test.
 	webServer: [
 		{
 			command: 'bun run e2e/oidc-provider.ts',
-			url: 'http://127.0.0.1:18092/.well-known/openid-configuration',
+			url: `http://127.0.0.1:${oidcPort}/.well-known/openid-configuration`,
 			reuseExistingServer: !process.env.CI,
-			env: { OIDC_PORT: '18092' },
+			env: { OIDC_PORT: String(oidcPort) },
 		},
 		{
 			command: '../bin/sealbox',
-			url: 'http://127.0.0.1:18091/healthz',
+			url: `http://127.0.0.1:${apiPort}/healthz`,
 			reuseExistingServer: !process.env.CI,
 			env: {
 				SEALBOX_DEV: 'true',
-				SEALBOX_ADDR: '127.0.0.1:18091',
-				SEALBOX_METRICS_ADDR: '127.0.0.1:19091',
+				SEALBOX_ADDR: `127.0.0.1:${apiPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(apiPort),
 				SEALBOX_SHUTDOWN_DRAIN: '0s',
 				SEALBOX_BLOB_DIR: blobDir,
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
+				// The suite drives status, burn and reveal from one IP in a
+				// few seconds: the 60/min metadata budget is for one person,
+				// not for two projects of parallel tests.
+				SEALBOX_META_PER_MINUTE: '10000',
 				// Branded instance for branding e2e tests
 				SEALBOX_BRAND_NAME: 'Acme Corp',
 				SEALBOX_BRAND_CSS: '../testdata/brand.css',
@@ -71,27 +92,31 @@ export default defineConfig({
 		},
 		{
 			command: 'bun run e2e/github-provider.ts',
-			url: 'http://127.0.0.1:18094/healthz',
+			url: `http://127.0.0.1:${githubPort}/healthz`,
 			reuseExistingServer: !process.env.CI,
-			env: { GITHUB_PORT: '18094' },
+			env: { GITHUB_PORT: String(githubPort) },
 		},
 		{
 			command: '../bin/sealbox',
-			url: 'http://127.0.0.1:18093/healthz',
+			url: `http://127.0.0.1:${authPort}/healthz`,
 			reuseExistingServer: !process.env.CI,
 			env: {
 				SEALBOX_DEV: 'true',
-				SEALBOX_ADDR: '127.0.0.1:18093',
-				SEALBOX_METRICS_ADDR: '127.0.0.1:19093',
+				SEALBOX_ADDR: `127.0.0.1:${authPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(authPort),
 				SEALBOX_SHUTDOWN_DRAIN: '0s',
 				SEALBOX_BLOB_DIR: blobDir,
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
+				// The suite drives status, burn and reveal from one IP in a
+				// few seconds: the 60/min metadata budget is for one person,
+				// not for two projects of parallel tests.
+				SEALBOX_META_PER_MINUTE: '10000',
 				SEALBOX_AUTH: 'oidc',
-				SEALBOX_OIDC_ISSUER: 'http://127.0.0.1:18092',
+				SEALBOX_OIDC_ISSUER: `http://127.0.0.1:${oidcPort}`,
 				SEALBOX_OIDC_CLIENT_ID: 'sealbox-e2e',
 				SEALBOX_OIDC_CLIENT_SECRET: 'test-only-not-a-real-secret',
-				SEALBOX_PUBLIC_URL: 'http://127.0.0.1:18093',
+				SEALBOX_PUBLIC_URL: `http://127.0.0.1:${authPort}`,
 				SEALBOX_SESSION_KEY: Buffer.from(
 					'e2e-test-session-key-32-bytes!!!',
 				).toString('base64'),
@@ -99,23 +124,27 @@ export default defineConfig({
 		},
 		{
 			command: '../bin/sealbox',
-			url: 'http://127.0.0.1:18095/healthz',
+			url: `http://127.0.0.1:${githubAuthPort}/healthz`,
 			reuseExistingServer: !process.env.CI,
 			env: {
 				SEALBOX_DEV: 'true',
-				SEALBOX_ADDR: '127.0.0.1:18095',
-				SEALBOX_METRICS_ADDR: '127.0.0.1:19095',
+				SEALBOX_ADDR: `127.0.0.1:${githubAuthPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(githubAuthPort),
 				SEALBOX_SHUTDOWN_DRAIN: '0s',
 				SEALBOX_BLOB_DIR: blobDir,
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
+				// The suite drives status, burn and reveal from one IP in a
+				// few seconds: the 60/min metadata budget is for one person,
+				// not for two projects of parallel tests.
+				SEALBOX_META_PER_MINUTE: '10000',
 				SEALBOX_AUTH: 'github',
 				SEALBOX_GITHUB_CLIENT_ID: 'sealbox-e2e-gh',
 				SEALBOX_GITHUB_CLIENT_SECRET: 'test-only-not-a-real-secret',
 				SEALBOX_GITHUB_ORGS: 'e2e-acme',
-				SEALBOX_GITHUB_URL: 'http://127.0.0.1:18094',
-				SEALBOX_GITHUB_API_URL: 'http://127.0.0.1:18094',
-				SEALBOX_PUBLIC_URL: 'http://127.0.0.1:18095',
+				SEALBOX_GITHUB_URL: `http://127.0.0.1:${githubPort}`,
+				SEALBOX_GITHUB_API_URL: `http://127.0.0.1:${githubPort}`,
+				SEALBOX_PUBLIC_URL: `http://127.0.0.1:${githubAuthPort}`,
 				SEALBOX_SESSION_KEY: Buffer.from(
 					'e2e-test-session-key-32-bytes!!!',
 				).toString('base64'),
