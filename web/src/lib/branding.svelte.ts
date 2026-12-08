@@ -7,6 +7,9 @@ export interface BrandConfig {
 	hasLogo: boolean
 	hasFavicon: boolean
 	footerLinks: { label: string; url: string }[]
+	/** themePicker is false when the operator fixed the palette to the brand
+	 * colour (SEALBOX_THEME_PICKER=false): the header shows no picker. */
+	themePicker: boolean
 }
 
 // Exported directly: $state allows mutating properties but not reassigning
@@ -17,6 +20,7 @@ export const brandingData = $state<BrandConfig>({
 	hasLogo: false,
 	hasFavicon: false,
 	footerLinks: [],
+	themePicker: true,
 })
 
 /** Fetch /branding.json and update brandingData. Fire-and-forget. */
@@ -34,6 +38,7 @@ export async function loadBranding(): Promise<void> {
 		brandingData.hasFavicon = Boolean(data.hasFavicon)
 		if (Array.isArray(data.footerLinks))
 			brandingData.footerLinks = data.footerLinks
+		brandingData.themePicker = data.themePicker !== false
 	} catch {
 		// Network error — keep defaults; the SPA still renders fine.
 	}

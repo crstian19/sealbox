@@ -1,0 +1,204 @@
+// The theme the person chose: one seed colour (or the instance brand colour)
+// plus light, dark or system. The choice lives in localStorage and is painted
+// through the CSSOM, so no inline <script> or style attribute is needed and the
+// strict CSP stays as it is.
+
+import { applyTokens } from './apply'
+import { parseCssHex } from './css-color'
+import { DEFAULT_SEED } from './presets'
+import { generateTheme } from './scheme'
+
+/** ThemeMode is what the person asked for; "system" follows the OS. */
+export type ThemeMode = 'light' | 'dark' | 'system'
+
+/** ThemeChoice is the stored state: seed null means the instance brand. */
+export interface ThemeChoice {
+	seed: string | null
+	mode: ThemeMode
+}
+
+/** THEME_STORAGE_KEY holds the choice; the language uses sealbox.lang. */
+export const THEME_STORAGE_KEY = 'sealbox.theme'
+
+/** MODES is the picker order of the appearance switch. */
+export const MODES: readonly ThemeMode[] = ['light', 'dark', 'system'] as const
+
+/** theme is the live choice; components read it, the setters write it. */
+export const theme = $state<ThemeChoice>({ seed: null, mode: 'system' })
+
+/** BRAND_LINK is the stylesheet the layout mounts for instance branding. */
+const BRAND_LINK = 'link[href="/brand.css"]'
+
+/** brand holds the instance colour, read once before the first apply. It is
+ * reactive so the picker shows the brand colour once it is known. */
+const brand = $state<{ seed: string | null }>({ seed: null })
+let started = false
+
+/** parseThemeChoice reads a stored value, ignoring anything malformed. */
+export function parseThemeChoice(raw: string | null): ThemeChoice {
+	const fallback: ThemeChoice = { seed: null, mode: 'system' }
+	if (!raw) return fallback
+	let data: unknown
+	try {
+		data = JSON.parse(raw)
+	} catch {
+		return fallback
+	}
+	if (typeof data !== 'object' || data === null) return fallback
+	const { seed, mode } = data as { seed?: unknown; mode?: unknown }
+	return {
+		seed: typeof seed === 'string' ? parseCssHex(seed) : null,
+		mode: mode === 'light' || mode === 'dark' ? mode : 'system',
+	}
+}
+
+/** serializeThemeChoice is the inverse of parseThemeChoice. */
+export function serializeThemeChoice(choice: ThemeChoice): string {
+	return JSON.stringify({ seed: choice.seed, mode: choice.mode })
+}
+
+/**
+ * initTheme loads the stored choice and paints the palette. The layout calls
+ * it as its module loads, so the palette lands in the first frames; until the
+ * brand stylesheet answers, the stylesheet keeps painting the default palette
+ * rather than a wrong seed.
+ */
+export function initTheme(): void {
+	if (started || typeof window === 'undefined') return
+	started = true
+	const choice = parseThemeChoice(stored())
+	theme.seed = choice.seed
+	theme.mode = choice.mode
+	watchSystemScheme()
+	void firstPaint()
+}
+
+/** setThemeSeed switches the palette to a seed, or null for the brand one. */
+export function setThemeSeed(seed: string | null): void {
+	theme.seed = seed === null ? null : parseCssHex(seed)
+	persist()
+	apply()
+}
+
+/** setThemeMode switches between light, dark and the OS preference. */
+export function setThemeMode(mode: ThemeMode): void {
+	theme.mode = mode
+	persist()
+	apply()
+}
+
+/** activeSeed is the seed currently generating the palette: the one the
+ * person picked, else the instance brand colour, else the sealbox default. */
+export function activeSeed(): string {
+	return theme.seed ?? brand.seed ?? DEFAULT_SEED
+}
+
+/** resolvesDark turns the mode into the palette to paint. */
+export function resolvesDark(mode: ThemeMode): boolean {
+	if (mode === 'dark') return true
+	if (mode === 'light') return false
+	if (typeof window === 'undefined' || typeof window.matchMedia !== 'function')
+		return false
+	return window.matchMedia('(prefers-color-scheme: dark)').matches
+}
+
+/** firstPaint reads the brand colour and applies the palette once. */
+async function firstPaint(): Promise<void> {
+	brand.seed = (await brandColour()) ?? DEFAULT_SEED
+	apply()
+}
+
+/** apply repaints the palette for the current choice. */
+function apply(): void {
+	if (typeof document === 'undefined') return
+	const dark = resolvesDark(theme.mode)
+	applyTokens(generateTheme(activeSeed(), dark), dark)
+}
+
+/**
+ * brandColour reads --brand, the instance colour: a SEALBOX_BRAND_CSS
+ * stylesheet or the app.css default. It has to run before the first apply
+ * (an applied --brand would be read back instead of the brand one) and after
+ * the layout mounted the stylesheet it may come from. The cascade answers
+ * with the colour of the scheme in effect, so a dark OS seeds the palette
+ * from the dark brand variant: same hue, a tone the generator discards.
+ */
+async function brandColour(): Promise<string | null> {
+	if (typeof document === 'undefined' || typeof getComputedStyle !== 'function')
+		return null
+	const link = await brandLink()
+	if (!link) return null
+	if (!link.sheet) await stylesheetSettled(link)
+	const value = getComputedStyle(document.documentElement).getPropertyValue(
+		'--brand',
+	)
+	return parseCssHex(value)
+}
+
+/** brandLink waits for the layout to mount the brand stylesheet. */
+async function brandLink(): Promise<HTMLLinkElement | null> {
+	for (let attempt = 0; attempt < 20; attempt++) {
+		const link = document.querySelector<HTMLLinkElement>(BRAND_LINK)
+		if (link) return link
+		await nextFrame()
+	}
+	return null
+}
+
+/** stylesheetSettled resolves when the link loaded, failed, or took too long. */
+function stylesheetSettled(link: HTMLLinkElement): Promise<void> {
+	return new Promise((resolve) => {
+		const done = (): void => {
+			link.removeEventListener('load', done)
+			link.removeEventListener('error', done)
+			clearTimeout(timer)
+			resolve()
+		}
+		const timer = setTimeout(done, 1000)
+		link.addEventListener('load', done)
+		link.addEventListener('error', done)
+	})
+}
+
+/** nextFrame resolves on the next animation frame, before the next paint. */
+function nextFrame(): Promise<void> {
+	return new Promise((resolve) => {
+		if (typeof requestAnimationFrame !== 'function') {
+			resolve()
+			return
+		}
+		requestAnimationFrame(() => resolve())
+	})
+}
+
+/** watchSystemScheme repaints when the OS switches, in system mode only. */
+function watchSystemScheme(): void {
+	if (typeof window === 'undefined' || typeof window.matchMedia !== 'function')
+		return
+	window
+		.matchMedia('(prefers-color-scheme: dark)')
+		.addEventListener('change', () => {
+			if (theme.mode === 'system') apply()
+		})
+}
+
+/** stored reads the persisted choice; a blocked storage is simply empty. */
+function stored(): string | null {
+	try {
+		return localStorage.getItem(THEME_STORAGE_KEY)
+	} catch {
+		return null
+	}
+}
+
+/** persist saves the choice; not persisting it is fine. */
+function persist(): void {
+	try {
+		localStorage.setItem(
+			THEME_STORAGE_KEY,
+			serializeThemeChoice({ seed: theme.seed, mode: theme.mode }),
+		)
+	} catch {
+		// Private mode or a full store: the choice still applies this session.
+	}
+}

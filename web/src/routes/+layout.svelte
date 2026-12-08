@@ -5,6 +5,8 @@ import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
 import Icon from '#lib/Icon.svelte'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
+import ThemePicker from '#lib/ThemePicker.svelte'
+import { initTheme } from '#lib/theme/theme.svelte.ts'
 
 let { children } = $props()
 
@@ -12,6 +14,9 @@ let { children } = $props()
 // first paint: fire-and-forget, brandingData updates reactively when it
 // arrives, and the defaults keep the page correct if it fails.
 loadBranding()
+
+// The Material You palette: apply the stored seed before the first paint.
+initTheme()
 
 // Auth: me() runs at startup and updates the exported state. The header
 // reads it reactively via getMe().
@@ -57,6 +62,7 @@ let auth = $derived.by(() => getMe())
 			{:else if auth && !auth.authenticated}
 				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
 			{/if}
+			<ThemePicker />
 			<label class="lang">
 				<span class="sr-only">{t('language')}</span>
 				<select class="select lang-select" value={i18n.lang} onchange={(e) => setLang(e.currentTarget.value as Lang)}>
@@ -221,6 +227,10 @@ let auth = $derived.by(() => getMe())
 	@media (max-width: 359px) {
 		.brand {
 			max-width: 150px;
+		}
+		/* Room for the theme picker in the header at 320px. */
+		.lang-select {
+			min-width: 88px;
 		}
 	}
 </style>
