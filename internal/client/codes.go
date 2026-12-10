@@ -116,12 +116,6 @@ func Usagef(format string, args ...any) *Error {
 	return Errorf(CodeUsage, format, args...)
 }
 
-// Refusedf is Errorf with a refusal code: the client will not do what was
-// asked, and the message says why.
-func Refusedf(code Code, format string, args ...any) *Error {
-	return Errorf(code, format, args...)
-}
-
 // Sentinel failures that start deep inside the client and are wrapped by the
 // code that raises them. They are values, so errors.Is keeps working through
 // any number of %w.

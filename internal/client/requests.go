@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -34,7 +33,7 @@ func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult,
 	if err != nil {
 		return RequestResult{}, err
 	}
-	ttlSeconds, err := requestTTL(ttl, res.Limits)
+	ttlSeconds, err := ttlSeconds(ttl, res.Limits.MaxTTLSeconds, "--ttl")
 	if err != nil {
 		return RequestResult{}, err
 	}
@@ -153,20 +152,4 @@ func (c *Client) Answer(ctx context.Context, privateLink string) (string, error)
 		return "", Errorf(CodeRefused, "the answer carries file attachments, which this client cannot save")
 	}
 	return payload.Text, nil
-}
-
-// requestTTL turns a TTL into whole seconds and checks it against the server
-// limits (§4.3). Zero means the server default.
-func requestTTL(d time.Duration, lim requestLimits) (int, error) {
-	if d == 0 {
-		return 0, nil
-	}
-	if d < time.Second || d%time.Second != 0 {
-		return 0, Usagef("--ttl must be at least 1s and a whole number of seconds")
-	}
-	secs := int(math.Ceil(d.Seconds()))
-	if lim.MaxTTLSeconds > 0 && secs > lim.MaxTTLSeconds {
-		return 0, Usagef("--ttl must be at most %s", time.Duration(lim.MaxTTLSeconds)*time.Second)
-	}
-	return secs, nil
 }

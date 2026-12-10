@@ -214,6 +214,24 @@ func parseRetryAfter(v string) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
+// ttlSeconds turns a duration into the whole seconds the API takes and checks
+// it against the server limit: the expiry of a secret (§9) and the TTL of a
+// request (§4.3) are the same rule. Zero means the server default, and flag is
+// the caller's flag name, for the error message only.
+func ttlSeconds(d time.Duration, maxSeconds int, flag string) (int, error) {
+	if d == 0 {
+		return 0, nil
+	}
+	if d < time.Second || d%time.Second != 0 {
+		return 0, Usagef("%s must be at least 1s and a whole number of seconds", flag)
+	}
+	secs := int(math.Ceil(d.Seconds()))
+	if maxSeconds > 0 && secs > maxSeconds {
+		return 0, Usagef("%s must be at most %s", flag, time.Duration(maxSeconds)*time.Second)
+	}
+	return secs, nil
+}
+
 // --- Secrets (§3, §5) ------------------------------------------------------
 
 // limits are the server limits the client validates against before it uploads (§9).

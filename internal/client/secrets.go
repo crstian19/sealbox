@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -67,7 +66,7 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err := validateViews(o.Views, lim); err != nil {
 		return ShareResult{}, err
 	}
-	expirySeconds, err := expirySeconds(o.Expiry, lim)
+	expirySeconds, err := ttlSeconds(o.Expiry, lim.MaxExpirySeconds, "--expiry")
 	if err != nil {
 		return ShareResult{}, err
 	}
@@ -358,20 +357,4 @@ func validateViews(views int, lim limits) error {
 		return Usagef("--views must be at most %d", lim.MaxViews)
 	}
 	return nil
-}
-
-// expirySeconds turns an expiry into whole seconds and checks it against the
-// server limits (§9). Zero means the server default.
-func expirySeconds(d time.Duration, lim limits) (int, error) {
-	if d == 0 {
-		return 0, nil
-	}
-	if d < time.Second || d%time.Second != 0 {
-		return 0, Usagef("--expiry must be at least 1s and a whole number of seconds")
-	}
-	secs := int(math.Ceil(d.Seconds()))
-	if lim.MaxExpirySeconds > 0 && secs > lim.MaxExpirySeconds {
-		return 0, Usagef("--expiry must be at most %s", time.Duration(lim.MaxExpirySeconds)*time.Second)
-	}
-	return secs, nil
 }

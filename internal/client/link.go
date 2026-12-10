@@ -255,7 +255,7 @@ func normalizeServer(raw string) (string, error) {
 	case "https":
 	case "http":
 		if !isLoopbackHost(u.Hostname()) {
-			return "", Refusedf(CodePlainHTTP, "refusing plain HTTP to %s: use https "+
+			return "", Errorf(CodePlainHTTP, "refusing plain HTTP to %s: use https "+
 				"(plain HTTP is allowed only to 127.0.0.1, localhost or ::1)", u.Host)
 		}
 	default:
