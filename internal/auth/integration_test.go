@@ -198,33 +198,27 @@ func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMember
 		http.Redirect(w, r, redirect+"?code="+code+"&state="+state, http.StatusFound)
 	})
 
-	// Token exchange: the sealbox sends a JSON body (application/json),
-	// unlike POST forms.
+	// Token exchange: the sealbox posts the OAuth2 form, client secret
+	// included, as GitHub's token endpoint expects.
 	mux.HandleFunc("/login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
-		var form struct {
-			ClientID     string `json:"client_id"`
-			ClientSecret string `json:"client_secret"`
-			Code         string `json:"code"`
-			RedirectURI  string `json:"redirect_uri"`
-			CodeVerifier string `json:"code_verifier"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&form); err != nil {
+		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		if form.ClientID != "gh-id" || form.ClientSecret != "gh-secret" {
+		if r.PostForm.Get("client_id") != "gh-id" || r.PostForm.Get("client_secret") != "gh-secret" {
 			http.Error(w, "invalid client", http.StatusUnauthorized)
 			return
 		}
-		if codeStore[form.Code] != form.RedirectURI {
+		code := r.PostForm.Get("code")
+		if codeStore[code] != r.PostForm.Get("redirect_uri") {
 			http.Error(w, "invalid code", http.StatusUnauthorized)
 			return
 		}
-		if form.CodeVerifier == "" {
+		if r.PostForm.Get("code_verifier") == "" {
 			http.Error(w, "missing code_verifier", http.StatusUnauthorized)
 			return
 		}
-		delete(codeStore, form.Code)
+		delete(codeStore, code)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "gh-token-1", "token_type": "Bearer"})
 	})

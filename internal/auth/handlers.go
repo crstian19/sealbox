@@ -5,10 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -24,11 +22,6 @@ const maxResponseSize = 1 * 1024 * 1024
 // httpClient is a shared HTTP client with a 10s timeout for all provider calls.
 var httpClient = &http.Client{
 	Timeout: 10 * time.Second,
-}
-
-// limitBody wraps resp.Body in io.LimitReader to prevent unbounded reads.
-func limitBody(resp *http.Response) io.Reader {
-	return io.LimitReader(resp.Body, maxResponseSize)
 }
 
 // Handlers registers the auth routes on the given mux. It must be called
@@ -94,18 +87,10 @@ func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo 
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-
-	// Build the authorize URL with url.Values for proper encoding.
-	q := url.Values{}
-	q.Set("client_id", h.auth.GitHubID)
-	q.Set("redirect_uri", redirectURL(h.auth.PublicURL))
-	q.Set("state", fs.State)
-	q.Set("scope", "read:org user:email")
-	q.Set("code_challenge", fs.CodeChallenge)
-	q.Set("code_challenge_method", "S256")
-
-	authURL := h.auth.GitHubURL + "/login/oauth/authorize?" + q.Encode()
-	http.Redirect(w, r, authURL, http.StatusFound)
+	// PKCE: the challenge travels with the authorize URL and the verifier waits
+	// in the signed flow cookie until the callback.
+	cfg := h.auth.GitHubConfig()
+	http.Redirect(w, r, cfg.AuthCodeURL(fs.State, oauth2.S256ChallengeOption(fs.Verifier)), http.StatusFound)
 }
 
 // Callback handles GET /auth/callback. It exchanges the authorization code,
@@ -262,45 +247,15 @@ func (h *Handlers) callbackGitHub(ctx context.Context, r *http.Request, fs *flow
 }
 
 func (h *Handlers) exchangeGitHubCode(ctx context.Context, code, codeVerifier string) (string, error) {
-	values := map[string]string{
-		"client_id":     h.auth.GitHubID,
-		"client_secret": h.auth.GitHubSecret,
-		"code":          code,
-		"redirect_uri":  redirectURL(h.auth.PublicURL),
-	}
-	if codeVerifier != "" {
-		values["code_verifier"] = codeVerifier
-	}
-
-	body := strings.NewReader(toJSON(values))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.auth.GitHubURL+"/login/oauth/access_token", body)
+	// The provider client (and its timeout) comes through the context, as it
+	// does for OIDC; the verifier is the one the flow cookie kept.
+	tok, err := h.auth.GitHubConfig().Exchange(
+		context.WithValue(ctx, oauth2.HTTPClient, httpClient),
+		code, oauth2.VerifierOption(codeVerifier))
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "sealbox")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github: token exchange status %d", resp.StatusCode)
-	}
-
-	var result struct {
-		AccessToken string `json:"access_token"`
-		Error       string `json:"error"`
-	}
-	if err := json.NewDecoder(limitBody(resp)).Decode(&result); err != nil {
-		return "", err
-	}
-	if result.Error != "" {
-		return "", fmt.Errorf("github: %s", result.Error)
-	}
-	return result.AccessToken, nil
+	return tok.AccessToken, nil
 }
 
 // Logout handles POST /auth/logout. It requires a same-origin Origin header
@@ -478,10 +433,4 @@ func (h *Handlers) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
 	}
 	h.auth.oidcProv = prov
 	return prov, nil
-}
-
-// toJSON converts a map to JSON string (simple helper for GitHub token exchange).
-func toJSON(m map[string]string) string {
-	b, _ := json.Marshal(m)
-	return string(b)
 }

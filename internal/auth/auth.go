@@ -252,10 +252,9 @@ func (m *MemStore) Delete(id []byte) error {
 type flowState struct {
 	// State is the CSRF state parameter (32 random bytes, base64url).
 	State string
-	// Verifier is the PKCE code verifier (S256).
+	// Verifier is the PKCE code verifier (S256); each authorize URL derives
+	// its challenge from it when it is built.
 	Verifier string
-	// CodeChallenge is the S256 challenge derived from Verifier.
-	CodeChallenge string
 	// Nonce is the OIDC nonce claim (32 random bytes, base64url).
 	Nonce string
 	// ReturnTo is the sanitized same-origin path to return to after login.
@@ -270,21 +269,13 @@ type flowState struct {
 // nonce. The verifier is 32 random bytes base64url-encoded (43 chars), which
 // satisfies the PKCE S256 requirement (43-128 chars).
 func newFlowState(mode, returnTo string) *flowState {
-	state := suite1.RandomBytes(32)
-	verifier := base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32))
-
-	// The S256 challenge of the verifier, as RFC 7636 defines it.
-	challenge := sha256.Sum256([]byte(verifier))
-	challengeB64 := base64.RawURLEncoding.EncodeToString(challenge[:])
-
 	return &flowState{
-		State:         base64.RawURLEncoding.EncodeToString(state),
-		Verifier:      verifier,
-		CodeChallenge: challengeB64,
-		Nonce:         base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
-		ReturnTo:      returnTo,
-		Mode:          mode,
-		Created:       time.Now(),
+		State:    base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
+		Verifier: base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
+		Nonce:    base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
+		ReturnTo: returnTo,
+		Mode:     mode,
+		Created:  time.Now(),
 	}
 }
 
@@ -823,6 +814,24 @@ func (a *Auth) OIDCConfig(provider *oidc.Provider) *oauth2.Config {
 		Endpoint:     provider.Endpoint(),
 		RedirectURL:  redirectURL(a.PublicURL),
 		Scopes:       strings.Fields(a.OidcScopes),
+	}
+}
+
+// GitHubConfig builds the OAuth2 config of the GitHub web flow (§4.2 of the
+// OAuth2 spec, GitHub flavour): the endpoints are GitHub's, or the dev override
+// in GitHubURL, and the client secret travels in the body, the style GitHub's
+// token endpoint documents.
+func (a *Auth) GitHubConfig() *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     a.GitHubID,
+		ClientSecret: a.GitHubSecret,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:   a.GitHubURL + "/login/oauth/authorize",
+			TokenURL:  a.GitHubURL + "/login/oauth/access_token",
+			AuthStyle: oauth2.AuthStyleInParams,
+		},
+		RedirectURL: redirectURL(a.PublicURL),
+		Scopes:      []string{"read:org", "user:email"},
 	}
 }
 
