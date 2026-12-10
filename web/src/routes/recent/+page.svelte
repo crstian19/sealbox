@@ -1,0 +1,231 @@
+<script lang="ts">
+import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
+import { decode } from '#lib/crypto/index.ts'
+import Icon from '#lib/Icon.svelte'
+import { t } from '#lib/i18n.svelte.ts'
+import {
+	forget,
+	forgetAll,
+	listRecent,
+	manageTarget,
+	type RecentEntry,
+} from '#lib/recent.ts'
+import { fetchStatus, RateLimited, type Status } from '#lib/sealbox.ts'
+
+// The list lives in this browser only: it is read on mount, never rendered on
+// the server, and it holds manage links, which the page says out loud.
+let entries = $state<RecentEntry[]>([])
+let statuses = $state<Record<string, Status>>({})
+let failed = $state<Record<string, boolean>>({})
+let busy = $state(true)
+
+onMount(() => {
+	entries = listRecent()
+	void loadStatuses()
+})
+
+/** loadStatuses asks the live status of every row with its manage token
+ * (§3.7). The rows are asked one at a time and the walk stops at a rate
+ * limit, so a full list never spends the metadata budget in one go. */
+async function loadStatuses() {
+	busy = true
+	const next: Record<string, Status> = {}
+	const bad: Record<string, boolean> = {}
+	const expired: string[] = []
+	let stopped = false
+	for (const entry of entries) {
+		const target = manageTarget(entry)
+		if (!target) {
+			bad[entry.manage_link] = true
+			continue
+		}
+		if (stopped) {
+			bad[entry.manage_link] = true
+			continue
+		}
+		try {
+			const status = await fetchStatus(target.id, decode(target.token))
+			next[entry.manage_link] = status
+			// A secret the server already expired has nothing left to manage.
+			if (status.state === 'expired') expired.push(entry.manage_link)
+		} catch (err) {
+			bad[entry.manage_link] = true
+			if (err instanceof RateLimited) stopped = true
+		}
+	}
+	statuses = next
+	failed = bad
+	busy = false
+	if (expired.length > 0) {
+		for (const link of expired) forget(link)
+		entries = listRecent()
+	}
+}
+
+/** remove drops one row from this device; the secret itself is untouched. */
+function remove(manageLink: string): void {
+	forget(manageLink)
+	entries = listRecent()
+}
+
+/** clearAll empties the list in one go. */
+function clearAll(): void {
+	forgetAll()
+	entries = []
+	statuses = {}
+	failed = {}
+}
+
+/** stateText is the live state of one row, in the same words the manage page
+ * uses. While the status call is in flight the row says it is checking. */
+function stateText(entry: RecentEntry): string {
+	const status = statuses[entry.manage_link]
+	if (!status) {
+		return failed[entry.manage_link] ? t('recentStatusFailed') : t('checking')
+	}
+	if (
+		status.state === 'ready' &&
+		status.firstReadAt !== null &&
+		status.viewsLeft > 0
+	) {
+		return status.viewsLeft === 1
+			? t('stateOpenedView')
+			: t('stateOpenedViews', { n: status.viewsLeft })
+	}
+	const labels: Record<Status['state'], () => string> = {
+		pending: () => t('statePending'),
+		ready: () => t('stateReady'),
+		read: () => t('stateRead'),
+		burned: () => t('stateBurned'),
+		expired: () => t('stateExpired'),
+	}
+	return labels[status.state]()
+}
+
+const fmt = (iso: string) =>
+	new Intl.DateTimeFormat(undefined, {
+		dateStyle: 'medium',
+		timeStyle: 'short',
+	}).format(new Date(iso))
+</script>
+
+<svelte:head><meta name="robots" content="noindex" /></svelte:head>
+
+<section class="card flow appear" aria-labelledby="recent-title">
+	<div>
+		<h1 id="recent-title">{t('recentTitle')}</h1>
+		<p class="lead">{t('recentLead')}</p>
+	</div>
+
+	<p class="alert alert-warning alert-soft" role="note">
+		<Icon name="shield" />{t('recentNote')}
+	</p>
+
+	{#if entries.length === 0}
+		<div class="empty">
+			<p class="hint">{t('recentEmpty')}</p>
+			<a class="cta" href="/">{t('createTitle')}</a>
+		</div>
+	{:else}
+		<ul class="list" aria-busy={busy}>
+			{#each entries as entry (entry.manage_link)}
+				<li class="row">
+					<div class="facts">
+						<span class="badge badge-soft" data-state={statuses[entry.manage_link]?.state ?? 'unknown'}>{stateText(entry)}</span>
+						<p class="meta">
+							<span>{t('created')}: {fmt(entry.created_at)}</span>
+							<span>{t('expires')}: {fmt(entry.expires_at)}</span>
+							<span>{t('viewsLabel')}: {entry.views === 1 ? t('readyOnce') : t('readyTimes', { n: entry.views })}</span>
+						</p>
+					</div>
+					<div class="actions">
+						<a class="cta" href={entry.manage_link}>{t('recentManage')}</a>
+						<ActionKey
+							label={t('recentRemove')}
+							onrun={() => remove(entry.manage_link)}
+						/>
+					</div>
+				</li>
+			{/each}
+		</ul>
+
+		<hr class="rule" />
+		<div class="clear">
+			<ActionKey label={t('recentClearAll')} onrun={clearAll} />
+		</div>
+	{/if}
+</section>
+
+<style>
+	/* A warning that is information, not an error: daisyUI paints it; the
+	 * icon only has to sit on the same line as the sentence. */
+	.alert {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+	}
+	.alert :global(svg) {
+		flex: none;
+		margin-top: 2px;
+	}
+	.list {
+		display: grid;
+		gap: 0;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px 16px;
+		flex-wrap: wrap;
+		min-width: 0;
+		padding: 16px 0;
+		border-top: 1px solid var(--line);
+	}
+	.row:first-child {
+		border-top: none;
+	}
+	.facts {
+		display: grid;
+		gap: 6px;
+		min-width: 0;
+		flex: 1 1 220px;
+	}
+	.badge {
+		justify-self: start;
+	}
+	.meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 12px;
+		font-size: 13px;
+		color: var(--text-muted);
+		font-variant-numeric: tabular-nums;
+	}
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.empty {
+		display: grid;
+		justify-items: start;
+		gap: 10px;
+	}
+	.clear {
+		display: flex;
+		justify-content: flex-start;
+	}
+	@media (max-width: 639px) {
+		.actions {
+			justify-content: space-between;
+			width: 100%;
+		}
+	}
+</style>
