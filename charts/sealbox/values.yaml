@@ -207,7 +207,7 @@ valkey:
       # -- Valkey image repository.
       repository: valkey/valkey
       # -- Valkey image tag.
-      tag: "9.1"
+      tag: "9.2"
       # -- Valkey image digest, pinned like the test suite.
       digest: sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
     # -- Number of Valkey replicas (single replica expected).
