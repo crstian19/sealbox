@@ -676,9 +676,8 @@ func loadAuth(getenv func(string) string, ac *AuthConfig, dev bool) error {
 	}
 
 	if v := getenv("SEALBOX_OIDC_ISSUER"); v != "" {
-		u, err := url.Parse(v)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
-			return fmt.Errorf("SEALBOX_OIDC_ISSUER must be an https URL")
+		if err := webURL(v, dev); err != nil {
+			return fmt.Errorf("SEALBOX_OIDC_ISSUER: %w", err)
 		}
 		ac.OIDCIssuer = v
 	}
@@ -727,9 +726,8 @@ func loadAuth(getenv func(string) string, ac *AuthConfig, dev bool) error {
 	}
 
 	if v := getenv("SEALBOX_PUBLIC_URL"); v != "" {
-		u, err := url.Parse(v)
-		if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
-			return fmt.Errorf("SEALBOX_PUBLIC_URL must be an https URL")
+		if err := webURL(v, dev); err != nil {
+			return fmt.Errorf("SEALBOX_PUBLIC_URL: %w", err)
 		}
 		ac.PublicURL = v
 	}
@@ -772,12 +770,26 @@ func readSecret(getenv func(string) string, inline, fileVar string) (string, err
 	return strings.TrimSpace(getenv(inline)), nil
 }
 
+// webURL parses a URL the instance is served or federated from: it must be
+// absolute (a host) and https, because every one of them ends up in a link or
+// a redirect. A local instance in dev may use http, where it has no
+// certificate.
+func webURL(raw string, dev bool) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return err
+	}
+	ok := u.Scheme == "https" || (dev && u.Scheme == "http")
+	if u.Host == "" || !ok {
+		return errors.New("want an absolute https URL")
+	}
+	return nil
+}
+
 // loadGitHubBaseURL reads and validates one GitHub base URL (SEALBOX_GITHUB_URL
 // or SEALBOX_GITHUB_API_URL). Outside dev, setting either one is an error: an
-// attacker-controlled override would hand them the OAuth code. Like
-// SEALBOX_OIDC_ISSUER, the URL must be valid, absolute and https (http is
-// allowed only in dev so the e2e fake provider works); the default is kept
-// when the var is unset.
+// attacker-controlled override would hand them the OAuth code. The URL rules
+// are webURL's; the default is kept when the var is unset.
 func loadGitHubBaseURL(getenv func(string) string, name string, dst *string, dev bool) error {
 	v := getenv(name)
 	if v == "" {
@@ -786,9 +798,8 @@ func loadGitHubBaseURL(getenv func(string) string, name string, dst *string, dev
 	if !dev {
 		return fmt.Errorf("%s: only allowed with SEALBOX_DEV=true", name)
 	}
-	u, err := url.Parse(v)
-	if err != nil || u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
-		return fmt.Errorf("%s must be an https URL", name)
+	if err := webURL(v, dev); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	// The handlers append paths that start with "/".
 	*dst = strings.TrimRight(v, "/")
@@ -823,9 +834,6 @@ func validateAuthConfig(ac AuthConfig) error {
 		}
 		if ac.GitHubOrgs == "" && !ac.GitHubAllowAny {
 			return fmt.Errorf("SEALBOX_AUTH=github requires SEALBOX_GITHUB_ORGS or SEALBOX_GITHUB_ALLOW_ANY=true")
-		}
-		if ac.GitHubURL == "" || ac.GitHubAPIURL == "" {
-			return fmt.Errorf("SEALBOX_AUTH=github requires both base URLs")
 		}
 	}
 
@@ -1065,12 +1073,8 @@ func parseFooterLinks(v string, dev bool) ([]FooterLink, error) {
 				return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: label has control characters", part)
 			}
 		}
-		u, err := url.Parse(rawURL)
-		if err != nil {
-			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: invalid URL: %w", part, err)
-		}
-		if u.Host == "" || (u.Scheme != "https" && (!dev || u.Scheme != "http")) {
-			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: want an absolute https URL", part)
+		if err := webURL(rawURL, dev); err != nil {
+			return nil, fmt.Errorf("SEALBOX_FOOTER_LINKS %q: %w", part, err)
 		}
 		links = append(links, FooterLink{Label: label, URL: rawURL})
 	}
