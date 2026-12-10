@@ -87,9 +87,6 @@ type memStore struct {
 	// the entries whose deadline has passed, so expiry costs O(log n + due)
 	// per call instead of the old O(n) full sweep.
 	expHeap *expHeap
-	// randFail is a test hook: when non-nil, randomBytes returns this error
-	// instead of generating bytes. Production code never sets it.
-	randFail func(n int) error
 }
 
 // expKind names the map an expired heap entry belongs to.
@@ -201,22 +198,10 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		return Reserved{}, err
 	}
 
-	id, err := s.randomBytes(IDSize)
-	if err != nil {
-		return Reserved{}, err
-	}
-	creator, err := s.randomBytes(TokenSize)
-	if err != nil {
-		return Reserved{}, err
-	}
-	manage, err := s.randomBytes(TokenSize)
-	if err != nil {
-		return Reserved{}, err
-	}
-	srv, err := s.randomBytes(TokenSize)
-	if err != nil {
-		return Reserved{}, err
-	}
+	id := randomBytes(IDSize)
+	creator := randomBytes(TokenSize)
+	manage := randomBytes(TokenSize)
+	srv := randomBytes(TokenSize)
 
 	now := s.clock.Now()
 	files := make([]memFile, len(r.Files))
@@ -445,41 +430,23 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 		return ReadResult{}, ErrNotFound
 	}
 
-	// Generate every random grant token BEFORE spending the view: a
-	// randomBytes failure after the decrement would burn a view for nothing.
-	// Grant expiry is min(now + 10 min, record expiry) (§6.1): a grant never
-	// outlives the secret.
+	// Grant expiry is min(now + 10 min, record expiry) (§6.1): a grant
+	// never outlives the secret. A grant is only added to the per-secret
+	// index, so a later read leaves the grants of an earlier one usable.
 	grantExpiry := now.Add(GrantTTL)
 	if rec.expiresAt.Before(grantExpiry) {
 		grantExpiry = rec.expiresAt
 	}
-	// undo removes grants created so far if a later randomBytes fails, so a
-	// failed read leaves no partial state and spends no view.
-	undo := func() {
-		for h := range s.grantsByID[rec.id] {
-			delete(s.grants, h)
-		}
-		delete(s.grantsByID, rec.id)
-	}
-	envGrant, err := s.newGrant(grantEnvelope, rec.id, nil, rec.envelope, rec.srv, grantExpiry)
-	if err != nil {
-		undo()
-		return ReadResult{}, err
-	}
+	envGrant := s.newGrant(grantEnvelope, rec.id, nil, rec.envelope, rec.srv, grantExpiry)
 	fileGrants := make([]FileGrant, 0, len(rec.files))
 	for _, f := range rec.files {
-		g, err := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
-		if err != nil {
-			undo()
-			return ReadResult{}, err
-		}
+		g := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
 		fileGrants = append(fileGrants, FileGrant{
 			FileID: clone(f.fileID),
 			Grant:  Grant{Token: g.raw, ExpiresAt: grantExpiry},
 		})
 	}
 
-	// All grants created: now spend the view.
 	rec.views--
 	if rec.firstReadAt.IsZero() {
 		rec.firstReadAt = now
@@ -847,11 +814,8 @@ func (s *memStore) updateReceiptRead(rec *memRecord, now time.Time) {
 
 // newGrant creates a random-token grant and stores it by token hash. The raw
 // token is returned once; only its hash is stored (§6.1).
-func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) (*storedGrant, error) {
-	raw, err := s.randomBytes(TokenSize)
-	if err != nil {
-		return nil, err
-	}
+func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) *storedGrant {
+	raw := randomBytes(TokenSize)
 	h := hash(raw)
 	s.grants[h] = &memGrant{
 		kind:      kind,
@@ -867,7 +831,7 @@ func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 	}
 	s.grantsByID[id][h] = struct{}{}
 	heap.Push(s.expHeap, expEntry{deadline: expiry, kind: expGrant, key: id, hash: h})
-	return &storedGrant{raw: raw, kind: kind, fileID: clone(fileID), envelope: clone(envelope), srv: clone(srv), expiresAt: expiry}, nil
+	return &storedGrant{raw: raw, kind: kind, fileID: clone(fileID), envelope: clone(envelope), srv: clone(srv), expiresAt: expiry}
 }
 
 type storedGrant struct {
@@ -880,18 +844,12 @@ type storedGrant struct {
 }
 
 // randomBytes is the only source of random material (depguard: crypto/rand
-// only, no math/rand).
-func (s *memStore) randomBytes(n int) ([]byte, error) {
-	if s.randFail != nil {
-		if err := s.randFail(n); err != nil {
-			return nil, err
-		}
-	}
+// only, no math/rand). crypto/rand.Read fills b entirely and never fails, so
+// there is no error path to handle.
+func randomBytes(n int) []byte {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	return b, nil
+	_, _ = rand.Read(b)
+	return b
 }
 
 func hash(b []byte) [sha256.Size]byte { return sha256.Sum256(b) }
