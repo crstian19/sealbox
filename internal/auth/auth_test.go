@@ -359,7 +359,7 @@ func TestMeHandler(t *testing.T) {
 		SessionStore: store,
 		SessionKey:   key,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	ts := httptest.NewServer(http.HandlerFunc(h.Me))
 	defer ts.Close()
@@ -427,7 +427,7 @@ func TestLogoutHandler(t *testing.T) {
 		SessionKey:   key,
 		PublicURL:    "https://sealbox.example.com",
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	id, _ := store.Create(Session{Subject: "u", Email: "u@e.com", Created: now, LastSeen: now})
 
@@ -457,7 +457,7 @@ func TestLogoutWithoutOrigin(t *testing.T) {
 		SessionKey:   key,
 		PublicURL:    "https://sealbox.example.com",
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(t.Context(), "POST", "/auth/logout", nil)
@@ -529,7 +529,7 @@ func TestMiddlewareAllowsRead(t *testing.T) {
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
 	a := &Auth{Mode: "oidc", SessionStore: store, SessionKey: key}
-	h := NewHandlers(a, nil)
+	h := NewHandlers(a, nil, nil)
 
 	tests := []struct {
 		name, method, path string

@@ -253,7 +253,7 @@ func TestOIDCHappyPath(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	// Login → flow cookie + redirect to fake provider.
 	loginRec := httptest.NewRecorder()
@@ -324,7 +324,7 @@ func TestOIDCBadState(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -363,7 +363,7 @@ func TestOIDCEmailNotVerified(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -414,7 +414,7 @@ func TestOIDCDomainNotAllowed(t *testing.T) {
 		SessionStore:   store,
 		AllowedDomains: "allowed.com",
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -468,7 +468,7 @@ func TestOIDCWrongAudience(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -560,7 +560,7 @@ func TestGitHubOrgMember(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusFound {
@@ -582,7 +582,7 @@ func TestGitHubNotMember(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusForbidden {
@@ -599,7 +599,7 @@ func TestGitHubNoVerifiedEmail(t *testing.T) {
 	// Without an allowlist an unverified email is accepted (empty email);
 	// with one it must be rejected.
 	auth.AllowedDomains = "example.com"
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusForbidden {

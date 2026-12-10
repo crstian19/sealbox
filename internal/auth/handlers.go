@@ -41,27 +41,14 @@ type Handlers struct {
 	aud audit.Auditor
 }
 
-// Option configures a Handlers.
-type Option func(*Handlers)
-
-// WithAuditor records the auth events (§10) with aud. A nil auditor keeps the
-// no-op default, so an instance without an audit log records nothing.
-func WithAuditor(aud audit.Auditor) Option {
-	return func(h *Handlers) {
-		if aud != nil {
-			h.aud = aud
-		}
-	}
-}
-
 // NewHandlers returns the HTTP handlers for the auth routes. logger may be
-// nil; when nil, debug reasons are dropped.
-func NewHandlers(a *Auth, logger *slog.Logger, opts ...Option) *Handlers {
-	h := &Handlers{auth: a, logger: logger, aud: audit.Nop{}}
-	for _, opt := range opts {
-		opt(h)
+// nil, and then debug reasons are dropped; aud may be nil, and then the auth
+// events (§10) are not recorded.
+func NewHandlers(a *Auth, logger *slog.Logger, aud audit.Auditor) *Handlers {
+	if aud == nil {
+		aud = audit.Nop{}
 	}
-	return h
+	return &Handlers{auth: a, logger: logger, aud: aud}
 }
 
 // emit records one auth event (§10). The actor is the session identity, or
