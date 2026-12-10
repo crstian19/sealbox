@@ -217,16 +217,17 @@ func (h *handler) emit(ctx context.Context, name, outcome string, settings *audi
 	})
 }
 
-// maxEnvelopeLen computes the exact maximum decoded envelope length for a
-// text secret whose text is at most maxTextBytes.
+// textEnvelopeOverhead is everything in a text envelope but the padded
+// payload: version(1) + suite(1) + nonce(12) + tag(16).
+const textEnvelopeOverhead = 30
+
+// envelopeLen returns the exact maximum decoded envelope length for a text of
+// at most maxTextBytes, with overhead bytes around the padded payload.
 //
 // The payload is {"kind":"text","text":"<text>"}, which JSON escapes to at
 // most 6*maxTextBytes + 25 bytes (each text byte can become \uXXXX = 6 bytes;
 // the wrapper {"kind":"text","text":""} is 25 bytes).
-//
-// The envelope is version(1) + suite(1) + nonce(12) + PaddedLen(payload) +
-// tag(16) = 30 + PaddedLen(payload).
-func maxEnvelopeLen(maxTextBytes int) int {
+func envelopeLen(maxTextBytes, overhead int) int {
 	// Worst-case JSON payload: 6*maxTextBytes + 25.
 	maxPayload := 6*maxTextBytes + 25
 	padded, err := suite1.PaddedLen(maxPayload)
@@ -234,9 +235,14 @@ func maxEnvelopeLen(maxTextBytes int) int {
 		// PaddedLen fails only if maxPayload > maxPayloadLen (1 GiB).
 		// That cannot happen because MaxTextBytes is bounded by config.
 		// Fall back to a safe upper bound.
-		return 30 + maxPayload + 256
+		return overhead + maxPayload + 256
 	}
-	return 30 + padded
+	return overhead + padded
+}
+
+// maxEnvelopeLen is the cap of one text secret's envelope (§9).
+func maxEnvelopeLen(maxTextBytes int) int {
+	return envelopeLen(maxTextBytes, textEnvelopeOverhead)
 }
 
 // b64u decodes base64url without padding, rejecting non-canonical forms

@@ -71,25 +71,11 @@ type RequestConfig struct {
 const DefaultRequestTTL = 7 * 24 * time.Hour
 
 // MaxResponseEnvelopeBytes returns the largest legal decoded response envelope
-// for a text of at most maxTextBytes (§4.3):
-//
-//	envelope = version(1) + suite(1) + enc(1120) + nonce(12)
-//	         + PaddedLen(payload) + tag(16)
-//
-// The payload is {"kind":"text","text":"<text>"} JSON, whose worst case is
-// 6*maxTextBytes+25 bytes (every text byte can become \uXXXX = 6 bytes and
-// the wrapper is 25 bytes), exactly the bound suite 1 uses. With the default
-// 64 KiB text limit, PaddedLen(393241) = 401408, so the default limit is
-// 402558 bytes; the 1120 bytes over suite 1 are the X-Wing encapsulation.
+// for a text of at most maxTextBytes (§4.3): the same payload bound a text
+// secret uses (see envelopeLen) plus the 1120-byte X-Wing encapsulation.
+// With the default 64 KiB text limit the cap is 402558 bytes.
 func MaxResponseEnvelopeBytes(maxTextBytes int) int {
-	maxPayload := 6*maxTextBytes + 25
-	padded, err := suite1.PaddedLen(maxPayload)
-	if err != nil {
-		// PaddedLen fails only above its 1 GiB bound, which MaxTextBytes
-		// cannot reach at startup; fall back to a safe upper bound.
-		return requestEnvelopeOverhead + maxPayload + 256
-	}
-	return requestEnvelopeOverhead + padded
+	return envelopeLen(maxTextBytes, requestEnvelopeOverhead)
 }
 
 // validRequestPK reports whether pk is a well-formed X-Wing public key.
