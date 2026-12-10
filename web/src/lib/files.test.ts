@@ -15,10 +15,6 @@ import type { Limits } from './sealbox'
 
 const LIMITS: Limits = {
 	max_text_bytes: 65536,
-	default_views: 1,
-	max_views: 100,
-	default_expiry_seconds: 86400,
-	max_expiry_seconds: 604800,
 	max_file_bytes: 100 * 1024 * 1024, // 100 MiB
 	max_upload_bytes: 128 * 1024 * 1024, // 128 MiB
 	max_files: 10,

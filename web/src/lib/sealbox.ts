@@ -39,12 +39,9 @@ export class RateLimited extends Error {
 	}
 }
 
+/** The §9 limits the pages read; GET /api/limits carries more, unread here. */
 export interface Limits {
 	max_text_bytes: number
-	default_views: number
-	max_views: number
-	default_expiry_seconds: number
-	max_expiry_seconds: number
 	max_file_bytes: number
 	max_upload_bytes: number
 	max_files: number
@@ -86,16 +83,6 @@ export interface Created {
 	manageLink: string
 	views: number
 	expiresAt: Date
-	files?: FileAttachment[]
-}
-
-/** One file attached to a secret, with everything needed to upload it. */
-export interface FileAttachment {
-	fileId: string
-	name: string
-	type: string
-	size: number
-	paddedSize: number
 }
 
 /**
@@ -194,13 +181,6 @@ export async function createSecret(
 		manageLink: `${base}/manage#1.${reserved.manage_token}`,
 		views,
 		expiresAt: new Date(Date.now() + expirySeconds * 1000),
-		files: files.map((f) => ({
-			fileId: f.fileId,
-			name: f.name,
-			type: f.type,
-			size: f.size,
-			paddedSize: f.paddedSize,
-		})),
 	}
 }
 
@@ -342,7 +322,6 @@ export interface Meta {
 	desc: KDFDesc
 	hasPassword: boolean
 	viewsLeft: number
-	expiresAt: Date
 	/**
 	 * Sum of the declared padded blob sizes (spec §3.6). The reveal page
 	 * uses it to pick a sink before spending a view. 0 when no files or the
@@ -357,7 +336,6 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 	const lookup = await lookupToken(k, id)
 	const m = await api<{
 		kdf: { m_kib: number; t: number; p: number; salt: string } | null
-		expires_at: string
 		views_left: number
 		files?: { padded_size: number }[]
 	}>('GET', `/secrets/${idText}/meta`, { token: lookup })
@@ -377,29 +355,8 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 		desc,
 		hasPassword: m.kdf !== null,
 		viewsLeft: m.views_left,
-		expiresAt: new Date(m.expires_at),
 		filesPaddedTotal,
 	}
-}
-
-/** readSecret spends one view and decrypts the text (spec §6.1). */
-export async function readSecret(
-	idText: string,
-	k: Uint8Array,
-	desc: KDFDesc,
-	password: string,
-): Promise<{ text: string; viewsLeft: number }> {
-	const id = decode(idText)
-	const keys = await deriveKeys(k, id, enc.encode(password), desc)
-	const r = await api<{ envelope: string; views_left: number }>(
-		'POST',
-		`/secrets/${idText}/read`,
-		{ token: keys.readToken },
-	)
-	const payload = unmarshal(
-		await open(keys.encKey, id, desc, decode(r.envelope)),
-	)
-	return { text: payload.text ?? '', viewsLeft: r.views_left }
 }
 
 export interface Status {

@@ -18,7 +18,6 @@ export type LimitError =
 	| { kind: 'too_many'; count: number }
 	| { kind: 'too_big'; size: number; max: number }
 	| { kind: 'total_too_big'; total: number; max: number }
-	| { kind: 'unreadable' }
 
 /**
  * checkLimits validates a list of picked files against the server limits.
@@ -96,7 +95,7 @@ export function sanitiseFileName(name: string): string {
 
 /**
  * readFileBytes reads a File into a Uint8Array. It throws when the read
- * fails (permission, I/O), which the caller reports as unreadable.
+ * fails (permission, I/O), which the caller reports as a failed create.
  */
 export async function readFileBytes(file: File): Promise<Uint8Array> {
 	try {

@@ -31,8 +31,6 @@ function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 			return t('fileTooBig', { size: formatBytes(e.max) })
 		case 'total_too_big':
 			return t('totalTooBig')
-		default:
-			return t('fileReadFailed')
 	}
 }
 

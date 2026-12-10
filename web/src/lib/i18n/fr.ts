@@ -3,7 +3,6 @@
 import type { en } from './en'
 
 export const fr: Record<keyof typeof en, string> = {
-	appName: 'sealbox',
 	footer: 'Chiffré dans votre navigateur',
 	language: 'Langue',
 
@@ -53,21 +52,13 @@ export const fr: Record<keyof typeof en, string> = {
 	fileTooBig: '{name} est trop volumineux. La limite est de {size}.',
 	fileTooMany: 'Trop de fichiers. La limite est de {count}.',
 	totalTooBig: 'La taille totale dépasse la limite. Retirez quelques fichiers.',
-	fileReadFailed: 'Le fichier n’a pas pu être lu. Réessayez.',
-	uploadFailed: 'Les fichiers n’ont pas pu être envoyés. Rien n’a été partagé.',
-	updating: 'Chiffrement des fichiers…',
 	fileDone: '{name} : {done} sur {total}',
 	uploadingFile: 'Envoi de {name}…',
-	uploadDone: 'Envoyé',
-	fileError: 'Un problème est survenu avec les fichiers.',
 	filesRevealed: 'Vos fichiers',
 	downloadFile: 'Télécharger {name}',
 	downloading: 'Téléchargement…',
 	downloadDone: 'Téléchargé',
 	downloadFailed: 'Le téléchargement a échoué. Réessayez.',
-	fileSaving: 'Enregistrement de {name}…',
-	fileSaved: 'Enregistré',
-	fileSaveFailed: '{name} n’a pas pu être enregistré.',
 
 	hour: '1 heure',
 	hours: '{n} heures',
@@ -179,7 +170,6 @@ export const fr: Record<keyof typeof en, string> = {
 	deleteNow: 'Supprimer le secret maintenant',
 	deleteConfirm:
 		'Le supprimer ? Le lien cessera de fonctionner pour tout le monde.',
-	deleteYes: 'Oui, le supprimer',
 	deleteFailed:
 		'Le secret n’a pas pu être supprimé. Réessayez dans un instant.',
 	cancel: 'Annuler',

@@ -10,20 +10,12 @@ import { api, type Limits, NotFound } from './sealbox'
  * enforces for secrets: 64 KiB by default. */
 export const MAX_TEXT_BYTES = 65536
 
-/** Errors the reader must not be able to tell apart (§5), re-exported for the
- * request pages. */
-export { NotFound, RateLimited, Unauthorized } from './sealbox'
-
 /** Request limits the reserve response carries (§4.3, §9). */
 export interface RequestLimits {
 	/** Request lifetime when the caller asks for none (7 days). */
 	defaultTtlSeconds: number
 	/** Upper bound of a TTL the client may ask for. */
 	maxTtlSeconds: number
-	/** Largest legal decoded response envelope. */
-	maxResponseBytes: number
-	/** Largest response text the responded envelope can hold. */
-	maxTextBytes: number
 }
 
 /** One pending request reservation, enough to complete it (§4.1). */
@@ -43,8 +35,6 @@ export async function reserveRequest(): Promise<RequestReservation> {
 		limits: {
 			default_ttl_seconds: number
 			max_ttl_seconds: number
-			max_response_bytes: number
-			max_text_bytes: number
 		}
 	}>('POST', '/requests')
 	return {
@@ -53,8 +43,6 @@ export async function reserveRequest(): Promise<RequestReservation> {
 		limits: {
 			defaultTtlSeconds: r.limits.default_ttl_seconds,
 			maxTtlSeconds: r.limits.max_ttl_seconds,
-			maxResponseBytes: r.limits.max_response_bytes,
-			maxTextBytes: r.limits.max_text_bytes,
 		},
 	}
 }
@@ -130,7 +118,6 @@ export interface DeclaredFile {
 /** One response upload reservation: the upload token of the sender (§4.3). */
 export interface ResponseReservation {
 	uploadToken: Uint8Array
-	expiresAt: Date
 }
 
 /**
@@ -144,7 +131,7 @@ export async function declareResponseFiles(
 	respondToken: Uint8Array,
 	files: DeclaredFile[],
 ): Promise<ResponseReservation> {
-	const r = await api<{ upload_token: string; expires_at: string }>(
+	const r = await api<{ upload_token: string }>(
 		'POST',
 		`/requests/${idText}/response`,
 		{
@@ -157,10 +144,7 @@ export async function declareResponseFiles(
 			},
 		},
 	)
-	return {
-		uploadToken: decode(r.upload_token),
-		expiresAt: new Date(r.expires_at),
-	}
+	return { uploadToken: decode(r.upload_token) }
 }
 
 /**
@@ -210,7 +194,6 @@ export async function completeResponse(
 export interface ResponseMeta {
 	/** Sum of the declared padded blob sizes; 0 for a text-only response. */
 	filesPaddedTotal: number
-	expiresAt: Date
 }
 
 /**
@@ -223,17 +206,13 @@ export async function fetchResponseMeta(
 	readToken: Uint8Array,
 ): Promise<ResponseMeta> {
 	const r = await api<{
-		expires_at: string
 		files?: { padded_size: number }[]
 	}>('GET', `/requests/${idText}/response/meta`, { token: readToken })
 	const filesPaddedTotal = (r.files ?? []).reduce(
 		(sum, f) => sum + (Number(f.padded_size) || 0),
 		0,
 	)
-	return {
-		filesPaddedTotal,
-		expiresAt: new Date(r.expires_at),
-	}
+	return { filesPaddedTotal }
 }
 
 /** One download grant of a response file (§4.3). */
