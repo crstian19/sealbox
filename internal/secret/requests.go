@@ -26,7 +26,6 @@ import (
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
-	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // Request envelope header (§4.3): version 0x01, suite 0x02 (X-Wing).
@@ -488,63 +487,11 @@ func (h *requestHandler) countFailed(ctx context.Context, ipKey, idKey string, e
 	_ = h.rl.Hit(ctx, idKey, time.Minute)
 }
 
-// requestDeclaredFile is one file of a response declaration (§4.3, §9).
-type requestDeclaredFile struct {
-	FileID     string `json:"file_id"`
-	PaddedSize int    `json:"padded_size"`
-}
-
-// declaredFiles validates the files a response declares with the same §9
-// bounds a secret reserve uses: count, per-file padded size and the total.
-// A file response declares at least one file; a text-only response uses the
-// one-call PUT instead.
-func (h *requestHandler) declaredFiles(in []requestDeclaredFile) ([]store.DeclaredFile, error) {
-	if len(in) == 0 {
-		return nil, huma.Error400BadRequest("files must declare at least one file")
-	}
-	if len(in) > h.cfg.MaxFiles {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("too many files: max %d", h.cfg.MaxFiles))
-	}
-	maxBlob, err := suite1.BlobSize(h.cfg.MaxFileBytes)
-	if err != nil {
-		return nil, huma.Error400BadRequest("file limit out of range")
-	}
-	minBlob, err := suite1.BlobSize(0)
-	if err != nil {
-		return nil, huma.Error400BadRequest("file limit out of range")
-	}
-	files := make([]store.DeclaredFile, len(in))
-	var total uint64
-	seen := make(map[string]bool)
-	for i, f := range in {
-		fid, err := b64u(f.FileID)
-		if err != nil || len(fid) != store.IDSize {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("file_id must be base64url of %d bytes", store.IDSize))
-		}
-		if seen[string(fid)] {
-			return nil, huma.Error400BadRequest("duplicate file id")
-		}
-		seen[string(fid)] = true
-		if int64(f.PaddedSize) < minBlob || int64(f.PaddedSize) > maxBlob {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("padded_size out of range: %d to %d", minBlob, maxBlob))
-		}
-		total += uint64(f.PaddedSize) //nolint:gosec // PaddedSize >= minBlob > 0
-		files[i] = store.DeclaredFile{
-			FileID:     fid,
-			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated above
-		}
-	}
-	if total > uint64(h.cfg.MaxUploadBytes) { //nolint:gosec // MaxUploadBytes is int64 and positive
-		return nil, huma.Error400BadRequest(fmt.Sprintf("total padded size exceeds %d bytes", h.cfg.MaxUploadBytes))
-	}
-	return files, nil
-}
-
 // requestReserveResponseInput is the JSON body of POST /api/requests/{id}/response.
 type requestReserveResponseInput struct {
 	ID   string `path:"id"`
 	Body struct {
-		Files []requestDeclaredFile `json:"files"`
+		Files []declaredFile `json:"files"`
 	}
 }
 
@@ -569,7 +516,12 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if err != nil {
 		return nil, err
 	}
-	files, err := h.declaredFiles(in.Body.Files)
+	// A file response declares at least one file; a text-only response uses
+	// the one-call PUT instead.
+	if len(in.Body.Files) == 0 {
+		return nil, huma.Error400BadRequest("files must declare at least one file")
+	}
+	files, _, err := validateDeclaredFiles(in.Body.Files, h.cfg.MaxFiles, h.cfg.MaxFileBytes, h.cfg.MaxUploadBytes)
 	if err != nil {
 		return nil, err
 	}

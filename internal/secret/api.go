@@ -245,6 +245,54 @@ func maxEnvelopeLen(maxTextBytes int) int {
 	return envelopeLen(maxTextBytes, textEnvelopeOverhead)
 }
 
+// declaredFile is one file a create request declares, before it is validated
+// (§3.1, §4.3, §9).
+type declaredFile struct {
+	FileID     string `json:"file_id"`
+	PaddedSize int    `json:"padded_size"`
+}
+
+// validateDeclaredFiles checks the files a create request declares and turns
+// them into store declarations (§3.1, §4.3, §9): the count, the id shape,
+// duplicates, the padded size of each file and the total. An empty list is
+// valid here; the request flow asks for at least one file before it calls.
+// The total is returned because the secret flow reports it in its audit event.
+func validateDeclaredFiles(in []declaredFile, maxFiles int, maxFileBytes, maxUploadBytes int64) ([]store.DeclaredFile, uint64, error) {
+	if len(in) > maxFiles {
+		return nil, 0, huma.Error400BadRequest(fmt.Sprintf("too many files: max %d", maxFiles))
+	}
+	// A declared padded size must be the suite1.BlobSize of some file length
+	// within the limit, so any size in the range it spans is accepted.
+	maxBlob, _ := suite1.BlobSize(maxFileBytes) // maxFileBytes is bounded by config
+	minBlob, _ := suite1.BlobSize(0)
+
+	files := make([]store.DeclaredFile, len(in))
+	seen := make(map[string]bool, len(in))
+	var total uint64
+	for i, f := range in {
+		fid, err := b64u(f.FileID)
+		if err != nil || len(fid) != store.IDSize {
+			return nil, 0, huma.Error400BadRequest(fmt.Sprintf("file_id must be base64url of %d bytes", store.IDSize))
+		}
+		if seen[string(fid)] {
+			return nil, 0, huma.Error400BadRequest("duplicate file id")
+		}
+		seen[string(fid)] = true
+		if int64(f.PaddedSize) < minBlob || int64(f.PaddedSize) > maxBlob {
+			return nil, 0, huma.Error400BadRequest(fmt.Sprintf("padded_size out of range: %d to %d", minBlob, maxBlob))
+		}
+		total += uint64(f.PaddedSize) //nolint:gosec // validated above
+		files[i] = store.DeclaredFile{
+			FileID:     fid,
+			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated above
+		}
+	}
+	if total > uint64(maxUploadBytes) { //nolint:gosec // both are bounded by the config
+		return nil, 0, huma.Error400BadRequest(fmt.Sprintf("total padded size exceeds %d bytes", maxUploadBytes))
+	}
+	return files, total, nil
+}
+
 // b64u decodes base64url without padding, rejecting non-canonical forms
 // and any line breaks.
 func b64u(s string) ([]byte, error) {
@@ -336,13 +384,10 @@ func requestFromCtx(ctx context.Context) *http.Request {
 // reserveBody is the optional JSON body of POST /api/secrets; a nil body
 // means "use all defaults" (§5).
 type reserveBody struct {
-	Views            int `json:"views,omitempty"`
-	ExpirySeconds    int `json:"expiry_seconds,omitempty"`
-	MaxFailedAttempt int `json:"max_failed_attempts,omitempty"`
-	Files            []struct {
-		FileID     string `json:"file_id"`
-		PaddedSize int    `json:"padded_size"`
-	} `json:"files,omitempty"`
+	Views            int            `json:"views,omitempty"`
+	ExpirySeconds    int            `json:"expiry_seconds,omitempty"`
+	MaxFailedAttempt int            `json:"max_failed_attempts,omitempty"`
+	Files            []declaredFile `json:"files,omitempty"`
 }
 
 // reserveInput is the JSON body of POST /api/secrets. The body is optional:
@@ -499,45 +544,9 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		return nil, huma.Error400BadRequest(fmt.Sprintf("max_failed_attempts must be between 0 and %d", h.cfg.MaxFailedAttempts))
 	}
 
-	// Validate declared files (§3.1, §9): count, id shape, padded size.
-	if len(in.Body.Files) > h.cfg.MaxFiles {
-		return nil, huma.Error400BadRequest(fmt.Sprintf("too many files: max %d", h.cfg.MaxFiles))
-	}
-
-	files := make([]store.DeclaredFile, len(in.Body.Files))
-	var total uint64
-	seen := make(map[string]bool)
-	for i, f := range in.Body.Files {
-		fid, err := b64u(f.FileID)
-		if err != nil || len(fid) != store.IDSize {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("file_id must be base64url of %d bytes", store.IDSize))
-		}
-		key := string(fid)
-		if seen[key] {
-			return nil, huma.Error400BadRequest("duplicate file id")
-		}
-		seen[key] = true
-
-		// The declared padded size must equal suite1.BlobSize for some file
-		// length <= maxFileBytes. Accept any value <= BlobSize(maxFileBytes).
-		maxBlob, _ := suite1.BlobSize(h.cfg.MaxFileBytes)
-		if f.PaddedSize < 0 || int64(f.PaddedSize) > maxBlob {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("padded_size out of range: max %d", maxBlob))
-		}
-		// The minimum padded size for a valid file is BlobSize(0) = 256 + 16 + 16 = 288.
-		minBlob, _ := suite1.BlobSize(0)
-		if int64(f.PaddedSize) < minBlob {
-			return nil, huma.Error400BadRequest(fmt.Sprintf("padded_size too small: min %d", minBlob))
-		}
-
-		total += uint64(f.PaddedSize)
-		files[i] = store.DeclaredFile{
-			FileID:     fid,
-			PaddedSize: uint64(f.PaddedSize), //nolint:gosec // validated above
-		}
-	}
-	if total > uint64(h.cfg.MaxUploadBytes) { //nolint:gosec // maxUploadBytes is int64, total is uint64, both bounded by spec
-		return nil, huma.Error400BadRequest(fmt.Sprintf("total padded size exceeds %d bytes", h.cfg.MaxUploadBytes))
+	files, total, err := validateDeclaredFiles(in.Body.Files, h.cfg.MaxFiles, h.cfg.MaxFileBytes, h.cfg.MaxUploadBytes)
+	if err != nil {
+		return nil, err
 	}
 
 	res, err := h.st.Reserve(ctx, store.Reservation{
