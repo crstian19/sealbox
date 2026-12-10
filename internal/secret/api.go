@@ -432,7 +432,92 @@ func rateLimitError(retryAfter time.Duration) error {
 	)
 }
 
-// allow counts one request against a limit; nil when allowed or when rate
+// createQuota counts one creation against the per-IP limit and claims one of
+// its concurrent pending slots (§9), unless the client network is exempt: an
+// exempt network skips both, and the failed-attempt counters still bound it.
+// The secret and the request flow create records the same way.
+func createQuota(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig) error {
+	if limitsExempt(ctx, rlCfg.RateLimitExempt) {
+		return nil
+	}
+	ip := ratelimit.IPKey(ipFromCtx(ctx))
+	if err := allowLimit(ctx, rl, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), rlCfg.CreatePerIP, time.Hour); err != nil {
+		return err
+	}
+	if rl == nil || rlCfg.PendingPerIP <= 0 {
+		return nil
+	}
+	ok, retry, err := rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), rlCfg.PendingPerIP, store.PendingTTL)
+	if err != nil {
+		return storeError(err)
+	}
+	if !ok {
+		return rateLimitError(retry)
+	}
+	return nil
+}
+
+// releasePending frees the pending slot a completed creation held (§9). A
+// reservation completed from another address keeps its slot until the pending
+// window ends, which only errs on the strict side.
+func releasePending(ctx context.Context, rl ratelimit.Limiter) {
+	if rl == nil {
+		return
+	}
+	_ = rl.Release(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx))))
+}
+
+// failedKeys returns the two failed-attempt counter keys of one id: the
+// per-(id, client IP) key and the per-id key. The scope splits the counters by
+// token kind, so a public link holder cannot fill the bucket the requester
+// needs (§5 failed attempts).
+func failedKeys(ctx context.Context, id []byte, scope string) (ipKey, idKey string) {
+	ipKey = ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), ratelimit.IPKey(ipFromCtx(ctx)), scope)
+	idKey = ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), scope)
+	return ipKey, idKey
+}
+
+// checkFailed peeks both failed-attempt counters of an id, so a flood of wrong
+// tokens stops before touching the store (§9). One client's guesses fill the
+// per-(id, IP) counter and only block that client; the per-id counter bounds a
+// distributed guesser without letting a single attacker lock the recipient
+// out. The 429 is the same whether or not the id exists. Both keys use hashes,
+// never raw ids or IPs, so a 429 reveals nothing about whether the secret
+// exists.
+func checkFailed(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, ipKey, idKey string) error {
+	if rl == nil {
+		return nil
+	}
+	if rlCfg.FailedReadsPerMinute > 0 {
+		ok, retry, err := rl.Peek(ctx, ipKey, rlCfg.FailedReadsPerMinute, time.Minute)
+		if err != nil {
+			return storeError(err)
+		}
+		if !ok {
+			return rateLimitError(retry)
+		}
+	}
+	if rlCfg.FailedReadsPerIDPerMinute > 0 {
+		ok, retry, err := rl.Peek(ctx, idKey, rlCfg.FailedReadsPerIDPerMinute, time.Minute)
+		if err != nil {
+			return storeError(err)
+		}
+		if !ok {
+			return rateLimitError(retry)
+		}
+	}
+	return nil
+}
+
+// countFailed records one failed attempt on both counters, and only one whose
+// error is the uniform ErrNotFound.
+func countFailed(ctx context.Context, rl ratelimit.Limiter, ipKey, idKey string, err error) {
+	if rl == nil || !errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	_ = rl.Hit(ctx, ipKey, time.Minute)
+	_ = rl.Hit(ctx, idKey, time.Minute)
+}
 
 // writeProblem writes one failure body in the shape the huma error handler
 // produces: the problem model in its own field order, ending with the newline
@@ -490,30 +575,12 @@ func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int
 	return nil
 }
 
-// allow counts one secret request against a limit, using the shared helper.
-func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
-	return allowLimit(ctx, h.rl, key, limit, window)
-}
-
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
 
-	// Per-IP create limit and concurrent pending quota (§9). An exempt network
-	// skips both; the failed-read counters still bound it.
-	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
-		ip := ratelimit.IPKey(ipFromCtx(ctx))
-		if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), h.rlCfg.CreatePerIP, time.Hour); err != nil {
-			return nil, err
-		}
-		if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
-			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, store.PendingTTL)
-			if err != nil {
-				return nil, storeError(err)
-			}
-			if !ok {
-				return nil, rateLimitError(retry)
-			}
-		}
+	// Per-IP create limit and concurrent pending quota (§9).
+	if err := createQuota(ctx, h.rl, h.rlCfg); err != nil {
+		return nil, err
 	}
 
 	// A nil body means "use all defaults".
@@ -701,12 +768,7 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 	if err != nil {
 		return nil, storeError(err)
 	}
-	// The reservation is no longer pending: free its slot in the per-IP
-	// quota. A reservation completed from another address keeps its slot
-	// until the pending window ends, which only errs on the strict side.
-	if h.rl != nil {
-		_ = h.rl.Release(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx))))
-	}
+	releasePending(ctx, h.rl)
 	return nil, nil
 }
 
@@ -741,7 +803,7 @@ type kdfOutput struct {
 
 func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) {
 	// Per-IP meta/status limit (§9).
-	if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
 		return nil, err
 	}
 
@@ -831,47 +893,18 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	// failed-read counters below still apply.
 	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
 		readKey := ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx)))
-		if err := h.allow(ctx, readKey, h.rlCfg.ReadPerMinute, time.Minute); err != nil {
+		if err := allowLimit(ctx, h.rl, readKey, h.rlCfg.ReadPerMinute, time.Minute); err != nil {
 			return nil, err
 		}
 	}
-
-	// Failed reads (§5, §9): two counters, both checked before the store and
-	// counted only when the read fails. The per-(id, IP) counter uses the
-	// FailedReadsPerMinute limit so one client's wrong guesses only block that
-	// client; the per-id counter uses a higher ceiling so a distributed guesser
-	// is still bounded without letting a single attacker lock the recipient
-	// out. Both keys use hashes, never raw ids or IPs, so a 429 reveals
-	// nothing about whether the secret exists.
-	failedIPKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id), ratelimit.IPKey(ipFromCtx(ctx)))
-	failedIDKey := ratelimit.ScopeKey(ratelimit.ScopeFailed, ratelimit.IDKey(id))
-	if h.rl != nil {
-		if h.rlCfg.FailedReadsPerMinute > 0 {
-			ok, retry, err := h.rl.Peek(ctx, failedIPKey, h.rlCfg.FailedReadsPerMinute, time.Minute)
-			if err != nil {
-				return nil, storeError(err)
-			}
-			if !ok {
-				return nil, rateLimitError(retry)
-			}
-		}
-		if h.rlCfg.FailedReadsPerIDPerMinute > 0 {
-			ok, retry, err := h.rl.Peek(ctx, failedIDKey, h.rlCfg.FailedReadsPerIDPerMinute, time.Minute)
-			if err != nil {
-				return nil, storeError(err)
-			}
-			if !ok {
-				return nil, rateLimitError(retry)
-			}
-		}
+	failedIPKey, failedIDKey := failedKeys(ctx, id, "read")
+	if err := checkFailed(ctx, h.rl, h.rlCfg, failedIPKey, failedIDKey); err != nil {
+		return nil, err
 	}
 
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
-		if h.rl != nil && errors.Is(err, store.ErrNotFound) {
-			_ = h.rl.Hit(ctx, failedIPKey, time.Minute)
-			_ = h.rl.Hit(ctx, failedIDKey, time.Minute)
-		}
+		countFailed(ctx, h.rl, failedIPKey, failedIDKey, err)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong. A failed guess stopped before the store (malformed token,
@@ -960,7 +993,7 @@ type statusOutput struct {
 
 func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, error) {
 	// Per-IP meta/status limit (§9).
-	if err := h.allow(ctx, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
 		return nil, err
 	}
 
