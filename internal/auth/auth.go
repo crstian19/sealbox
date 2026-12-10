@@ -12,7 +12,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -86,6 +85,46 @@ const cookieName = "__Host-sealbox_session"
 // flow state (state, PKCE verifier, nonce, return_to) between /auth/login and
 // /auth/callback.
 const flowCookieName = "__Host-sealbox_flow"
+
+// cookieNameFor drops the __Host- prefix in dev: the prefix requires Secure,
+// which a dev server on plain http cannot set.
+func cookieNameFor(name string, dev bool) string {
+	if dev {
+		return strings.TrimPrefix(name, "__Host-")
+	}
+	return name
+}
+
+// setCookie writes one cookie of the auth flow: Path=/, HttpOnly, SameSite=Lax
+// and Secure (unless dev). ttl > 0 makes it a short-lived cookie, ttl < 0
+// clears it, and ttl == 0 leaves it as a browser-session cookie.
+func setCookie(w http.ResponseWriter, name, value string, dev bool, ttl time.Duration) {
+	c := &http.Cookie{ //nolint:gosec // HttpOnly, Secure and SameSite are set here
+		Name:     cookieNameFor(name, dev),
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   !dev,
+		SameSite: http.SameSiteLaxMode,
+	}
+	switch {
+	case ttl > 0:
+		c.Expires = time.Now().Add(ttl)
+		c.MaxAge = int(ttl.Seconds())
+	case ttl < 0:
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+// readCookie reads the cookie of name, trying the dev name too: a cookie set
+// before a dev/prod switch still reads.
+func readCookie(r *http.Request, name string) (*http.Cookie, error) {
+	if c, err := r.Cookie(name); err == nil {
+		return c, nil
+	}
+	return r.Cookie(cookieNameFor(name, true))
+}
 
 // flowTTL is how long the login flow cookie lives: ten minutes.
 const flowTTL = 10 * time.Minute
@@ -257,9 +296,7 @@ func encodeFlow(key []byte, fs *flowState) (string, error) {
 		return "", err
 	}
 	payload := base64.RawURLEncoding.EncodeToString(b)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(payload))
-	sig := mac.Sum(nil)
+	sig := signCookie(key, []byte(payload))
 	return payload + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
@@ -277,10 +314,7 @@ func decodeFlow(key []byte, raw string) (*flowState, error) {
 	if err != nil {
 		return nil, errors.New("auth: malformed flow cookie signature")
 	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(payload))
-	want := mac.Sum(nil)
-	if subtle.ConstantTimeCompare(want, sigBytes) != 1 {
+	if !verifyCookie(key, []byte(payload), sigBytes) {
 		return nil, errors.New("auth: flow cookie signature mismatch")
 	}
 	var fs flowState
@@ -292,65 +326,27 @@ func decodeFlow(key []byte, raw string) (*flowState, error) {
 
 // setFlowCookie writes the signed flow cookie. It is short-lived (10 min),
 // HttpOnly, Secure (unless dev), SameSite=Lax, Path=/.
-func setFlowCookie(w http.ResponseWriter, key []byte, fs *flowState, secure bool) error {
+func setFlowCookie(w http.ResponseWriter, key []byte, fs *flowState, dev bool) error {
 	val, err := encodeFlow(key, fs)
 	if err != nil {
 		return err
 	}
-	name := flowCookieName
-	if !secure {
-		name = "sealbox_flow"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    val,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(flowTTL),
-		MaxAge:   int(flowTTL.Seconds()),
-	})
+	setCookie(w, flowCookieName, val, dev, flowTTL)
 	return nil
 }
 
-func clearFlowCookie(w http.ResponseWriter, secure bool) {
-	name := flowCookieName
-	if !secure {
-		name = "sealbox_flow"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+func clearFlowCookie(w http.ResponseWriter, dev bool) {
+	setCookie(w, flowCookieName, "", dev, -1)
 }
 
 // readFlowCookie reads and verifies the flow cookie from the request.
 func readFlowCookie(r *http.Request, key []byte) (*flowState, error) {
-	var c *http.Cookie
-	var err error
-	if c, err = r.Cookie(flowCookieName); err != nil {
-		c, err = r.Cookie("sealbox_flow")
-	}
+	c, err := readCookie(r, flowCookieName)
 	if err != nil {
 		return nil, ErrNoSession
 	}
 	return decodeFlow(key, c.Value)
 }
-
-// verifyState compares the state parameter from the callback query against the
-// stored state in constant time.
-func verifyState(want, got string) bool {
-	return subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
-}
-
-// ErrReturnTo is returned when return_to is not a safe same-origin path.
-var ErrReturnTo = errors.New("auth: unsafe return_to")
 
 // safeReturnTo validates return_to: only same-origin relative paths starting
 // with a single "/" are allowed. "//", "/\", schemes, control chars and
@@ -428,51 +424,20 @@ func checkOrigin(r *http.Request, publicURL string) bool {
 	return originURL.Scheme == publicURLParsed.Scheme && originURL.Host == publicURLParsed.Host
 }
 
-// setSessionCookie writes the signed session cookie. Format: base64url(id)+"."+base64url(sig).
-func setSessionCookie(w http.ResponseWriter, key []byte, id []byte, dev bool) {
+// setSessionCookie writes the signed session cookie.
+func setSessionCookie(w http.ResponseWriter, key, id []byte, dev bool) {
 	b64id := base64.RawURLEncoding.EncodeToString(id)
-	sig := signCookie(key, []byte(b64id))
-	b64sig := base64.RawURLEncoding.EncodeToString(sig)
-	val := b64id + "." + b64sig
-	name := cookieName
-	if dev {
-		// __Host- prefix requires Secure; in dev use names without the prefix
-		name = "sealbox_session"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    val,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   !dev,
-		SameSite: http.SameSiteLaxMode,
-	})
+	b64sig := base64.RawURLEncoding.EncodeToString(signCookie(key, []byte(b64id)))
+	setCookie(w, cookieName, b64id+"."+b64sig, dev, 0)
 }
 
 func clearSessionCookie(w http.ResponseWriter, dev bool) {
-	name := cookieName
-	if dev {
-		name = "sealbox_session"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   !dev,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	setCookie(w, cookieName, "", dev, -1)
 }
 
 // readSessionID reads and verifies the session cookie, returning the raw id.
 func readSessionID(r *http.Request, key []byte) ([]byte, error) {
-	// Try both cookie names (dev and production).
-	var c *http.Cookie
-	var err error
-	if c, err = r.Cookie(cookieName); err != nil {
-		c, err = r.Cookie("sealbox_session")
-	}
+	c, err := readCookie(r, cookieName)
 	if err != nil {
 		return nil, ErrNoSession
 	}

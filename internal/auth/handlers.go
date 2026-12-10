@@ -91,7 +91,7 @@ func (h *Handlers) loginOIDC(w http.ResponseWriter, r *http.Request, returnTo st
 	}
 
 	fs := newFlowState("oidc", returnTo)
-	if err := setFlowCookie(w, h.auth.flowKey(), fs, !h.auth.Dev); err != nil {
+	if err := setFlowCookie(w, h.auth.flowKey(), fs, h.auth.Dev); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -103,7 +103,7 @@ func (h *Handlers) loginOIDC(w http.ResponseWriter, r *http.Request, returnTo st
 
 func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo string) {
 	fs := newFlowState("github", returnTo)
-	if err := setFlowCookie(w, h.auth.flowKey(), fs, !h.auth.Dev); err != nil {
+	if err := setFlowCookie(w, h.auth.flowKey(), fs, h.auth.Dev); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
@@ -133,22 +133,23 @@ func (h *Handlers) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check the state parameter (constant time).
+	// The state parameter must be the one this flow issued; compare it in
+	// constant time.
 	stateParam := r.URL.Query().Get("state")
-	if !verifyState(fs.State, stateParam) {
-		clearFlowCookie(w, !h.auth.Dev)
+	if subtle.ConstantTimeCompare([]byte(fs.State), []byte(stateParam)) != 1 {
+		clearFlowCookie(w, h.auth.Dev)
 		h.deny(w, r, "state mismatch")
 		return
 	}
 
 	// Check flow age (10-minute window).
 	if time.Since(fs.Created) > flowTTL {
-		clearFlowCookie(w, !h.auth.Dev)
+		clearFlowCookie(w, h.auth.Dev)
 		h.deny(w, r, "flow expired")
 		return
 	}
 
-	clearFlowCookie(w, !h.auth.Dev)
+	clearFlowCookie(w, h.auth.Dev)
 
 	var subject, email, login string
 	if fs.Mode == "oidc" {
