@@ -12,6 +12,11 @@
 #                         per commit message and for the PR title.
 set -euo pipefail
 
+# The accent class below must match characters, not bytes: in a C/POSIX locale
+# (common on CI runners) grep compares bytes, and the lead byte of any
+# non-ASCII character such as "·" or "—" would look Spanish.
+export LC_ALL=C.UTF-8
+
 CONVENTIONAL_RE='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9._/ -]+\))?!?: .+'
 
 msg_file="${1:?usage: check-commit-msg.sh <message-file>}"
