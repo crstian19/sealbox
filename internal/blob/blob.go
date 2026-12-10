@@ -26,16 +26,10 @@ var (
 	// declared size out of range.
 	ErrInvalid = errors.New("blob: invalid input")
 
-	// ErrTooLarge marks a size above the configured maximum.
-	ErrTooLarge = errors.New("blob: size too large")
-
 	// ErrSizeMismatch marks a stream whose actual byte count differs from
 	// the declared size: fewer or more bytes than declared → error, and
 	// nothing is stored (§6.2 exact-size rule).
 	ErrSizeMismatch = errors.New("blob: size does not match the declared size")
-
-	// ErrClosed marks a reader returned by Get after the caller closed it.
-	ErrClosed = errors.New("blob: reader closed")
 )
 
 // KeyPrefix is the fixed prefix of every blob key (§6.2).

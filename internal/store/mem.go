@@ -451,12 +451,8 @@ func (s *MemStore) Status(ctx context.Context, id ID, manageToken []byte) (Statu
 	if !hashEq(manageToken, rec.manageHash) {
 		return Status{}, ErrNotFound
 	}
-	state := rec.state
-	if state != StateBurned && !rec.expiresAt.After(now) {
-		state = StateExpired
-	}
 	return Status{
-		State:       state,
+		State:       rec.state,
 		ViewsLeft:   rec.viewsLeft,
 		ViewsTotal:  rec.viewsTotal,
 		CreatedAt:   rec.createdAt,

@@ -753,15 +753,12 @@ func (b *Backend) DeclaredFilePaddedSize(ctx context.Context, id store.ID, creat
 }
 
 // liveRecord mirrors live() in mem.go: a record is gone once it expires, and
-// a pending record is gone once its pending window closes (§6.1).
+// a pending record is gone once its pending window closes (§6.1). The only
+// states a record hash carries are pending and ready: burn and the last read
+// delete the record, so it never holds a burned or expired state.
 func liveRecord(state string, expiresAt, pendingUntil, now int64) bool {
-	switch store.State(state) {
-	case store.StateBurned, store.StateExpired:
+	if store.State(state) == store.StatePending && now >= pendingUntil {
 		return false
-	case store.StatePending:
-		if now >= pendingUntil {
-			return false
-		}
 	}
 	return now < expiresAt
 }
