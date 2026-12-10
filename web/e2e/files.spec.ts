@@ -135,3 +135,11 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 	const got = fs.readFileSync(path, 'utf-8')
 	expect(got).toBe(content)
 })
+
+/** The attach control asks for files with a paperclip key. */
+test('the attach control shows a paperclip', async ({ page }) => {
+	await page.goto('/')
+	await expect(page.getByLabel('Attach files')).toBeVisible()
+	const drop = page.getByRole('button', { name: 'Add files' })
+	await expect(drop.locator('svg[data-icon="paperclip"]')).toBeVisible()
+})
