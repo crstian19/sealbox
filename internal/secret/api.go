@@ -1028,20 +1028,50 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 	return nil, nil
 }
 
-// upload handles PUT /api/secrets/{id}/files/{file_id}. It is mounted on the
-// chi router under /api and receives the security headers and request-middleware
-// via the same stack. The response is raw (not huma) because we stream
-// the blob body directly.
+// blobUploader is the store side of one blob upload: the secret flow
+// authorises a blob with the creator token, the request flow with its upload
+// token, and the two differ in nothing else.
+type blobUploader interface {
+	// declaredSize returns the declared padded size of one file, checking the
+	// token and that the record still waits for it (§3.1, §4.3).
+	declaredSize(ctx context.Context, id store.ID, token, fileID []byte) (uint64, error)
+	// markUploaded commits the file once its blob is stored.
+	markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error
+}
+
+// secretBlobs adapts the secret store: creator token, pending record.
+type secretBlobs struct{ st store.Store }
+
+func (b secretBlobs) declaredSize(ctx context.Context, id store.ID, token, fileID []byte) (uint64, error) {
+	return b.st.DeclaredFilePaddedSize(ctx, id, token, fileID)
+}
+
+func (b secretBlobs) markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error {
+	return b.st.MarkFileUploaded(ctx, id, token, fileID)
+}
+
+// requestBlobs adapts the request store: response upload token.
+type requestBlobs struct{ st store.RequestStore }
+
+func (b requestBlobs) declaredSize(ctx context.Context, id store.ID, token, fileID []byte) (uint64, error) {
+	return b.st.DeclaredResponseFilePaddedSize(ctx, id, token, fileID)
+}
+
+func (b requestBlobs) markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error {
+	return b.st.MarkResponseFileUploaded(ctx, id, token, fileID)
+}
+
+// uploadBlob serves one PUT of a blob body. Both file flows run the same steps
+// in the same order (§3.1 steps 3-4, §4.3):
 //
-// Spec order (§3.1 steps 3-4):
-//  1. DeclaredFilePaddedSize (checks pending + creator token + file id)
-//  2. Content-Type: application/octet-stream and Content-Length == declared
-//  3. blob.Put (stream the body)
-//  4. store.MarkFileUploaded; if (4) fails, delete the blob
+//  1. the two path ids and the token,
+//  2. the declared size, which also checks the token and the pending record,
+//  3. Content-Type: application/octet-stream and Content-Length == declared,
+//  4. blob.Put (stream the body) under the §9 deadlines,
+//  5. files.markUploaded; if that fails, delete the blob.
 //
-// Transfer deadlines (§9): 10-minute read+write deadline via
-// http.ResponseController; first upload byte within 60 s.
-func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
+// label names the surface in the one backend-fault log line.
+func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files blobUploader, label string, transferTimeout, firstByteTimeout time.Duration) {
 	ctx := req.Context()
 
 	// Parse path ids.
@@ -1056,15 +1086,15 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Auth: creator token.
+	// Auth: the token of this flow.
 	tok, err := tokenFromRequest(req)
 	if err != nil {
 		WriteNotFound(w)
 		return
 	}
 
-	// (1) DeclaredFilePaddedSize: checks pending, creator token and file id.
-	declaredSize, err := h.st.DeclaredFilePaddedSize(ctx, sid, tok, fid)
+	// (1) The declared size: checks the token, the pending state and the id.
+	declaredSize, err := files.declaredSize(ctx, sid, tok, fid)
 	if err != nil {
 		WriteNotFound(w)
 		return
@@ -1093,20 +1123,20 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 
 	// (4) Transfer deadlines (§9): 10-minute read+write deadline via
 	// http.ResponseController; first upload byte within 60 s. Both durations
-	// are hooks so tests run fast.
+	// come from the config so tests run fast.
 	rc := http.NewResponseController(w)
 	var transferEnd time.Time
-	if h.cfg.TransferTimeout > 0 {
-		transferEnd = time.Now().Add(h.cfg.TransferTimeout)
+	if transferTimeout > 0 {
+		transferEnd = time.Now().Add(transferTimeout)
 		_ = rc.SetReadDeadline(transferEnd)
 		_ = rc.SetWriteDeadline(transferEnd)
 	}
 	body := io.Reader(req.Body)
-	if h.cfg.FirstByteTimeout > 0 {
+	if firstByteTimeout > 0 {
 		// The first byte must arrive soon; after it, the whole-transfer
 		// deadline applies again. The short deadline must never outlive
 		// the first read, or every upload over a minute would be cut.
-		first := time.Now().Add(h.cfg.FirstByteTimeout)
+		first := time.Now().Add(firstByteTimeout)
 		if transferEnd.IsZero() || first.Before(transferEnd) {
 			_ = rc.SetReadDeadline(first)
 			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
@@ -1116,7 +1146,7 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	// (3) Stream to blob store. A size mismatch does NOT delete an earlier
 	// good blob: Put is atomic per key and only writes on success, so the
 	// previous value is untouched (fix(api) item 5).
-	err = h.bs.Put(ctx, key.String(), body, int64(declaredSize)) //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
+	err = bs.Put(ctx, key.String(), body, int64(declaredSize)) //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
 	if err != nil {
 		if errors.Is(err, blob.ErrSizeMismatch) {
 			writeUniform400(w, "size does not match the declared size")
@@ -1128,21 +1158,26 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 		}
 		// Backend fault: log once at error level with only the error type
 		// (no ids, no tokens), then a uniform 503.
-		slog.Error("secret: blob put failed", "error_type", fmt.Sprintf("%T", err))
+		slog.Error(label+": blob put failed", "error_type", fmt.Sprintf("%T", err))
 		writeUniform503(w)
 		return
 	}
 
-	// (4) Mark the file as uploaded. If this fails, delete the blob so a
+	// (5) Mark the file as uploaded. If this fails, delete the blob so a
 	// ready record never points at a blob that was never committed.
-	err = h.st.MarkFileUploaded(ctx, sid, tok, fid)
-	if err != nil {
-		_ = h.bs.Delete(ctx, key.String())
+	if err := files.markUploaded(ctx, sid, tok, fid); err != nil {
+		_ = bs.Delete(ctx, key.String())
 		WriteNotFound(w)
 		return
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Upload handles PUT /api/secrets/{id}/files/{file_id}, with the creator token
+// of the pending secret.
+func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
+	uploadBlob(w, req, h.bs, secretBlobs{h.st}, "secret", h.cfg.TransferTimeout, h.cfg.FirstByteTimeout)
 }
 
 // download handles GET /api/secrets/{id}/files/{file_id}.

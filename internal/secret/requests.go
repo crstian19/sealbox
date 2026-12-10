@@ -14,8 +14,6 @@ import (
 	"crypto/mlkem"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -561,81 +559,9 @@ func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store
 // UploadResponseFile handles PUT
 // /api/requests/{id}/response/files/{file_id}: one blob of the in-progress
 // response, exact declared size, authorised by the response upload token
-// (§4.3). The order of the checks matches the secret upload route.
+// (§4.3). The checks and the order are the secret upload route's.
 func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-
-	sid, err := parseID(req.PathValue("id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	fid, err := parseID(req.PathValue("file_id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	tok, err := tokenFromRequest(req)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-
-	declaredSize, err := h.st.DeclaredResponseFilePaddedSize(ctx, sid, tok, fid)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	if req.Header.Get("Content-Type") != "application/octet-stream" {
-		writeUniform400(w, "unsupported media type")
-		return
-	}
-	if req.ContentLength != int64(declaredSize) { //nolint:gosec // declaredSize is bounded by MaxUploadBytes
-		writeUniform400(w, "content-length mismatch")
-		return
-	}
-	key, err := blob.NewKey(sid, fid)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-
-	rc := http.NewResponseController(w)
-	var transferEnd time.Time
-	if h.cfg.TransferTimeout > 0 {
-		transferEnd = time.Now().Add(h.cfg.TransferTimeout)
-		_ = rc.SetReadDeadline(transferEnd)
-		_ = rc.SetWriteDeadline(transferEnd)
-	}
-	body := io.Reader(req.Body)
-	if h.cfg.FirstByteTimeout > 0 {
-		first := time.Now().Add(h.cfg.FirstByteTimeout)
-		if transferEnd.IsZero() || first.Before(transferEnd) {
-			_ = rc.SetReadDeadline(first)
-			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
-		}
-	}
-
-	if err := h.bs.Put(ctx, key.String(), body, int64(declaredSize)); err != nil { //nolint:gosec // declaredSize bounded
-		if errors.Is(err, blob.ErrSizeMismatch) {
-			writeUniform400(w, "size does not match the declared size")
-			return
-		}
-		if errors.Is(err, blob.ErrNotFound) || errors.Is(err, blob.ErrInvalid) {
-			writeUniform400(w, "invalid blob input")
-			return
-		}
-		slog.Error("request: blob put failed", "error_type", fmt.Sprintf("%T", err))
-		writeUniform503(w)
-		return
-	}
-
-	if err := h.st.MarkResponseFileUploaded(ctx, sid, tok, fid); err != nil {
-		_ = h.bs.Delete(ctx, key.String())
-		WriteNotFound(w)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	uploadBlob(w, req, h.bs, requestBlobs{h.st}, "request", h.cfg.TransferTimeout, h.cfg.FirstByteTimeout)
 }
 
 // DownloadResponseFile handles GET
