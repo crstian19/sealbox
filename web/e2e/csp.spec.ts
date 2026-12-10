@@ -1,0 +1,30 @@
+import { expect, test } from './fixtures.ts'
+
+/**
+ * The Trusted Types half of the CSP travels as a header on the shell
+ * (web/embed.go), and ./fixtures.ts already fails any test that records a
+ * violation. This file pins the other direction: without the header the
+ * browser enforces nothing, so a stale binary would turn the whole guard off
+ * and every other test would still pass.
+ */
+const TRUSTED_TYPES =
+	"require-trusted-types-for 'script'; trusted-types svelte-trusted-html"
+
+test('the shell answers with the Trusted Types policy', async ({ page }) => {
+	const response = await page.goto('/')
+	expect(response?.headers()['content-security-policy']).toBe(TRUSTED_TYPES)
+
+	// A client route is the same document, so it carries the same header.
+	const route = await page.goto('/request')
+	expect(route?.headers()['content-security-policy']).toBe(TRUSTED_TYPES)
+})
+
+test('assets and the API do not carry the policy', async ({ request }) => {
+	const asset = await request.get('/favicon.svg')
+	expect(asset.ok()).toBe(true)
+	expect(asset.headers()['content-security-policy']).toBeUndefined()
+
+	const api = await request.get('/api/ping')
+	expect(api.ok()).toBe(true)
+	expect(api.headers()['content-security-policy']).toBeUndefined()
+})

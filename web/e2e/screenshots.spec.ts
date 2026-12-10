@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
-import { devices, expect, type Page, test } from '@playwright/test'
+import { devices } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 import { chooseViews } from './forms.ts'
 import { touchTap } from './touch.ts'
 
@@ -35,7 +36,7 @@ async function shot(
 	})
 }
 
-test('daisyUI page screenshots', async ({ browser }) => {
+test('daisyUI page screenshots', async ({ browser, csp }) => {
 	// Four context walks through whole create/reveal/delete flows: the
 	// default 30 s budget does not cover them.
 	test.setTimeout(180_000)
@@ -58,7 +59,7 @@ test('daisyUI page screenshots', async ({ browser }) => {
 
 	for (const device of devicesUnderTest) {
 		for (const scheme of ['light', 'dark'] as const) {
-			const context = await browser.newContext({
+			const context = await csp.context(browser, {
 				...device.options,
 				colorScheme: scheme,
 			})

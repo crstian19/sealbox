@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 
 /**
  * The dot field is decoration: one canvas behind the page, never in the way of

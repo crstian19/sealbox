@@ -1,5 +1,5 @@
 import * as fs from 'node:fs'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 // Request-a-secret e2e (spec §4): against the auth-off server on port 18091.
@@ -58,6 +58,7 @@ test('the home page links to the request flow and back', async ({ page }) => {
 test('create a request, respond once, then gone; open once, then gone', async ({
 	page,
 	browser,
+	csp,
 }) => {
 	const { publicLink, privateLink } = await createRequest(page)
 	expect(publicLink).toMatch(
@@ -69,7 +70,7 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 
 	// The person with the secret answers through the public link, in a
 	// fresh context without cookies, exactly like a real recipient.
-	const senderContext = await browser.newContext()
+	const senderContext = await csp.context(browser)
 	const sender = await senderContext.newPage()
 	await sender.goto(publicLink)
 	// The fragment leaves the address bar as soon as the page reads it.
@@ -86,7 +87,7 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await senderContext.close()
 
 	// The requester opens the answer through the private link.
-	const openerContext = await browser.newContext()
+	const openerContext = await csp.context(browser)
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
 	await expect(opener).not.toHaveURL(/#/)
@@ -172,12 +173,13 @@ test('the private link without its fragment cannot open anything', async ({
 test('respond with text and two files, open and download the same bytes', async ({
 	page,
 	browser,
+	csp,
 }) => {
 	const { publicLink, privateLink } = await createRequest(page)
 
 	const file1 = 'first response file content'
 	const file2 = 'second response file, a bit longer than the first one'
-	const senderContext = await browser.newContext()
+	const senderContext = await csp.context(browser)
 	const sender = await senderContext.newPage()
 	await sender.goto(publicLink)
 	// The file limits arrive from the server before the attach control.
@@ -209,7 +211,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	await senderContext.close()
 
 	// First write wins with files too: the public link is gone for anyone else.
-	const secondContext = await browser.newContext()
+	const secondContext = await csp.context(browser)
 	const second = await secondContext.newPage()
 	await second.goto(publicLink)
 	await expect(
@@ -218,7 +220,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	await secondContext.close()
 
 	// The requester opens the private link and downloads both files.
-	const openerContext = await browser.newContext()
+	const openerContext = await csp.context(browser)
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
@@ -251,11 +253,11 @@ test('respond with text and two files, open and download the same bytes', async 
 	await openerContext.close()
 })
 
-test('file-only response works (no text)', async ({ page, browser }) => {
+test('file-only response works (no text)', async ({ page, browser, csp }) => {
 	const { publicLink, privateLink } = await createRequest(page)
 	const content = 'file-only response content'
 
-	const senderContext = await browser.newContext()
+	const senderContext = await csp.context(browser)
 	const sender = await senderContext.newPage()
 	await sender.goto(publicLink)
 	await expect(sender.getByLabel('Attach files')).toBeVisible({
@@ -278,7 +280,7 @@ test('file-only response works (no text)', async ({ page, browser }) => {
 	})
 	await senderContext.close()
 
-	const openerContext = await browser.newContext()
+	const openerContext = await csp.context(browser)
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))

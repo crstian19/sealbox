@@ -1,5 +1,5 @@
 import * as fs from 'node:fs'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 /** Create a secret with attached files, then reveal and download in a fresh context. */

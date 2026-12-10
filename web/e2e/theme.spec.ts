@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 
 // The Material You picker: one seed colour generates the palette. These tests
 // drive the real picker on the default instance (chromium and mobile) and
