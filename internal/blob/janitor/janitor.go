@@ -40,9 +40,9 @@ type RequestChecker interface {
 
 // Janitor sweeps the blob store periodically, deleting orphaned blobs.
 // A blob is orphaned if its secret record is gone, there is no live
-// tombstone and, when a request store is configured, either the request has
-// no live record and no live tombstone or the blob belongs to a response
-// reservation that lapsed (§6.2). Blobs of live records are kept.
+// tombstone and either its request has no live record and no live tombstone
+// or the blob belongs to a response reservation that lapsed (§6.2). Blobs of
+// live records are kept.
 type Janitor struct {
 	blobStore blob.Store
 	store     store.Store
@@ -53,25 +53,20 @@ type Janitor struct {
 	wg        sync.WaitGroup
 }
 
-// New creates a Janitor that sweeps every interval. Interval 0 disables the
-// sweep: Start returns without a goroutine and Stop is a no-op.
-func New(blobStore blob.Store, store store.Store, interval time.Duration, logger *slog.Logger) *Janitor {
+// New creates a Janitor that sweeps every interval. Both flows share the blob
+// key shape "sb/<id>/<file-id>", so a sweep asks requests before it deletes a
+// blob whose secret it does not know (§4.3); without that check request blobs
+// would be deleted as orphans. Interval 0 disables the sweep: Start returns
+// without a goroutine and Stop is a no-op.
+func New(blobStore blob.Store, store store.Store, requests RequestChecker, interval time.Duration, logger *slog.Logger) *Janitor {
 	return &Janitor{
 		blobStore: blobStore,
 		store:     store,
+		requests:  requests,
 		interval:  interval,
 		logger:    logger,
 		quit:      make(chan struct{}),
 	}
-}
-
-// WithRequests makes the janitor aware of request-a-secret blobs (§4.3).
-// Both flows share the blob key shape "sb/<id>/<file-id>", so a sweep must
-// ask the request store before it deletes a blob whose secret it does not
-// know. Without it, request blobs would be deleted as orphans.
-func (j *Janitor) WithRequests(rc RequestChecker) *Janitor {
-	j.requests = rc
-	return j
 }
 
 // Start begins the periodic sweep. If interval is 0 the janitor is disabled
@@ -189,11 +184,7 @@ func (j *Janitor) shouldDelete(ctx context.Context, key string) bool {
 		return false
 	}
 	// The id may belong to a request instead of a secret (§4.3).
-	if j.requests != nil {
-		return j.requestBlobCollectable(ctx, id, k.FileID())
-	}
-	// Blob is orphaned if no record and no tombstone in either flow.
-	return true
+	return j.requestBlobCollectable(ctx, id, k.FileID())
 }
 
 // requestBlobCollectable reports whether a blob whose secret record and
