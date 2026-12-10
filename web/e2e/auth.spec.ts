@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 
 // Auth e2e: the instance runs with SEALBOX_AUTH=oidc against the fake OIDC
 // provider (web/e2e/oidc-provider.ts, port 18092). This project's baseURL is
@@ -60,6 +60,7 @@ test('create and reveal a secret while signed in', async ({ page }) => {
 test('reveal in a fresh context without login works', async ({
 	page,
 	context,
+	csp,
 }) => {
 	// Create a secret in this context (signed in), then open it in a fresh
 	// context with no cookies: reading never needs an account.
@@ -73,15 +74,15 @@ test('reveal in a fresh context without login works', async ({
 	).toBeVisible()
 	const link = await page.locator('#link').inputValue()
 
-	const fresh = await context.browser()?.newContext()
-	const anon = await fresh?.newPage()
-	await anon?.goto(link)
+	const fresh = await csp.context(context.browser())
+	const anon = await fresh.newPage()
+	await anon.goto(link)
 	await expect(
-		anon?.getByRole('button', { name: 'Reveal secret' }),
+		anon.getByRole('button', { name: 'Reveal secret' }),
 	).toBeVisible()
-	await anon?.getByRole('button', { name: 'Reveal secret' }).click()
-	await expect(anon?.locator('#secret-text')).toHaveText('fresh-context secret')
-	await fresh?.close()
+	await anon.getByRole('button', { name: 'Reveal secret' }).click()
+	await expect(anon.locator('#secret-text')).toHaveText('fresh-context secret')
+	await fresh.close()
 })
 
 test('sign out clears the header and gates creation again', async ({
@@ -102,6 +103,7 @@ test('sign out clears the header and gates creation again', async ({
 test('request-a-secret: /request is gated, answering is not', async ({
 	page,
 	context,
+	csp,
 }) => {
 	// Reserving and completing a request is creation: gated like /.
 	await page.goto('/request')
@@ -121,11 +123,11 @@ test('request-a-secret: /request is gated, answering is not', async ({
 	const publicLink = await page.locator('#req-public').inputValue()
 
 	// The public link is the capability: answering works without login.
-	const fresh = await context.browser()?.newContext()
-	const anon = await fresh?.newPage()
-	await anon?.goto(publicLink)
-	await anon?.getByLabel('Secret', { exact: true }).fill('answer without login')
-	await anon?.getByRole('button', { name: 'Send response' }).click()
-	await expect(anon?.getByRole('heading', { name: 'Sent' })).toBeVisible()
-	await fresh?.close()
+	const fresh = await csp.context(context.browser())
+	const anon = await fresh.newPage()
+	await anon.goto(publicLink)
+	await anon.getByLabel('Secret', { exact: true }).fill('answer without login')
+	await anon.getByRole('button', { name: 'Send response' }).click()
+	await expect(anon.getByRole('heading', { name: 'Sent' })).toBeVisible()
+	await fresh.close()
 })

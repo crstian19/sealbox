@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 // Interop between the Go CLI and the browser client (spec §7): a secret or a

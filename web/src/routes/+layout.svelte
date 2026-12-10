@@ -57,6 +57,15 @@ let auth = $derived.by(() => getMe())
 			<span>{brandingData.name}</span>
 		</a>
 		<div class="controls">
+			<a
+				class="recent"
+				href="/recent"
+				aria-label={t('recentLink')}
+				data-testid="recent-link"
+			>
+				<Icon name="clock" />
+				<span class="recent-label">{t('recentLink')}</span>
+			</a>
 			{#if auth && auth.authenticated && auth.email}
 				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
 				<ActionKey label={t('signOut')} onrun={() => logout()} />
@@ -147,6 +156,46 @@ let auth = $derived.by(() => getMe())
 		text-decoration: none;
 		font-weight: 500;
 	}
+	/* The way back to the manage links kept in this browser. The label goes at
+	 * narrow widths so the brand keeps its room; the anchor keeps the name for
+	 * a screen reader either way. */
+	.recent {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 44px;
+		padding: 0 6px;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--text-muted);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	@media (hover: hover) {
+		.recent:hover {
+			color: var(--text);
+		}
+	}
+	.recent:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
+		border-radius: 6px;
+	}
+	@media (max-width: 519px) {
+		.recent-label {
+			display: none;
+		}
+		/* The header has to hold the brand, this link, the theme picker and the
+		 * language on one row at 320 px: every gap counts. */
+		.recent {
+			/* 16 px icon plus 4 px a side: the 24 px minimum target size. */
+			padding: 0 4px;
+			gap: 4px;
+		}
+		.controls {
+			gap: 4px;
+		}
+	}
 	.lang-select {
 		width: auto;
 		min-width: 112px;
@@ -232,11 +281,12 @@ let auth = $derived.by(() => getMe())
 
 	@media (max-width: 359px) {
 		.brand {
-			max-width: 150px;
+			max-width: 110px;
 		}
-		/* Room for the theme picker in the header at 320px. */
+		/* Room for the theme picker and the link to this device in the header at
+		 * 320px; the select still shows the language code and its own arrow. */
 		.lang-select {
-			min-width: 88px;
+			min-width: 78px;
 		}
 	}
 </style>

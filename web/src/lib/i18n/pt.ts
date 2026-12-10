@@ -15,6 +15,25 @@ export const pt: Record<keyof typeof en, string> = {
 		'A ligação funciona o número de vezes que escolher e, depois, o segredo é eliminado. É cifrado antes de sair desta página.',
 	secretLabel: 'Segredo',
 	secretPlaceholder: 'Cole uma palavra-passe, uma chave, uma nota…',
+	genKind: 'Tipo de valor',
+	genKindPassword: 'Palavra-passe aleatória',
+	genKindPassphrase: 'Frase-passe',
+	genKindKey: 'Chave de API',
+	genGenerate: 'Gerar',
+	genLength: 'Comprimento',
+	genSymbols: 'Símbolos',
+	genWords: 'Palavras',
+	genSeparator: 'Separador',
+	genSepDash: 'Hífen',
+	genSepSpace: 'Espaço',
+	genSepDot: 'Ponto',
+	genSepUnderscore: 'Sublinhado',
+	genFormat: 'Formato',
+	genFormatBase64: 'Base64url',
+	genFormatHex: 'Hex',
+	genDone: 'Novo valor gerado.',
+	codeView: 'Vista de código',
+	codeViewLabel: 'Segredo como código com números de linha',
 	expiresLabel: 'Expira após',
 	viewsLabel: 'Pode ser aberto',
 	passwordLabel: 'Palavra-passe',
@@ -80,6 +99,34 @@ export const pt: Record<keyof typeof en, string> = {
 	manageLead:
 		'Guarde esta ligação privada para ver se o segredo foi lido ou para o eliminar. Só é mostrada uma vez.',
 	newSecret: 'Partilhar outro segredo',
+	// Entregar a ligação: o QR para um telemóvel, o mailto para uma caixa de correio.
+	showQr: 'Ver QR',
+	qrAlt: 'Código QR da ligação',
+	qrHint:
+		'O código leva a ligação inteira, com a chave: aponte a câmara de um telemóvel e o segredo abre-se aí.',
+	shareByEmail: 'Enviar por e-mail',
+	emailSubject: 'Um segredo para si',
+	emailIntro: 'Partilhei um segredo consigo. Abra esta ligação para o ler:',
+	emailNote:
+		'A ligação funciona o número de vezes que escolhi. Se for sensível, peça-me a chave por outro meio.',
+	emailHint:
+		'O seu fornecedor de e-mail verá esta ligação. Para um segredo sensível, envie a ligação e a chave em separado.',
+	rememberLabel: 'Memorizar neste dispositivo',
+	rememberHint:
+		'Acrescenta a ligação de gestão a este navegador. A ligação em si e a chave nunca são guardadas.',
+
+	// Ligações recentes neste dispositivo (opcional, só ligações de gestão).
+	recentLink: 'Recentes',
+	recentTitle: 'Ligações recentes neste dispositivo',
+	recentLead:
+		'As ligações de gestão guardadas neste navegador, com o estado atual.',
+	recentNote:
+		'Qualquer pessoa que use este navegador vê estas ligações e pode abrir a respetiva página de gestão: mostra se um segredo foi lido e permite eliminá-lo. Nunca abre o segredo.',
+	recentEmpty: 'Ainda não há ligações guardadas neste dispositivo.',
+	recentManage: 'Gerir',
+	recentRemove: 'Remover',
+	recentClearAll: 'Esvaziar a lista',
+	recentStatusFailed: 'Estado indisponível',
 
 	revealTitle: 'Alguém partilhou um segredo consigo',
 	revealLead:

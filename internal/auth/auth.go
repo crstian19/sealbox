@@ -409,36 +409,6 @@ func safeReturnTo(raw string) string {
 	return cleaned
 }
 
-// OIDCProvider provides a cached OIDC provider per issuer URL.
-type OIDCProvider struct {
-	mu     sync.Mutex
-	cached map[string]*oidc.Provider
-	ctx    context.Context
-}
-
-// NewOIDCProvider returns an OIDC provider cache. ctx is used for discovery.
-func NewOIDCProvider(ctx context.Context) *OIDCProvider {
-	return &OIDCProvider{
-		cached: make(map[string]*oidc.Provider),
-		ctx:    ctx,
-	}
-}
-
-// GetProvider returns the cached or discovered provider for issuer.
-func (p *OIDCProvider) GetProvider(issuer string) (*oidc.Provider, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if pc, ok := p.cached[issuer]; ok {
-		return pc, nil
-	}
-	prov, err := oidc.NewProvider(p.ctx, issuer)
-	if err != nil {
-		return nil, fmt.Errorf("oidc: discover issuer: %w", err)
-	}
-	p.cached[issuer] = prov
-	return prov, nil
-}
-
 // redirectURL builds the redirect_uri for OAuth2/OIDC: it is the public URL
 // with path /auth/callback.
 func redirectURL(publicURL string) string {
@@ -733,9 +703,11 @@ type Auth struct {
 	AllowedDomains string
 	Dev            bool
 
-	// oidcProviderCache caches the discovered OIDC provider per issuer.
-	// It is built once at startup, not per request.
-	oidcProviderCache map[string]*oidc.Provider
+	// oidcMu guards oidcProv, the provider discovered for OidcIssuer. It is
+	// discovered on the first login and kept only when discovery succeeds,
+	// so an issuer that is down at that moment does not stay broken.
+	oidcMu   sync.Mutex
+	oidcProv *oidc.Provider
 }
 
 // flowKey returns the purpose-specific key for flow cookies.

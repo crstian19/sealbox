@@ -71,3 +71,49 @@ func TestNewHandlerWithoutBuild(t *testing.T) {
 		t.Fatalf("status = %d, want 503 when the web UI is not built", rec.Code)
 	}
 }
+
+// The shell is the only response with the Trusted Types policy: files and
+// assets never get it, and the value is pinned so a change to the allowlist
+// shows up in review and in this test.
+func TestNewHandlerTrustedTypesCSP(t *testing.T) {
+	fsys := fstest.MapFS{
+		"index.html":                 {Data: []byte("<!doctype html>shell")},
+		"robots.txt":                 {Data: []byte("User-agent: *")},
+		"_app/immutable/chunks/a.js": {Data: []byte("js")},
+	}
+	h := NewHandler(fsys)
+
+	const wantCSP = "require-trusted-types-for 'script'; trusted-types svelte-trusted-html"
+	if got := trustedTypesCSP; got != wantCSP {
+		t.Fatalf("trustedTypesCSP = %q, want %q", got, wantCSP)
+	}
+
+	tests := []struct {
+		name  string
+		path  string
+		shell bool
+	}{
+		{"root is the shell", "/", true},
+		{"client route is the shell", "/s/abc", true},
+		{"manifest is shell too", "/index.html", true},
+		{"plain file is not the shell", "/robots.txt", false},
+		{"asset is not the shell", "/_app/immutable/chunks/a.js", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, tt.path, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			want := ""
+			if tt.shell {
+				want = wantCSP
+			}
+			if got := rec.Header().Get("Content-Security-Policy"); got != want {
+				t.Fatalf("Content-Security-Policy = %q, want %q", got, want)
+			}
+		})
+	}
+}
