@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -388,27 +389,43 @@ func rateLimitError(retryAfter time.Duration) error {
 
 // allow counts one request against a limit; nil when allowed or when rate
 
-// writeUniform404 writes a uniform 404 JSON response (§5). It is the same
-// helper the huma 404 path uses, so every 404 is byte-identical.
-func writeUniform404(w http.ResponseWriter) {
+// writeProblem writes one failure body in the shape the huma error handler
+// produces: the problem model in its own field order, ending with the newline
+// json.Encoder adds. Every route, huma or raw, writes its failures through
+// here, so a 404 from a JSON route and one from a raw file route are
+// byte-identical (§5).
+func writeProblem(w http.ResponseWriter, status int, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusNotFound)
-	_, _ = w.Write([]byte(`{"status":404,"title":"Not Found","detail":"Not Found"}`))
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(&huma.ErrorModel{
+		Title:  http.StatusText(status),
+		Status: status,
+		Detail: detail,
+	})
+}
+
+// WriteNotFound writes the uniform 404 (§5): an unknown id, a wrong token and
+// an expired secret answer the same status, headers and bytes.
+func WriteNotFound(w http.ResponseWriter) {
+	writeProblem(w, http.StatusNotFound, http.StatusText(http.StatusNotFound))
+}
+
+// NotFoundHandler writes the uniform 404 for an unknown path under /api, so
+// the SPA shell never leaks into the API surface. It adapts WriteNotFound to
+// the func(http.ResponseWriter, *http.Request) shape chi's NotFound takes.
+func NotFoundHandler(w http.ResponseWriter, _ *http.Request) {
+	WriteNotFound(w)
 }
 
 // writeUniform400 writes a uniform 400 JSON response for the raw file
 // routes. The detail carries no id, token or envelope bytes.
 func writeUniform400(w http.ResponseWriter, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusBadRequest)
-	_, _ = w.Write([]byte(`{"status":400,"title":"Bad Request","detail":` + strconv.Quote(detail) + `}`))
+	writeProblem(w, http.StatusBadRequest, detail)
 }
 
 // writeUniform503 writes a uniform 503 JSON response for backend faults.
 func writeUniform503(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	_, _ = w.Write([]byte(`{"status":503,"title":"Service Unavailable","detail":"Service Unavailable"}`))
+	writeProblem(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
 }
 
 // allowLimit counts one request against a limit; nil when allowed, when the
@@ -1020,26 +1037,26 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	// Parse path ids.
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	fid, err := parseID(req.PathValue("file_id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
 	// Auth: creator token.
 	tok, err := tokenFromRequest(req)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
 	// (1) DeclaredFilePaddedSize: checks pending, creator token and file id.
 	declaredSize, err := h.st.DeclaredFilePaddedSize(ctx, sid, tok, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
@@ -1060,7 +1077,7 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	// Key validation before reaching the blob store.
 	key, err := blob.NewKey(sid, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
@@ -1111,7 +1128,7 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	err = h.st.MarkFileUploaded(ctx, sid, tok, fid)
 	if err != nil {
 		_ = h.bs.Delete(ctx, key.String())
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
@@ -1124,26 +1141,26 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	fid, err := parseID(req.PathValue("file_id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
 	// Auth: download grant in Authorization.
 	grant, err := tokenFromRequest(req)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
 	// Verify the grant is valid for this file.
 	err = h.st.FileGrant(ctx, sid, fid, grant)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)
@@ -1158,7 +1175,7 @@ func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transfer
 	// Key validation.
 	key, err := blob.NewKey(sid, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
@@ -1173,7 +1190,7 @@ func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transfer
 	r, size, err := bs.Get(ctx, key.String(), 0)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
-			writeUniform404(w)
+			WriteNotFound(w)
 			return
 		}
 		// Backend fault: log once at error level with only the error type.
@@ -1238,7 +1255,7 @@ func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transf
 	r, totalSize, err := bs.Get(ctx, key.String(), 0)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
-			writeUniform404(w)
+			WriteNotFound(w)
 			return
 		}
 		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))
@@ -1277,7 +1294,7 @@ func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transf
 	r, _, err = bs.Get(ctx, key.String(), start)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
-			writeUniform404(w)
+			WriteNotFound(w)
 			return
 		}
 		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))

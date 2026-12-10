@@ -756,23 +756,23 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	fid, err := parseID(req.PathValue("file_id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	tok, err := tokenFromRequest(req)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
 	declaredSize, err := h.st.DeclaredResponseFilePaddedSize(ctx, sid, tok, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	if req.Header.Get("Content-Type") != "application/octet-stream" {
@@ -785,7 +785,7 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 	}
 	key, err := blob.NewKey(sid, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
@@ -821,7 +821,7 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 
 	if err := h.st.MarkResponseFileUploaded(ctx, sid, tok, fid); err != nil {
 		_ = h.bs.Delete(ctx, key.String())
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -836,21 +836,21 @@ func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.R
 
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	fid, err := parseID(req.PathValue("file_id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	grant, err := tokenFromRequest(req)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	if err := h.st.RequestFileGrant(ctx, sid, fid, grant); err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)
