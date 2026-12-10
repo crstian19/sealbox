@@ -36,9 +36,14 @@ interface Dot {
 const SPACING = 24
 const DOT_RADIUS = 1.2
 /** How far the pointer reaches: the disc radius, the lean and the tint. */
-const RADIUS = 140
-const MAX_PULL = 6
+const RADIUS = 180
+const MAX_PULL = 14
 const MAX_TINT = 0.6
+/** Near the pointer a dot becomes clearly visible: its alpha rises towards
+ * NEAR_ALPHA and its radius towards NEAR_SCALE times the resting one, so the
+ * pointer leaves a soft, readable wake in the theme colour. */
+const NEAR_ALPHA = 0.75
+const NEAR_SCALE = 2.2
 /** Dots stay this far behind the text. A dot on a dark ground reads louder at
  * the same alpha, so the dark palette takes a lighter hand. */
 const BASE_ALPHA = 0.13
@@ -156,9 +161,19 @@ function startDotField(
 		for (const dot of dots) {
 			const weight = nearWeight(dot)
 			if (weight === 0) continue
-			ctx.fillStyle = rgba(mixRgb(base, primary, weight / MAX_TINT), alpha)
+			const near = weight / MAX_TINT
+			ctx.fillStyle = rgba(
+				mixRgb(base, primary, near),
+				alpha + (NEAR_ALPHA - alpha) * near,
+			)
 			ctx.beginPath()
-			ctx.arc(dot.x + dot.dx, dot.y + dot.dy, DOT_RADIUS, 0, TAU)
+			ctx.arc(
+				dot.x + dot.dx,
+				dot.y + dot.dy,
+				DOT_RADIUS * (1 + (NEAR_SCALE - 1) * near),
+				0,
+				TAU,
+			)
 			ctx.fill()
 		}
 	}
