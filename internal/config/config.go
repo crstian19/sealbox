@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -350,9 +351,12 @@ func Load(getenv func(string) string) (Config, error) {
 		// Parse the URL with the Valkey client's own parser so the accepted
 		// schemes (redis, rediss, valkey, valkeys, unix), credentials and
 		// database number are exactly the ones the client understands.
-		// The error text never echoes the URL, which can carry a password.
+		// The parser's error quotes the URL, password included, and main logs
+		// whatever Load returns, so the cause is dropped on purpose: even the
+		// inner error can quote a fragment of the password.
 		if _, err := valkey.ParseURL(v); err != nil {
-			return Config{}, fmt.Errorf("SEALBOX_VALKEY_URL is invalid: %w", err)
+			return Config{}, errors.New("SEALBOX_VALKEY_URL is invalid: want " +
+				"redis[s]://[user:password@]host:port[/db], valkey[s]://… or unix://path")
 		}
 		cfg.ValkeyURL = v
 	}

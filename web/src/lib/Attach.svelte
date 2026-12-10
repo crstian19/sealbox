@@ -88,7 +88,7 @@ function formatBytes(n: number): string {
 		onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input?.click() } }}
 		onclick={() => input?.click()}
 	>
-		<Icon name="link" size={18} />
+		<Icon name="paperclip" size={18} />
 		<span>{dragOver ? t('attachDrop') : t('attachButton')}</span>
 	</div>
 

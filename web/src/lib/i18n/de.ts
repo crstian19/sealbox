@@ -12,6 +12,25 @@ export const de: Record<keyof typeof en, string> = {
 		'Der Link funktioniert so oft, wie Sie es wählen, danach wird das Geheimnis gelöscht. Es wird verschlüsselt, bevor es diese Seite verlässt.',
 	secretLabel: 'Geheimnis',
 	secretPlaceholder: 'Passwort, Schlüssel oder Notiz einfügen …',
+	genKind: 'Werttyp',
+	genKindPassword: 'Zufälliges Passwort',
+	genKindPassphrase: 'Passphrase',
+	genKindKey: 'API-Schlüssel',
+	genGenerate: 'Erzeugen',
+	genLength: 'Länge',
+	genSymbols: 'Sonderzeichen',
+	genWords: 'Wörter',
+	genSeparator: 'Trennzeichen',
+	genSepDash: 'Bindestrich',
+	genSepSpace: 'Leerzeichen',
+	genSepDot: 'Punkt',
+	genSepUnderscore: 'Unterstrich',
+	genFormat: 'Format',
+	genFormatBase64: 'Base64url',
+	genFormatHex: 'Hex',
+	genDone: 'Neuer Wert erzeugt.',
+	codeView: 'Code-Ansicht',
+	codeViewLabel: 'Geheimnis als Code mit Zeilennummern',
 	expiresLabel: 'Läuft ab nach',
 	viewsLabel: 'Kann geöffnet werden',
 	passwordLabel: 'Passwort',
@@ -80,6 +99,35 @@ export const de: Record<keyof typeof en, string> = {
 	manageLead:
 		'Bewahren Sie diesen privaten Link auf, um zu sehen, ob das Geheimnis gelesen wurde, oder um es zu löschen. Er wird nur einmal angezeigt.',
 	newSecret: 'Weiteres Geheimnis teilen',
+	// Den Link weitergeben: der QR-Code für ein Telefon, das Mailto für ein Postfach.
+	showQr: 'QR-Code zeigen',
+	qrAlt: 'QR-Code des Links',
+	qrHint:
+		'Der Code enthält den ganzen Link samt Schlüssel: mit der Kamera eines Telefons darauf halten, und das Geheimnis öffnet sich dort.',
+	shareByEmail: 'Per E-Mail senden',
+	emailSubject: 'Ein Geheimnis für Sie',
+	emailIntro:
+		'Ich habe ein Geheimnis mit Ihnen geteilt. Öffnen Sie diesen Link, um es zu lesen:',
+	emailNote:
+		'Der Link funktioniert so oft, wie ich es gewählt habe. Ist er heikel, fragen Sie mich nach dem Schlüssel über einen anderen Weg.',
+	emailHint:
+		'Ihr E-Mail-Anbieter sieht diesen Link. Senden Sie bei einem heiklen Geheimnis Link und Schlüssel getrennt.',
+	rememberLabel: 'Auf diesem Gerät merken',
+	rememberHint:
+		'Fügt den Verwaltungslink diesem Browser hinzu. Der Link selbst und der Schlüssel werden nie gespeichert.',
+
+	// Letzte Links auf diesem Gerät (optional, nur Verwaltungslinks).
+	recentLink: 'Zuletzt',
+	recentTitle: 'Letzte Links auf diesem Gerät',
+	recentLead:
+		'Die in diesem Browser gespeicherten Verwaltungslinks mit ihrem aktuellen Status.',
+	recentNote:
+		'Jede Person, die diesen Browser benutzt, sieht diese Links und kann ihre Verwaltungsseite öffnen: Sie zeigt, ob ein Geheimnis gelesen wurde, und kann es löschen. Das Geheimnis selbst öffnet sie nie.',
+	recentEmpty: 'Auf diesem Gerät sind noch keine Links gespeichert.',
+	recentManage: 'Verwalten',
+	recentRemove: 'Entfernen',
+	recentClearAll: 'Liste leeren',
+	recentStatusFailed: 'Status nicht verfügbar',
 
 	revealTitle: 'Jemand hat ein Geheimnis mit Ihnen geteilt',
 	revealLead:

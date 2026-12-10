@@ -307,3 +307,6 @@ Enable them only when the person running the client wants the model to read secr
 [AGPL-3.0](LICENSE). You can run sealbox for free, internally or publicly, and brand it as you like.
 If you modify the code and offer it to others over a network, you must publish your changes under the
 same license.
+
+The passphrase wordlist and the icon geometry ship from elsewhere under their own terms; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

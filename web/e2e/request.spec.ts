@@ -173,6 +173,9 @@ test('respond with text and two files, open and download the same bytes', async 
 	page,
 	browser,
 }) => {
+	// Two encrypted uploads, a post-quantum seal and two verified downloads:
+	// the slowest test in the suite on a loaded runner.
+	test.slow()
 	const { publicLink, privateLink } = await createRequest(page)
 
 	const file1 = 'first response file content'
