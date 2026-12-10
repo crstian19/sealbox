@@ -95,7 +95,7 @@ func TestIPKey(t *testing.T) {
 }
 
 func TestClientIP(t *testing.T) {
-	proxies, err := ParseTrustedProxies("10.0.0.0/8, 2001:db8:ffff::/48")
+	proxies, err := ParsePrefixes("10.0.0.0/8, 2001:db8:ffff::/48")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,16 +127,6 @@ func TestClientIP(t *testing.T) {
 				t.Fatalf("ClientIP = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestParseTrustedProxies(t *testing.T) {
-	if _, err := ParseTrustedProxies("10.0.0.0/8,nope"); err == nil {
-		t.Fatal("invalid CIDR accepted")
-	}
-	got, err := ParseTrustedProxies(" 10.1.2.3/8 , ")
-	if err != nil || len(got) != 1 || got[0].String() != "10.0.0.0/8" {
-		t.Fatalf("got %v, %v; want [10.0.0.0/8]", got, err)
 	}
 }
 

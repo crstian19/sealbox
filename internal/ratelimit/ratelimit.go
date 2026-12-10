@@ -95,12 +95,8 @@ func hashB64(b []byte) string {
 	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
-// DefaultMaxKeys bounds the in-memory limiter.
-const DefaultMaxKeys = 100_000
-
-type realClock struct{}
-
-func (realClock) Now() time.Time { return time.Now() }
+// defaultMaxKeys bounds the in-memory limiter when the caller passes no cap.
+const defaultMaxKeys = 100_000
 
 // MemLimiter is the in-memory Limiter: fixed windows per key, an LRU list
 // that caps memory at maxKeys entries with O(1) eviction, so a flood of
@@ -124,14 +120,11 @@ type entry struct {
 	spent int64
 }
 
-// NewMemLimiter returns an in-memory limiter. maxKeys <= 0 means
-// DefaultMaxKeys; a nil clock means the wall clock.
+// NewMemLimiter returns an in-memory limiter. maxKeys <= 0 keeps
+// defaultMaxKeys; clock must not be nil.
 func NewMemLimiter(clock Clock, maxKeys int) *MemLimiter {
 	if maxKeys <= 0 {
-		maxKeys = DefaultMaxKeys
-	}
-	if clock == nil {
-		clock = realClock{}
+		maxKeys = defaultMaxKeys
 	}
 	return &MemLimiter{clock: clock, maxKeys: maxKeys, lru: list.New(), byKey: make(map[string]*list.Element)}
 }
@@ -287,7 +280,7 @@ func (l *MemLimiter) Len() int {
 // cannot inject a value that a proxy did not write.
 func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 	peer := peerIP(r)
-	if len(trusted) == 0 || !isTrusted(peer, trusted) {
+	if len(trusted) == 0 || !Contains(trusted, peer) {
 		return peer
 	}
 	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
@@ -300,7 +293,7 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 		if err != nil {
 			return peer
 		}
-		if !isTrusted(addr.String(), trusted) {
+		if !Contains(trusted, addr.String()) {
 			return addr.Unmap().String()
 		}
 	}
@@ -313,21 +306,6 @@ func peerIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
-}
-
-func isTrusted(ip string, trusted []netip.Prefix) bool {
-	return Contains(trusted, ip)
-}
-
-// ParseTrustedProxies parses a comma-separated list of CIDRs or bare IPs. An
-// invalid entry is an error, so a typo never silently disables or widens
-// trust.
-func ParseTrustedProxies(s string) ([]netip.Prefix, error) {
-	out, err := ParsePrefixes(s)
-	if err != nil {
-		return nil, fmt.Errorf("ratelimit: %w", err)
-	}
-	return out, nil
 }
 
 // ParsePrefixes parses a comma-separated list of CIDR prefixes. IPv4 and IPv6
