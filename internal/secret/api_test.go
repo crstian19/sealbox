@@ -1299,12 +1299,18 @@ func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, r
 }
 
 func doFrom(h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
+	return doFromCtx(context.Background(), h, ip, method, path, body, headers)
+}
+
+// doFromCtx is doFrom with the request context the test chooses, for the case
+// where the client goes away while the handler runs.
+func doFromCtx(ctx context.Context, h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	var rd io.Reader
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	req := httptest.NewRequestWithContext(context.Background(), method, path, rd)
+	req := httptest.NewRequestWithContext(ctx, method, path, rd)
 	// IPv6 peers need the brackets of a dial address.
 	if strings.Contains(ip, ":") {
 		ip = "[" + ip + "]"
