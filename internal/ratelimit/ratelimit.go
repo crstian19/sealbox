@@ -1,7 +1,10 @@
 // Package ratelimit implements the request limits of spec §9: a
-// backend-neutral Limiter, an in-memory implementation with bounded memory,
-// key helpers that never put raw secret ids or tokens into a key, and client
-// IP resolution that only trusts X-Forwarded-For from configured proxies.
+// backend-neutral Limiter, an in-memory implementation with bounded memory
+// for dev and tests, key helpers that never put raw secret ids or tokens into
+// a key, and client IP resolution that only trusts X-Forwarded-For from
+// configured proxies. The production implementation is package valkeylimit:
+// it keeps the counters in the same Valkey as the store, so every replica
+// counts against one set of limits.
 package ratelimit
 
 import (
@@ -133,7 +136,10 @@ func NewMemLimiter(clock Clock, maxKeys int) *MemLimiter {
 	return &MemLimiter{clock: clock, maxKeys: maxKeys, lru: list.New(), byKey: make(map[string]*list.Element)}
 }
 
-var errBadLimit = errors.New("ratelimit: limit and window must be positive")
+// ErrBadLimit is returned by every implementation for a limit, a window or a
+// byte amount that cannot be enforced. It is a caller bug, not a backend
+// fault, so it never reaches a client as a 429.
+var ErrBadLimit = errors.New("ratelimit: limit, window and ttl must be positive, amount must not be negative")
 
 // get returns the entry for key, creating it (and evicting the least
 // recently used entry when full). Called with mu held.
@@ -166,7 +172,7 @@ func (e *entry) window(now time.Time, window time.Duration) {
 // Allow implements Limiter.
 func (l *MemLimiter) Allow(_ context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
 	if limit <= 0 || window <= 0 {
-		return false, 0, errBadLimit
+		return false, 0, ErrBadLimit
 	}
 	now := l.clock.Now()
 	l.mu.Lock()
@@ -183,7 +189,7 @@ func (l *MemLimiter) Allow(_ context.Context, key string, limit int, window time
 // Peek implements Limiter.
 func (l *MemLimiter) Peek(_ context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
 	if limit <= 0 || window <= 0 {
-		return false, 0, errBadLimit
+		return false, 0, ErrBadLimit
 	}
 	now := l.clock.Now()
 	l.mu.Lock()
@@ -202,7 +208,7 @@ func (l *MemLimiter) Peek(_ context.Context, key string, limit int, window time.
 // Hit implements Limiter.
 func (l *MemLimiter) Hit(_ context.Context, key string, window time.Duration) error {
 	if window <= 0 {
-		return errBadLimit
+		return ErrBadLimit
 	}
 	now := l.clock.Now()
 	l.mu.Lock()
@@ -216,7 +222,7 @@ func (l *MemLimiter) Hit(_ context.Context, key string, window time.Duration) er
 // Acquire implements Limiter.
 func (l *MemLimiter) Acquire(_ context.Context, key string, limit int, ttl time.Duration) (bool, time.Duration, error) {
 	if limit <= 0 || ttl <= 0 {
-		return false, 0, errBadLimit
+		return false, 0, ErrBadLimit
 	}
 	now := l.clock.Now()
 	l.mu.Lock()
@@ -251,7 +257,7 @@ func (l *MemLimiter) Release(_ context.Context, key string) error {
 // Spend implements Limiter.
 func (l *MemLimiter) Spend(_ context.Context, key string, amount, limit int64, window time.Duration) (bool, time.Duration, error) {
 	if limit <= 0 || window <= 0 || amount < 0 {
-		return false, 0, errBadLimit
+		return false, 0, ErrBadLimit
 	}
 	now := l.clock.Now()
 	l.mu.Lock()
