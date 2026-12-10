@@ -22,7 +22,9 @@ import (
 
 	"github.com/valkey-io/valkey-go"
 
+	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/ratelimit"
+	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/store"
 )
 
@@ -59,33 +61,12 @@ type SecretConfig struct {
 }
 
 // RequestConfig holds the request-a-secret settings (§4.3). The default TTL
-// is fixed at 7 days; the instance caps what a client may ask for.
+// is fixed at 7 days (secret.DefaultRequestTTL); the instance caps what a
+// client may ask for.
 type RequestConfig struct {
-	// DefaultTTL is the request lifetime when the client asks for none
-	// (7 days, §4.3).
-	DefaultTTL time.Duration
 	// MaxTTL bounds the TTL a client may ask for (default 30 days, hard max
 	// 30 days). SEALBOX_REQUEST_MAX_TTL.
 	MaxTTL time.Duration
-}
-
-// DefaultRequestTTL is the request lifetime when the client asks for none
-// (§4.3).
-const DefaultRequestTTL = 7 * 24 * time.Hour
-
-// AuditConfig holds the content-free audit log settings (spec §10). The log is
-// off by default: an instance that does not ask for it records nothing.
-type AuditConfig struct {
-	// Mode is from SEALBOX_AUDIT: off, stdout or file (default off). "stdout"
-	// writes JSON lines next to the request log, tagged "log":"audit".
-	Mode string
-	// File is the JSON-lines log path when Mode is "file", from
-	// SEALBOX_AUDIT_FILE: an absolute path, created with mode 0600.
-	File string
-	// RecordIP includes the client IP in every audit event, from
-	// SEALBOX_AUDIT_IP (default false). It is personal data: turning it on is
-	// a decision the operator documents.
-	RecordIP bool
 }
 
 // BlobConfig holds the blob store settings (§6.2), loaded from env vars.
@@ -158,10 +139,8 @@ type AuthConfig struct {
 	// cookie, from SEALBOX_SESSION_KEY or SEALBOX_SESSION_KEY_FILE.
 	SessionKey []byte
 	// SessionTTL is the absolute session lifetime (default 12h, max 7d), from
-	// SEALBOX_SESSION_TTL.
+	// SEALBOX_SESSION_TTL. The idle timeout is the fixed SessionIdleTimeout.
 	SessionTTL time.Duration
-	// SessionIdle is the idle timeout after which a session expires (2h, fixed).
-	SessionIdle time.Duration
 }
 
 // SessionIdleTimeout is the fixed idle timeout of a session: a session not
@@ -216,7 +195,7 @@ type Config struct {
 	Blob BlobConfig
 	// Audit holds the audit log settings (§10). Always populated with
 	// defaults; Mode is "off" unless SEALBOX_AUDIT says otherwise.
-	Audit AuditConfig
+	Audit audit.Config
 	// Brand holds the instance branding. Always populated with defaults.
 	Brand BrandConfig
 }
@@ -301,7 +280,7 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
 	// §9 defaults: one view out of at most 100, 24 h out of at most 7 days.
 	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10}
-	cfg.Auth = AuthConfig{AuthMode: "off", OIDCScopes: DefaultOIDCScopes, SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"}
+	cfg.Auth = AuthConfig{AuthMode: "off", OIDCScopes: DefaultOIDCScopes, SessionTTL: DefaultSessionTTL, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
 		if _, _, err := net.SplitHostPort(v); err != nil {
@@ -396,7 +375,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
-	cfg.Request = RequestConfig{DefaultTTL: DefaultRequestTTL, MaxTTL: store.MaxExpiry}
+	cfg.Request = RequestConfig{MaxTTL: store.MaxExpiry}
 	if err := loadRequestConfig(getenv, &cfg.Request); err != nil {
 		return Config{}, err
 	}
@@ -420,7 +399,7 @@ func Load(getenv func(string) string) (Config, error) {
 // absolute SEALBOX_AUDIT_FILE that can be created with mode 0600, and setting
 // the path without the file mode is an error so a typo never silently drops
 // the records. SEALBOX_AUDIT_IP is a boolean.
-func loadAuditConfig(getenv func(string) string, ac *AuditConfig) error {
+func loadAuditConfig(getenv func(string) string, ac *audit.Config) error {
 	ac.Mode = "off"
 	if v := getenv("SEALBOX_AUDIT"); v != "" {
 		switch mode := strings.ToLower(v); mode {
@@ -643,8 +622,8 @@ func loadRequestConfig(getenv func(string) string, rc *RequestConfig) error {
 		}
 		rc.MaxTTL = d
 	}
-	if rc.MaxTTL < rc.DefaultTTL {
-		return fmt.Errorf("SEALBOX_REQUEST_MAX_TTL (%s) must not be below the default request TTL (%s)", rc.MaxTTL, rc.DefaultTTL)
+	if rc.MaxTTL < secret.DefaultRequestTTL {
+		return fmt.Errorf("SEALBOX_REQUEST_MAX_TTL (%s) must not be below the default request TTL (%s)", rc.MaxTTL, secret.DefaultRequestTTL)
 	}
 	return nil
 }

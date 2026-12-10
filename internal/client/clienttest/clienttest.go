@@ -42,7 +42,6 @@ func NewHandler() http.Handler {
 		RequestStore: store.NewRequestMemory(c),
 		RequestConfig: &secret.RequestConfig{
 			MaxTextBytes: 65536,
-			DefaultTTL:   7 * 24 * time.Hour,
 			MaxTTL:       30 * 24 * time.Hour,
 		},
 	})

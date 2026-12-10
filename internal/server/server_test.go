@@ -815,7 +815,7 @@ func TestAuthGuardsCreation(t *testing.T) {
 		Store:         store.NewMemory(storetestClock{}),
 		SecretConfig:  &secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour},
 		RequestStore:  store.NewRequestMemory(storetestClock{}),
-		RequestConfig: &secret.RequestConfig{MaxTextBytes: 65536, DefaultTTL: 7 * 24 * time.Hour, MaxTTL: 30 * 24 * time.Hour},
+		RequestConfig: &secret.RequestConfig{MaxTextBytes: 65536, MaxTTL: 30 * 24 * time.Hour},
 		Auth:          authCfg,
 	})
 

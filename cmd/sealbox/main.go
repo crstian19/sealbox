@@ -136,10 +136,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	// the secret text limit: the padded worst-case text payload plus the
 	// X-Wing encapsulation, nonce and tag.
 	reqCfg := secret.RequestConfig{
-		MaxTextBytes:     cfg.Secret.MaxTextBytes,
-		MaxResponseBytes: secret.MaxResponseEnvelopeBytes(cfg.Secret.MaxTextBytes),
-		DefaultTTL:       cfg.Request.DefaultTTL,
-		MaxTTL:           cfg.Request.MaxTTL,
+		MaxTextBytes: cfg.Secret.MaxTextBytes,
+		MaxTTL:       cfg.Request.MaxTTL,
 		// Response files reuse the §9 file limits of secrets: the same
 		// variables bound both flows.
 		MaxFileBytes:   cfg.Secret.MaxFileBytes,
@@ -157,7 +155,6 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		FailedReadsPerMinute:      cfg.RateLimit.FailedReadsPerMinute,
 		FailedReadsPerIDPerMinute: cfg.RateLimit.FailedReadsPerIDPerMinute,
 		MetaPerMinute:             cfg.RateLimit.MetaPerMinute,
-		PendingTTL:                store.PendingTTL,
 		TrustedProxies:            cfg.RateLimit.TrustedProxies,
 		RateLimitExempt:           cfg.Networks.RateLimitExempt,
 	}
@@ -188,9 +185,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	if cfg.Auth.AuthMode != "off" {
 		var sessionStore auth.SessionStore
 		if vkClient != nil {
-			sessionStore = auth.NewValkeyStore(vkClient, cfg.Auth.SessionTTL, cfg.Auth.SessionIdle, realClock{}.Now)
+			sessionStore = auth.NewValkeyStore(vkClient, cfg.Auth.SessionTTL, config.SessionIdleTimeout, realClock{}.Now)
 		} else {
-			sessionStore = auth.NewMemStore(cfg.Auth.SessionTTL, cfg.Auth.SessionIdle, realClock{}.Now)
+			sessionStore = auth.NewMemStore(cfg.Auth.SessionTTL, config.SessionIdleTimeout, realClock{}.Now)
 		}
 		authCfg = &auth.Auth{
 			Mode:           cfg.Auth.AuthMode,
@@ -201,7 +198,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			PublicURL:      cfg.Auth.PublicURL,
 			SessionKey:     cfg.Auth.SessionKey,
 			SessionTTL:     cfg.Auth.SessionTTL,
-			SessionIdle:    cfg.Auth.SessionIdle,
+			SessionIdle:    config.SessionIdleTimeout,
 			SessionStore:   sessionStore,
 			GitHubID:       cfg.Auth.GitHubClientID,
 			GitHubSecret:   cfg.Auth.GitHubClientSecret,

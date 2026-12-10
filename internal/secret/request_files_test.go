@@ -456,7 +456,7 @@ func TestRequestLapsedClaimBlobsAreCollected(t *testing.T) {
 	}
 
 	// The reservation window ends without a completion: the request reopens.
-	clk.Advance(cfg.withDefaults().ResponseWindow)
+	clk.Advance(store.PendingTTL)
 	newFile := bytes.Repeat([]byte{0x62}, store.IDSize)
 	newUpload := declareResponse(t, h, req, []map[string]any{
 		{"file_id": encode(newFile), "padded_size": size},

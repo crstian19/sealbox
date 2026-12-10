@@ -1229,7 +1229,7 @@ func assert429(t *testing.T, rec *httptest.ResponseRecorder) {
 
 func TestCreatePerIP(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{CreatePerIP: 3, PendingTTL: store.PendingTTL})
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{CreatePerIP: 3})
 	for i := range 3 {
 		if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
 			t.Fatalf("reserve %d: %d", i, rec.Code)
@@ -1249,7 +1249,7 @@ func TestCreatePerIP(t *testing.T) {
 
 func TestPendingPerIP(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{PendingPerIP: 2, PendingTTL: store.PendingTTL})
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{PendingPerIP: 2})
 	// setupReady reserves and completes from the default httptest address,
 	// so completed reservations give their slot back.
 	for range 5 {

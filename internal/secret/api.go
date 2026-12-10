@@ -78,7 +78,6 @@ type RateLimitConfig struct {
 	FailedReadsPerMinute      int // failed reads per (id, IP) per minute
 	FailedReadsPerIDPerMinute int // failed reads per id per minute (distributed-guesser ceiling)
 	MetaPerMinute             int // meta and status calls per IP per minute
-	PendingTTL                time.Duration
 	// TrustedProxies may set X-Forwarded-For; empty means the TCP peer.
 	TrustedProxies []netip.Prefix
 	// RateLimitExempt lists the client networks that skip the per-IP
@@ -128,22 +127,21 @@ func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl rateli
 	// (MountFileRoutes) so they inherit the /api middleware stack.
 }
 
+// File transfer deadlines (§9): one transfer may take ten minutes end to end,
+// and an upload must send its first byte within a minute.
+const (
+	defaultTransferTimeout  = 10 * time.Minute
+	defaultFirstByteTimeout = 60 * time.Second
+)
+
 // MountFileRoutes registers the raw file upload/download routes on the chi
 // router. It must be called after Register and after the /api middleware
 // (WithRequest, WithClientIP) is installed, so the routes inherit no-store,
-// request-id and the uniform 404. The transfer deadlines follow §9:
-// 10-minute read+write deadline per transfer, first upload byte within 60 s.
+// request-id and the uniform 404. The transfer deadlines follow §9.
 func MountFileRoutes(api chi.Router, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
-	h := &handler{
-		st:               st,
-		bs:               bs,
-		cfg:              cfg,
-		aud:              orNop(cfg.Auditor),
-		rl:               rl,
-		rlCfg:            rlCfg,
-		TransferTimeout:  cmp.Or(cfg.TransferTimeout, 10*time.Minute),
-		FirstByteTimeout: cmp.Or(cfg.FirstByteTimeout, 60*time.Second),
-	}
+	cfg.TransferTimeout = cmp.Or(cfg.TransferTimeout, defaultTransferTimeout)
+	cfg.FirstByteTimeout = cmp.Or(cfg.FirstByteTimeout, defaultFirstByteTimeout)
+	h := &handler{st: st, bs: bs, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	api.Put("/secrets/{id}/files/{file_id}", h.Upload)
 	api.Get("/secrets/{id}/files/{file_id}", h.Download)
 }
@@ -197,10 +195,6 @@ type handler struct {
 	aud   audit.Auditor
 	rl    ratelimit.Limiter
 	rlCfg RateLimitConfig
-	// Transfer deadlines for the file routes (§9). Overridable in tests so
-	// a slow-transfer test runs in milliseconds.
-	TransferTimeout  time.Duration // read+write deadline per file transfer
-	FirstByteTimeout time.Duration // upload: first byte within this window
 }
 
 // orNop returns aud, or the no-op auditor when it is nil, so every call site
@@ -461,7 +455,7 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 			return nil, err
 		}
 		if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
-			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
+			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, store.PendingTTL)
 			if err != nil {
 				return nil, storeError(err)
 			}
@@ -1086,17 +1080,17 @@ func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	// are hooks so tests run fast.
 	rc := http.NewResponseController(w)
 	var transferEnd time.Time
-	if h.TransferTimeout > 0 {
-		transferEnd = time.Now().Add(h.TransferTimeout)
+	if h.cfg.TransferTimeout > 0 {
+		transferEnd = time.Now().Add(h.cfg.TransferTimeout)
 		_ = rc.SetReadDeadline(transferEnd)
 		_ = rc.SetWriteDeadline(transferEnd)
 	}
 	body := io.Reader(req.Body)
-	if h.FirstByteTimeout > 0 {
+	if h.cfg.FirstByteTimeout > 0 {
 		// The first byte must arrive soon; after it, the whole-transfer
 		// deadline applies again. The short deadline must never outlive
 		// the first read, or every upload over a minute would be cut.
-		first := time.Now().Add(h.FirstByteTimeout)
+		first := time.Now().Add(h.cfg.FirstByteTimeout)
 		if transferEnd.IsZero() || first.Before(transferEnd) {
 			_ = rc.SetReadDeadline(first)
 			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
@@ -1163,7 +1157,7 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 		WriteNotFound(w)
 		return
 	}
-	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)
+	serveBlob(w, req, h.bs, h.cfg.TransferTimeout, sid, fid)
 }
 
 // serveBlob streams one blob to the client, honouring Range resumes (§3.6).

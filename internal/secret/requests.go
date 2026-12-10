@@ -9,6 +9,7 @@
 package secret
 
 import (
+	"cmp"
 	"context"
 	"crypto/mlkem"
 	"errors"
@@ -41,15 +42,9 @@ const (
 
 // RequestConfig holds the request-a-secret limits (§4, §9).
 type RequestConfig struct {
-	// MaxTextBytes is the plaintext text limit used to derive the default
-	// MaxResponseBytes. It mirrors the secret text limit (§9).
+	// MaxTextBytes is the plaintext text limit, which also derives the
+	// response envelope cap with MaxResponseEnvelopeBytes (§9).
 	MaxTextBytes int
-	// MaxResponseBytes bounds the decoded response envelope. Zero derives it
-	// from MaxTextBytes with MaxResponseEnvelopeBytes.
-	MaxResponseBytes int
-	// DefaultTTL is the request lifetime when the client asks for none
-	// (§4.3, 7 days).
-	DefaultTTL time.Duration
 	// MaxTTL bounds the TTL a client may ask for (§9).
 	MaxTTL time.Duration
 	// Auditor records the content-free audit events of this surface (§10).
@@ -63,9 +58,6 @@ type RequestConfig struct {
 	MaxUploadBytes int64
 	// MaxFiles bounds the declared response file count (§9, default 10).
 	MaxFiles int
-	// ResponseWindow is how long a sender's response reservation holds the
-	// request while its files are uploaded (§4.3, default 15 minutes).
-	ResponseWindow time.Duration
 	// TransferTimeout is the read+write deadline of one file transfer
 	// (§9, 0 means the default of 10 minutes).
 	TransferTimeout time.Duration
@@ -74,41 +66,9 @@ type RequestConfig struct {
 	FirstByteTimeout time.Duration
 }
 
-// withDefaults fills the zero values so a partial RequestConfig in a test or
-// a miswired caller still behaves like the spec.
-func (c RequestConfig) withDefaults() RequestConfig {
-	if c.DefaultTTL <= 0 {
-		c.DefaultTTL = 7 * 24 * time.Hour
-	}
-	if c.MaxTTL <= 0 {
-		c.MaxTTL = store.MaxExpiry
-	}
-	if c.DefaultTTL > c.MaxTTL {
-		c.DefaultTTL = c.MaxTTL
-	}
-	if c.MaxResponseBytes <= 0 {
-		c.MaxResponseBytes = MaxResponseEnvelopeBytes(c.MaxTextBytes)
-	}
-	if c.MaxFileBytes <= 0 {
-		c.MaxFileBytes = 100 << 20
-	}
-	if c.MaxUploadBytes <= 0 {
-		c.MaxUploadBytes = 128 << 20
-	}
-	if c.MaxFiles <= 0 {
-		c.MaxFiles = 10
-	}
-	if c.ResponseWindow <= 0 {
-		c.ResponseWindow = store.PendingTTL
-	}
-	if c.TransferTimeout <= 0 {
-		c.TransferTimeout = 10 * time.Minute
-	}
-	if c.FirstByteTimeout <= 0 {
-		c.FirstByteTimeout = 60 * time.Second
-	}
-	return c
-}
+// DefaultRequestTTL is the request lifetime when the client asks for none
+// (§4.3).
+const DefaultRequestTTL = 7 * 24 * time.Hour
 
 // MaxResponseEnvelopeBytes returns the largest legal decoded response envelope
 // for a text of at most maxTextBytes (§4.3):
@@ -150,7 +110,7 @@ func validRequestPK(pk []byte) bool {
 }
 
 // validRequestEnvelope reports whether envelope is a response envelope this
-// instance accepts: a 0x01 0x02 header, within MaxResponseBytes (§4.3).
+// instance accepts: a 0x01 0x02 header, within the derived response cap (§4.3).
 func validRequestEnvelope(envelope []byte, maxBytes int) error {
 	if len(envelope) > maxBytes {
 		return fmt.Errorf("response envelope exceeds %d bytes", maxBytes)
@@ -165,7 +125,7 @@ func validRequestEnvelope(envelope []byte, maxBytes int) error {
 // Call it after the huma API is built; the caller installs the chi middleware
 // that stores the request in the context (server.New).
 func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
-	h := &requestHandler{st: st, cfg: cfg.withDefaults(), aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
+	h := &requestHandler{st: st, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/requests", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveRequest"
 		o.Summary = "Reserve a request-a-secret record"
@@ -211,10 +171,6 @@ type requestHandler struct {
 	aud   audit.Auditor
 	rl    ratelimit.Limiter
 	rlCfg RateLimitConfig
-	// Transfer deadlines of the request file routes (§9). Overridable in
-	// tests so a slow-transfer test runs in milliseconds.
-	TransferTimeout  time.Duration
-	FirstByteTimeout time.Duration
 }
 
 // emit records one audit event (§10). A request event never carries an id, a
@@ -251,7 +207,7 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 			return nil, err
 		}
 		if h.rl != nil && h.rlCfg.PendingPerIP > 0 {
-			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, h.rlCfg.PendingTTL)
+			ok, retry, err := h.rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), h.rlCfg.PendingPerIP, store.PendingTTL)
 			if err != nil {
 				return nil, storeError(err)
 			}
@@ -269,9 +225,9 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 	out := &requestReserveOutput{}
 	out.Body.ID = b64uEnc(res.ID)
 	out.Body.CreatorToken = b64uEnc(res.CreatorToken)
-	out.Body.Limits.DefaultTTLSeconds = int(h.cfg.DefaultTTL.Seconds())
+	out.Body.Limits.DefaultTTLSeconds = int(DefaultRequestTTL.Seconds())
 	out.Body.Limits.MaxTTLSeconds = int(h.cfg.MaxTTL.Seconds())
-	out.Body.Limits.MaxResponseBytes = h.cfg.MaxResponseBytes
+	out.Body.Limits.MaxResponseBytes = MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes)
 	out.Body.Limits.MaxTextBytes = h.cfg.MaxTextBytes
 	// §10: the request exists now; the event carries no id and no token.
 	h.emit(ctx, audit.EventRequestCreated, audit.OutcomeSuccess)
@@ -317,7 +273,7 @@ func (h *requestHandler) complete(ctx context.Context, in *requestCompleteInput)
 		return nil, huma.Error400BadRequest("respond_hash must be base64url of 32 bytes")
 	}
 
-	ttl := h.cfg.DefaultTTL
+	ttl := DefaultRequestTTL
 	if in.Body.TTLSeconds != 0 {
 		if in.Body.TTLSeconds < 1 || in.Body.TTLSeconds > int(h.cfg.MaxTTL.Seconds()) {
 			return nil, huma.Error400BadRequest(fmt.Sprintf("ttl_seconds must be between 1 and %d", int(h.cfg.MaxTTL.Seconds())))
@@ -399,7 +355,7 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 	if err != nil {
 		return nil, huma.Error400BadRequest("envelope must be base64url")
 	}
-	if err := validRequestEnvelope(envelope, h.cfg.MaxResponseBytes); err != nil {
+	if err := validRequestEnvelope(envelope, MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes)); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
@@ -636,7 +592,7 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
-	res, err := h.st.ReserveResponse(ctx, id, tok, files, h.cfg.ResponseWindow)
+	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.PendingTTL)
 	if err != nil {
 		h.countFailed(ctx, ipKey, idKey, err)
 		return nil, storeError(err)
@@ -709,7 +665,7 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 	if err != nil {
 		return nil, huma.Error400BadRequest("envelope must be base64url")
 	}
-	if err := validRequestEnvelope(envelope, h.cfg.MaxResponseBytes); err != nil {
+	if err := validRequestEnvelope(envelope, MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes)); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
@@ -733,15 +689,14 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 // token while the response is in progress; downloads use the grants a read
 // returns.
 func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
-	defaults := cfg.withDefaults()
+	cfg.TransferTimeout = cmp.Or(cfg.TransferTimeout, defaultTransferTimeout)
+	cfg.FirstByteTimeout = cmp.Or(cfg.FirstByteTimeout, defaultFirstByteTimeout)
 	h := &requestHandler{
-		st:               st,
-		bs:               bs,
-		cfg:              defaults,
-		rl:               rl,
-		rlCfg:            rlCfg,
-		TransferTimeout:  defaults.TransferTimeout,
-		FirstByteTimeout: defaults.FirstByteTimeout,
+		st:    st,
+		bs:    bs,
+		cfg:   cfg,
+		rl:    rl,
+		rlCfg: rlCfg,
 	}
 	api.Put("/requests/{id}/response/files/{file_id}", h.UploadResponseFile)
 	api.Get("/requests/{id}/response/files/{file_id}", h.DownloadResponseFile)
@@ -791,14 +746,14 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 
 	rc := http.NewResponseController(w)
 	var transferEnd time.Time
-	if h.TransferTimeout > 0 {
-		transferEnd = time.Now().Add(h.TransferTimeout)
+	if h.cfg.TransferTimeout > 0 {
+		transferEnd = time.Now().Add(h.cfg.TransferTimeout)
 		_ = rc.SetReadDeadline(transferEnd)
 		_ = rc.SetWriteDeadline(transferEnd)
 	}
 	body := io.Reader(req.Body)
-	if h.FirstByteTimeout > 0 {
-		first := time.Now().Add(h.FirstByteTimeout)
+	if h.cfg.FirstByteTimeout > 0 {
+		first := time.Now().Add(h.cfg.FirstByteTimeout)
 		if transferEnd.IsZero() || first.Before(transferEnd) {
 			_ = rc.SetReadDeadline(first)
 			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
@@ -853,5 +808,5 @@ func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.R
 		WriteNotFound(w)
 		return
 	}
-	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)
+	serveBlob(w, req, h.bs, h.cfg.TransferTimeout, sid, fid)
 }

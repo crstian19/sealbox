@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/crstian19/sealbox/internal/audit"
 )
 
 func env(pairs map[string]string) func(string) string {
@@ -38,7 +40,6 @@ var authDefaults = AuthConfig{
 	AuthMode:     "off",
 	OIDCScopes:   DefaultOIDCScopes,
 	SessionTTL:   DefaultSessionTTL,
-	SessionIdle:  SessionIdleTimeout,
 	GitHubURL:    "https://github.com",
 	GitHubAPIURL: "https://api.github.com",
 }
@@ -54,8 +55,7 @@ var rateLimitDefaults = RateLimitConfig{
 }
 
 var requestDefaults = RequestConfig{
-	DefaultTTL: DefaultRequestTTL,
-	MaxTTL:     30 * 24 * time.Hour,
+	MaxTTL: 30 * 24 * time.Hour,
 }
 
 var blobDefaults = BlobConfig{
@@ -66,7 +66,7 @@ var blobDefaults = BlobConfig{
 	},
 }
 
-var auditDefaults = AuditConfig{
+var auditDefaults = audit.Config{
 	Mode: "off",
 }
 
@@ -595,7 +595,7 @@ func TestLoadRequestConfig(t *testing.T) {
 		{
 			name: "custom max ttl",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_REQUEST_MAX_TTL": "240h"},
-			want: RequestConfig{DefaultTTL: DefaultRequestTTL, MaxTTL: 240 * time.Hour},
+			want: RequestConfig{MaxTTL: 240 * time.Hour},
 		},
 		{
 			name:    "max ttl too short is invalid",
@@ -957,7 +957,6 @@ func TestLoadAuth(t *testing.T) {
 		PublicURL:        "https://sealbox.example.com",
 		SessionKey:       bytes.Repeat([]byte("k"), 32),
 		SessionTTL:       6 * time.Hour,
-		SessionIdle:      SessionIdleTimeout,
 		GitHubURL:        "https://github.com",
 		GitHubAPIURL:     "https://api.github.com",
 	}
@@ -980,7 +979,6 @@ func TestLoadAuth(t *testing.T) {
 		PublicURL:          "https://sealbox.example.com",
 		SessionKey:         bytes.Repeat([]byte("k"), 32),
 		SessionTTL:         DefaultSessionTTL,
-		SessionIdle:        SessionIdleTimeout,
 		OIDCScopes:         DefaultOIDCScopes,
 	}
 
@@ -1023,7 +1021,7 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name: "oidc issuer http is valid in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
-			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
 		},
 		{
 			name:    "oidc issuer http without dev is invalid",
@@ -1033,7 +1031,7 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name: "public url http is valid in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
-			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
 		},
 		{
 			name:    "public url http without dev is invalid",
@@ -1229,28 +1227,28 @@ func TestLoadAudit(t *testing.T) {
 	tests := []struct {
 		name    string
 		env     map[string]string
-		want    AuditConfig
+		want    audit.Config
 		wantErr bool
 	}{
 		{
 			name: "off by default",
 			env:  map[string]string{},
-			want: AuditConfig{Mode: "off"},
+			want: audit.Config{Mode: "off"},
 		},
 		{
 			name: "stdout",
 			env:  map[string]string{"SEALBOX_AUDIT": "stdout"},
-			want: AuditConfig{Mode: "stdout"},
+			want: audit.Config{Mode: "stdout"},
 		},
 		{
 			name: "stdout with the IP opt-in",
 			env:  map[string]string{"SEALBOX_AUDIT": "stdout", "SEALBOX_AUDIT_IP": "true"},
-			want: AuditConfig{Mode: "stdout", RecordIP: true},
+			want: audit.Config{Mode: "stdout", RecordIP: true},
 		},
 		{
 			name: "file",
 			env:  map[string]string{"SEALBOX_AUDIT": "file", "SEALBOX_AUDIT_FILE": logPath},
-			want: AuditConfig{Mode: "file", File: logPath},
+			want: audit.Config{Mode: "file", File: logPath},
 		},
 		{
 			name:    "unknown mode",

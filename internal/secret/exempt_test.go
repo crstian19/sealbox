@@ -32,7 +32,6 @@ func TestCreateLimitExemptNetwork(t *testing.T) {
 	rlCfg := RateLimitConfig{
 		CreatePerIP:     2,
 		PendingPerIP:    100, // high, so only the creation limit can stop a client
-		PendingTTL:      store.PendingTTL,
 		RateLimitExempt: exemptPrefixes(t, "10.0.0.0/8", "2001:db8::/32"),
 	}
 	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), rlCfg)
@@ -62,7 +61,6 @@ func TestCreateExemptSkipsPendingQuota(t *testing.T) {
 	rlCfg := RateLimitConfig{
 		CreatePerIP:     1000,
 		PendingPerIP:    1,
-		PendingTTL:      store.PendingTTL,
 		RateLimitExempt: exemptPrefixes(t, "10.0.0.0/8"),
 	}
 	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), rlCfg)
@@ -156,7 +154,6 @@ func TestRequestLimitsExemptNetwork(t *testing.T) {
 	rlCfg := RateLimitConfig{
 		CreatePerIP:     1,
 		PendingPerIP:    100,
-		PendingTTL:      store.PendingTTL,
 		ReadPerMinute:   1,
 		RateLimitExempt: exemptPrefixes(t, "10.0.0.0/8"),
 	}
@@ -196,7 +193,6 @@ func TestExemptUsesTrustedProxyClientIP(t *testing.T) {
 	rlCfg := RateLimitConfig{
 		CreatePerIP:     1,
 		PendingPerIP:    100,
-		PendingTTL:      store.PendingTTL,
 		RateLimitExempt: exemptPrefixes(t, "10.0.0.0/8"),
 	}
 	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), rlCfg)
