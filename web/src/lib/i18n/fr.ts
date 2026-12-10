@@ -75,6 +75,34 @@ export const fr: Record<keyof typeof en, string> = {
 	manageLead:
 		'Conservez ce lien privé pour voir si le secret a été lu ou pour le supprimer. Il n’est affiché qu’une fois.',
 	newSecret: 'Partager un autre secret',
+	// Remettre le lien : le QR pour un téléphone, le mailto pour une boîte.
+	showQr: 'Afficher le QR',
+	qrAlt: 'Code QR du lien',
+	qrHint:
+		'Le code porte le lien entier, clé comprise : visez-le avec l’appareil photo d’un téléphone et le secret s’ouvre là-bas.',
+	shareByEmail: 'Envoyer par e-mail',
+	emailSubject: 'Un secret pour vous',
+	emailIntro: 'Je vous ai partagé un secret. Ouvrez ce lien pour le lire :',
+	emailNote:
+		'Le lien fonctionne pour le nombre de vues que j’ai choisi. S’il est sensible, demandez-moi la clé par un autre canal.',
+	emailHint:
+		'Votre fournisseur de messagerie verra ce lien. Pour un secret sensible, envoyez le lien et la clé séparément.',
+	rememberLabel: 'Mémoriser sur cet appareil',
+	rememberHint:
+		'Ajoute le lien de gestion à ce navigateur. Le lien du secret et la clé ne sont jamais enregistrés.',
+
+	// Liens récents sur cet appareil (facultatif, liens de gestion seulement).
+	recentLink: 'Récents',
+	recentTitle: 'Liens récents sur cet appareil',
+	recentLead:
+		'Les liens de gestion conservés dans ce navigateur, avec leur état actuel.',
+	recentNote:
+		'Toute personne qui utilise ce navigateur voit ces liens et peut ouvrir leur page de gestion : elle indique si un secret a été lu et permet de le supprimer. Elle n’ouvre jamais le secret.',
+	recentEmpty: 'Aucun lien enregistré sur cet appareil pour l’instant.',
+	recentManage: 'Gérer',
+	recentRemove: 'Retirer',
+	recentClearAll: 'Vider la liste',
+	recentStatusFailed: 'État indisponible',
 
 	revealTitle: 'Quelqu’un vous a partagé un secret',
 	revealLead:

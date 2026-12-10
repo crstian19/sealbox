@@ -12,6 +12,8 @@ type Name =
 	| 'refresh'
 	| 'alert'
 	| 'shield'
+	| 'mail'
+	| 'clock'
 let { name, size = 16 }: { name: Name; size?: number } = $props()
 </script>
 
@@ -36,5 +38,9 @@ let { name, size = 16 }: { name: Name; size?: number } = $props()
 		<circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.01" />
 	{:else if name === 'shield'}
 		<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6l-8-3Z" />
+	{:else if name === 'mail'}
+		<rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3.5 7 8.5 6 8.5-6" />
+	{:else if name === 'clock'}
+		<circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
 	{/if}
 </svg>

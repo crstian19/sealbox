@@ -14,6 +14,8 @@ import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
 import { mediaQuery } from '#lib/media.svelte.ts'
+import QrShare from '#lib/QrShare.svelte'
+import { entryFromCreated, forget, remember } from '#lib/recent.ts'
 import SignIn from '#lib/SignIn.svelte'
 import {
 	burn,
@@ -25,6 +27,7 @@ import {
 	RateLimited,
 	Unauthorized,
 } from '#lib/sealbox.ts'
+import { mailtoHref } from '#lib/share.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
 // state; authMode and the authenticated flag come from that shared state.
@@ -67,6 +70,9 @@ let created = $state<Created | null>(null)
 let deleted = $state(false)
 let deletedHeading = $state<HTMLHeadingElement>()
 let burning = $state(false)
+// Off by default: the manage link is only kept in this browser when the
+// reader ticks the box on the created card.
+let remembered = $state(false)
 let files = $state<PickedFile[]>([])
 let fileError = $state('')
 let limits = $state<Limits | null>(null)
@@ -92,6 +98,30 @@ onMount(async () => {
 		// Limits unavailable: the Attach component shows nothing until they load.
 	}
 })
+
+/** setRemembered keeps (or drops) this secret's manage link in this browser.
+ * The share link and the key never reach storage. */
+function setRemembered(on: boolean) {
+	if (!created) return
+	remembered = on
+	if (on) remember(entryFromCreated(created))
+	else forget(created.manageLink)
+}
+
+// The email handover: a mailto: URL built from the link, so no server sends
+// anything and the message is the reader's own.
+let mailto = $derived(
+	created
+		? mailtoHref(
+				{
+					subject: t('emailSubject'),
+					intro: t('emailIntro'),
+					note: t('emailNote'),
+				},
+				created.link,
+			)
+		: '',
+)
 
 function onKeydown(e: KeyboardEvent) {
 	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -190,6 +220,9 @@ async function doBurn() {
 	error = ''
 	try {
 		await burn(created.id, created.manageToken)
+		// A burned secret has no status worth remembering.
+		forget(created.manageLink)
+		remembered = false
 		deleted = true
 		await tick()
 		deletedHeading?.focus()
@@ -207,6 +240,7 @@ function reset() {
 	created = null
 	deleted = false
 	error = ''
+	remembered = false
 	usePassword = false
 	files = []
 	fileError = ''
@@ -244,9 +278,25 @@ const fmtWhen = (d: Date) =>
 
 		<CopyField id="link" label={t('copyLink')} value={created.link} primary />
 
+		<div class="share">
+			<QrShare text={created.link} id="qr-link" />
+			<a class="cta" href={mailto}><Icon name="mail" />{t('shareByEmail')}</a>
+		</div>
+		<p class="hint share-hint">{t('emailHint')}</p>
+
 		<div class="manage">
 			<CopyField id="manage" label={t('manageTitle')} value={created.manageLink} />
 			<p class="hint">{t('manageLead')}</p>
+			<label class="remember">
+				<input
+					class="checkbox"
+					type="checkbox"
+					checked={remembered}
+					onchange={(e) => setRemembered(e.currentTarget.checked)}
+				/>
+				<span>{t('rememberLabel')}</span>
+			</label>
+			{#if remembered}<p class="hint">{t('rememberHint')}</p>{/if}
 		</div>
 
 		<details class="more">
@@ -475,6 +525,37 @@ const fmtWhen = (d: Date) =>
 	}
 	.manage .hint {
 		margin-top: 8px;
+	}
+	/* The two ways to hand the link to someone else: the code for a phone, the
+	 * mailto for the person's inbox. */
+	.share {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px 16px;
+		flex-wrap: wrap;
+		min-width: 0;
+	}
+	.share-hint {
+		margin-top: -14px;
+	}
+	.remember {
+		display: inline-flex;
+		align-items: center;
+		gap: 12px;
+		min-height: 44px;
+		margin-top: 6px;
+		font-size: 14px;
+		font-weight: 500;
+		cursor: pointer;
+	}
+	.remember .checkbox {
+		flex: none;
+	}
+	.remember .checkbox:checked {
+		background-color: var(--brand);
+		border-color: var(--brand);
+		--input-color: var(--brand-contrast);
 	}
 	.shortcut {
 		margin-top: -10px;
