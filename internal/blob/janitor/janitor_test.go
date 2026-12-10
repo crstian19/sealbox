@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -262,5 +264,54 @@ func TestJanitorKeepsRequestBlobs(t *testing.T) {
 		if !tc.keep && !errors.Is(err, blob.ErrNotFound) {
 			t.Errorf("%s: blob was kept, err=%v", tc.name, err)
 		}
+	}
+}
+
+// TestJanitorRemovesStaleTempFiles verifies the sweep collects temp files a
+// crashed upload left behind: a stale one goes, a fresh one stays (an upload
+// may still be writing it) and a committed blob is never touched (§6.2).
+func TestJanitorRemovesStaleTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	bs := fsblob.New(dir)
+	ctx := context.Background()
+
+	secretID := bytes.Repeat([]byte{0x11}, 16)
+	fileID := bytes.Repeat([]byte{0x22}, 16)
+	key, err := blob.NewKey(secretID, fileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bs.Put(ctx, key.String(), bytes.NewReader([]byte("blob")), 4); err != nil {
+		t.Fatal(err)
+	}
+
+	// Temp files land next to their target (Put writes them in the target's
+	// own directory) and a crash leaves them there.
+	targetDir := filepath.Join(dir, filepath.Dir(filepath.FromSlash(key.String())))
+	stale := filepath.Join(targetDir, ".blob-tmp-stale")
+	if err := os.WriteFile(stale, []byte("stale"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(targetDir, ".blob-tmp-fresh")
+	if err := os.WriteFile(fresh, []byte("fresh"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := &fakeStore{liveIDs: map[string]bool{string(secretID): true}}
+	j := New(bs, st, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j.sweep()
+
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("stale temp file survived the sweep: %v", err)
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Errorf("fresh temp file was removed: %v", err)
+	}
+	if _, _, err := bs.Get(ctx, key.String(), 0); err != nil {
+		t.Errorf("committed blob was touched: %v", err)
 	}
 }

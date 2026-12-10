@@ -21,7 +21,9 @@ import (
 )
 
 // TempFileAge is how long a temp file may sit before RemoveStaleTemp deletes
-// it: an upload that never finished within this window is dead weight.
+// it: an upload that never finished within this window is dead weight. A
+// running upload keeps writing, which refreshes the file's mtime, so this age
+// only ever catches a dead one.
 const TempFileAge = time.Hour
 
 // Store is the filesystem blob backend (§6.2): files under a root directory,
@@ -169,11 +171,11 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return nil
 }
 
-// RemoveStaleTemp deletes temp files (".blob-tmp-*") older than maxAge.
+// RemoveStaleTemp deletes temp files (".blob-tmp-*") older than TempFileAge.
 // The janitor calls it so an upload that died mid-stream does not leave
 // garbage behind forever.
-func (s *Store) RemoveStaleTemp(maxAge time.Duration) error {
-	cutoff := time.Now().Add(-maxAge)
+func (s *Store) RemoveStaleTemp() error {
+	cutoff := time.Now().Add(-TempFileAge)
 	var firstErr error
 	err := filepath.WalkDir(s.root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {

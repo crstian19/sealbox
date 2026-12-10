@@ -13,6 +13,16 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
+// TempSweeper is a blob backend that writes through a temp file next to the
+// target and renames it into place. The filesystem backend implements it; a
+// backend without local files does not.
+type TempSweeper interface {
+	// RemoveStaleTemp deletes temp files an upload left behind when it died
+	// before its rename. The backend owns the age, so a file still being
+	// written is never touched.
+	RemoveStaleTemp() error
+}
+
 // RequestChecker reports whether a request-a-secret id still needs its blobs
 // (§4.3). The request store implements it; the janitor keeps a request blob
 // while the request exists in any state or while its response grants live,
@@ -105,11 +115,13 @@ func (j *Janitor) sweep() {
 }
 
 // Sweep lists all blob keys under the "sb/" prefix once and deletes the ones
-// that are orphaned. It logs only counts and error types, never blob keys
-// (which carry secret ids). The ticker calls it; a test or an administrative
-// task can call it directly.
+// that are orphaned. It sweeps stale temp files first, so a crash mid-upload
+// does not leak them (§6.2). It logs only counts and error types, never blob
+// keys (which carry secret ids). The ticker calls it; a test or an
+// administrative task can call it directly.
 func (j *Janitor) Sweep(ctx context.Context) {
 	j.logger.Info("blob janitor: starting sweep")
+	j.removeStaleTemp()
 
 	var keys []string
 	if err := j.blobStore.List(ctx, blob.KeyPrefix+"/", func(key string) error {
@@ -134,6 +146,19 @@ func (j *Janitor) Sweep(ctx context.Context) {
 		}
 	}
 	j.logger.Info("blob janitor: sweep done", "deleted", deleted, "kept", kept)
+}
+
+// removeStaleTemp deletes temp files a crashed upload left behind, when the
+// backend keeps them (§6.2). It runs before the list so the sweep never sees
+// a temp file as a blob.
+func (j *Janitor) removeStaleTemp() {
+	sweeper, ok := j.blobStore.(TempSweeper)
+	if !ok {
+		return
+	}
+	if err := sweeper.RemoveStaleTemp(); err != nil {
+		j.logger.Error("blob janitor: stale temp sweep failed", "error_type", fmt.Sprintf("%T", err))
+	}
 }
 
 // shouldDelete returns true if the secret for key has no record and no
