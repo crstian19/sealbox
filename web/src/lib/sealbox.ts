@@ -47,6 +47,19 @@ export interface Limits {
 	max_files: number
 }
 
+/**
+ * DEFAULT_MAX_TEXT_BYTES is the §9 text limit the server ships with. It only
+ * shapes the counter before /api/limits answers: the server's max_text_bytes
+ * wins as soon as it is known.
+ */
+export const DEFAULT_MAX_TEXT_BYTES = 65536
+
+/** fetchLimits reads the §9 limits (GET /api/limits). The endpoint creates
+ * nothing, so every page that needs a limit can ask before it starts. */
+export async function fetchLimits(): Promise<Limits> {
+	return api<Limits>('GET', '/limits')
+}
+
 /** Low-level API call used by the secret and the request clients (§5). */
 export async function api<T>(
 	method: string,
@@ -408,4 +421,16 @@ export function takeFragment(): string {
 	if (f)
 		history.replaceState(history.state, '', location.pathname + location.search)
 	return f
+}
+
+/**
+ * reloadOnFragmentChange restarts the page when the fragment changes in
+ * place: opening another link in the same tab does not reload it, and the
+ * secret or the key lives in that fragment (spec §3.2). Returns the cleanup
+ * onMount needs, so the listener does not outlive the page.
+ */
+export function reloadOnFragmentChange(): () => void {
+	const restart = () => location.reload()
+	window.addEventListener('hashchange', restart)
+	return () => window.removeEventListener('hashchange', restart)
 }

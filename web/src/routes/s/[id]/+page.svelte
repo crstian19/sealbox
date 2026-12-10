@@ -9,7 +9,7 @@ import {
 	IN_MEMORY_BUDGET,
 	saveDecrypted,
 } from '#lib/downloads.ts'
-import { sanitiseFileName } from '#lib/files.ts'
+import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
@@ -20,6 +20,7 @@ import {
 	parseKey,
 	RateLimited,
 	readSecretFiles,
+	reloadOnFragmentChange,
 	takeFragment,
 } from '#lib/sealbox.ts'
 import { page } from '$app/state'
@@ -90,17 +91,17 @@ const tooLarge = $derived(
 )
 
 onMount(() => {
-	// Opening the same link again in this tab only changes the fragment,
-	// which does not reload the page: start over so it is read again.
-	const restart = () => location.reload()
-	window.addEventListener('hashchange', restart)
+	// Opening the same link again in this tab only changes the fragment:
+	// start over so it is read again.
+	const stop = reloadOnFragmentChange()
 	// Read the fragment once and drop it from the address bar (spec §3.2).
 	const fragment = takeFragment()
 	if (!fragment) {
 		phase = 'needKey'
-		return
+		return stop
 	}
 	useKey(fragment)
+	return stop
 })
 
 async function useKey(raw: string) {
@@ -204,12 +205,6 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 function onCopySecret() {
 	const el = document.getElementById('secret-text')
 	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
-}
-
-function formatBytes(n: number): string {
-	if (n < 1024) return `${n} B`
-	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
-	return `${Math.round(n / (1024 * 1024))} MiB`
 }
 </script>
 

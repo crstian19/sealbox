@@ -10,7 +10,7 @@ import {
 	IN_MEMORY_BUDGET,
 	saveDecrypted,
 } from '#lib/downloads.ts'
-import { sanitiseFileName } from '#lib/files.ts'
+import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
@@ -19,7 +19,12 @@ import {
 	type ResponseMeta,
 	readResponse,
 } from '#lib/requests.ts'
-import { NotFound, RateLimited, takeFragment } from '#lib/sealbox.ts'
+import {
+	NotFound,
+	RateLimited,
+	reloadOnFragmentChange,
+	takeFragment,
+} from '#lib/sealbox.ts'
 import { page } from '$app/state'
 
 type Phase =
@@ -57,11 +62,11 @@ let tooLarge = $derived(
 )
 
 onMount(() => {
-	// Opening the same link again in this tab only changes the fragment,
-	// which does not reload the page: start over so it is read again.
-	const restart = () => location.reload()
-	window.addEventListener('hashchange', restart)
+	// Opening the same link again in this tab only changes the fragment:
+	// start over so it is read again.
+	const stop = reloadOnFragmentChange()
 	readLink()
+	return stop
 })
 
 /** readLink parses the fragment strictly (the URL then loses it, §3.2).
@@ -173,12 +178,6 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 			blobStream,
 		)
 	})
-}
-
-function formatBytes(n: number): string {
-	if (n < 1024) return `${n} B`
-	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
-	return `${Math.round(n / (1024 * 1024))} MiB`
 }
 
 function reveal(e: SubmitEvent) {

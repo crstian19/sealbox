@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { checkLimits, planFiles, sanitiseFileName } from './files'
+import { checkLimits, formatBytes, planFiles, sanitiseFileName } from './files'
 import type { Limits } from './sealbox'
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
@@ -131,4 +131,24 @@ describe('sanitiseFileName', () => {
 	it('returns an empty string for an empty name', () => {
 		expect(sanitiseFileName('')).toBe('')
 	})
+})
+
+// ── formatBytes ─────────────────────────────────────────────────────────────
+
+describe('formatBytes', () => {
+	const cases: [n: number, want: string][] = [
+		[0, '0 B'],
+		[1023, '1023 B'],
+		[1024, '1 KiB'],
+		[1536, '2 KiB'],
+		[1024 * 1024 - 1, '1024 KiB'],
+		[1024 * 1024, '1 MiB'],
+		[100 * 1024 * 1024, '100 MiB'],
+	]
+
+	for (const [n, want] of cases) {
+		it(`${n} bytes is ${want}`, () => {
+			expect(formatBytes(n)).toBe(want)
+		})
+	}
 })

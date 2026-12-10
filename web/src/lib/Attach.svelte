@@ -5,6 +5,7 @@
 
 import {
 	checkLimits,
+	formatBytes,
 	type PickedFile,
 	planFiles,
 	sanitiseFileName,
@@ -62,12 +63,6 @@ function onDrop(e: DragEvent) {
 
 function remove(index: number) {
 	files = files.filter((_, i) => i !== index)
-}
-
-function formatBytes(n: number): string {
-	if (n < 1024) return `${n} B`
-	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
-	return `${Math.round(n / (1024 * 1024))} MiB`
 }
 </script>
 

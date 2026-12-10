@@ -93,6 +93,13 @@ export function sanitiseFileName(name: string): string {
 	return out
 }
 
+/** formatBytes renders a byte count with the unit the pages show it with. */
+export function formatBytes(n: number): string {
+	if (n < 1024) return `${n} B`
+	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
+	return `${Math.round(n / (1024 * 1024))} MiB`
+}
+
 /**
  * readFileBytes reads a File into a Uint8Array. It throws when the read
  * fails (permission, I/O), which the caller reports as a failed create.

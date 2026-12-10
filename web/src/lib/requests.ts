@@ -4,11 +4,7 @@
 // the bundle of the share pages — this module must not import it.
 
 import { decode, encode, tokenHash } from '#lib/crypto/index.ts'
-import { api, type Limits, NotFound } from './sealbox'
-
-/** The plain-text byte limit of a response payload (§9), as the create page
- * enforces for secrets: 64 KiB by default. */
-export const MAX_TEXT_BYTES = 65536
+import { api, NotFound } from './sealbox'
 
 /** Request limits the reserve response carries (§4.3, §9). */
 export interface RequestLimits {
@@ -71,15 +67,6 @@ export async function completeRequest(
 			ttl_seconds: opts.ttlSeconds,
 		},
 	})
-}
-
-/**
- * fetchLimits reads the §9 limits (GET /api/limits), the same server
- * variables the secret pages use. The respond page needs the file limits
- * before it can attach anything; the endpoint creates nothing.
- */
-export async function fetchLimits(): Promise<Limits> {
-	return api<Limits>('GET', '/limits')
 }
 
 /**
