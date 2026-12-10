@@ -57,44 +57,9 @@ type MemStore struct {
 	// is kept until the last grant of the secret expires; expired entries
 	// are pruned lazily when the heap pops.
 	grantsByID map[string]map[[sha256.Size]byte]struct{}
-	// expHeap is a min-heap of (deadline, kind, key). expireDue pops only
-	// the entries whose deadline has passed, so expiry costs O(log n + due)
-	// per call instead of the old O(n) full sweep.
+	// expHeap is the expiry heap: expireDue pops the entries whose deadline
+	// passed, so expiry costs O(log n + due) per call.
 	expHeap *expHeap
-}
-
-// expKind names the map an expired heap entry belongs to.
-type expKind uint8
-
-const (
-	expRecord expKind = iota
-	expReceipt
-	expTombstone
-	expGrant
-)
-
-// expEntry is one heap element: a deadline and the map it points into.
-type expEntry struct {
-	deadline time.Time
-	kind     expKind
-	key      string
-	// hash is the grant hash for expGrant entries; empty otherwise.
-	hash [sha256.Size]byte
-}
-
-// expHeap is a min-heap of expEntry, ordered by deadline.
-type expHeap []expEntry
-
-func (h expHeap) Len() int           { return len(h) }
-func (h expHeap) Less(i, j int) bool { return h[i].deadline.Before(h[j].deadline) }
-func (h expHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *expHeap) Push(x any)        { *h = append(*h, x.(expEntry)) }
-func (h *expHeap) Pop() any {
-	old := *h
-	n := len(old)
-	e := old[n-1]
-	*h = old[:n-1]
-	return e
 }
 
 // memRecord is one secret record (§6.1 sb:{<id>}:s).

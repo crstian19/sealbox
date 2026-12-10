@@ -20,7 +20,7 @@ type reqMemStore struct {
 	reqs       map[string]*memRequest
 	tombstones map[string]time.Time
 	grants     map[[sha256.Size]byte]*reqMemGrant
-	expHeap    reqExpHeap
+	expHeap    expHeap
 }
 
 // memRequest is one request record (§6.1 sb:{<id>}:q).
@@ -67,41 +67,6 @@ func NewRequestMemory(clock Clock) RequestStore {
 	}
 }
 
-// reqExpKind names the map an expired heap entry belongs to.
-type reqExpKind uint8
-
-const (
-	reqExpRecord reqExpKind = iota
-	reqExpGrant
-	reqExpTombstone
-)
-
-// reqExpEntry is one heap element: the deadline a record, grant or tombstone
-// expires at and the key that identifies it.
-type reqExpEntry struct {
-	deadline time.Time
-	kind     reqExpKind
-	key      string
-	hash     [sha256.Size]byte
-}
-
-// reqExpHeap is a min-heap of reqExpEntry, ordered by deadline. A record's
-// deadline moves from pendingUntil to expiresAt when it is completed, so the
-// heap can hold stale entries for the same key; expireDue skips those.
-type reqExpHeap []reqExpEntry
-
-func (h reqExpHeap) Len() int           { return len(h) }
-func (h reqExpHeap) Less(i, j int) bool { return h[i].deadline.Before(h[j].deadline) }
-func (h reqExpHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *reqExpHeap) Push(x any)        { *h = append(*h, x.(reqExpEntry)) }
-func (h *reqExpHeap) Pop() any {
-	old := *h
-	n := len(old)
-	e := old[n-1]
-	*h = old[:n-1]
-	return e
-}
-
 // requestDeadline returns the time a record expires at: pending records use
 // the short pending window, open, responding and answered records use the
 // request TTL (§4.3).
@@ -132,7 +97,7 @@ func (s *reqMemStore) ReserveRequest(ctx context.Context) (RequestReserved, erro
 		pendingUntil: now.Add(PendingTTL),
 	}
 	s.reqs[rec.id] = rec
-	heap.Push(&s.expHeap, reqExpEntry{deadline: rec.pendingUntil, kind: reqExpRecord, key: rec.id})
+	heap.Push(&s.expHeap, expEntry{deadline: rec.pendingUntil, kind: expRecord, key: rec.id})
 	return RequestReserved{ID: ID(id), CreatorToken: creator}, nil
 }
 
@@ -165,7 +130,7 @@ func (s *reqMemStore) CompleteRequest(ctx context.Context, id ID, creatorToken [
 	rec.pk = bytes.Clone(c.PK)
 	rec.state = RequestStateOpen
 	rec.expiresAt = now.Add(c.TTL)
-	heap.Push(&s.expHeap, reqExpEntry{deadline: rec.expiresAt, kind: reqExpRecord, key: rec.id})
+	heap.Push(&s.expHeap, expEntry{deadline: rec.expiresAt, kind: expRecord, key: rec.id})
 	return nil
 }
 
@@ -430,7 +395,7 @@ func (s *reqMemStore) ReadResponse(ctx context.Context, id ID, readToken []byte)
 		raw := randomBytes(TokenSize)
 		h := sha256.Sum256(raw)
 		s.grants[h] = &reqMemGrant{id: rec.id, fileID: bytes.Clone(f.fileID), expiresAt: grantExpiry}
-		heap.Push(&s.expHeap, reqExpEntry{deadline: grantExpiry, kind: reqExpGrant, key: rec.id, hash: h})
+		heap.Push(&s.expHeap, expEntry{deadline: grantExpiry, kind: expGrant, key: rec.id, hash: h})
 		grants = append(grants, FileGrant{
 			FileID: bytes.Clone(f.fileID),
 			Grant:  Grant{Token: raw, ExpiresAt: grantExpiry},
@@ -441,7 +406,7 @@ func (s *reqMemStore) ReadResponse(ctx context.Context, id ID, readToken []byte)
 	delete(s.reqs, rec.id)
 	if len(rec.files) > 0 {
 		s.tombstones[rec.id] = grantExpiry
-		heap.Push(&s.expHeap, reqExpEntry{deadline: grantExpiry, kind: reqExpTombstone, key: rec.id})
+		heap.Push(&s.expHeap, expEntry{deadline: grantExpiry, kind: expTombstone, key: rec.id})
 	}
 	return ResponseRead{Envelope: env, FileGrants: grants}, nil
 }
@@ -581,9 +546,9 @@ func (r *memRequest) lapse(now time.Time) {
 // responding) is skipped.
 func (s *reqMemStore) expireDue(now time.Time) {
 	for s.expHeap.Len() > 0 && !s.expHeap[0].deadline.After(now) {
-		e := heap.Pop(&s.expHeap).(reqExpEntry)
+		e := heap.Pop(&s.expHeap).(expEntry)
 		switch e.kind {
-		case reqExpRecord:
+		case expRecord:
 			rec := s.reqs[e.key]
 			if rec == nil {
 				continue
@@ -593,11 +558,11 @@ func (s *reqMemStore) expireDue(now time.Time) {
 				continue
 			}
 			delete(s.reqs, e.key)
-		case reqExpGrant:
+		case expGrant:
 			if g := s.grants[e.hash]; g != nil && !g.expiresAt.After(now) {
 				delete(s.grants, e.hash)
 			}
-		case reqExpTombstone:
+		case expTombstone:
 			if exp, ok := s.tombstones[e.key]; ok && !exp.After(now) {
 				delete(s.tombstones, e.key)
 			}
