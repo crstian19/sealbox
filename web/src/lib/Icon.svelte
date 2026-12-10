@@ -7,6 +7,7 @@ type Name =
 	| 'lock'
 	| 'eye'
 	| 'link'
+	| 'paperclip'
 	| 'key'
 	| 'trash'
 	| 'refresh'
@@ -17,7 +18,7 @@ type Name =
 let { name, size = 16 }: { name: Name; size?: number } = $props()
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-icon={name}>
 	{#if name === 'copy'}
 		<rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" />
 	{:else if name === 'check'}
@@ -28,6 +29,8 @@ let { name, size = 16 }: { name: Name; size?: number } = $props()
 		<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" />
 	{:else if name === 'link'}
 		<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+	{:else if name === 'paperclip'}
+		<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
 	{:else if name === 'key'}
 		<circle cx="7.5" cy="15.5" r="4.5" /><path d="m10.7 12.3 9.3-9.3M17 6l3 3M14 9l2 2" />
 	{:else if name === 'trash'}
