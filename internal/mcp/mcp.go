@@ -121,19 +121,6 @@ func fail(err error) error {
 	return toolError{payload: client.JSONErrorOf(code, err)}
 }
 
-// checkLink parses a link and refuses one that names another server than the
-// configured one, so a tool call cannot redirect the session.
-func (h *handler) checkLink(raw string) error {
-	origin, err := client.LinkOrigin(raw)
-	if err != nil {
-		return err
-	}
-	if origin != h.api.Server() {
-		return client.ErrWrongHost
-	}
-	return nil
-}
-
 // duration parses a Go duration from a tool argument; empty means the
 // server default.
 func duration(field, value string) (time.Duration, error) {
@@ -241,9 +228,6 @@ type respondRequestOutput struct {
 }
 
 func (h *handler) respondRequest(ctx context.Context, _ *sdkmcp.CallToolRequest, in respondRequestInput) (*sdkmcp.CallToolResult, respondRequestOutput, error) {
-	if err := h.checkLink(in.PublicLink); err != nil {
-		return nil, respondRequestOutput{}, fail(err)
-	}
 	if err := h.api.Respond(ctx, in.PublicLink, in.Text); err != nil {
 		return nil, respondRequestOutput{}, fail(err)
 	}
@@ -267,9 +251,6 @@ type secretStatusOutput struct {
 }
 
 func (h *handler) secretStatus(ctx context.Context, _ *sdkmcp.CallToolRequest, in secretStatusInput) (*sdkmcp.CallToolResult, secretStatusOutput, error) {
-	if err := h.checkLink(in.ManageLink); err != nil {
-		return nil, secretStatusOutput{}, fail(err)
-	}
 	st, err := h.api.Status(ctx, in.ManageLink)
 	if err != nil {
 		return nil, secretStatusOutput{}, fail(err)
@@ -299,9 +280,6 @@ type openSecretOutput struct {
 }
 
 func (h *handler) openSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in openSecretInput) (*sdkmcp.CallToolResult, openSecretOutput, error) {
-	if err := h.checkLink(in.Link); err != nil {
-		return nil, openSecretOutput{}, fail(err)
-	}
 	res, err := h.api.Open(ctx, client.OpenOptions{Link: in.Link, Password: passwordFunc(in.Password)})
 	if err != nil {
 		return nil, openSecretOutput{}, fail(err)
@@ -320,9 +298,6 @@ type readAnswerOutput struct {
 }
 
 func (h *handler) readAnswer(ctx context.Context, _ *sdkmcp.CallToolRequest, in readAnswerInput) (*sdkmcp.CallToolResult, readAnswerOutput, error) {
-	if err := h.checkLink(in.PrivateLink); err != nil {
-		return nil, readAnswerOutput{}, fail(err)
-	}
 	text, err := h.api.Answer(ctx, in.PrivateLink)
 	if err != nil {
 		return nil, readAnswerOutput{}, fail(err)
