@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -202,14 +201,7 @@ func NewFileEncryptor(root, srv, secretID, fileID []byte, w io.Writer, fileLen i
 // O(chunkSize): each full chunk is encrypted and written as it fills, and the
 // padding is emitted chunk by chunk at Close.
 func NewStreamEncryptor(p StreamParams, w io.Writer, fileLen int64) (io.WriteCloser, error) {
-	if err := p.validate(); err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, fileNonceSize)
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, fmt.Errorf("suite1: file nonce: %w", err)
-	}
-	return newStreamEncryptor(p, nonce, w, fileLen)
+	return newStreamEncryptor(p, RandomBytes(fileNonceSize), w, fileLen)
 }
 
 // newFileEncryptor is the deterministic suite 1 core: the nonce is

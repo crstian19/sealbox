@@ -3,11 +3,9 @@ package suite1
 import (
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 )
 
 // ErrInvalidEnvelope is returned when an envelope is malformed or fails
@@ -48,11 +46,7 @@ func Seal(encKey, secretID []byte, d KDFDesc, plaintext []byte) ([]byte, error) 
 	if err := d.Validate(); err != nil {
 		return nil, err
 	}
-	nonce := make([]byte, NonceSize)
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, fmt.Errorf("suite1: random nonce: %w", err)
-	}
-	return seal(encKey, secretID, d, plaintext, nonce)
+	return seal(encKey, secretID, d, plaintext, RandomBytes(NonceSize))
 }
 
 // seal encrypts and pads plaintext into a suite 1 envelope (§3.5) with a

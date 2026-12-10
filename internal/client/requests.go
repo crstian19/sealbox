@@ -46,10 +46,7 @@ func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult,
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
 	}
-	m, err := randomKey()
-	if err != nil {
-		return RequestResult{}, err
-	}
+	m := randomKey()
 	keys, err := suite2.DeriveKeys(m, id)
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("derive the request keys: %w", err)

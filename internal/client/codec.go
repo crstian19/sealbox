@@ -1,11 +1,9 @@
 package client
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
@@ -55,18 +53,8 @@ func decodeKey(s string) ([]byte, error) {
 	return k, nil
 }
 
-// randomBytes returns n fresh bytes from crypto/rand (§2). math/rand is
-// forbidden (depguard): ids, keys and tokens must be unpredictable.
-func randomBytes(n int) ([]byte, error) {
-	b := make([]byte, n)
-	if _, err := io.ReadFull(rand.Reader, b); err != nil {
-		return nil, fmt.Errorf("get random bytes: %w", err)
-	}
-	return b, nil
-}
-
 // randomKey returns a fresh 32-byte key: K of the link flow (§3.2) or M of
 // the request flow (§4.2).
-func randomKey() ([]byte, error) {
-	return randomBytes(suite1.KeySize)
+func randomKey() []byte {
+	return suite1.RandomBytes(suite1.KeySize)
 }

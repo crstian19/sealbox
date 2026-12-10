@@ -11,7 +11,6 @@ package auth
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -30,6 +29,8 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/oauth2"
+
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // ErrNoSession is returned when a request carries no valid session.
@@ -154,10 +155,7 @@ func NewMemStore(ttl, idle time.Duration, now func() time.Time) *MemStore {
 
 // Create stores a new session and returns its 32-byte id.
 func (m *MemStore) Create(s Session) ([]byte, error) {
-	id := make([]byte, 32)
-	if _, err := rand.Read(id); err != nil {
-		return nil, err
-	}
+	id := suite1.RandomBytes(32)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sessions[string(id)] = memSession{
@@ -232,34 +230,23 @@ type flowState struct {
 // newFlowState builds a fresh flow state with random state, PKCE verifier and
 // nonce. The verifier is 32 random bytes base64url-encoded (43 chars), which
 // satisfies the PKCE S256 requirement (43-128 chars).
-func newFlowState(mode, returnTo string) (*flowState, error) {
-	state := make([]byte, 32)
-	if _, err := rand.Read(state); err != nil {
-		return nil, err
-	}
-	verifier := make([]byte, 32)
-	if _, err := rand.Read(verifier); err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, 32)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
+func newFlowState(mode, returnTo string) *flowState {
+	state := suite1.RandomBytes(32)
+	verifier := base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32))
 
-	// Compute S256 challenge from verifier (base64url-encoded).
-	verifierB64 := base64.RawURLEncoding.EncodeToString(verifier)
-	challenge := sha256.Sum256([]byte(verifierB64))
+	// The S256 challenge of the verifier, as RFC 7636 defines it.
+	challenge := sha256.Sum256([]byte(verifier))
 	challengeB64 := base64.RawURLEncoding.EncodeToString(challenge[:])
 
 	return &flowState{
 		State:         base64.RawURLEncoding.EncodeToString(state),
-		Verifier:      verifierB64,
+		Verifier:      verifier,
 		CodeChallenge: challengeB64,
-		Nonce:         base64.RawURLEncoding.EncodeToString(nonce),
+		Nonce:         base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
 		ReturnTo:      returnTo,
 		Mode:          mode,
 		Created:       time.Now(),
-	}, nil
+	}
 }
 
 // encodeFlow serialises the flow state as base64url(json) + "." + sig, where
@@ -534,10 +521,7 @@ func sessionKey(id []byte) string {
 
 // Create stores a new session and returns its 32-byte id.
 func (v *ValkeyStore) Create(s Session) ([]byte, error) {
-	id := make([]byte, 32)
-	if _, err := rand.Read(id); err != nil {
-		return nil, err
-	}
+	id := suite1.RandomBytes(32)
 	key := sessionKey(id)
 	val, err := marshalSession(s)
 	if err != nil {

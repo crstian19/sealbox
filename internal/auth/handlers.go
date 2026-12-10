@@ -90,11 +90,7 @@ func (h *Handlers) loginOIDC(w http.ResponseWriter, r *http.Request, returnTo st
 		return
 	}
 
-	fs, err := newFlowState("oidc", returnTo)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
+	fs := newFlowState("oidc", returnTo)
 	if err := setFlowCookie(w, h.auth.flowKey(), fs, !h.auth.Dev); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -106,11 +102,7 @@ func (h *Handlers) loginOIDC(w http.ResponseWriter, r *http.Request, returnTo st
 }
 
 func (h *Handlers) loginGitHub(w http.ResponseWriter, r *http.Request, returnTo string) {
-	fs, err := newFlowState("github", returnTo)
-	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
-		return
-	}
+	fs := newFlowState("github", returnTo)
 	if err := setFlowCookie(w, h.auth.flowKey(), fs, !h.auth.Dev); err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

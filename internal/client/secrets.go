@@ -93,11 +93,7 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 			return ShareResult{}, Usagef("the password cannot be empty")
 		}
 		pw = []byte(pass)
-		salt, saltErr := randomBytes(suite1.SaltSize)
-		if saltErr != nil {
-			return ShareResult{}, saltErr
-		}
-		desc = suite1.DefaultKDF(salt)
+		desc = suite1.DefaultKDF(suite1.RandomBytes(suite1.SaltSize))
 	}
 
 	res, err := c.reserveSecret(ctx, o.Views, expirySeconds)
@@ -112,10 +108,7 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
 	}
-	k, err := randomKey()
-	if err != nil {
-		return ShareResult{}, err
-	}
+	k := randomKey()
 	keys, err := suite1.DeriveKeys(k, id, pw, desc)
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("derive the keys: %w", err)

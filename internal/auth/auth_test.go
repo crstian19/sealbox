@@ -213,10 +213,7 @@ func TestSessionCookieRoundTrip(t *testing.T) {
 func TestFlowRoundTrip(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
-	fs, err := newFlowState("oidc", "/dashboard")
-	if err != nil {
-		t.Fatalf("newFlowState: %v", err)
-	}
+	fs := newFlowState("oidc", "/dashboard")
 
 	val, err := encodeFlow(key, fs)
 	if err != nil {
@@ -238,7 +235,7 @@ func TestFlowBadSignature(t *testing.T) {
 	badKey := make([]byte, 32)
 	rand.Read(badKey)
 
-	fs, _ := newFlowState("oidc", "/")
+	fs := newFlowState("oidc", "/")
 	val, _ := encodeFlow(key, fs)
 
 	_, err := decodeFlow(badKey, val)
@@ -618,10 +615,7 @@ func TestSessionRejectsFlowCookie(t *testing.T) {
 	rand.Read(key)
 
 	// Create a valid flow cookie.
-	fs, err := newFlowState("oidc", "/dashboard")
-	if err != nil {
-		t.Fatal(err)
-	}
+	fs := newFlowState("oidc", "/dashboard")
 	flowKey := deriveKey(key, flowPurpose)
 	flowCookie, err := encodeFlow(flowKey, fs)
 	if err != nil {
