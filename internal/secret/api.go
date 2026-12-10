@@ -1262,10 +1262,10 @@ func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transfer
 
 // handleRange serves a partial range request for a blob (§3.6). The Range
 // must be a single open-ended range on a chunk boundary:
-// "bytes=<start>-" where start-16 is divisible by ChunkSize+16. A start
-// equal to the blob size returns 416 with "Content-Range: bytes */<size>"
-// carrying the real size; a leading "+" is rejected; the meaningless
-// maxBlob+16 bound is gone.
+// "bytes=<start>-" where start-16 is divisible by ChunkSize+16. A leading "+"
+// is rejected. A start that is past the end, equal to the blob size or off a
+// chunk boundary answers 416 with "Content-Range: bytes */<size>", carrying the
+// real size so the client can restart at the right offset.
 func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transferTimeout time.Duration, key blob.Key, rangeHdr string) {
 	ctx := req.Context()
 
@@ -1295,12 +1295,19 @@ func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transf
 		return
 	}
 
-	// Get the blob and the total size first: the 416 body must carry the
-	// real size, and the boundary check compares against the chunk layout.
-	r, totalSize, err := bs.Get(ctx, key.String(), 0)
+	// One open serves the whole request: the reader reports the complete size,
+	// which the boundary check and the 416 body need, and reads from the
+	// requested offset.
+	r, totalSize, err := bs.Get(ctx, key.String(), start)
 	if err != nil {
 		if errors.Is(err, blob.ErrNotFound) {
 			WriteNotFound(w)
+			return
+		}
+		if errors.Is(err, blob.ErrInvalid) {
+			// The offset is past the end. The 416 still carries the real
+			// size, so read it from a range at the start.
+			writeRange416(w, blobSize(ctx, bs, key))
 			return
 		}
 		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))
@@ -1314,39 +1321,12 @@ func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transf
 		writeRange416(w, totalSize)
 		return
 	}
-	// Offset beyond the end: 416.
-	if start > totalSize {
-		writeRange416(w, totalSize)
-		return
-	}
 
 	// Chunk boundary (§3.6): start must be 16 + k*(ChunkSize+16).
-	if start < 16 {
+	if start < 16 || (start-16)%(suite1.ChunkSize+16) != 0 {
 		writeRange416(w, totalSize)
 		return
 	}
-	offset := start - 16
-	chunkSizeWithTag := suite1.ChunkSize + 16
-	if offset%chunkSizeWithTag != 0 {
-		writeRange416(w, totalSize)
-		return
-	}
-
-	// Re-open at the requested offset for the actual range read.
-	if err := r.Close(); err != nil {
-		slog.Error("secret: blob close failed", "error_type", fmt.Sprintf("%T", err))
-	}
-	r, _, err = bs.Get(ctx, key.String(), start)
-	if err != nil {
-		if errors.Is(err, blob.ErrNotFound) {
-			WriteNotFound(w)
-			return
-		}
-		slog.Error("secret: blob get failed", "error_type", fmt.Sprintf("%T", err))
-		writeUniform503(w)
-		return
-	}
-	defer func() { _ = r.Close() }()
 
 	// Transfer deadline (§9): 10-minute write deadline via ResponseController.
 	rc := http.NewResponseController(w)
@@ -1362,6 +1342,18 @@ func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transf
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusPartialContent)
 	_, _ = io.Copy(w, r)
+}
+
+// blobSize returns the complete size of a blob, or 0 when it cannot be read:
+// it is only used to fill the Content-Range of a response that is already a
+// 416.
+func blobSize(ctx context.Context, bs blob.Store, key blob.Key) int64 {
+	r, size, err := bs.Get(ctx, key.String(), 0)
+	if err != nil {
+		return 0
+	}
+	_ = r.Close()
+	return size
 }
 
 // writeRange416 writes a 416 response with the real blob size in the
