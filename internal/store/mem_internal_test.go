@@ -15,7 +15,7 @@ func TestSweep(t *testing.T) {
 	t.Parallel()
 
 	clk := &fakeClockSweep{now: time.Unix(0, 0)}
-	ms := NewMemory(clk).(*memStore)
+	ms := NewMemory(clk)
 	ctx := context.Background()
 
 	// makeReady reserves a record with one declared file, completes it and
@@ -107,7 +107,7 @@ func sha256Byte(b []byte) []byte {
 
 // check asserts the internal map sizes are as expected:
 // ids, receipts, tombstones, grants.
-func (s *memStore) check(t *testing.T, phase string, ids, receipts, tombstones, grants int) {
+func (s *MemStore) check(t *testing.T, phase string, ids, receipts, tombstones, grants int) {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,7 +141,7 @@ func TestGrantIndex(t *testing.T) {
 	t.Parallel()
 
 	clk := &fakeClockSweep{now: time.Unix(0, 0)}
-	ms := NewMemory(clk).(*memStore)
+	ms := NewMemory(clk)
 	ctx := context.Background()
 
 	fileID := []byte("file")
@@ -201,20 +201,23 @@ func TestCaps(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name   string
-		opts   []MemoryOption
-		fill   int
-		expect int
+		name       string
+		maxRecords int // 0 keeps the default cap
+		fill       int
+		expect     int
 	}{
-		{"default caps", nil, 100_000, 100_000},
-		{"max records 3", []MemoryOption{WithMaxRecords(3)}, 3, 3},
-		{"max records 1", []MemoryOption{WithMaxRecords(1)}, 1, 1},
+		{"default caps", 0, 100_000, 100_000},
+		{"max records 3", 3, 3, 3},
+		{"max records 1", 1, 1, 1},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clk := &fakeClockSweep{now: time.Unix(0, 0)}
-			ms := NewMemory(clk, tc.opts...).(*memStore)
+			ms := NewMemory(clk)
+			if tc.maxRecords > 0 {
+				ms.maxRecords = tc.maxRecords
+			}
 			ctx := context.Background()
 
 			// Fill up to the cap.
@@ -262,7 +265,8 @@ func TestCapsBytes(t *testing.T) {
 		clk := &fakeClockSweep{now: time.Unix(0, 0)}
 		// Allow 512 bytes; declared padded 256 + envelope 1 = 257 fits.
 		// A second reserve with declared 256 would need 257+256 = 513 > 512.
-		ms := NewMemory(clk, WithMaxBytes(512)).(*memStore)
+		ms := NewMemory(clk)
+		ms.maxBytes = 512
 		ctx := context.Background()
 
 		fileID := []byte("file")
@@ -295,7 +299,8 @@ func TestCapsBytes(t *testing.T) {
 		t.Parallel()
 		clk := &fakeClockSweep{now: time.Unix(0, 0)}
 		// Max 32 bytes; envelope 33 > 32 returns ErrFull on Complete.
-		ms := NewMemory(clk, WithMaxBytes(32)).(*memStore)
+		ms := NewMemory(clk)
+		ms.maxBytes = 32
 		ctx := context.Background()
 
 		// No declared files: the record becomes ready on Complete alone.

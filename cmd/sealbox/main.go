@@ -145,7 +145,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 	// One store serves the API and the janitor: the janitor deletes every blob
 	// whose secret this store does not know, so they must never differ.
-	st := store.NewMemory(realClock{})
+	var st store.Store = store.NewMemory(realClock{})
 	reqStore := store.NewRequestMemory(realClock{})
 	if vkClient != nil {
 		st = valkeystore.New(vkClient, realClock{})

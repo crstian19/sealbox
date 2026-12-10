@@ -12,47 +12,20 @@ import (
 	"github.com/crstian19/sealbox/internal/suite1"
 )
 
-// MemoryOption configures an in-memory store created by NewMemory.
-type MemoryOption func(*memConfig)
-
-type memConfig struct {
-	maxRecords int
-	maxBytes   uint64
-}
-
-// WithMaxRecords bounds the number of live records. The default is 100 000.
-// When full, Reserve returns ErrFull.
-func WithMaxRecords(n int) MemoryOption {
-	return func(c *memConfig) { c.maxRecords = n }
-}
-
-// WithMaxBytes bounds the bytes the store accounts for: envelope bytes plus
-// declared padded sizes. The default is 256 MiB. When full, Reserve returns
-// ErrFull.
-func WithMaxBytes(n uint64) MemoryOption {
-	return func(c *memConfig) { c.maxBytes = n }
-}
-
 const (
 	defaultMaxRecords = 100_000
 	defaultMaxBytes   = 256 << 20 // 256 MiB
 )
 
-// NewMemory returns an in-memory Store for development and tests. It is
-// safe for concurrent use; Read is atomic (§6.1, T15). opts tune the hard
-// caps; without them the defaults (100 000 records, 256 MiB) apply.
-func NewMemory(clock Clock, opts ...MemoryOption) Store {
-	cfg := memConfig{
+// NewMemory returns an in-memory Store for development and tests. It is safe
+// for concurrent use; Read is atomic (§6.1, T15). The hard caps default to
+// 100 000 records and 256 MiB; an in-package test that needs a tighter cap
+// sets the fields directly.
+func NewMemory(clock Clock) *MemStore {
+	return &MemStore{
+		clock:      clock,
 		maxRecords: defaultMaxRecords,
 		maxBytes:   defaultMaxBytes,
-	}
-	for _, opt := range opts {
-		opt(&cfg)
-	}
-	return &memStore{
-		clock:      clock,
-		maxRecords: cfg.maxRecords,
-		maxBytes:   cfg.maxBytes,
 		ids:        make(map[string]*memRecord),
 		receipts:   make(map[string]*memReceipt),
 		tombstones: make(map[string]time.Time),
@@ -62,10 +35,10 @@ func NewMemory(clock Clock, opts ...MemoryOption) Store {
 	}
 }
 
-// memStore is the in-memory backend. One mutex guards every map: the read
+// MemStore is the in-memory backend. One mutex guards every map: the read
 // path holds it across check-and-decrement, so two concurrent readers of the
 // last view cannot both win (T15).
-type memStore struct {
+type MemStore struct {
 	clock      Clock
 	maxRecords int
 	maxBytes   uint64
@@ -190,7 +163,7 @@ const (
 // Reserve validates the reservation (§9 bounds) and creates a pending record
 // with server-generated id, creator token, manage token and srv (§2). When
 // the store is at a hard cap (record count or bytes) it returns ErrFull.
-func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error) {
+func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error) {
 	if err := ctx.Err(); err != nil {
 		return Reserved{}, err
 	}
@@ -247,7 +220,7 @@ func (s *memStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 // turns the record ready when every declared file is uploaded (§3.1). When
 // the store is at a hard cap it returns ErrFull and leaves the record
 // untouched.
-func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c Completion) error {
+func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c Completion) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -321,7 +294,7 @@ func (s *memStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 
 // MarkFileUploaded marks one declared file uploaded, authorised by the
 // creator token, while the record is pending (§3.1 step 4).
-func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []byte, fileID []byte) error {
+func (s *MemStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []byte, fileID []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -358,7 +331,7 @@ func (s *memStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 
 // Meta returns the public metadata for the lookup token (§3.3). It never
 // burns and never reads.
-func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, error) {
+func (s *MemStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, error) {
 	if err := ctx.Err(); err != nil {
 		return Meta{}, err
 	}
@@ -403,7 +376,7 @@ func (s *memStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 
 // Read performs one atomic view (§6.1). Two concurrent readers of the last
 // view cannot both win: the whole check-and-decrement runs under one mutex.
-func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResult, error) {
+func (s *MemStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ReadResult{}, err
 	}
@@ -472,7 +445,7 @@ func (s *memStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 }
 
 // Envelope re-fetches the envelope and srv with one envelope grant (§5).
-func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeResult, error) {
+func (s *MemStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeResult, error) {
 	if err := ctx.Err(); err != nil {
 		return EnvelopeResult{}, err
 	}
@@ -494,7 +467,7 @@ func (s *memStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 // Status returns the receipt (§3.7). It never returns the envelope, srv or
 // metadata. A reservation that expires while pending leaves no receipt, so
 // its Status is ErrNotFound.
-func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Status, error) {
+func (s *MemStore) Status(ctx context.Context, id ID, manageToken []byte) (Status, error) {
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
@@ -529,7 +502,7 @@ func (s *memStore) Status(ctx context.Context, id ID, manageToken []byte) (Statu
 
 // Burn deletes the record, every outstanding grant and the tombstone (§5).
 // Authorised by the read token or the manage token.
-func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
+func (s *MemStore) Burn(ctx context.Context, id ID, token []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -576,7 +549,7 @@ func (s *memStore) Burn(ctx context.Context, id ID, token []byte) error {
 
 // FileGrant reports whether the grant is a live file grant for exactly this
 // secret id and file id (§6.2). Returns nil if valid, ErrNotFound otherwise.
-func (s *memStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []byte) error {
+func (s *MemStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -598,7 +571,7 @@ func (s *memStore) FileGrant(ctx context.Context, id ID, fileID []byte, grant []
 }
 
 // HasTombstone reports whether the secret has a live tombstone (§6.1, §6.2).
-func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
+func (s *MemStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -613,7 +586,7 @@ func (s *memStore) HasTombstone(ctx context.Context, id ID) (bool, error) {
 }
 
 // Exists reports whether the secret has a live record (§6.2).
-func (s *memStore) Exists(ctx context.Context, id ID) (bool, error) {
+func (s *MemStore) Exists(ctx context.Context, id ID) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -628,7 +601,7 @@ func (s *memStore) Exists(ctx context.Context, id ID) (bool, error) {
 
 // DeclaredFilePaddedSize returns the declared padded blob size for one file id
 // of this secret, authorised by the creator token, while pending (§3.1 step 4).
-func (s *memStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error) {
+func (s *MemStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -655,7 +628,7 @@ func (s *memStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorTok
 
 // burnLocked deletes the record, grants and tombstone, and marks the receipt
 // burned. The receipt lives until the original expiry (§3.7).
-func (s *memStore) burnLocked(rec *memRecord, now time.Time) {
+func (s *MemStore) burnLocked(rec *memRecord, now time.Time) {
 	rec.state = StateBurned
 	rec.burnedAt = now
 	s.bytesInUse -= rec.bytes
@@ -679,7 +652,7 @@ func validID(id ID) bool { return len(id) == IDSize }
 // live returns the record if it exists and is not expired, burned or past its
 // pending TTL. Expired records are marked and removed here so every entry
 // point sees the same state (§6.1, §3.1).
-func (s *memStore) live(key string, now time.Time) *memRecord {
+func (s *MemStore) live(key string, now time.Time) *memRecord {
 	rec := s.ids[key]
 	if rec == nil {
 		return nil
@@ -700,7 +673,7 @@ func (s *memStore) live(key string, now time.Time) *memRecord {
 // expireDue pops the min-heap while the head entry is due and removes it
 // from its map. It costs O(log n + due) per call, not the old O(n) full
 // sweep, so a store with many live records stays cheap per request.
-func (s *memStore) expireDue(now time.Time) {
+func (s *MemStore) expireDue(now time.Time) {
 	for s.expHeap.Len() > 0 && !(*s.expHeap)[0].deadline.After(now) {
 		e := heap.Pop(s.expHeap).(expEntry)
 		switch e.kind {
@@ -739,7 +712,7 @@ func (s *memStore) expireDue(now time.Time) {
 // expirePending expires a record whose pending TTL passed without completing
 // (§3.1). A reservation that expires while pending leaves no receipt (§3.7):
 // a never-completed secret has nothing to report.
-func (s *memStore) expirePending(rec *memRecord) {
+func (s *MemStore) expirePending(rec *memRecord) {
 	rec.state = StateExpired
 	s.bytesInUse -= rec.bytes
 	rec.bytes = 0
@@ -750,7 +723,7 @@ func (s *memStore) expirePending(rec *memRecord) {
 // expireRecord expires a record past its expiry (§6.1). The receipt keeps
 // living until the original expiry (§3.7); it is removed by its own heap
 // entry when that deadline passes.
-func (s *memStore) expireRecord(rec *memRecord) {
+func (s *MemStore) expireRecord(rec *memRecord) {
 	rec.state = StateExpired
 	s.bytesInUse -= rec.bytes
 	rec.bytes = 0
@@ -761,7 +734,7 @@ func (s *memStore) expireRecord(rec *memRecord) {
 // makeReady turns a completed record with every file uploaded ready (§3.1)
 // and starts its receipt (§3.7): the receipt begins when the secret becomes
 // ready.
-func (s *memStore) makeReady(rec *memRecord) {
+func (s *MemStore) makeReady(rec *memRecord) {
 	rec.state = StateReady
 	s.receipts[rec.id] = &memReceipt{
 		manageHash:  rec.manageHash,
@@ -777,7 +750,7 @@ func (s *memStore) makeReady(rec *memRecord) {
 	s.updateReceiptState(rec)
 }
 
-func (s *memStore) allUploaded(rec *memRecord) bool {
+func (s *MemStore) allUploaded(rec *memRecord) bool {
 	for _, f := range rec.files {
 		if !f.uploaded {
 			return false
@@ -786,7 +759,7 @@ func (s *memStore) allUploaded(rec *memRecord) bool {
 	return true
 }
 
-func (s *memStore) updateReceiptState(rec *memRecord) {
+func (s *MemStore) updateReceiptState(rec *memRecord) {
 	r := s.receipts[rec.id]
 	if r == nil {
 		return
@@ -797,7 +770,7 @@ func (s *memStore) updateReceiptState(rec *memRecord) {
 	r.burnedAt = rec.burnedAt
 }
 
-func (s *memStore) updateReceiptRead(rec *memRecord, now time.Time) {
+func (s *MemStore) updateReceiptRead(rec *memRecord, now time.Time) {
 	r := s.receipts[rec.id]
 	if r == nil {
 		return
@@ -814,7 +787,7 @@ func (s *memStore) updateReceiptRead(rec *memRecord, now time.Time) {
 
 // newGrant creates a random-token grant and stores it by token hash. The raw
 // token is returned once; only its hash is stored (§6.1).
-func (s *memStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) *storedGrant {
+func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) *storedGrant {
 	raw := randomBytes(TokenSize)
 	h := hash(raw)
 	s.grants[h] = &memGrant{
