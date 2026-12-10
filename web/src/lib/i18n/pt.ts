@@ -32,6 +32,8 @@ export const pt: Record<keyof typeof en, string> = {
 	genFormatBase64: 'Base64url',
 	genFormatHex: 'Hex',
 	genDone: 'Novo valor gerado.',
+	codeView: 'Vista de código',
+	codeViewLabel: 'Segredo como código com números de linha',
 	expiresLabel: 'Expira após',
 	viewsLabel: 'Pode ser aberto',
 	passwordLabel: 'Palavra-passe',

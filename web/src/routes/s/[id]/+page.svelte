@@ -52,6 +52,38 @@ let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let srv = $state<Uint8Array | null>(null)
 let rootKey = $state<Uint8Array | null>(null)
 
+// Code view: the revealed text monospaced, with its whitespace kept and a
+// number per line. The text is only ever rendered as text (Svelte escapes it),
+// so nothing in it can turn into markup. The choice is remembered per browser.
+const CODE_VIEW_KEY = 'sealbox.codeview'
+
+/** loadCodeView reads the remembered choice; a blocked store is simply off. */
+function loadCodeView(): boolean {
+	try {
+		return localStorage.getItem(CODE_VIEW_KEY) === '1'
+	} catch {
+		return false
+	}
+}
+
+let codeView = $state(loadCodeView())
+
+/** setCodeView stores the choice next to the state it drives. */
+function setCodeView(on: boolean): void {
+	codeView = on
+	try {
+		localStorage.setItem(CODE_VIEW_KEY, on ? '1' : '0')
+	} catch {
+		// Not remembering the choice is fine; the view still switches.
+	}
+}
+
+/** lineNumbers counts the lines of the revealed text, from 1. */
+const lineNumbers = $derived.by(() => {
+	const count = secret === '' ? 0 : secret.split('\n').length
+	return Array.from({ length: count }, (_, i) => i + 1)
+})
+
 // Whether this browser may reveal the files at all (spec §3.6): above the
 // in-memory budget and without the File System Access API, the client must
 // refuse before calling read, so no view is spent.
@@ -291,7 +323,25 @@ function formatBytes(n: number): string {
 	<section class="card flow appear" aria-labelledby="secret-title">
 		<h1 id="secret-title">{t('secretRevealed')}</h1>
 		{#if secret}
-			<pre id="secret-text" class="secret mono unveil">{secret}</pre>
+			<div class="view-row">
+				<label class="code-toggle">
+					<input
+						class="toggle toggle-primary"
+						type="checkbox"
+						checked={codeView}
+						onchange={(e) => setCodeView(e.currentTarget.checked)}
+					/>
+					<span>{t('codeView')}</span>
+				</label>
+			</div>
+			{#if codeView}
+				<div class="code" role="group" aria-label={t('codeViewLabel')}>
+					<pre class="gutter mono" aria-hidden="true">{lineNumbers.join('\n')}</pre>
+					<pre id="secret-text" class="code-text mono">{secret}</pre>
+				</div>
+			{:else}
+				<pre id="secret-text" class="secret mono unveil">{secret}</pre>
+			{/if}
 			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} oncopy={onCopySecret} />
 		{/if}
 		{#if revealedFiles.length > 0}
@@ -358,6 +408,65 @@ function formatBytes(n: number): string {
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
+	}
+	.view-row {
+		display: flex;
+		justify-content: flex-end;
+		margin-bottom: -6px;
+	}
+	.code-toggle {
+		display: inline-flex;
+		align-items: center;
+		gap: 10px;
+		min-height: 44px;
+		font-size: 13px;
+		font-weight: 500;
+		color: var(--text-muted);
+		cursor: pointer;
+	}
+	.code-toggle .toggle {
+		flex: none;
+	}
+	/* daisyUI's checked track is base-100, invisible on the card: paint the on
+	 * state with the brand, as the password switch on the create page does. */
+	.code-toggle .toggle:checked {
+		background-color: var(--brand);
+		border-color: var(--brand);
+		--input-color: var(--brand-contrast);
+	}
+	/* The code block scrolls inside itself: the page keeps its width however
+	 * long a line is. The gutter sticks to the left while the text moves. */
+	.code {
+		display: grid;
+		grid-template-columns: auto auto;
+		max-height: 50vh;
+		overflow: auto;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+	}
+	.code pre {
+		margin: 0;
+		padding-top: 14px;
+		padding-bottom: 14px;
+	}
+	.gutter {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		padding-left: 14px;
+		padding-right: 12px;
+		text-align: right;
+		color: var(--text-faint);
+		border-right: 1px solid var(--line);
+		background: var(--surface-sunken);
+		user-select: none;
+	}
+	.code-text {
+		padding-left: 14px;
+		padding-right: 18px;
+		white-space: pre;
+		tab-size: 4;
 	}
 	.files-title {
 		font-size: 16px;

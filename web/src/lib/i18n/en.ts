@@ -28,6 +28,8 @@ export const en = {
 	genFormatBase64: 'Base64url',
 	genFormatHex: 'Hex',
 	genDone: 'New value generated.',
+	codeView: 'Code view',
+	codeViewLabel: 'Secret as code with line numbers',
 	expiresLabel: 'Expires after',
 	viewsLabel: 'Can be opened',
 	passwordLabel: 'Password',
