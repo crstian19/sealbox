@@ -65,11 +65,7 @@ func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Han
 		hc.DocsPath = ""
 		hc.SchemasPath = ""
 		hc.CreateHooks = nil
-		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
-		})
+		api.NotFound(NotFoundHandler)
 		apiHuma := humachi.New(api, hc)
 		Register(apiHuma, s, nil, cfg, nil, RateLimitConfig{})
 	})
@@ -94,11 +90,7 @@ func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config)
 		hc.DocsPath = ""
 		hc.SchemasPath = ""
 		hc.CreateHooks = nil
-		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
-		})
+		api.NotFound(NotFoundHandler)
 		apiHuma := humachi.New(api, hc)
 		Register(apiHuma, st, nil, cfg, nil, RateLimitConfig{})
 	})
@@ -450,6 +442,42 @@ func TestUniform404(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := do(h, tc.method, tc.path, strings.NewReader(tc.body), map[string]string{"Authorization": tc.auth})
+			if rec.Code != wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, wantStatus)
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != wantCT {
+				t.Errorf("Content-Type = %q, want %q", ct, wantCT)
+			}
+			if !bytes.Equal(rec.Body.Bytes(), wantBody) {
+				t.Errorf("body = %q, want byte-identical %q", rec.Body.String(), string(wantBody))
+			}
+		})
+	}
+
+	// The raw file routes stream their bodies, so they answer failures
+	// themselves instead of returning an error to huma. They must produce the
+	// same bytes as a JSON route: one encoder for every route (§5).
+	fileID := encode(randomID())
+	fileSrv := fileTestServer(t, store.NewMemory(clk), fsblob.New(t.TempDir()), fileConfig())
+	_, reqFileSrv, _ := testRequestServerStore(t, clk, defaultRequestTestConfig, nil, RateLimitConfig{})
+	rawCases := []struct {
+		name   string
+		h      http.Handler
+		method string
+		path   string
+		auth   string
+	}{
+		{"raw secret file: unknown id download", fileSrv, http.MethodGet, "/api/secrets/" + badID + "/files/" + fileID, "Sealbox " + encode(wrongToken)},
+		{"raw secret file: unknown id upload", fileSrv, http.MethodPut, "/api/secrets/" + badID + "/files/" + fileID, "Sealbox " + encode(wrongToken)},
+		{"raw secret file: missing header", fileSrv, http.MethodGet, "/api/secrets/" + encode(secret.id) + "/files/" + fileID, ""},
+		{"raw secret file: wrong token", fileSrv, http.MethodGet, "/api/secrets/" + encode(secret.id) + "/files/" + fileID, "Sealbox " + encode(wrongToken)},
+		{"raw response file: unknown id download", reqFileSrv, http.MethodGet, "/api/requests/" + badID + "/response/files/" + fileID, "Sealbox " + encode(wrongToken)},
+		{"raw response file: unknown id upload", reqFileSrv, http.MethodPut, "/api/requests/" + badID + "/response/files/" + fileID, "Sealbox " + encode(wrongToken)},
+		{"raw response file: wrong token", reqFileSrv, http.MethodGet, "/api/requests/" + encode(randomID()) + "/response/files/" + fileID, "Sealbox " + encode(wrongToken)},
+	}
+	for _, tc := range rawCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := do(tc.h, tc.method, tc.path, nil, map[string]string{"Authorization": tc.auth})
 			if rec.Code != wantStatus {
 				t.Errorf("status = %d, want %d", rec.Code, wantStatus)
 			}
@@ -1366,11 +1394,7 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 		hc.DocsPath = ""
 		hc.SchemasPath = ""
 		hc.CreateHooks = nil
-		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
-		})
+		api.NotFound(NotFoundHandler)
 		apiHuma := humachi.New(api, hc)
 		Register(apiHuma, st, bs, cfg, nil, RateLimitConfig{})
 		MountFileRoutes(api, st, bs, cfg, nil, RateLimitConfig{})

@@ -150,8 +150,9 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	}
 
 	r.Route("/api", func(api chi.Router) {
-		// Unknown API paths get a JSON 404, never the SPA shell.
-		api.NotFound(notFound)
+		// Unknown API paths get the same JSON 404 as an unknown id, never the
+		// SPA shell: one encoder, byte-identical bodies (§5).
+		api.NotFound(secret.NotFoundHandler)
 
 		// API responses are never cached.
 		api.Use(func(next http.Handler) http.Handler {
@@ -308,15 +309,6 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
 		next.ServeHTTP(w, r)
 	})
-}
-
-// notFound returns a JSON 404 in the huma error shape for unknown /api
-// paths, so the SPA shell never leaks into the API surface.
-func notFound(w http.ResponseWriter, _ *http.Request) {
-	body := &huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(http.StatusNotFound)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 // requestID gives every request a fresh random correlation id, stored where
