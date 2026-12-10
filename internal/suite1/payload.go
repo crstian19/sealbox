@@ -3,6 +3,7 @@ package suite1
 import (
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -79,8 +80,14 @@ func UnmarshalPayload(data []byte) (Payload, error) {
 	// encoding/json/v2 matches member names exactly (v1 also matches a key
 	// that only differs in case) and rejects trailing data, so the strictness
 	// the spec needs is the decoder's instead of a second parse of the same
-	// bytes.
-	if err := jsonv2.Unmarshal(data, &p, jsonv2.RejectUnknownMembers(true)); err != nil {
+	// bytes. Invalid UTF-8 stays accepted and is mangled to U+FFFD, as the
+	// decoder did before: a browser writes a lone surrogate in the text as the
+	// escape "\ud800", and that payload must keep opening.
+	opts := []jsonv2.Options{
+		jsonv2.RejectUnknownMembers(true),
+		jsontext.AllowInvalidUTF8(true),
+	}
+	if err := jsonv2.Unmarshal(data, &p, opts...); err != nil {
 		return Payload{}, fmt.Errorf("%w: %w", ErrInvalidPayload, err)
 	}
 	switch p.Kind {
