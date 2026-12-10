@@ -3,7 +3,6 @@ package store
 import (
 	"container/heap"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"sync"
 	"time"
@@ -118,14 +117,8 @@ func (s *reqMemStore) ReserveRequest(ctx context.Context) (RequestReserved, erro
 	if err := ctx.Err(); err != nil {
 		return RequestReserved{}, err
 	}
-	id, err := randomRequestBytes(IDSize)
-	if err != nil {
-		return RequestReserved{}, err
-	}
-	creator, err := randomRequestBytes(TokenSize)
-	if err != nil {
-		return RequestReserved{}, err
-	}
+	id := randomBytes(IDSize)
+	creator := randomBytes(TokenSize)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -244,10 +237,7 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 	if err := ValidateResponseFiles(files); err != nil {
 		return ResponseReserved{}, err
 	}
-	upload, err := randomRequestBytes(TokenSize)
-	if err != nil {
-		return ResponseReserved{}, err
-	}
+	upload := randomBytes(TokenSize)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -432,25 +422,14 @@ func (s *reqMemStore) ReadResponse(ctx context.Context, id ID, readToken []byte)
 	if rec.expiresAt.Before(grantExpiry) {
 		grantExpiry = rec.expiresAt
 	}
-	// Create every grant before deleting the record: a random failure must
-	// not leave a half-read response with no way back.
-	created := make([][sha256.Size]byte, 0, len(rec.files))
-	undo := func() {
-		for _, h := range created {
-			delete(s.grants, h)
-		}
-	}
+	// Create every grant before deleting the record: the record is gone
+	// after the delete, so a half-read response could never be retried.
 	grants := make([]FileGrant, 0, len(rec.files))
 	for _, f := range rec.files {
-		raw, err := randomRequestBytes(TokenSize)
-		if err != nil {
-			undo()
-			return ResponseRead{}, err
-		}
+		raw := randomBytes(TokenSize)
 		h := sha256.Sum256(raw)
 		s.grants[h] = &reqMemGrant{id: rec.id, fileID: clone(f.fileID), expiresAt: grantExpiry}
 		heap.Push(&s.expHeap, reqExpEntry{deadline: grantExpiry, kind: reqExpGrant, key: rec.id, hash: h})
-		created = append(created, h)
 		grants = append(grants, FileGrant{
 			FileID: clone(f.fileID),
 			Grant:  Grant{Token: raw, ExpiresAt: grantExpiry},
@@ -634,16 +613,6 @@ func allRequestFilesUploaded(files []memFile) bool {
 		}
 	}
 	return true
-}
-
-// randomRequestBytes is the only source of random material for requests
-// (depguard: crypto/rand only, no math/rand).
-func randomRequestBytes(n int) ([]byte, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	return b, nil
 }
 
 // Compile-time assertion: reqMemStore implements RequestStore.

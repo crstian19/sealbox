@@ -140,6 +140,62 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 	})
 
+	t.Run("a second read leaves the first read's grants usable", func(t *testing.T) {
+		// §6.1: every read hands out its own grants; a later read must only add
+		// its own, so a recipient who has not downloaded the files of the
+		// earlier read still can.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileX := bytes.Repeat([]byte{0x11}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  2,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileX, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01, 0x01, 0x05},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileX); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+
+		first, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("first read: %v", err)
+		}
+		second, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("second read: %v", err)
+		}
+		if second.ViewsLeft != 0 {
+			t.Fatalf("views left after second read = %d, want 0", second.ViewsLeft)
+		}
+
+		// Both reads' grants answer after the other read consumed a view and,
+		// in the second one, deleted the record.
+		for name, r := range map[string]store.ReadResult{"first": first, "second": second} {
+			env, err := s.Envelope(ctx, res.ID, r.EnvelopeGrant.Token)
+			if err != nil {
+				t.Fatalf("%s read envelope grant: %v", name, err)
+			}
+			if !bytes.Equal(env.Envelope, r.Envelope) {
+				t.Fatalf("%s read envelope mismatch", name)
+			}
+			if err := s.FileGrant(ctx, res.ID, fileX, r.FileGrants[0].Grant.Token); err != nil {
+				t.Fatalf("%s read file grant: %v", name, err)
+			}
+		}
+	})
+
 	t.Run("burn removes grants", func(t *testing.T) {
 		s, clk := setup(t, newStore)
 		ctx := t.Context()

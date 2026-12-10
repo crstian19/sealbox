@@ -80,12 +80,13 @@ func msgsToStr(msgs []valkey.ValkeyMessage) ([]string, error) {
 	return out, nil
 }
 
-func randomBytes(n int) ([]byte, error) {
+// randomBytes is the only source of random material in this package
+// (depguard: crypto/rand only, no math/rand). crypto/rand.Read fills b
+// entirely and never fails, so there is no error path to handle.
+func randomBytes(n int) []byte {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return nil, fmt.Errorf("valkeystore: random: %w", err)
-	}
-	return b, nil
+	_, _ = rand.Read(b)
+	return b
 }
 
 func nowMs(c store.Clock) int64 { return c.Now().UnixMilli() }
@@ -152,22 +153,10 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 		return store.Reserved{}, err
 	}
 
-	id, err := randomBytes(store.IDSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
-	creator, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
-	manage, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
-	srv, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
+	id := randomBytes(store.IDSize)
+	creator := randomBytes(store.TokenSize)
+	manage := randomBytes(store.TokenSize)
+	srv := randomBytes(store.TokenSize)
 
 	now := nowMs(b.clock)
 	ch := hashHex(hashToken(creator))
@@ -397,11 +386,8 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	}
 	grantExpiryMs := grantExpiry.UnixMilli()
 
-	// Generate envelope grant token BEFORE spending the view.
-	envToken, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.ReadResult{}, err
-	}
+	// Draw the grant tokens before the script runs: it consumes the view.
+	envToken := randomBytes(store.TokenSize)
 	envGrantHash := hashHex(hashToken(envToken))
 
 	// Build file grant tokens in declaration order.
@@ -410,10 +396,7 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	fileGrantHashes := make([]string, 0, len(files))
 	for _, fidB64 := range files {
 		fid, _ := base64.RawURLEncoding.DecodeString(fidB64)
-		token, err := randomBytes(store.TokenSize)
-		if err != nil {
-			return store.ReadResult{}, err
-		}
+		token := randomBytes(store.TokenSize)
 		fileGrants = append(fileGrants, store.FileGrant{
 			FileID: fid,
 			Grant: store.Grant{
