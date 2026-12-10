@@ -204,37 +204,14 @@ type ResponseRead struct {
 }
 
 // ValidateResponseFiles is the shared validation of the files a response
-// declares (§4.3, §9). It uses the same bounds as a secret: count, per-file
-// padded size and total declared size. Bad input is ErrInvalid, never
-// ErrNotFound.
+// declares (§4.3, §9). It uses the same bounds as a secret (count, per-file
+// padded size and total declared size) and adds the one rule of a response:
+// it declares at least one file. Bad input is ErrInvalid, never ErrNotFound.
 func ValidateResponseFiles(files []DeclaredFile) error {
 	if len(files) == 0 {
 		return ErrInvalidf("a file response declares at least one file")
 	}
-	if len(files) > MaxFiles {
-		return ErrInvalidf("too many declared files")
-	}
-	seen := make(map[[IDSize]byte]struct{}, len(files))
-	var total uint64
-	for _, f := range files {
-		if len(f.FileID) != IDSize {
-			return ErrInvalidf("file id must be %d bytes", IDSize)
-		}
-		if f.PaddedSize == 0 || f.PaddedSize > MaxDeclaredSize {
-			return ErrInvalidf("declared padded size out of range")
-		}
-		total += f.PaddedSize
-		if total > MaxTotalDeclaredSize {
-			return ErrInvalidf("total declared size exceeds %d bytes", MaxTotalDeclaredSize)
-		}
-		key := [IDSize]byte{}
-		copy(key[:], f.FileID)
-		if _, dup := seen[key]; dup {
-			return ErrInvalidf("duplicate declared file id")
-		}
-		seen[key] = struct{}{}
-	}
-	return nil
+	return validateDeclaredFiles(files)
 }
 
 // ValidateRequestCompletion is the shared input validation used by every
