@@ -388,7 +388,6 @@ func serveBrandingJSON(w http.ResponseWriter, _ *http.Request, brand config.Bran
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(body)
 }
 
@@ -405,7 +404,6 @@ func serveBrandImage(w http.ResponseWriter, _ *http.Request, content []byte, con
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("ETag", etag)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// SVG files can carry scripts; the sandbox CSP prevents that.
 	if contentType == "image/svg+xml" {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; sandbox")
@@ -419,7 +417,6 @@ func serveBrandImage(w http.ResponseWriter, _ *http.Request, content []byte, con
 func serveBrandCSS(w http.ResponseWriter, _ *http.Request, content []byte) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if len(content) > 0 {
 		hash := sha256.Sum256(content)
 		w.Header().Set("ETag", `"`+hex.EncodeToString(hash[:])+`"`)

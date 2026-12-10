@@ -1380,7 +1380,10 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 	r.Route("/api", func(api chi.Router) {
 		api.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The two headers server.New's stack provides for every
+				// route; the file handlers rely on them.
 				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				next.ServeHTTP(w, r)
 			})
 		})

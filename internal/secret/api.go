@@ -1213,7 +1213,8 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 
 // serveBlob streams one blob to the client, honouring Range resumes (§3.6).
 // The caller has already authenticated the request: the secret route checks a
-// download grant, the request route a response file grant.
+// download grant, the request route a response file grant. The security headers
+// are the ones the /api middleware stack set (see MountFileRoutes).
 func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transferTimeout time.Duration, sid, fid store.ID) {
 	ctx := req.Context()
 
@@ -1255,7 +1256,6 @@ func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transfer
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''")
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", size))
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, r)
 }
@@ -1339,7 +1339,6 @@ func handleRange(w http.ResponseWriter, req *http.Request, bs blob.Store, transf
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", totalSize-start))
 	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''")
 	w.Header().Set("Accept-Ranges", "bytes")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusPartialContent)
 	_, _ = io.Copy(w, r)
 }
