@@ -252,7 +252,7 @@ func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	// Ready requires both completed and all files uploaded (§3.1).
 	// Files are built from rec.files by Meta(), never from client input.
 	// Upload status comes from MarkFileUploaded only (§3.1 step 5).
-	if s.allUploaded(rec) {
+	if allUploaded(rec.files) {
 		s.makeReady(rec)
 	}
 	return nil
@@ -289,7 +289,7 @@ func (s *MemStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	}
 	// Ready requires both completed and all files uploaded (§3.1).
 	// MarkFileUploaded alone must not make a record ready if Complete never ran.
-	if rec.completed && s.allUploaded(rec) {
+	if rec.completed && allUploaded(rec.files) {
 		s.makeReady(rec)
 	}
 	return nil
@@ -382,7 +382,7 @@ func (s *MemStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 		g := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
 		fileGrants = append(fileGrants, FileGrant{
 			FileID: bytes.Clone(f.fileID),
-			Grant:  Grant{Token: g.raw, ExpiresAt: grantExpiry},
+			Grant:  Grant{Token: g, ExpiresAt: grantExpiry},
 		})
 	}
 
@@ -395,7 +395,7 @@ func (s *MemStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 	result := ReadResult{
 		Envelope:      bytes.Clone(rec.envelope),
 		Srv:           bytes.Clone(rec.srv),
-		EnvelopeGrant: Grant{Token: envGrant.raw, ExpiresAt: grantExpiry},
+		EnvelopeGrant: Grant{Token: envGrant, ExpiresAt: grantExpiry},
 		ViewsLeft:     rec.views,
 		FileGrants:    fileGrants,
 	}
@@ -716,8 +716,10 @@ func (s *MemStore) makeReady(rec *memRecord) {
 	s.updateReceiptState(rec)
 }
 
-func (s *MemStore) allUploaded(rec *memRecord) bool {
-	for _, f := range rec.files {
+// allUploaded reports whether every declared file has its blob uploaded, the
+// last condition before a record becomes ready (§3.1, §4.3).
+func allUploaded(files []memFile) bool {
+	for _, f := range files {
 		if !f.uploaded {
 			return false
 		}
@@ -753,7 +755,7 @@ func (s *MemStore) updateReceiptRead(rec *memRecord, now time.Time) {
 
 // newGrant creates a random-token grant and stores it by token hash. The raw
 // token is returned once; only its hash is stored (§6.1).
-func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) *storedGrant {
+func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []byte, expiry time.Time) []byte {
 	raw := randomBytes(TokenSize)
 	h := hash(raw)
 	s.grants[h] = &memGrant{
@@ -770,16 +772,7 @@ func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 	}
 	s.grantsByID[id][h] = struct{}{}
 	heap.Push(s.expHeap, expEntry{deadline: expiry, kind: expGrant, key: id, hash: h})
-	return &storedGrant{raw: raw, kind: kind, fileID: bytes.Clone(fileID), envelope: bytes.Clone(envelope), srv: bytes.Clone(srv), expiresAt: expiry}
-}
-
-type storedGrant struct {
-	raw       []byte
-	kind      grantKind
-	fileID    []byte
-	envelope  []byte
-	srv       []byte
-	expiresAt time.Time
+	return raw
 }
 
 // randomBytes is the only source of random material (depguard: crypto/rand

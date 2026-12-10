@@ -347,7 +347,7 @@ func (s *reqMemStore) CompleteResponse(ctx context.Context, id ID, uploadToken [
 	if !hashEq(uploadToken, rec.uploadHash) {
 		return ErrNotFound
 	}
-	if !allRequestFilesUploaded(rec.files) {
+	if !allUploaded(rec.files) {
 		return ErrNotFound
 	}
 	rec.envelope = bytes.Clone(envelope)
@@ -568,17 +568,6 @@ func (s *reqMemStore) expireDue(now time.Time) {
 			}
 		}
 	}
-}
-
-// allRequestFilesUploaded reports whether every declared response file has a
-// blob (§4.3).
-func allRequestFilesUploaded(files []memFile) bool {
-	for _, f := range files {
-		if !f.uploaded {
-			return false
-		}
-	}
-	return true
 }
 
 // Compile-time assertion: reqMemStore implements RequestStore.
