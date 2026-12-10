@@ -68,7 +68,9 @@ type Deps struct {
 	// Ready probes the backing store with a short timeout. A non-nil error
 	// makes /readyz answer 503. Never called after BeginShutdown.
 	Ready func(ctx context.Context) error
-	// RateLimiter enforces spec §9; nil disables rate limiting (tests).
+	// RateLimiter enforces spec §9. It is always set in production, in Valkey
+	// when the store is in Valkey and in memory otherwise; nil turns
+	// the limits off, which only tests do.
 	RateLimiter     ratelimit.Limiter
 	RateLimitConfig secret.RateLimitConfig
 	// BlobStore is the blob store for file attachments; nil for tests.

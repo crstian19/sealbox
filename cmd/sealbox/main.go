@@ -25,6 +25,7 @@ import (
 	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
+	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
@@ -166,9 +167,16 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		MaxFiles:       cfg.Secret.MaxFiles,
 	}
 
-	// Request limits (§9). In memory for now: each replica counts on its
-	// own, so the effective limit grows with the replica count.
-	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
+	// Request limits (§9). The counters live where the store lives: with a
+	// Valkey store every replica counts against one set of limits, and with the
+	// in-memory store (SEALBOX_DEV) each process keeps its own, which is fine for
+	// one process and tests.
+	var rl ratelimit.Limiter
+	if vkClient != nil {
+		rl = valkeylimit.New(vkClient, realClock{})
+	} else {
+		rl = ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
+	}
 	rlCfg := secret.RateLimitConfig{
 		CreatePerIP:               cfg.RateLimit.CreatePerIP,
 		PendingPerIP:              cfg.RateLimit.PendingPerIP,
