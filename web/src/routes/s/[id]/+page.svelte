@@ -7,10 +7,7 @@ import {
 	canReveal,
 	hasFileSystemAccess,
 	IN_MEMORY_BUDGET,
-	pickSaveFile,
-	pickSink,
-	saveBlob,
-	writeToFile,
+	saveDecrypted,
 } from '#lib/downloads.ts'
 import { sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
@@ -193,44 +190,12 @@ async function reveal(): Promise<boolean> {
 /** downloadOne writes one file; false shows the aurora key's failure label. */
 async function downloadOne(file: FileEntry): Promise<boolean> {
 	const grant = fileGrants.get(file.id)
-	if (!grant || !srv || !rootKey) return false
-	const name = sanitiseFileName(file.name)
-	// Pick the sink from the decrypted size (spec §3.6): Blob in memory up
-	// to the budget, File System Access API above it. The picker opens
-	// first, while the click still counts as a user gesture.
-	const sink = pickSink(file.size, IN_MEMORY_BUDGET, hasFileSystemAccess())
-	let handle: FileSystemFileHandle | null = null
-	if (sink === 'file-system') {
-		handle = await pickSaveFile(name)
-		if (!handle) return false
-	} else if (sink === 'none') {
-		return false
-	}
-	try {
-		const stream = await downloadFile(
-			id,
-			file.id,
-			grant,
-			rootKey,
-			srv,
-			file.size,
-		)
-		if (handle) {
-			if (!(await writeToFile(handle, stream))) return false
-		} else {
-			const chunks: Uint8Array[] = []
-			const reader = stream.getReader()
-			for (;;) {
-				const { done, value } = await reader.read()
-				if (done) break
-				chunks.push(value)
-			}
-			saveBlob(new Blob(chunks as BlobPart[]), name)
-		}
-		return true
-	} catch {
-		return false
-	}
+	const root = rootKey
+	const secret = srv
+	if (!grant || !root || !secret) return false
+	return saveDecrypted(sanitiseFileName(file.name), file.size, () =>
+		downloadFile(id, file.id, grant, root, secret, file.size),
+	)
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard. When

@@ -293,7 +293,10 @@ export async function readSecretFiles(
 	}
 }
 
-/** downloadFile streams one blob through decryptFile and returns the plaintext. */
+/**
+ * downloadFile opens one blob and decrypts it into the plaintext chunks: the
+ * caller consumes them as they verify and picks the sink (spec §3.6).
+ */
 export async function downloadFile(
 	idText: string,
 	fileId: string,
@@ -302,7 +305,7 @@ export async function downloadFile(
 	srv: Uint8Array,
 	fileLen: number,
 	signal?: AbortSignal,
-): Promise<ReadableStream<Uint8Array>> {
+): Promise<AsyncIterable<Uint8Array>> {
 	const res = await fetch(`/api/secrets/${idText}/files/${fileId}`, {
 		method: 'GET',
 		headers: { Authorization: `Sealbox ${b64uEncode(grantToken)}` },
@@ -313,7 +316,7 @@ export async function downloadFile(
 	})
 	if (!res.ok) throw new Error(`download failed: ${res.status}`)
 	if (!res.body) throw new Error('download: empty body')
-	const chunks = await decryptFile(
+	return decryptFile(
 		root,
 		srv,
 		decode(idText),
@@ -321,19 +324,6 @@ export async function downloadFile(
 		fileLen,
 		res.body,
 	)
-	// Re-emit the decrypted plaintext as a stream the caller can consume.
-	return new ReadableStream<Uint8Array>({
-		async start(controller) {
-			try {
-				for await (const chunk of chunks) {
-					controller.enqueue(chunk)
-				}
-				controller.close()
-			} catch (e) {
-				controller.error(e)
-			}
-		},
-	})
 }
 
 /** parseKey accepts a fragment ("1.<key>") or a bare 43-character key. */
