@@ -11,7 +11,9 @@ async function create(
 	await page.getByLabel('Secret', { exact: true }).fill(text)
 	if (opts.views) await chooseViews(page, opts.views)
 	if (opts.password) {
-		await touchTap(page.getByText('Password').first())
+		// The form has a password kind in its value generator as well, so the
+		// switch is reached by its own name instead of the first text match.
+		await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
 		// The password field is an aurora PasswordField: a closed key that
 		// unfolds into the input on focus. The fill focuses it first.
 		await page.getByLabel('Password', { exact: true }).fill(opts.password)

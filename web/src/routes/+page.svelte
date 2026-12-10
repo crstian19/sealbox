@@ -11,6 +11,7 @@ import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
+import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
 import { mediaQuery } from '#lib/media.svelte.ts'
@@ -289,7 +290,12 @@ const fmtWhen = (d: Date) =>
 
 		<div class="body">
 		<div class="secret-block">
-			<label class="field-label" for="secret">{t('secretLabel')}</label>
+			<div class="secret-head">
+				<label class="field-label" for="secret">{t('secretLabel')}</label>
+				<!-- The value generator sits by the field it fills: it draws
+					the value in this page and writes it into the textarea. -->
+				<Generator bind:value={text} />
+			</div>
 			<textarea
 				id="secret"
 				class="textarea mono secret"
@@ -413,6 +419,24 @@ const fmtWhen = (d: Date) =>
 	}
 	.secret-block {
 		min-width: 0;
+	}
+	.secret-head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 8px 16px;
+		margin-bottom: 6px;
+	}
+	.secret-head .field-label {
+		margin-bottom: 0;
+	}
+	/* Beside the generator the label sits against its first row instead of the
+	 * middle of the two. */
+	@media (min-width: 640px) {
+		.secret-head .field-label {
+			margin-top: 14px;
+		}
 	}
 	.secret {
 		resize: vertical;
