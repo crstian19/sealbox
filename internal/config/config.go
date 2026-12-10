@@ -28,47 +28,6 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
-// SecretConfig holds the secret limits from spec §9, loaded from env
-// vars. Values are validated to [1, hard max] at startup.
-type SecretConfig struct {
-	// MaxTextBytes is the maximum plaintext text size in bytes
-	// (default 65536, hard max 1048576). SEALBOX_MAX_TEXT_BYTES.
-	MaxTextBytes int
-	// DefaultViews is the default view count for new secrets
-	// (default 1, hard max 1000). SEALBOX_DEFAULT_VIEWS.
-	DefaultViews int
-	// MaxViews is the maximum view count for new secrets
-	// (hard max 1000). SEALBOX_MAX_VIEWS.
-	MaxViews int
-	// DefaultExpiry is the default lifetime of a secret
-	// (default 24h, hard max 30d). SEALBOX_DEFAULT_EXPIRY as a Go duration.
-	DefaultExpiry time.Duration
-	// MaxExpiry is the maximum lifetime of a secret
-	// (hard max 30d). SEALBOX_MAX_EXPIRY as a Go duration.
-	MaxExpiry time.Duration
-	// MaxFailedAttempts is the maximum failed read attempts before burn
-	// (0 = off, hard max 20). SEALBOX_MAX_FAILED_ATTEMPTS.
-	MaxFailedAttempts int
-	// MaxFileBytes bounds the plaintext size of one file (§9, default 100 MiB,
-	// hard max 1 GiB). SEALBOX_MAX_FILE_BYTES.
-	MaxFileBytes int64
-	// MaxUploadBytes bounds the total declared padded size per secret
-	// (§9, default 128 MiB, hard max 2 GiB). SEALBOX_MAX_UPLOAD_BYTES.
-	MaxUploadBytes int64
-	// MaxFiles bounds the declared file count (§9, default 10, hard max 50).
-	// SEALBOX_MAX_FILES.
-	MaxFiles int
-}
-
-// RequestConfig holds the request-a-secret settings (§4.3). The default TTL
-// is fixed at 7 days (secret.DefaultRequestTTL); the instance caps what a
-// client may ask for.
-type RequestConfig struct {
-	// MaxTTL bounds the TTL a client may ask for (default 30 days, hard max
-	// 30 days). SEALBOX_REQUEST_MAX_TTL.
-	MaxTTL time.Duration
-}
-
 // BlobConfig holds the blob store settings (§6.2), loaded from env vars.
 type BlobConfig struct {
 	// Backend is the blob store backend: "fs" or "s3".
@@ -178,18 +137,31 @@ type Config struct {
 	// (default false). The in-memory store loses data on restart, so it is a
 	// development and test switch only.
 	Dev bool
-	// Secret holds the secret limits (§9). Always populated with defaults.
-	Secret SecretConfig
-	// Request holds the request-a-secret settings (§4.3). Always populated
-	// with defaults.
-	Request RequestConfig
+	// Secret holds the secret limits (§9), from SEALBOX_MAX_TEXT_BYTES,
+	// SEALBOX_DEFAULT_VIEWS, SEALBOX_MAX_VIEWS, SEALBOX_DEFAULT_EXPIRY,
+	// SEALBOX_MAX_EXPIRY, SEALBOX_MAX_FAILED_ATTEMPTS, SEALBOX_MAX_FILE_BYTES,
+	// SEALBOX_MAX_UPLOAD_BYTES and SEALBOX_MAX_FILES. Always populated with
+	// defaults.
+	Secret secret.Config
+	// Request holds the request-a-secret settings (§4.3), from
+	// SEALBOX_REQUEST_MAX_TTL plus the text and file limits of Secret, which
+	// bound both flows. Always populated with defaults.
+	Request secret.RequestConfig
 	// Auth holds the optional "login to create" settings. AuthMode is "off"
 	// unless SEALBOX_AUTH says otherwise.
 	Auth AuthConfig
-	// RateLimit holds the request limits (§9). Always populated with defaults.
-	RateLimit RateLimitConfig
-	// Networks holds the optional creation allow-list and rate-limit
-	// exemption lists (§9). Empty lists mean "no restriction".
+	// RateLimit holds the request limits (§9), from SEALBOX_CREATE_PER_IP,
+	// SEALBOX_PENDING_PER_IP, SEALBOX_READ_PER_MINUTE,
+	// SEALBOX_FAILED_READS_PER_MINUTE, SEALBOX_FAILED_READS_PER_ID_PER_MINUTE,
+	// SEALBOX_META_PER_MINUTE and SEALBOX_TRUSTED_PROXIES. Always populated
+	// with defaults.
+	RateLimit secret.RateLimitConfig
+	// RateLimitMaxKeys bounds the in-memory rate limiter's key count, from
+	// SEALBOX_RATELIMIT_MAX_KEYS (default 100000).
+	RateLimitMaxKeys int
+	// Networks holds the optional creation allow-list (§9). An empty list
+	// means "no restriction"; the rate-limit exemption list lives in
+	// RateLimit.
 	Networks NetworksConfig
 	// Blob holds the blob store settings (§6.2). Always populated with defaults.
 	Blob BlobConfig
@@ -254,23 +226,6 @@ type NetworksConfig struct {
 	// request, from SEALBOX_CREATE_ALLOWED_CIDRS. Empty (the default) allows
 	// every client. Reading, responding and managing are never restricted.
 	CreateAllowed []netip.Prefix
-	// RateLimitExempt lists the networks that skip the per-IP creation and
-	// read rate limits, from SEALBOX_RATELIMIT_EXEMPT_CIDRS. The failed-attempt
-	// counters still apply: guessing stays bounded for everyone.
-	RateLimitExempt []netip.Prefix
-}
-
-// RateLimitConfig holds the §9 request limits. Each value is validated
-// against [1, hard max] at startup.
-type RateLimitConfig struct {
-	CreatePerIP               int            // SEALBOX_CREATE_PER_IP, per hour (default 30, max 1000)
-	PendingPerIP              int            // SEALBOX_PENDING_PER_IP, concurrent (default 5, max 100)
-	ReadPerMinute             int            // SEALBOX_READ_PER_MINUTE, per token and IP (default 10, max 1000)
-	FailedReadsPerMinute      int            // SEALBOX_FAILED_READS_PER_MINUTE, per (id, IP) (default 5, max 100)
-	FailedReadsPerIDPerMinute int            // SEALBOX_FAILED_READS_PER_ID_PER_MINUTE, per id (default 10× FailedReadsPerMinute, max 1000)
-	MetaPerMinute             int            // SEALBOX_META_PER_MINUTE, per IP (default 60, max 10000)
-	MaxKeys                   int            // SEALBOX_RATELIMIT_MAX_KEYS, in-memory cap (default 100000)
-	TrustedProxies            []netip.Prefix // SEALBOX_TRUSTED_PROXIES, CIDRs allowed to set X-Forwarded-For
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
@@ -279,7 +234,7 @@ type RateLimitConfig struct {
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second}
 	// §9 defaults: one view out of at most 100, 24 h out of at most 7 days.
-	cfg.Secret = SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10}
+	cfg.Secret = secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10}
 	cfg.Auth = AuthConfig{AuthMode: "off", OIDCScopes: DefaultOIDCScopes, SessionTTL: DefaultSessionTTL, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"}
 
 	if v := getenv("SEALBOX_ADDR"); v != "" {
@@ -362,11 +317,12 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000}
-	if err := loadRateLimits(getenv, &cfg.RateLimit); err != nil {
+	cfg.RateLimit = secret.RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60}
+	cfg.RateLimitMaxKeys = 100_000
+	if err := loadRateLimits(getenv, &cfg.RateLimit, &cfg.RateLimitMaxKeys); err != nil {
 		return Config{}, err
 	}
-	if err := loadNetworks(getenv, &cfg.Networks); err != nil {
+	if err := loadNetworks(getenv, &cfg.Networks, &cfg.RateLimit); err != nil {
 		return Config{}, err
 	}
 	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
@@ -375,7 +331,15 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
-	cfg.Request = RequestConfig{MaxTTL: store.MaxExpiry}
+	// The request-a-secret flow reuses the §9 text and file limits of the
+	// secret flow: one env var bounds both.
+	cfg.Request = secret.RequestConfig{
+		MaxTextBytes:   cfg.Secret.MaxTextBytes,
+		MaxTTL:         store.MaxExpiry,
+		MaxFileBytes:   cfg.Secret.MaxFileBytes,
+		MaxUploadBytes: cfg.Secret.MaxUploadBytes,
+		MaxFiles:       cfg.Secret.MaxFiles,
+	}
 	if err := loadRequestConfig(getenv, &cfg.Request); err != nil {
 		return Config{}, err
 	}
@@ -513,7 +477,7 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
 
 // loadSecretLimits reads the §9 secret-limit env vars and validates each one
 // to [1, hard max] (0 is allowed for MaxFailedAttempts, which means "off").
-func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
+func loadSecretLimits(getenv func(string) string, sc *secret.Config) error {
 	type limit struct {
 		name string
 		min  int
@@ -611,7 +575,7 @@ func loadSecretLimits(getenv func(string) string, sc *SecretConfig) error {
 // loadRequestConfig reads the request-a-secret env vars (§4.3).
 // SEALBOX_REQUEST_MAX_TTL is a Go duration in [1s, 30d] and may not be below
 // the fixed 7-day default request TTL.
-func loadRequestConfig(getenv func(string) string, rc *RequestConfig) error {
+func loadRequestConfig(getenv func(string) string, rc *secret.RequestConfig) error {
 	if v := getenv("SEALBOX_REQUEST_MAX_TTL"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil {
@@ -630,7 +594,7 @@ func loadRequestConfig(getenv func(string) string, rc *RequestConfig) error {
 
 // validateSecretConfig enforces DEFAULT ≤ MAX for views and expiry so the
 // user cannot misconfigure the system at startup.
-func validateSecretConfig(sc SecretConfig) error {
+func validateSecretConfig(sc secret.Config) error {
 	if sc.DefaultViews > sc.MaxViews {
 		return fmt.Errorf("SEALBOX_DEFAULT_VIEWS (%d) must not exceed SEALBOX_MAX_VIEWS (%d)", sc.DefaultViews, sc.MaxViews)
 	}
@@ -826,7 +790,7 @@ func validateAuthConfig(ac AuthConfig) error {
 }
 
 // loadRateLimits reads the §9 request limits.
-func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
+func loadRateLimits(getenv func(string) string, rl *secret.RateLimitConfig, maxKeys *int) error {
 	limits := []struct {
 		name     string
 		min, max int
@@ -838,7 +802,7 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 		{"SEALBOX_FAILED_READS_PER_MINUTE", 1, 100, &rl.FailedReadsPerMinute},
 		{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE", 1, 1000, &rl.FailedReadsPerIDPerMinute},
 		{"SEALBOX_META_PER_MINUTE", 1, 10000, &rl.MetaPerMinute},
-		{"SEALBOX_RATELIMIT_MAX_KEYS", 1000, 10_000_000, &rl.MaxKeys},
+		{"SEALBOX_RATELIMIT_MAX_KEYS", 1000, 10_000_000, maxKeys},
 	}
 	for _, l := range limits {
 		v := getenv(l.name)
@@ -875,7 +839,7 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 // parsed exactly like SEALBOX_TRUSTED_PROXIES; an invalid entry is a startup
 // error so a typo never silently opens or narrows a rule. Empty disables the
 // rule.
-func loadNetworks(getenv func(string) string, nc *NetworksConfig) error {
+func loadNetworks(getenv func(string) string, nc *NetworksConfig, rl *secret.RateLimitConfig) error {
 	allowed, err := ratelimit.ParsePrefixes(getenv("SEALBOX_CREATE_ALLOWED_CIDRS"))
 	if err != nil {
 		return fmt.Errorf("SEALBOX_CREATE_ALLOWED_CIDRS: %w", err)
@@ -886,7 +850,7 @@ func loadNetworks(getenv func(string) string, nc *NetworksConfig) error {
 	if err != nil {
 		return fmt.Errorf("SEALBOX_RATELIMIT_EXEMPT_CIDRS: %w", err)
 	}
-	nc.RateLimitExempt = exempt
+	rl.RateLimitExempt = exempt
 	return nil
 }
 

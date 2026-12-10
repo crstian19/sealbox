@@ -25,7 +25,6 @@ import (
 	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
-	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
@@ -111,18 +110,6 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		readyFn = func(context.Context) error { return nil }
 	}
 
-	secCfg := secret.Config{
-		MaxTextBytes:      cfg.Secret.MaxTextBytes,
-		DefaultViews:      cfg.Secret.DefaultViews,
-		MaxViews:          cfg.Secret.MaxViews,
-		DefaultExpiry:     cfg.Secret.DefaultExpiry,
-		MaxExpiry:         cfg.Secret.MaxExpiry,
-		MaxFailedAttempts: cfg.Secret.MaxFailedAttempts,
-		MaxFileBytes:      cfg.Secret.MaxFileBytes,
-		MaxUploadBytes:    cfg.Secret.MaxUploadBytes,
-		MaxFiles:          cfg.Secret.MaxFiles,
-	}
-
 	// One store serves the API and the janitor: the janitor deletes every blob
 	// whose secret this store does not know, so they must never differ.
 	st := store.NewMemory(realClock{})
@@ -132,32 +119,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		reqStore = valkeystore.NewRequests(vkClient, realClock{})
 	}
 
-	// Request-a-secret limits (§4.3, §9). The response cap is derived from
-	// the secret text limit: the padded worst-case text payload plus the
-	// X-Wing encapsulation, nonce and tag.
-	reqCfg := secret.RequestConfig{
-		MaxTextBytes: cfg.Secret.MaxTextBytes,
-		MaxTTL:       cfg.Request.MaxTTL,
-		// Response files reuse the §9 file limits of secrets: the same
-		// variables bound both flows.
-		MaxFileBytes:   cfg.Secret.MaxFileBytes,
-		MaxUploadBytes: cfg.Secret.MaxUploadBytes,
-		MaxFiles:       cfg.Secret.MaxFiles,
-	}
-
 	// Request limits (§9). In memory for now: each replica counts on its
 	// own, so the effective limit grows with the replica count.
-	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
-	rlCfg := secret.RateLimitConfig{
-		CreatePerIP:               cfg.RateLimit.CreatePerIP,
-		PendingPerIP:              cfg.RateLimit.PendingPerIP,
-		ReadPerMinute:             cfg.RateLimit.ReadPerMinute,
-		FailedReadsPerMinute:      cfg.RateLimit.FailedReadsPerMinute,
-		FailedReadsPerIDPerMinute: cfg.RateLimit.FailedReadsPerIDPerMinute,
-		MetaPerMinute:             cfg.RateLimit.MetaPerMinute,
-		TrustedProxies:            cfg.RateLimit.TrustedProxies,
-		RateLimitExempt:           cfg.Networks.RateLimitExempt,
-	}
+	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimitMaxKeys)
 
 	// Blob store (§6.2): use the configured backend.
 	var blobStore blob.Store
@@ -215,13 +179,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		Logger:          logger,
 		SPA:             web.Handler(),
 		Store:           st,
-		SecretConfig:    &secCfg,
+		SecretConfig:    &cfg.Secret,
 		RequestStore:    reqStore,
-		RequestConfig:   &reqCfg,
+		RequestConfig:   &cfg.Request,
 		Brand:           cfg.Brand,
 		Ready:           readyFn,
 		RateLimiter:     rl,
-		RateLimitConfig: rlCfg,
+		RateLimitConfig: cfg.RateLimit,
 		BlobStore:       blobStore,
 		Auth:            authCfg,
 		CreateAllowed:   cfg.Networks.CreateAllowed,
