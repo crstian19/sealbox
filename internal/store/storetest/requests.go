@@ -452,10 +452,10 @@ func completeFileResponse(t *testing.T, s store.RequestStore, rec requestRec, fi
 // RunRequestsFiles executes the generated request state machine and the
 // file-response conformance cases (first write wins with files, uploads,
 // grants and expiry) against a fresh RequestStore.
-func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore, opts ...Option) {
+func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore) {
 	t.Helper()
 
-	runRequestStateMachine(t, newStore, opts...)
+	runRequestStateMachine(t, newStore)
 
 	t.Run("file response: declare, upload, complete, read with grants", func(t *testing.T) {
 		s, clk := setupRequests(t, newStore)
