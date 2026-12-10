@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"crypto/sha256"
@@ -161,7 +162,7 @@ func (s *reqMemStore) CompleteRequest(ctx context.Context, id ID, creatorToken [
 	}
 	copy(rec.respondHash[:], c.RespondHash)
 	copy(rec.readHash[:], c.ReadHash)
-	rec.pk = clone(c.PK)
+	rec.pk = bytes.Clone(c.PK)
 	rec.state = RequestStateOpen
 	rec.expiresAt = now.Add(c.TTL)
 	heap.Push(&s.expHeap, reqExpEntry{deadline: rec.expiresAt, kind: reqExpRecord, key: rec.id})
@@ -187,7 +188,7 @@ func (s *reqMemStore) RequestKey(ctx context.Context, id ID, respondToken []byte
 	if !hashEq(respondToken, rec.respondHash) {
 		return nil, ErrNotFound
 	}
-	return clone(rec.pk), nil
+	return bytes.Clone(rec.pk), nil
 }
 
 // Respond stores a text-only response and turns the record answered (§4.3).
@@ -216,7 +217,7 @@ func (s *reqMemStore) Respond(ctx context.Context, id ID, respondToken []byte, e
 	if !hashEq(respondToken, rec.respondHash) {
 		return ErrNotFound
 	}
-	rec.envelope = clone(envelope)
+	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
 	return nil
 }
@@ -256,7 +257,7 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 	}
 	declared := make([]memFile, len(files))
 	for i, f := range files {
-		declared[i] = memFile{fileID: clone(f.FileID), paddedSize: f.PaddedSize}
+		declared[i] = memFile{fileID: bytes.Clone(f.FileID), paddedSize: f.PaddedSize}
 	}
 	rec.state = RequestStateResponding
 	rec.uploadHash = sha256.Sum256(upload)
@@ -295,7 +296,7 @@ func (s *reqMemStore) ResponseMeta(ctx context.Context, id ID, readToken []byte)
 	if len(rec.files) > 0 {
 		meta.Files = make([]MetaFile, len(rec.files))
 		for i, f := range rec.files {
-			meta.Files[i] = MetaFile{FileID: clone(f.fileID), PaddedSize: f.paddedSize}
+			meta.Files[i] = MetaFile{FileID: bytes.Clone(f.fileID), PaddedSize: f.paddedSize}
 		}
 	}
 	return meta, nil
@@ -384,7 +385,7 @@ func (s *reqMemStore) CompleteResponse(ctx context.Context, id ID, uploadToken [
 	if !allRequestFilesUploaded(rec.files) {
 		return ErrNotFound
 	}
-	rec.envelope = clone(envelope)
+	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
 	// The upload token dies with the reservation: only its hash remains and
 	// the answered state rejects it everywhere (§4.3).
@@ -428,15 +429,15 @@ func (s *reqMemStore) ReadResponse(ctx context.Context, id ID, readToken []byte)
 	for _, f := range rec.files {
 		raw := randomBytes(TokenSize)
 		h := sha256.Sum256(raw)
-		s.grants[h] = &reqMemGrant{id: rec.id, fileID: clone(f.fileID), expiresAt: grantExpiry}
+		s.grants[h] = &reqMemGrant{id: rec.id, fileID: bytes.Clone(f.fileID), expiresAt: grantExpiry}
 		heap.Push(&s.expHeap, reqExpEntry{deadline: grantExpiry, kind: reqExpGrant, key: rec.id, hash: h})
 		grants = append(grants, FileGrant{
-			FileID: clone(f.fileID),
+			FileID: bytes.Clone(f.fileID),
 			Grant:  Grant{Token: raw, ExpiresAt: grantExpiry},
 		})
 	}
 
-	env := clone(rec.envelope)
+	env := bytes.Clone(rec.envelope)
 	delete(s.reqs, rec.id)
 	if len(rec.files) > 0 {
 		s.tombstones[rec.id] = grantExpiry

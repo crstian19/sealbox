@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"crypto/rand"
@@ -180,7 +181,7 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 	files := make([]memFile, len(r.Files))
 	var declared uint64
 	for i, f := range r.Files {
-		files[i] = memFile{fileID: clone(f.FileID), paddedSize: f.PaddedSize}
+		files[i] = memFile{fileID: bytes.Clone(f.FileID), paddedSize: f.PaddedSize}
 		declared += f.PaddedSize
 	}
 
@@ -213,7 +214,7 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 	heap.Push(s.expHeap, expEntry{deadline: rec.pendingUntil, kind: expRecord, key: idStr})
 	// No receipt yet: a reservation that expires while pending leaves no
 	// receipt (§3.7). The receipt starts when the secret becomes ready.
-	return Reserved{ID: ID(id), CreatorToken: creator, ManageToken: manage, Srv: clone(srv)}, nil
+	return Reserved{ID: ID(id), CreatorToken: creator, ManageToken: manage, Srv: bytes.Clone(srv)}, nil
 }
 
 // Complete stores the token hashes, metadata and envelope while pending and
@@ -275,13 +276,13 @@ func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 		rec.kdf = nil
 	} else {
 		kdfCopy := *c.KDF
-		kdfCopy.Salt = clone(c.KDF.Salt)
+		kdfCopy.Salt = bytes.Clone(c.KDF.Salt)
 		rec.kdf = &kdfCopy
 	}
 	s.bytesInUse -= rec.bytes
 	rec.bytes = uint64(len(c.Envelope))
 	s.bytesInUse += rec.bytes
-	rec.envelope = clone(c.Envelope)
+	rec.envelope = bytes.Clone(c.Envelope)
 	rec.completed = true
 	// Ready requires both completed and all files uploaded (§3.1).
 	// Files are built from rec.files by Meta(), never from client input.
@@ -354,7 +355,7 @@ func (s *MemStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 			MemoryKiB: rec.kdf.MemoryKiB,
 			Time:      rec.kdf.Time,
 			Threads:   rec.kdf.Threads,
-			Salt:      clone(rec.kdf.Salt),
+			Salt:      bytes.Clone(rec.kdf.Salt),
 		}
 	}
 	meta := Meta{
@@ -366,7 +367,7 @@ func (s *MemStore) Meta(ctx context.Context, id ID, lookupToken []byte) (Meta, e
 		meta.Files = make([]MetaFile, len(rec.files))
 		for i, f := range rec.files {
 			meta.Files[i] = MetaFile{
-				FileID:     clone(f.fileID),
+				FileID:     bytes.Clone(f.fileID),
 				PaddedSize: f.paddedSize,
 			}
 		}
@@ -415,7 +416,7 @@ func (s *MemStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 	for _, f := range rec.files {
 		g := s.newGrant(grantFile, rec.id, f.fileID, nil, nil, grantExpiry)
 		fileGrants = append(fileGrants, FileGrant{
-			FileID: clone(f.fileID),
+			FileID: bytes.Clone(f.fileID),
 			Grant:  Grant{Token: g.raw, ExpiresAt: grantExpiry},
 		})
 	}
@@ -427,8 +428,8 @@ func (s *MemStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 	s.updateReceiptRead(rec, now)
 
 	result := ReadResult{
-		Envelope:      clone(rec.envelope),
-		Srv:           clone(rec.srv),
+		Envelope:      bytes.Clone(rec.envelope),
+		Srv:           bytes.Clone(rec.srv),
 		EnvelopeGrant: Grant{Token: envGrant.raw, ExpiresAt: grantExpiry},
 		ViewsLeft:     rec.views,
 		FileGrants:    fileGrants,
@@ -461,7 +462,7 @@ func (s *MemStore) Envelope(ctx context.Context, id ID, grant []byte) (EnvelopeR
 	if g == nil || g.kind != grantEnvelope || g.id != key || !g.expiresAt.After(now) {
 		return EnvelopeResult{}, ErrNotFound
 	}
-	return EnvelopeResult{Envelope: clone(g.envelope), Srv: clone(g.srv)}, nil
+	return EnvelopeResult{Envelope: bytes.Clone(g.envelope), Srv: bytes.Clone(g.srv)}, nil
 }
 
 // Status returns the receipt (§3.7). It never returns the envelope, srv or
@@ -793,9 +794,9 @@ func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 	s.grants[h] = &memGrant{
 		kind:      kind,
 		id:        id,
-		fileID:    clone(fileID),
-		envelope:  clone(envelope),
-		srv:       clone(srv),
+		fileID:    bytes.Clone(fileID),
+		envelope:  bytes.Clone(envelope),
+		srv:       bytes.Clone(srv),
 		expiresAt: expiry,
 	}
 	// Register in the per-secret index (§6.1 sb:{<id>}:gi).
@@ -804,7 +805,7 @@ func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 	}
 	s.grantsByID[id][h] = struct{}{}
 	heap.Push(s.expHeap, expEntry{deadline: expiry, kind: expGrant, key: id, hash: h})
-	return &storedGrant{raw: raw, kind: kind, fileID: clone(fileID), envelope: clone(envelope), srv: clone(srv), expiresAt: expiry}
+	return &storedGrant{raw: raw, kind: kind, fileID: bytes.Clone(fileID), envelope: bytes.Clone(envelope), srv: bytes.Clone(srv), expiresAt: expiry}
 }
 
 type storedGrant struct {
@@ -836,13 +837,4 @@ func hashEq(token []byte, stored [sha256.Size]byte) bool {
 
 func equalBytes(a, b []byte) bool {
 	return subtle.ConstantTimeCompare(a, b) == 1
-}
-
-func clone(b []byte) []byte {
-	if b == nil {
-		return nil
-	}
-	out := make([]byte, len(b))
-	copy(out, b)
-	return out
 }

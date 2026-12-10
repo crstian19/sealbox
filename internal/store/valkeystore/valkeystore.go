@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,19 +46,9 @@ func fileGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:g:" + grantHash
 }
 
-func hashHex(h [sha256.Size]byte) string { return hexEncode(h[:]) }
+func hashHex(h [sha256.Size]byte) string { return hex.EncodeToString(h[:]) }
 
 func hashToken(b []byte) [sha256.Size]byte { return sha256.Sum256(b) }
-
-func hexEncode(b []byte) string {
-	const hexDigits = "0123456789abcdef"
-	out := make([]byte, len(b)*2)
-	for i, v := range b {
-		out[i*2] = hexDigits[v>>4]
-		out[i*2+1] = hexDigits[v&0xf]
-	}
-	return string(out)
-}
 
 // ─── helpers ─────────────────────────────────────────────────────────────
 
@@ -225,8 +216,8 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
-		hexEncode(c.LookupHash),
-		hexEncode(c.ReadHash),
+		hex.EncodeToString(c.LookupHash),
+		hex.EncodeToString(c.ReadHash),
 		kdfJSON(c.KDF),
 		base64.RawURLEncoding.EncodeToString(c.Envelope),
 	}
