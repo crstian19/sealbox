@@ -75,7 +75,6 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"healthz", "/healthz", http.StatusOK, "ok"},
 		{"readyz", "/readyz", http.StatusOK, "ok"},
-		{"api ping", "/api/ping", http.StatusOK, `"message":"pong"`},
 		{"openapi document", "/api/openapi.json", http.StatusOK, `"openapi"`},
 		{"unknown api path is a json 404", "/api/nope", http.StatusNotFound, `"title":"Not Found"`},
 		{"root goes to the spa", "/", http.StatusOK, "spa"},
@@ -105,7 +104,7 @@ func TestMethods(t *testing.T) {
 		wantStatus int
 	}{
 		{"post to healthz is 405", http.MethodPost, "/healthz", http.StatusMethodNotAllowed},
-		{"put to api ping is 405", http.MethodPut, "/api/ping", http.StatusMethodNotAllowed},
+		{"put to the openapi document is 405", http.MethodPut, "/api/openapi.json", http.StatusMethodNotAllowed},
 		{"head root is the shell", http.MethodHead, "/", http.StatusOK},
 	}
 	for _, tt := range tests {
@@ -126,7 +125,7 @@ func TestSecurityHeaders(t *testing.T) {
 		path        string
 		wantNoStore bool
 	}{
-		{"/api/ping", true},
+		{"/api/openapi.json", true},
 		{"/api/nope", true},
 		{"/healthz", false},
 		{"/s/abc", false}, // the SPA handler sets its own caching
@@ -157,7 +156,7 @@ func TestSecurityHeaders(t *testing.T) {
 func TestRequestLogUsesRoutePattern(t *testing.T) {
 	h, logs := newTestHandler(t)
 	get(t, h, "/s/c2VjcmV0LWlk")
-	get(t, h, "/api/ping")
+	get(t, h, "/api/openapi.json")
 
 	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
 	routes := make([]string, 0, len(lines))
@@ -173,7 +172,7 @@ func TestRequestLogUsesRoutePattern(t *testing.T) {
 		}
 		routes = append(routes, entry.Route)
 	}
-	want := []string{"spa", "/api/ping"}
+	want := []string{"spa", "/api/openapi.json"}
 	if diff := cmp.Diff(routes, want); diff != "" {
 		t.Errorf("logged routes diff (-got +want):\n%s", diff)
 	}

@@ -204,7 +204,6 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		}
 
 		apiHuma := humachi.New(api, hc)
-		registerAPI(apiHuma)
 
 		if st != nil && secCfg != nil {
 			// The handlers own their auditor: the copy keeps the caller's
@@ -273,20 +272,6 @@ func NewHTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Serve
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
-}
-
-type pingOutput struct {
-	Body struct {
-		Message string `json:"message" example:"pong"`
-	}
-}
-
-func registerAPI(api huma.API) {
-	huma.Get(api, "/ping", func(context.Context, *struct{}) (*pingOutput, error) {
-		out := &pingOutput{}
-		out.Body.Message = "pong"
-		return out, nil
-	})
 }
 
 func ok(w http.ResponseWriter, _ *http.Request) {
