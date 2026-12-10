@@ -166,12 +166,7 @@ func OpenWithRoot(m, requestID, envelope []byte) (payload, root []byte, err erro
 	if err != nil {
 		return nil, nil, ErrInvalidEnvelope
 	}
-	pk := keys.PrivateKey.PublicKey().Bytes()
-	hpk := hashPK(pk)
-	info := make([]byte, 0, len(AADPrefix)+IDSize+HPKSize)
-	info = append(info, AADPrefix...)
-	info = append(info, requestID...)
-	info = append(info, hpk[:]...)
+	info := requestInfo(requestID, keys.PublicKey)
 
 	enc := envelope[2 : 2+EncSize]
 	nonce := envelope[2+EncSize : 2+EncSize+NonceSize]

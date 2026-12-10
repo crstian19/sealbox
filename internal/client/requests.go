@@ -51,8 +51,8 @@ func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult,
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("derive the request keys: %w", err)
 	}
-	readHash := suite2.TokenHash(keys.ReadToken)
-	respondHash := suite2.TokenHash(keys.RespondToken)
+	readHash := suite1.TokenHash(keys.ReadToken)
+	respondHash := suite1.TokenHash(keys.RespondToken)
 	if err := c.completeRequest(ctx, res.ID, creatorToken, completeRequestBody{
 		PK:          b64u(keys.PublicKey),
 		ReadHash:    b64u(readHash[:]),
