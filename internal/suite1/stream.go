@@ -58,10 +58,6 @@ var ErrStreamAuth = errors.New("suite1: stream chunk failed authentication")
 // malformed (§3.4). It is ErrInvalidPadding, kept distinct for readability.
 var ErrStreamBadPadding = ErrInvalidPadding
 
-// ErrStreamBadResume is returned when a resumed read asks for a chunk index
-// outside the stream implied by the declared size (§3.6).
-var ErrStreamBadResume = errors.New("suite1: resume chunk out of range")
-
 // BlobSize returns the size of the blob that stores a file of fileLen
 // plaintext bytes: 16 (file nonce) + padded_len + 16 × chunks, where chunks is
 // the number of 2^20-byte chunks the padded length produces (§3.6).
@@ -75,21 +71,6 @@ func BlobSize(fileLen int64) (int64, error) {
 	}
 	chunks := int64((padded + int(ChunkSize) - 1) / int(ChunkSize))
 	return fileNonceSize + int64(padded) + TagSize*chunks, nil
-}
-
-// ChunkOffset returns the blob offset at which chunk k starts (§3.6). Chunk k
-// occupies ChunkSize + TagSize bytes: the ciphertext plus the GCM tag. The
-// returned offset is the resume point of a Range request for chunk k. It
-// rejects a negative index and an index whose offset would overflow int64.
-func ChunkOffset(k int64) (int64, error) {
-	if k < 0 {
-		return 0, errors.New("suite1: negative chunk index")
-	}
-	off := fileNonceSize + k*(ChunkSize+TagSize)
-	if off < fileNonceSize { // overflow
-		return 0, errors.New("suite1: chunk offset overflow")
-	}
-	return off, nil
 }
 
 // chunkCount returns the number of chunks the padded length of fileLen
@@ -423,71 +404,6 @@ func NewStreamDecryptor(p StreamParams, fileLen int64, r io.Reader) (io.Reader, 
 	}, nil
 }
 
-// NewFileDecryptorAt returns an io.Reader that decrypts a resumed STREAM read
-// (§3.6): the blob starts at ChunkOffset(firstChunk) and carries no file
-// nonce header, because the caller resumes the download with HTTP Range. The
-// caller already has the file nonce from the start of the blob, so it passes
-// it here, along with the original file length so the padding can be
-// validated (§3.4) and the chunk index is derived from the actual position,
-// not from firstChunk*ChunkSize. The same untrusted-until-EOF
-// and sticky-error rules apply.
-func NewFileDecryptorAt(root, srv, secretID, fileID, fileNonce []byte, fileLen int64, firstChunk int64, r io.Reader) (io.Reader, error) {
-	p, err := suite1Params(root, srv, secretID, fileID)
-	if err != nil {
-		return nil, err
-	}
-	return NewStreamDecryptorAt(p, fileNonce, fileLen, firstChunk, r)
-}
-
-// NewStreamDecryptorAt returns an io.Reader that decrypts a resumed STREAM
-// read (§3.6): the blob starts at ChunkOffset(firstChunk) and carries no file
-// nonce header, because the caller resumes the download with HTTP Range. The
-// caller passes the file nonce it already has, the original file length so the
-// padding can be validated (§3.4) and the chunk index at which the resume
-// starts. The untrusted-until-EOF and sticky-error rules apply.
-func NewStreamDecryptorAt(p StreamParams, fileNonce []byte, fileLen int64, firstChunk int64, r io.Reader) (io.Reader, error) {
-	if err := p.validate(); err != nil {
-		return nil, err
-	}
-	if len(fileNonce) != fileNonceSize {
-		return nil, ErrInvalidLength
-	}
-	if fileLen < 0 || fileLen > maxPayloadLen {
-		return nil, errors.New("suite1: file length out of range")
-	}
-	if firstChunk < 0 {
-		return nil, ErrStreamBadResume
-	}
-	paddedLen, err := PaddedLen(int(fileLen))
-	if err != nil {
-		return nil, err
-	}
-	cc, err := chunkCount(fileLen, chunkSize)
-	if err != nil {
-		return nil, err
-	}
-	if firstChunk >= cc {
-		return nil, ErrStreamBadResume
-	}
-	nonce := make([]byte, fileNonceSize)
-	copy(nonce, fileNonce)
-	return &fileDecryptor{
-		r:          r,
-		params:     p,
-		fileNonce:  nonce,
-		fileLen:    fileLen,
-		paddedLen:  int64(paddedLen),
-		chunkCount: cc,
-		firstChunk: firstChunk,
-		size:       chunkSize,
-		br:         bufio.NewReader(r),
-		started:    true,
-		offset:     firstChunk * chunkSize,
-		index:      uint64(firstChunk), //nolint:gosec // firstChunk validated >= 0 and < chunkCount
-		ctBuf:      make([]byte, 0, chunkSize+TagSize),
-	}, nil
-}
-
 // fileDecryptor decrypts a STREAM blob chunk by chunk. It releases the
 // plaintext of chunk j only after chunk j verifies (§3.6), enforces the
 // structural rules (a full last chunk, no data after it, strict padding), and
@@ -501,9 +417,7 @@ type fileDecryptor struct {
 	fileLen    int64
 	paddedLen  int64
 	chunkCount int64
-	firstChunk int64
 	size       int64 // chunk size in use (chunkSize hook)
-	started    bool
 
 	gcm   cipher.AEAD
 	aad   []byte
@@ -594,24 +508,19 @@ func (d *fileDecryptor) fail(err error) {
 	d.plainP, d.plainN = 0, 0
 }
 
-// ensureKey reads the 16-byte header (unless the caller resumed mid-blob) and
-// derives the file key and AAD.
+// ensureKey reads the 16-byte blob header and derives the file key and AAD.
 func (d *fileDecryptor) ensureKey() error {
 	if d.gcm != nil {
 		return nil
 	}
-	// Derive the file key. If the caller resumed mid-blob, the nonce was
-	// provided; otherwise read the 16-byte header (§3.6).
-	if d.fileNonce == nil {
-		nonce := make([]byte, fileNonceSize)
-		if _, err := io.ReadFull(d.r, nonce); err != nil {
-			if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-				return ErrStreamTooShort
-			}
-			return err
+	nonce := make([]byte, fileNonceSize)
+	if _, err := io.ReadFull(d.r, nonce); err != nil {
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			return ErrStreamTooShort
 		}
-		d.fileNonce = nonce
+		return err
 	}
+	d.fileNonce = nonce
 	key, err := d.params.FileKey(d.fileNonce)
 	if err != nil {
 		return err
@@ -625,7 +534,6 @@ func (d *fileDecryptor) ensureKey() error {
 	if err != nil {
 		return fmt.Errorf("suite1: gcm: %w", err)
 	}
-	d.started = true
 	if d.ctBuf == nil {
 		d.ctBuf = make([]byte, 0, d.size+TagSize)
 	}
