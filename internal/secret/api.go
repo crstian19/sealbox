@@ -34,10 +34,6 @@ import (
 // token and grant (§5): never in the URL, never in the body.
 const authHeader = "Sealbox"
 
-// ctxKeyRequest is the context key under which the middleware stores the
-// *http.Request so handlers can read the Authorization header.
-type ctxKeyRequest struct{}
-
 // Config holds the secret limits the endpoints enforce (§9).
 type Config struct {
 	// MaxTextBytes bounds the decoded envelope size (§9).
@@ -87,8 +83,7 @@ type RateLimitConfig struct {
 }
 
 // Register adds every text-secret endpoint to api, backed by st. Call it
-// after the huma API is built; the chi middleware that stores the request in
-// the context is installed by the caller (server.New).
+// after the huma API is built; the caller installs WithClientIP (server.New).
 func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
 	h := &handler{st: st, bs: bs, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
@@ -136,24 +131,14 @@ const (
 
 // MountFileRoutes registers the raw file upload/download routes on the chi
 // router. It must be called after Register and after the /api middleware
-// (WithRequest, WithClientIP) is installed, so the routes inherit no-store,
-// request-id and the uniform 404. The transfer deadlines follow §9.
+// (WithClientIP) is installed, so the routes inherit no-store, request-id and
+// the uniform 404. The transfer deadlines follow §9.
 func MountFileRoutes(api chi.Router, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
 	cfg.TransferTimeout = cmp.Or(cfg.TransferTimeout, defaultTransferTimeout)
 	cfg.FirstByteTimeout = cmp.Or(cfg.FirstByteTimeout, defaultFirstByteTimeout)
 	h := &handler{st: st, bs: bs, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	api.Put("/secrets/{id}/files/{file_id}", h.Upload)
 	api.Get("/secrets/{id}/files/{file_id}", h.Download)
-}
-
-// WithRequest is a chi middleware that stores the *http.Request in the
-// context under ctxKeyRequest so handlers can read the Authorization header.
-// It must run before the huma router.
-func WithRequest(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), ctxKeyRequest{}, r)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
 }
 
 // ctxKeyIP carries the client IP resolved by WithClientIP.
@@ -334,15 +319,24 @@ func parseToken(headerValue string) ([]byte, error) {
 	return tok, nil
 }
 
-// tokenFromRequest extracts the raw token from the Authorization header.
-// It returns store.ErrNotFound for a missing, malformed or wrong-length
-// header, so the caller can never tell the failure apart from an unknown id.
-func tokenFromRequest(r *http.Request) ([]byte, error) {
-	h := r.Header.Get("Authorization")
-	if h == "" {
+// tokenFromHeader decodes the Authorization header value of a token route
+// (§5). Every token input declares the field itself, with huma's
+// `header:"Authorization" required:"false"` tag: huma does not look inside
+// embedded structs for headers, and the header must never be required, because
+// a missing one is the uniform 404 and not a validation error. A missing,
+// malformed or wrong-length header is store.ErrNotFound, so the caller can
+// never tell the failure apart from an unknown id.
+func tokenFromHeader(value string) ([]byte, error) {
+	if value == "" {
 		return nil, store.ErrNotFound
 	}
-	return parseToken(h)
+	return parseToken(value)
+}
+
+// tokenFromRequest decodes the Authorization header of a raw route, which
+// writes its own response and so cannot use huma's header parameter.
+func tokenFromRequest(r *http.Request) ([]byte, error) {
+	return tokenFromHeader(r.Header.Get("Authorization"))
 }
 
 // storeError maps a store error to a huma status error. ErrInvalid becomes
@@ -371,14 +365,6 @@ func storeError(err error) error {
 	// logged: backend messages can quote keys, and keys carry secret ids.
 	slog.Error("store: unexpected failure", "error_type", fmt.Sprintf("%T", err))
 	return huma.Error503ServiceUnavailable("Service Unavailable")
-}
-
-// requestFromCtx retrieves the *http.Request stored by WithRequest.
-func requestFromCtx(ctx context.Context) *http.Request {
-	if v := ctx.Value(ctxKeyRequest{}); v != nil {
-		return v.(*http.Request)
-	}
-	return nil
 }
 
 // reserveBody is the optional JSON body of POST /api/secrets; a nil body
@@ -686,8 +672,9 @@ func (h *handler) limits(_ context.Context, _ *limitsInput) (*limitsOutput, erro
 
 // completeInput is the JSON body of PUT /api/secrets/{id}.
 type completeInput struct {
-	ID   string `path:"id"`
-	Body struct {
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
+	Body          struct {
 		LookupHash string    `json:"lookup_hash"`
 		ReadHash   string    `json:"read_hash"`
 		KDF        *kdfInput `json:"kdf,omitempty"`
@@ -709,11 +696,7 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 		return nil, storeError(err)
 	}
 
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -774,7 +757,8 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 
 // metaInput is the path input of GET /api/secrets/{id}/meta.
 type metaInput struct {
-	ID string `path:"id"`
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
 }
 
 // metaOutput is the JSON body of GET /api/secrets/{id}/meta.
@@ -812,11 +796,7 @@ func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) 
 		return nil, storeError(err)
 	}
 
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -853,7 +833,8 @@ func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) 
 
 // readInput is the path input of POST /api/secrets/{id}/read.
 type readInput struct {
-	ID string `path:"id"`
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
 }
 
 // readOutput is the JSON body of POST /api/secrets/{id}/read.
@@ -880,11 +861,7 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	if err != nil {
 		return nil, storeError(err)
 	}
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -936,7 +913,8 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 
 // envelopeInput is the path input of GET /api/secrets/{id}/envelope.
 type envelopeInput struct {
-	ID string `path:"id"`
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
 }
 
 // envelopeOutput is the JSON body of GET /api/secrets/{id}/envelope.
@@ -953,11 +931,7 @@ func (h *handler) envelope(ctx context.Context, in *envelopeInput) (*envelopeOut
 		return nil, storeError(err)
 	}
 
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -975,7 +949,8 @@ func (h *handler) envelope(ctx context.Context, in *envelopeInput) (*envelopeOut
 
 // statusInput is the path input of GET /api/secrets/{id}/status.
 type statusInput struct {
-	ID string `path:"id"`
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
 }
 
 // statusOutput is the JSON body of GET /api/secrets/{id}/status (§3.7 fields only).
@@ -1002,11 +977,7 @@ func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, e
 		return nil, storeError(err)
 	}
 
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -1033,7 +1004,8 @@ func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, e
 
 // burnInput is the path input of DELETE /api/secrets/{id}.
 type burnInput struct {
-	ID string `path:"id"`
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
 }
 
 func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
@@ -1042,11 +1014,7 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 		return nil, storeError(err)
 	}
 
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}

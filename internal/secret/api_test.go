@@ -59,7 +59,6 @@ func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Han
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -84,7 +83,6 @@ func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config)
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -1183,7 +1181,6 @@ func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, r
 	st := store.NewMemory(clk)
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
-		api.Use(WithRequest)
 		api.Use(WithClientIP(rlCfg.TrustedProxies))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
@@ -1387,7 +1384,6 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		api.Use(WithClientIP(nil))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"

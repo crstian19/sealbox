@@ -55,7 +55,6 @@ func testRequestServerStore(t *testing.T, clk *fakeClock, cfg RequestConfig, rl 
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		api.Use(WithClientIP(nil))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"

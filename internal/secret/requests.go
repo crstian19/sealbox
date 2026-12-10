@@ -107,8 +107,8 @@ func validRequestEnvelope(envelope []byte, maxBytes int) error {
 }
 
 // RegisterRequests adds the five /requests endpoints to api, backed by st.
-// Call it after the huma API is built; the caller installs the chi middleware
-// that stores the request in the context (server.New).
+// Call it after the huma API is built; the caller installs WithClientIP
+// (server.New).
 func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
 	h := &requestHandler{st: st, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	huma.Post(api, "/requests", h.reserve, func(o *huma.Operation) {
@@ -209,8 +209,9 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 
 // requestCompleteInput is the JSON body of PUT /api/requests/{id}.
 type requestCompleteInput struct {
-	ID   string `path:"id"`
-	Body struct {
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
+	Body          struct {
 		PK          string `json:"pk"`
 		ReadHash    string `json:"read_hash"`
 		RespondHash string `json:"respond_hash"`
@@ -224,11 +225,7 @@ func (h *requestHandler) complete(ctx context.Context, in *requestCompleteInput)
 	if err != nil {
 		return nil, storeError(err)
 	}
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
 		return nil, storeError(err)
 	}
@@ -279,9 +276,9 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 	if err != nil {
 		return nil, storeError(err)
 	}
-	tok, err := h.requestToken(ctx)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	// Senders (public link) and the requester (private link) fail into
@@ -303,8 +300,9 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 
 // requestRespondInput is the JSON body of PUT /api/requests/{id}/response.
 type requestRespondInput struct {
-	ID   string `path:"id"`
-	Body struct {
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
+	Body          struct {
 		Envelope string `json:"envelope"`
 	}
 }
@@ -315,9 +313,9 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 	if err != nil {
 		return nil, storeError(err)
 	}
-	tok, err := h.requestToken(ctx)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	envelope, err := b64u(in.Body.Envelope)
@@ -361,9 +359,9 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 	if err != nil {
 		return nil, storeError(err)
 	}
-	tok, err := h.requestToken(ctx)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 
 	// Per-(token, IP) read limit (§9), skipped for an exempt network, then the
@@ -405,25 +403,11 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 	return out, nil
 }
 
-// requestToken extracts the Authorization token for a request route. A
-// missing or malformed header is the uniform ErrNotFound, never a 401: the
-// request flow has no session, only capabilities.
-func (h *requestHandler) requestToken(ctx context.Context) ([]byte, error) {
-	r := requestFromCtx(ctx)
-	if r == nil {
-		return nil, storeError(store.ErrNotFound)
-	}
-	tok, err := tokenFromRequest(r)
-	if err != nil {
-		return nil, storeError(err)
-	}
-	return tok, nil
-}
-
 // requestReserveResponseInput is the JSON body of POST /api/requests/{id}/response.
 type requestReserveResponseInput struct {
-	ID   string `path:"id"`
-	Body struct {
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
+	Body          struct {
 		Files []declaredFile `json:"files"`
 	}
 }
@@ -445,9 +429,9 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if err != nil {
 		return nil, storeError(err)
 	}
-	tok, err := h.requestToken(ctx)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 	// A file response declares at least one file; a text-only response uses
 	// the one-call PUT instead.
@@ -495,9 +479,9 @@ func (h *requestHandler) responseMeta(ctx context.Context, in *readInput) (*requ
 	if err != nil {
 		return nil, storeError(err)
 	}
-	tok, err := h.requestToken(ctx)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 	meta, err := h.st.ResponseMeta(ctx, id, tok)
 	if err != nil {
@@ -515,8 +499,9 @@ func (h *requestHandler) responseMeta(ctx context.Context, in *readInput) (*requ
 // requestCompleteResponseInput is the JSON body of
 // PUT /api/requests/{id}/response/complete.
 type requestCompleteResponseInput struct {
-	ID   string `path:"id"`
-	Body struct {
+	ID            string `path:"id"`
+	Authorization string `header:"Authorization" required:"false"`
+	Body          struct {
 		Envelope string `json:"envelope"`
 	}
 }
@@ -528,9 +513,9 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 	if err != nil {
 		return nil, storeError(err)
 	}
-	tok, err := h.requestToken(ctx)
+	tok, err := tokenFromHeader(in.Authorization)
 	if err != nil {
-		return nil, err
+		return nil, storeError(err)
 	}
 	envelope, err := b64u(in.Body.Envelope)
 	if err != nil {
@@ -555,8 +540,8 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 
 // MountRequestFileRoutes registers the raw response file routes on the chi
 // router (§4.3). It must be called after RegisterRequests and after the /api
-// middleware (WithRequest, WithClientIP) is installed, so the routes inherit
-// no-store, request-id and the uniform 404. Uploads use the response upload
+// middleware (WithClientIP) is installed, so the routes inherit no-store,
+// request-id and the uniform 404. Uploads use the response upload
 // token while the response is in progress; downloads use the grants a read
 // returns.
 func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {

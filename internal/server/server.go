@@ -162,9 +162,8 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 			})
 		})
 
-		// Store the *http.Request in the context so secret handlers can read
-		// the Authorization header and the client IP.
-		api.Use(secret.WithRequest)
+		// Resolve the client IP once for the per-IP limits. The tokens come
+		// from the Authorization header of each huma operation.
 		api.Use(secret.WithClientIP(rlCfg.TrustedProxies))
 
 		// Creation network gate (§5): when SEALBOX_CREATE_ALLOWED_CIDRS is
