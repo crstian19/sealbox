@@ -1,0 +1,141 @@
+import { expect, type Page, test } from '@playwright/test'
+import { touchTap } from './touch.ts'
+
+const WIDTHS = [320, 360, 390, 768, 1280]
+
+/** settle waits for the page's finite animations (the card settling in) so a
+ * tap never aims at an element that is still moving. */
+async function settle(page: Page): Promise<void> {
+	await page.evaluate(async () => {
+		const finite = document.getAnimations().filter((a) => {
+			const timing = a.effect?.getComputedTiming()
+			return (
+				timing !== undefined &&
+				Number.isFinite(timing.endTime ?? Number.POSITIVE_INFINITY)
+			)
+		})
+		await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
+	})
+}
+
+/** Exercise every reachable page at all required widths. */
+async function checkWidths(page: Page, pageName: string): Promise<void> {
+	const original = page.viewportSize() ?? { width: 1280, height: 800 }
+	for (const width of WIDTHS) {
+		await page.setViewportSize({ width, height: 800 })
+		const fits = await page.evaluate(
+			() => (document.scrollingElement?.scrollWidth ?? 0) <= window.innerWidth,
+		)
+		expect(fits, `${pageName} has no horizontal overflow at ${width}px`).toBe(
+			true,
+		)
+	}
+	await page.setViewportSize(original)
+	await settle(page)
+}
+
+test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
+	test.setTimeout(120_000)
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport walk covers every width',
+	)
+
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await checkWidths(page, 'create')
+
+	await page.getByLabel('Secret', { exact: true }).fill('responsive secret')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	const link = await page.locator('#link').inputValue()
+	const manage = await page.locator('#manage').inputValue()
+	await checkWidths(page, 'created')
+
+	await page.goto(link)
+	await expect(
+		page.getByRole('button', { name: 'Reveal secret' }),
+	).toBeVisible()
+	await checkWidths(page, 'reveal')
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toBeVisible()
+	await checkWidths(page, 'revealed')
+
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
+	await checkWidths(page, 'secret unavailable')
+
+	await page.goto(manage)
+	await expect(
+		page.getByRole('heading', { name: 'Secret status' }),
+	).toBeVisible()
+	await checkWidths(page, 'manage')
+
+	await page.goto('/request')
+	await expect(
+		page.getByRole('heading', { name: 'Request a secret' }),
+	).toBeVisible()
+	await checkWidths(page, 'request')
+	await touchTap(page.getByRole('button', { name: 'Create request' }))
+	await expect(
+		page.getByRole('heading', {
+			name: 'How long should the request stay open?',
+		}),
+	).toBeVisible()
+	await checkWidths(page, 'request expiry')
+	await touchTap(page.getByRole('button', { name: 'Create the links' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your request links are ready' }),
+	).toBeVisible()
+	const publicLink = await page.locator('#req-public').inputValue()
+	const privateLink = await page.locator('#req-private').inputValue()
+	await checkWidths(page, 'request links')
+
+	await page.goto(publicLink)
+	await expect(
+		page.getByRole('heading', { name: 'Someone asked you for a secret' }),
+	).toBeVisible()
+	await checkWidths(page, 'respond')
+	await page.getByLabel('Secret', { exact: true }).fill('responsive answer')
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
+	await checkWidths(page, 'response sent')
+
+	await page.goto(privateLink)
+	await expect(
+		page.getByRole('button', { name: 'Reveal answer' }),
+	).toBeVisible()
+	await checkWidths(page, 'open answer')
+	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await expect(page.locator('#answer-text')).toBeVisible()
+	await checkWidths(page, 'answer revealed')
+
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('delete responsively')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+	await expect(
+		page.getByRole('heading', { name: 'The secret has been deleted.' }),
+	).toBeVisible()
+	await checkWidths(page, 'created deleted')
+
+	await page.goto('/')
+	await page.getByLabel('Language').selectOption('es')
+	await expect(
+		page.getByRole('heading', { name: 'Comparte un secreto' }),
+	).toBeVisible()
+	await checkWidths(page, 'Spanish create')
+})

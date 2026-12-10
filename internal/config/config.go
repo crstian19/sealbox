@@ -252,6 +252,10 @@ type BrandConfig struct {
 	// the web UI ships (en, es, fr, de, pt; default "en"), from
 	// SEALBOX_DEFAULT_LANG.
 	DefaultLang string
+	// ThemePicker shows the theme picker in the header (default true), from
+	// SEALBOX_THEME_PICKER. False hides it and fixes the palette to the brand
+	// seed, for an instance that wants its colour and nobody else's.
+	ThemePicker bool
 	// FooterLinks are the instance footer links (at most 5, https only;
 	// http is allowed only with Dev), from SEALBOX_FOOTER_LINKS.
 	FooterLinks []FooterLink
@@ -370,7 +374,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	// Brand defaults are always present; a set but invalid value fails the
 	// startup, like every other setting.
-	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en"}
+	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", ThemePicker: true}
 	if err := loadBrand(getenv, &cfg.Brand, cfg.Dev); err != nil {
 		return Config{}, err
 	}
@@ -912,6 +916,17 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 			return fmt.Errorf("SEALBOX_DEFAULT_LANG %q: want one of %s", v, strings.Join(brandLangs, ", "))
 		}
 		b.DefaultLang = v
+	}
+
+	if v := getenv("SEALBOX_THEME_PICKER"); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			b.ThemePicker = true
+		case "0", "false", "no", "off":
+			b.ThemePicker = false
+		default:
+			return fmt.Errorf("SEALBOX_THEME_PICKER %q: want a boolean", v)
+		}
 	}
 
 	if v := getenv("SEALBOX_BRAND_LOGO"); v != "" {

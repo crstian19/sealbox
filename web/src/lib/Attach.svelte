@@ -74,7 +74,7 @@ function formatBytes(n: number): string {
 </script>
 
 <div class="attach">
-	<label class="label" for="attach-input">{t('attachLabel')}</label>
+	<label class="field-label" for="attach-input">{t('attachLabel')}</label>
 
 	<!-- Drop zone: also a button, so keyboard users can open the picker. -->
 	<div
@@ -109,6 +109,8 @@ function formatBytes(n: number): string {
 				<li class="file">
 					<span class="fname">{sanitiseFileName(f.file.name)}</span>
 					<span class="fsize tabular">{formatBytes(f.file.size)}</span>
+					<!-- aurora has no icon-only key; this stays a plain button
+						(see the report in the PR). -->
 					<button
 						type="button"
 						class="remove"
@@ -123,7 +125,7 @@ function formatBytes(n: number): string {
 	{/if}
 
 	{#if violation}
-		<p class="error" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
+		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
 	{/if}
 </div>
 
@@ -138,7 +140,7 @@ function formatBytes(n: number): string {
 		justify-content: center;
 		gap: 8px;
 		padding: 14px;
-		border: 1.5px dashed var(--border-strong);
+		border: 1.5px dashed var(--line-strong);
 		border-radius: var(--radius-sm);
 		color: var(--text-muted);
 		cursor: pointer;
@@ -167,7 +169,7 @@ function formatBytes(n: number): string {
 		align-items: center;
 		gap: 10px;
 		padding: 8px 10px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		font-size: 14px;
@@ -188,8 +190,9 @@ function formatBytes(n: number): string {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		width: 28px;
-		height: 28px;
+		width: 44px;
+		height: 44px;
+		min-height: 44px;
 		border: none;
 		border-radius: var(--radius-sm);
 		background: transparent;

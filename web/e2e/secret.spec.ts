@@ -1,4 +1,6 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
+import { chooseViews } from './forms.ts'
+import { touchTap } from './touch.ts'
 
 async function create(
 	page: Page,
@@ -7,13 +9,14 @@ async function create(
 ) {
 	await page.goto('/')
 	await page.getByLabel('Secret', { exact: true }).fill(text)
-	if (opts.views)
-		await page.getByLabel('Can be opened').selectOption({ label: opts.views })
+	if (opts.views) await chooseViews(page, opts.views)
 	if (opts.password) {
-		await page.getByText('Password').first().click()
+		await touchTap(page.getByText('Password').first())
+		// The password field is an aurora PasswordField: a closed key that
+		// unfolds into the input on focus. The fill focuses it first.
 		await page.getByLabel('Password', { exact: true }).fill(opts.password)
 	}
-	await page.getByRole('button', { name: 'Create link' }).click()
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible()
@@ -32,7 +35,7 @@ test('create, reveal once, then gone', async ({ page }) => {
 	await page.goto(link)
 	// The key leaves the address bar as soon as the page reads it.
 	await expect(page).not.toHaveURL(/#/)
-	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText(secret)
 	await expect(page.getByText('This was the last view')).toBeVisible()
 
@@ -51,7 +54,7 @@ test('a link preview does not burn: loading the page spends no view', async ({
 		page.getByRole('button', { name: 'Reveal secret' }),
 	).toBeVisible()
 	await page.goto(link)
-	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('preview-safe')
 })
 
@@ -63,10 +66,12 @@ test('password: a wrong guess does not burn, the right one reveals', async ({
 	})
 	await page.goto(link)
 	await page.getByLabel('Password').fill('wrong')
-	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.getByText('That password did not work')).toBeVisible()
+	// The failing key comes back ready (ActionKey remounts it), so the right
+	// password goes through the same key.
 	await page.getByLabel('Password').fill('correct horse')
-	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('behind a password')
 })
 
@@ -74,12 +79,58 @@ test('split delivery: link without key asks for the key', async ({ page }) => {
 	const { linkNoKey, key } = await create(page, 'two channels')
 	await page.goto(linkNoKey)
 	await page.getByLabel('Key').fill('not a key')
-	await page.getByRole('button', { name: 'Continue' }).click()
+	await touchTap(page.getByRole('button', { name: 'Continue' }))
 	await expect(page.getByText('does not look like a sealbox key')).toBeVisible()
 	await page.getByLabel('Key').fill(key)
-	await page.getByRole('button', { name: 'Continue' }).click()
-	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('two channels')
+})
+
+test('created page deletes the secret with a mouse hold', async ({ page }) => {
+	const { link } = await create(page, 'delete-from-created-mouse')
+
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	const box = await settledBox(hold)
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+	await page.mouse.down()
+	await page.waitForTimeout(2200)
+	await page.mouse.up()
+
+	await expect(
+		page.getByRole('heading', { name: 'The secret has been deleted.' }),
+	).toBeVisible()
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
+})
+
+test('created page deletes the secret with the keyboard', async ({ page }) => {
+	const { link } = await create(page, 'delete-from-created-keyboard')
+
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+
+	const deleted = page.getByRole('heading', {
+		name: 'The secret has been deleted.',
+	})
+	await expect(deleted).toBeVisible()
+	await expect(deleted).toBeFocused()
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
 })
 
 test('manage link shows the status and deletes the secret', async ({
@@ -90,14 +141,27 @@ test('manage link shows the status and deletes the secret', async ({
 	await expect(page.getByText('Not opened yet')).toBeVisible()
 
 	await page.goto(link)
-	await page.getByRole('button', { name: 'Reveal secret' }).click()
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('managed')
 
 	await page.goto(manage)
 	await expect(page.getByText('1 / 2')).toBeVisible()
-	await page.getByRole('button', { name: 'Delete secret now' }).click()
-	await page.getByRole('button', { name: 'Yes, delete it' }).click()
-	await expect(page.getByText('Deleted').first()).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	// The sheet refuses a single click: hold the key until the bar fills.
+	// The sheet slides in on a spring, so wait until the key stops moving
+	// before pressing, or the press lands where the key used to be.
+	{
+		const hold = page.getByRole('button', {
+			name: 'Hold to delete permanently',
+		})
+		const box = await settledBox(hold)
+		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+		await page.mouse.down()
+		await page.waitForTimeout(2200)
+		await page.mouse.up()
+	}
+	// The page reloads the status after the burn: the badge says so.
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 
 	await page.goto(link)
 	await expect(
@@ -105,44 +169,226 @@ test('manage link shows the status and deletes the secret', async ({
 	).toBeVisible()
 })
 
+test('the manage badge counts the views left after the first one', async ({
+	page,
+}) => {
+	const { link, manage } = await create(page, 'countdown', {
+		views: '2 times',
+	})
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText('countdown')
+
+	// The state stays 'ready', but the secret has been opened once and one
+	// view is left: the badge must not claim it was never opened.
+	await page.goto(manage)
+	await expect(page.locator('.badge[data-state="ready"]')).toHaveText(
+		'Opened · 1 view left',
+	)
+})
+
+test('manage page deletes the secret with the keyboard', async ({ page }) => {
+	const { link, manage } = await create(page, 'keyboard-burn')
+	await page.goto(manage)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+
+	// Keyboard only: Tab reaches the delete trigger, Enter opens the sheet.
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+
+	// Opening the sheet moves the focus to the hold key.
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+
+	// Space holds the key; releasing past the hold time burns the secret.
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+
+	// The page reloads the status after the burn: the badge says so.
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+
+	await page.goto(link)
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toBeVisible()
+})
+
+test('manage page keeps the secret when Space is released early', async ({
+	page,
+}) => {
+	const { link, manage } = await create(page, 'early-release')
+	await page.goto(manage)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+
+	// A short press drains the fill and confirms nothing; Escape closes.
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(300)
+	await page.keyboard.up('Space')
+	await page.keyboard.press('Escape')
+	await expect(page.getByRole('dialog')).toBeHidden()
+
+	// The secret survived: the link still reveals it.
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText('early-release')
+})
+
+test('reduced motion still completes the reveal and delete flows', async ({
+	page,
+}) => {
+	// The springs and morphs step aside; the flows must still run end to end.
+	await page.emulateMedia({ reducedMotion: 'reduce' })
+	const { link, manage } = await create(page, 'reduced-motion', {
+		views: '2 times',
+	})
+
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText('reduced-motion')
+
+	await page.goto(manage)
+	await expect(page.getByText('1 / 2')).toBeVisible()
+	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+})
+
 test.describe('interface languages', () => {
 	// expiries holds the option labels duration() must produce: 1 hour,
 	// 4 hours, 1 day, 3 days, 1 week. views holds the plural forms for
-	// 1, 2, 3, 5 and 10 openings.
+	// 1, 2, 3, 5 and 10 openings. The two controls are aurora widgets, so
+	// the labels are read from their open list, not from a native select.
 	const languages = [
 		{
 			code: 'es',
 			heading: 'Comparte un secreto',
+			expires: 'Caduca en',
+			viewsLabel: 'Se puede abrir',
 			expiries: ['1 hora', '4 horas', '1 día', '3 días', '1 semana'],
 			views: ['1 vez', '2 veces', '3 veces', '5 veces', '10 veces'],
 		},
 		{
 			code: 'fr',
 			heading: 'Partagez un secret',
+			expires: 'Expire après',
+			viewsLabel: 'Peut être ouvert',
 			expiries: ['1 heure', '4 heures', '1 jour', '3 jours', '1 semaine'],
 			views: ['1 fois', '2 fois', '3 fois', '5 fois', '10 fois'],
 		},
 		{
 			code: 'de',
 			heading: 'Geheimnis teilen',
+			expires: 'Läuft ab nach',
+			viewsLabel: 'Kann geöffnet werden',
 			expiries: ['1 Stunde', '4 Stunden', '1 Tag', '3 Tage', '1 Woche'],
 			views: ['1 Mal', '2 Mal', '3 Mal', '5 Mal', '10 Mal'],
 		},
 		{
 			code: 'pt',
 			heading: 'Partilhar um segredo',
+			expires: 'Expira após',
+			viewsLabel: 'Pode ser aberto',
 			expiries: ['1 hora', '4 horas', '1 dia', '3 dias', '1 semana'],
 			views: ['1 vez', '2 vezes', '3 vezes', '5 vezes', '10 vezes'],
 		},
 	]
 
-	for (const { code, heading, expiries, views } of languages) {
+	/** optionLabels trims the text of the rows the open aurora Select lists:
+	 * each row carries a trailing space of its own. The query stays inside the
+	 * listbox, or the native language select answers too. */
+	async function optionLabels(page: Page): Promise<string[]> {
+		const labels = await page
+			.getByRole('listbox')
+			.getByRole('option')
+			.allInnerTexts()
+		return labels.map((label) => label.trim())
+	}
+
+	for (const {
+		code,
+		heading,
+		expires,
+		viewsLabel,
+		expiries,
+		views,
+	} of languages) {
 		test(`${code} interface`, async ({ page }) => {
 			await page.goto('/')
 			await page.getByLabel('Language').selectOption(code)
 			await expect(page.getByRole('heading', { name: heading })).toBeVisible()
-			await expect(page.locator('#expiry option')).toHaveText(expiries)
-			await expect(page.locator('#views option')).toHaveText(views)
+
+			// The expiry Select lists duration() in the chosen language; choosing
+			// its default again closes it and leaves the form as it was.
+			await touchTap(page.getByRole('button', { name: expires }))
+			expect(await optionLabels(page)).toEqual(expiries)
+			await touchTap(page.getByRole('option', { name: expiries[2] ?? '' }))
+			await expect(page.getByRole('listbox')).toHaveCount(0)
+
+			// The views row is a tab row with room for it and an aurora Select on
+			// a phone; both carry the plural forms.
+			const tabs = page.getByRole('tab')
+			const select = page.getByRole('button', { name: viewsLabel })
+			await expect(tabs.or(select).first()).toBeVisible()
+			if (await tabs.count()) {
+				expect(
+					(await tabs.allInnerTexts()).map((label) => label.trim()),
+				).toEqual(views)
+			} else {
+				await touchTap(select)
+				expect(await optionLabels(page)).toEqual(views)
+			}
 		})
 	}
 })
+
+/** settledBox waits until the element stops moving (two equal reads 50 ms
+ * apart) and returns its box, so a press lands on it after a spring
+ * animation. */
+async function settledBox(locator: Locator) {
+	await locator.waitFor({ state: 'visible' })
+	let last = await locator.boundingBox()
+	for (let i = 0; i < 60; i++) {
+		await locator.page().waitForTimeout(50)
+		const next = await locator.boundingBox()
+		if (
+			last &&
+			next &&
+			Math.abs(last.x - next.x) < 0.5 &&
+			Math.abs(last.y - next.y) < 0.5
+		) {
+			return next
+		}
+		last = next
+	}
+	throw new Error('element kept moving')
+}
+
+/** tabTo presses Tab until the element holds the focus, proving the
+ * keyboard reaches it from the top of the document. */
+async function tabTo(page: Page, target: Locator): Promise<void> {
+	await target.waitFor({ state: 'visible' })
+	for (let i = 0; i < 25; i++) {
+		await page.keyboard.press('Tab')
+		if (await target.evaluate((el) => el === document.activeElement)) {
+			return
+		}
+	}
+	throw new Error('tabTo: the element never took focus')
+}

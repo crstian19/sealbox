@@ -113,6 +113,8 @@ export const en = {
 	stateReady: 'Not opened yet',
 	stateRead: 'Opened',
 	stateReadGone: 'Opened · deleted from the server',
+	stateOpenedView: 'Opened · 1 view left',
+	stateOpenedViews: 'Opened · {n} views left',
 	charsLeft: '{n} characters left',
 	statePending: 'Being created',
 	stateBurned: 'Deleted',
@@ -126,10 +128,19 @@ export const en = {
 	deleteNow: 'Delete secret now',
 	deleteConfirm: 'Delete it? The link will stop working for everyone.',
 	deleteYes: 'Yes, delete it',
+	deleteFailed: 'The secret could not be deleted. Try again in a moment.',
 	cancel: 'Cancel',
+	// ConfirmSheet on the manage page: the sheet heading and the hold key.
+	holdToDelete: 'Hold to delete permanently',
+	holdHint: 'Press and hold Space or Enter.',
 	deleted: 'The secret has been deleted.',
+	deletedLead:
+		'The secret is gone from the server, so neither link works anymore. You can share another secret now.',
 	manageGone: 'This manage link is not valid anymore, or it is incomplete.',
 	refresh: 'Refresh',
+	// ActionButton feedback on the manage page.
+	refreshSaved: 'Updated',
+	refreshFailed: 'Refresh failed',
 
 	// Request-a-secret (suite 2): the requester pages and the respond page.
 	requestInstead: 'Request a secret instead',
@@ -174,6 +185,22 @@ export const en = {
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
 	copyAnswer: 'Copy answer',
+	// Theme picker (Material You dynamic colour).
+	theme: 'Theme',
+	themePresets: 'Colour',
+	themeBrand: 'Brand colour',
+	themeBlue: 'Blue',
+	themeTeal: 'Teal',
+	themeGreen: 'Green',
+	themeAmber: 'Amber',
+	themeOrange: 'Orange',
+	themeRose: 'Rose',
+	themeViolet: 'Violet',
+	themeCustom: 'Custom colour',
+	themeAppearance: 'Appearance',
+	themeLight: 'Light',
+	themeDark: 'Dark',
+	themeSystem: 'System',
 } as const
 
 export type Key = keyof typeof en

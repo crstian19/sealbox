@@ -123,6 +123,8 @@ export const de: Record<keyof typeof en, string> = {
 	stateReady: 'Noch nicht geöffnet',
 	stateRead: 'Geöffnet',
 	stateReadGone: 'Geöffnet · vom Server gelöscht',
+	stateOpenedView: 'Geöffnet · noch 1 Aufruf',
+	stateOpenedViews: 'Geöffnet · noch {n} Aufrufe',
 	charsLeft: 'Noch {n} Zeichen',
 	statePending: 'Wird erstellt',
 	stateBurned: 'Gelöscht',
@@ -137,11 +139,19 @@ export const de: Record<keyof typeof en, string> = {
 	deleteConfirm:
 		'Wirklich löschen? Der Link funktioniert dann für niemanden mehr.',
 	deleteYes: 'Ja, löschen',
+	deleteFailed:
+		'Das Geheimnis konnte nicht gelöscht werden. Versuchen Sie es gleich noch einmal.',
 	cancel: 'Abbrechen',
+	holdToDelete: 'Zum endgültigen Löschen gedrückt halten',
+	holdHint: 'Leertaste oder Eingabe gedrückt halten.',
 	deleted: 'Das Geheimnis wurde gelöscht.',
+	deletedLead:
+		'Das Geheimnis ist vom Server entfernt, deshalb funktioniert keiner der beiden Links mehr. Sie können jetzt ein weiteres Geheimnis teilen.',
 	manageGone:
 		'Dieser Verwaltungslink ist nicht mehr gültig oder unvollständig.',
 	refresh: 'Aktualisieren',
+	refreshSaved: 'Aktualisiert',
+	refreshFailed: 'Aktualisieren fehlgeschlagen',
 
 	requestInstead: 'Stattdessen ein Geheimnis anfordern',
 	shareInstead: 'Stattdessen ein Geheimnis teilen',
@@ -188,4 +198,19 @@ export const de: Record<keyof typeof en, string> = {
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
 	copyAnswer: 'Antwort kopieren',
+	theme: 'Design',
+	themePresets: 'Farbe',
+	themeBrand: 'Markenfarbe',
+	themeBlue: 'Blau',
+	themeTeal: 'Türkis',
+	themeGreen: 'Grün',
+	themeAmber: 'Bernstein',
+	themeOrange: 'Orange',
+	themeRose: 'Rosé',
+	themeViolet: 'Violett',
+	themeCustom: 'Eigene Farbe',
+	themeAppearance: 'Erscheinungsbild',
+	themeLight: 'Hell',
+	themeDark: 'Dunkel',
+	themeSystem: 'System',
 }

@@ -1,10 +1,14 @@
 <script lang="ts">
 import '../app.css'
+import ActionKey from '#lib/ActionKey.svelte'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
+import DotField from '#lib/DotField.svelte'
 import Icon from '#lib/Icon.svelte'
 import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
+import ThemePicker from '#lib/ThemePicker.svelte'
+import { initTheme } from '#lib/theme/theme.svelte.ts'
 
 let { children } = $props()
 
@@ -12,6 +16,9 @@ let { children } = $props()
 // first paint: fire-and-forget, brandingData updates reactively when it
 // arrives, and the defaults keep the page correct if it fails.
 loadBranding()
+
+// The Material You palette: apply the stored seed before the first paint.
+initTheme()
 
 // Auth: me() runs at startup and updates the exported state. The header
 // reads it reactively via getMe().
@@ -38,8 +45,9 @@ let auth = $derived.by(() => getMe())
 	{/if}
 	<link rel="stylesheet" href="/brand.css" />
 </svelte:head>
+<DotField />
 <div class="shell">
-	<header>
+	<header class="navbar">
 		<a class="brand" href="/" aria-label={brandingData.name}>
 			{#if brandingData.hasLogo}
 				<img src="/brand/logo" alt={brandingData.name} width="22" height="22" />
@@ -51,15 +59,18 @@ let auth = $derived.by(() => getMe())
 		<div class="controls">
 			{#if auth && auth.authenticated && auth.email}
 				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
-				<button class="btn btn-secondary btn-sm" type="button" onclick={() => logout()}>
-					{t('signOut')}
-				</button>
+				<ActionKey label={t('signOut')} onrun={() => logout()} />
 			{:else if auth && !auth.authenticated}
 				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
 			{/if}
+			<ThemePicker />
 			<label class="lang">
 				<span class="sr-only">{t('language')}</span>
-				<select value={i18n.lang} onchange={(e) => setLang(e.currentTarget.value as Lang)}>
+				<select
+					class="select lang-select"
+					value={i18n.lang}
+					onchange={(e) => setLang(e.currentTarget.value as Lang)}
+				>
 					{#each LANGS as lang (lang.code)}
 						<option value={lang.code}>{lang.label}</option>
 					{/each}
@@ -72,7 +83,7 @@ let auth = $derived.by(() => getMe())
 		{@render children()}
 	</main>
 
-	<footer>
+	<footer class="footer">
 		{#each brandingData.footerLinks as link, i (i)}
 			<a href={link.url} rel="noopener noreferrer">{link.label}</a>
 		{/each}
@@ -91,17 +102,26 @@ let auth = $derived.by(() => getMe())
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 20px clamp(16px, 4vw, 40px);
+		gap: 12px;
+		min-height: 72px;
+		padding: 12px clamp(16px, 4vw, 40px);
 	}
 	.brand {
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
-		font-weight: 600;
+		min-width: 0;
+		min-height: 44px;
+		font-weight: 650;
 		font-size: 16px;
 		letter-spacing: -0.01em;
 		color: var(--text);
 		text-decoration: none;
+	}
+	.brand > span:last-child {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.mark {
 		color: var(--brand);
@@ -109,7 +129,9 @@ let auth = $derived.by(() => getMe())
 	.controls {
 		display: flex;
 		align-items: center;
-		gap: 12px;
+		justify-content: flex-end;
+		gap: 8px;
+		min-width: 0;
 	}
 	.email {
 		font-size: 13px;
@@ -125,34 +147,26 @@ let auth = $derived.by(() => getMe())
 		text-decoration: none;
 		font-weight: 500;
 	}
-	.btn-sm {
-		padding: 4px 12px;
-		height: 32px;
-		font-size: 13px;
-	}
-	.lang select {
-		appearance: none;
-		border: 1px solid var(--border);
-		background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23888' stroke-width='1.5'%3E%3Cpath d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E") no-repeat right 10px center;
-		border-radius: var(--radius-sm);
-		padding: 6px 30px 6px 10px;
+	.lang-select {
+		width: auto;
+		min-width: 112px;
 		font-size: 13px;
 		color: var(--text-muted);
-		cursor: pointer;
 	}
 	main {
 		display: flex;
 		justify-content: center;
 		align-items: flex-start;
-		padding: clamp(16px, 4vh, 40px) 16px 32px;
+		min-width: 0;
+		padding: clamp(24px, 5vh, 48px) 24px 40px;
 	}
 	footer {
 		display: flex;
 		justify-content: center;
 		align-items: center;
-		gap: 10px;
+		gap: 8px 16px;
 		flex-wrap: wrap;
-		padding: 16px 16px 24px;
+		padding: 20px 16px 28px;
 		font-size: 13px;
 		color: var(--text-faint);
 	}
@@ -172,6 +186,28 @@ let auth = $derived.by(() => getMe())
 	.mark {
 		display: inline-flex;
 	}
+	/* Keep aurora's motion, but put its controls on the same flat surface
+	 * and control geometry as daisyUI. */
+	.shell :global(.px) :global(.tray) {
+		border-radius: 12px;
+		box-shadow: inset 0 0 0 1px var(--aurora-edge);
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
+	}
+	.shell :global(.px) :global(.ind),
+	.shell :global(.px) :global(.seg),
+	.shell :global(.px) :global(.key) {
+		border-radius: 9px;
+	}
+	.shell :global(.px) :global(.ind) {
+		background: var(--surface);
+		box-shadow:
+			inset 0 -2px 0 var(--aurora-accent),
+			0 1px 2px oklch(0 0 0 / 0.06);
+	}
+	.shell :global(.sheet) {
+		box-shadow: var(--shadow-card);
+	}
 	.sr-only {
 		position: absolute;
 		width: 1px;
@@ -179,5 +215,28 @@ let auth = $derived.by(() => getMe())
 		overflow: hidden;
 		clip: rect(0 0 0 0);
 		white-space: nowrap;
+	}
+
+	@media (max-width: 639px) {
+		header {
+			min-height: 64px;
+			padding: 8px 16px;
+		}
+		main {
+			padding: 0 0 32px;
+		}
+		.email {
+			display: none;
+		}
+	}
+
+	@media (max-width: 359px) {
+		.brand {
+			max-width: 150px;
+		}
+		/* Room for the theme picker in the header at 320px. */
+		.lang-select {
+			min-width: 88px;
+		}
 	}
 </style>

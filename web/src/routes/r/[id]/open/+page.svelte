@@ -1,5 +1,7 @@
 <script lang="ts">
+import { CopyButton } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
 import {
@@ -42,7 +44,6 @@ let m: Uint8Array | null = null
 let answer = $state('')
 let busy = $state(false)
 let error = $state('')
-let copied = $state(false)
 // Files of the response (§4.3): manifest entries, the grants of the read,
 // the responder root and the request id, all kept in memory only.
 let meta = $state<ResponseMeta | null>(null)
@@ -50,9 +51,6 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let rootKey = $state<Uint8Array | null>(null)
 let requestIdBytes: Uint8Array | null = null
-let downloadState = $state<
-	Map<string, 'idle' | 'downloading' | 'done' | 'error'>
->(new Map())
 
 // Refuse before spending the single view (§3.6, §4.3): above the in-memory
 // budget and without the File System Access API, read is never called.
@@ -160,21 +158,20 @@ async function attemptReveal() {
 
 // downloadOne streams one response file through the suite 2 decryptor and
 // saves it, with the same sinks as the secret reveal page (§3.6).
-async function downloadOne(file: FileEntry) {
+/** downloadOne writes one file; false shows the aurora key's failure label. */
+async function downloadOne(file: FileEntry): Promise<boolean> {
 	const grant = fileGrants.get(file.id)
-	if (!grant || !rootKey || !requestIdBytes) return
+	if (!grant || !rootKey || !requestIdBytes) return false
 	const s2 = await import('#lib/crypto/suite2.ts')
 	const name = sanitiseFileName(file.name)
 	const sink = pickSink(file.size, IN_MEMORY_BUDGET, hasFileSystemAccess())
 	let handle: FileSystemFileHandle | null = null
 	if (sink === 'file-system') {
 		handle = await pickSaveFile(name)
-		if (!handle) return
+		if (!handle) return false
 	} else if (sink === 'none') {
-		downloadState = new Map(downloadState).set(file.id, 'error')
-		return
+		return false
 	}
-	downloadState = new Map(downloadState).set(file.id, 'downloading')
 	try {
 		// The blob fetch first, then the chunked decrypt: chunk j is
 		// released only after it verifies (§3.6).
@@ -197,10 +194,7 @@ async function downloadOne(file: FileEntry) {
 			},
 		})
 		if (handle) {
-			if (!(await writeToFile(handle, stream))) {
-				downloadState = new Map(downloadState).set(file.id, 'error')
-				return
-			}
+			if (!(await writeToFile(handle, stream))) return false
 		} else {
 			const chunks: BlobPart[] = []
 			const reader = stream.getReader()
@@ -211,9 +205,9 @@ async function downloadOne(file: FileEntry) {
 			}
 			saveBlob(new Blob(chunks), name)
 		}
-		downloadState = new Map(downloadState).set(file.id, 'done')
+		return true
 	} catch {
-		downloadState = new Map(downloadState).set(file.id, 'error')
+		return false
 	}
 }
 
@@ -223,88 +217,90 @@ function formatBytes(n: number): string {
 	return `${Math.round(n / (1024 * 1024))} MiB`
 }
 
-async function reveal(e: SubmitEvent) {
+function reveal(e: SubmitEvent) {
 	e.preventDefault()
 	attemptReveal()
 }
 
-async function copyAnswer() {
-	try {
-		await navigator.clipboard.writeText(answer)
-		copied = true
-		setTimeout(() => (copied = false), 1800)
-	} catch {
-		const el = document.getElementById('answer-text')
-		if (el) window.getSelection()?.selectAllChildren(el)
-	}
+/** runReveal drives the aurora key: false shows its failure label. */
+async function runReveal(): Promise<boolean> {
+	await attemptReveal()
+	return error === ''
+}
+
+/** oncopy runs after CopyButton wrote (or tried to) the clipboard.
+ * When the clipboard API is absent, select the answer so the user can
+ * copy by hand, like the original fallback did. */
+function onCopyAnswer() {
+	const el = document.getElementById('answer-text')
+	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
 }
 </script>
 
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
-	<section class="card status appear" aria-live="polite">
+	<section class="card loading appear" aria-live="polite">
 		<span class="spinner" aria-hidden="true"></span>{t('checking')}
 	</section>
 {:else if phase === 'ready' || phase === 'revealing'}
-	<form class="card stack appear" onsubmit={reveal} aria-labelledby="open-title" novalidate>
+	<form class="card flow appear" onsubmit={reveal} aria-labelledby="open-title" novalidate>
 		<div>
 			<h1 id="open-title">{t('openTitle')}</h1>
 			<p class="lead">{t('openLead')}</p>
 		</div>
 		{#if tooLarge}
-			<p class="error" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
+			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button class="btn btn-primary btn-block" type="submit" disabled={tooLarge || phase === 'revealing'} aria-busy={phase === 'revealing'}>
-			{#if phase === 'revealing'}<span class="spinner" aria-hidden="true"></span>{t('revealing')}{:else}<Icon name="eye" />{t('openButton')}{/if}
-		</button>
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<div class="key-wrap" data-testid="open-submit">
+			<ActionKey
+				label={t('openButton')}
+				savingLabel={t('revealing')}
+				failedLabel={t('openButton')}
+				retryLabel={t('tryAgain')}
+				onrun={runReveal}
+				variant="primary"
+				disabled={tooLarge}
+			/>
+		</div>
 	</form>
 {:else if phase === 'ratelimited'}
-	<section class="card stack appear" aria-labelledby="open-rl-title">
+	<section class="card flow appear" aria-labelledby="open-rl-title">
 		<div>
 			<h1 id="open-rl-title">{t('openTitle')}</h1>
 		</div>
-		{#if error}<p class="error" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<button class="btn btn-primary btn-block" type="button" onclick={attemptReveal}>
-			<Icon name="refresh" />{t('tryAgain')}
-		</button>
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<ActionKey
+			label={t('tryAgain')}
+			savingLabel={t('checking')}
+			failedLabel={t('respondFailed')}
+			onrun={attemptReveal}
+		/>
 	</section>
 {:else if phase === 'revealed'}
-	<section class="card stack appear" aria-labelledby="answer-title">
+	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
 		{#if answer}
 			<pre id="answer-text" class="answer mono unveil">{answer}</pre>
-			<button class="btn btn-primary" type="button" onclick={copyAnswer}>
-				<Icon name={copied ? 'check' : 'copy'} />{copied ? t('copied') : t('copyAnswer')}
-			</button>
+			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} oncopy={onCopyAnswer} />
 		{/if}
 		{#if revealedFiles.length > 0}
 			<div>
 				<h2 class="files-title">{t('filesRevealed')}</h2>
 				<ul class="filelist">
 					{#each revealedFiles as file (file.id)}
-						{@const state = downloadState.get(file.id) ?? 'idle'}
 						<li class="file">
 							<span class="fname">{sanitiseFileName(file.name)}</span>
 							<span class="fsize tabular">{formatBytes(file.size)}</span>
-							<button
-								class="btn btn-secondary btn-sm"
-								type="button"
-								disabled={state === 'downloading'}
-								aria-label={t('downloadFile', { name: sanitiseFileName(file.name) })}
-								onclick={() => downloadOne(file)}
-							>
-								{#if state === 'downloading'}
-									<span class="spinner" aria-hidden="true"></span>{t('downloading')}
-								{:else if state === 'done'}
-									<Icon name="check" />{t('downloadDone')}
-								{:else if state === 'error'}
-									<Icon name="alert" />{t('downloadFailed')}
-								{:else}
-									<Icon name="link" />{t('downloadFile', { name: sanitiseFileName(file.name) })}
-								{/if}
-							</button>
+							<ActionKey
+								label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								savingLabel={t('downloading')}
+								savedLabel={t('downloadDone')}
+								failedLabel={t('downloadFailed')}
+								retryLabel={t('tryAgain')}
+								onrun={() => downloadOne(file)}
+							/>
 						</li>
 					{/each}
 				</ul>
@@ -312,14 +308,14 @@ async function copyAnswer() {
 		{/if}
 	</section>
 {:else if phase === 'gone'}
-	<section class="card stack appear" aria-labelledby="open-gone-title">
+	<section class="card flow appear" aria-labelledby="open-gone-title">
 		<div>
 			<h1 id="open-gone-title">{t('openGoneTitle')}</h1>
 			<p class="lead">{t('openGoneLead')}</p>
 		</div>
 	</section>
 {:else}
-	<section class="card stack appear" aria-labelledby="broken-title">
+	<section class="card flow appear" aria-labelledby="broken-title">
 		<div>
 			<h1 id="broken-title">{t('brokenTitle')}</h1>
 			<p class="lead">{t('brokenLead')}</p>
@@ -328,7 +324,7 @@ async function copyAnswer() {
 {/if}
 
 <style>
-	.status {
+	.loading {
 		display: flex;
 		align-items: center;
 		gap: 10px;
@@ -359,9 +355,10 @@ async function copyAnswer() {
 	.file {
 		display: flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: 10px;
 		padding: 8px 10px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		font-size: 14px;
@@ -378,16 +375,10 @@ async function copyAnswer() {
 		font-size: 13px;
 		flex: none;
 	}
-	.btn-sm {
-		min-height: 32px;
-		padding: 0 12px;
-		font-size: 13px;
-		flex: none;
-	}
 	.answer {
 		margin: 0;
 		padding: 16px;
-		border: 1px solid var(--border);
+		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 		white-space: pre-wrap;

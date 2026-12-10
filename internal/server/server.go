@@ -102,7 +102,9 @@ func New(dep Deps) Handlers {
 // its defaults here, so a zero Deps serves a plain sealbox.
 func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	if dep.Brand.Name == "" {
+		// A zero Deps serves the documented defaults, theme picker included.
 		dep.Brand.Name = "sealbox"
+		dep.Brand.ThemePicker = true
 	}
 	if dep.Brand.DefaultLang == "" {
 		dep.Brand.DefaultLang = "en"
@@ -377,6 +379,9 @@ type brandingJSON struct {
 	DefaultLang string `json:"defaultLang"`
 	HasLogo     bool   `json:"hasLogo"`
 	HasFavicon  bool   `json:"hasFavicon"`
+	// ThemePicker is false when the operator fixed the palette to the brand
+	// seed: the UI then hides the header picker.
+	ThemePicker bool `json:"themePicker"`
 	FooterLinks []struct {
 		Label string `json:"label"`
 		URL   string `json:"url"`
@@ -392,6 +397,7 @@ func serveBrandingJSON(w http.ResponseWriter, _ *http.Request, brand config.Bran
 		DefaultLang: brand.DefaultLang,
 		HasLogo:     len(brand.Logo) > 0,
 		HasFavicon:  len(brand.Favicon) > 0,
+		ThemePicker: brand.ThemePicker,
 	}
 	for _, fl := range brand.FooterLinks {
 		out.FooterLinks = append(out.FooterLinks, struct {

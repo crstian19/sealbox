@@ -3,6 +3,11 @@ import { sveltekit } from '@sveltejs/kit/vite'
 import tailwindcss from '@tailwindcss/vite'
 import { defineConfig } from 'vite'
 
+// Where the dev server sends /api. The default matches `just dev`;
+// SEALBOX_API_URL points `bun run dev` at any other Go server (another port,
+// another checkout) without touching the code.
+const apiTarget = process.env.SEALBOX_API_URL ?? 'http://127.0.0.1:8080'
+
 export default defineConfig({
 	plugins: [
 		tailwindcss(),
@@ -42,12 +47,12 @@ export default defineConfig({
 	},
 	server: {
 		proxy: {
-			'/api': 'http://127.0.0.1:8080',
-			'/healthz': 'http://127.0.0.1:8080',
-			'/readyz': 'http://127.0.0.1:8080',
-			'/brand': 'http://127.0.0.1:8080',
-			'/brand.css': 'http://127.0.0.1:8080',
-			'/branding.json': 'http://127.0.0.1:8080',
+			'/api': apiTarget,
+			'/healthz': apiTarget,
+			'/readyz': apiTarget,
+			'/brand': apiTarget,
+			'/brand.css': apiTarget,
+			'/branding.json': apiTarget,
 		},
 	},
 })

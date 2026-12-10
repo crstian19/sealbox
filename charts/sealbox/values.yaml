@@ -184,6 +184,11 @@ brand:
   name: ""
   # -- Default UI language: en or es.
   defaultLang: en
+  # -- Show the theme picker in the header: a person picks one seed colour and
+  # the whole palette (surfaces, text, buttons, light and dark) is generated
+  # from it, Material You style, with the brand colour as the default seed.
+  # false hides the picker and fixes the palette to the brand colour.
+  themePicker: true
   # -- Footer links as "Label|https://url" (at most 5, https only).
   footerLinks: []
   # -- Existing ConfigMap holding the brand files. It is mounted read-only

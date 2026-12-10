@@ -78,6 +78,8 @@ export async function api<T>(
 }
 
 export interface Created {
+	id: string
+	manageToken: Uint8Array
 	link: string
 	linkNoKey: string
 	key: string
@@ -184,6 +186,8 @@ export async function createSecret(
 	const base = `${location.origin}/s/${reserved.id}`
 	const key = encode(k)
 	return {
+		id: reserved.id,
+		manageToken: decode(reserved.manage_token),
 		link: `${base}#1.${key}`,
 		linkNoKey: base,
 		key,
