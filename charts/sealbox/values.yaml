@@ -73,6 +73,7 @@ config:
     # failedReadsPerIDPerMinute: 100
     # metaPerMinute: 60
     # maxKeys: 100000
+    # uploadBytesPerIPPerHour: 1073741824
 
 # -- Extra environment variables for the sealbox container (list of EnvVar).
 extraEnv: []

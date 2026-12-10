@@ -84,6 +84,11 @@ type RateLimitConfig struct {
 	// creation and read limits (SEALBOX_RATELIMIT_EXEMPT_CIDRS, §9). The
 	// failed-attempt counters are never exempt.
 	RateLimitExempt []netip.Prefix
+	// UploadBytesPerIPPerHour is the per-client budget of declared padded
+	// upload bytes per hour (SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR, default
+	// 1 GiB, 0 = off). A reservation whose declared padded bytes do not fit
+	// is refused before anything is stored.
+	UploadBytesPerIPPerHour int64
 }
 
 // Register adds every text-secret endpoint to api, backed by st. Call it
@@ -428,6 +433,25 @@ func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int
 	return nil
 }
 
+// spendBytes charges amount against the client's hourly byte budget (§9). It
+// is the upload quota: the declared padded bytes of a reservation, checked
+// before anything is stored, so an over-quota client gets the same 429 as
+// every other limit and leaves no record behind. A limiter fault is a backend
+// fault (generic 503).
+func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, limit int64, window time.Duration) error {
+	if rl == nil || limit <= 0 {
+		return nil
+	}
+	ok, retry, err := rl.Spend(ctx, key, amount, limit, window)
+	if err != nil {
+		return storeError(err)
+	}
+	if !ok {
+		return rateLimitError(retry)
+	}
+	return nil
+}
+
 // allow counts one secret request against a limit, using the shared helper.
 func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
 	return allowLimit(ctx, h.rl, key, limit, window)
@@ -521,6 +545,16 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 	}
 	if total > uint64(h.cfg.MaxUploadBytes) { //nolint:gosec // maxUploadBytes is int64, total is uint64, both bounded by spec
 		return nil, huma.Error400BadRequest(fmt.Sprintf("total padded size exceeds %d bytes", h.cfg.MaxUploadBytes))
+	}
+
+	// Upload quota (§9): the declared padded bytes count against the client's
+	// hourly budget, checked here so an over-quota reservation never reaches
+	// the store. An exempt network skips it, like the other per-IP limits.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
+		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+			return nil, err
+		}
 	}
 
 	res, err := h.st.Reserve(ctx, store.Reservation{

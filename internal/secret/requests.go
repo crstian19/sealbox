@@ -636,6 +636,21 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
+
+	// Upload quota (§9): a response that declares files spends their padded
+	// bytes from the same per-client budget the secret flow uses, checked
+	// before the reservation claims the request. An exempt network skips it,
+	// and a failed attempt never spends it.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		var total int64
+		for _, f := range files {
+			total += int64(f.PaddedSize) //nolint:gosec // declaredFiles bounds PaddedSize by MaxUploadBytes
+		}
+		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
+		if err := spendBytes(ctx, h.rl, key, total, h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil {
+			return nil, err
+		}
+	}
 	res, err := h.st.ReserveResponse(ctx, id, tok, files, h.cfg.ResponseWindow)
 	if err != nil {
 		h.countFailed(ctx, ipKey, idKey, err)

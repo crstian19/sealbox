@@ -93,9 +93,11 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` (10× `SEALBOX_FAILED_READS_PER_MINUTE`) | Failed reads allowed per id per minute across every client, so a distributed guesser is bounded without letting one client lock the recipient out. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
 | `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
 | `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps. | `1000` to `10000000`. |
+| `SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR` | `1073741824` (1 GiB) | Budget of declared padded upload bytes per client per hour, shared by the secret flow and the request responses. A reservation that does not fit answers `429` with `Retry-After` before anything is stored; the reservation count limits do not bound the bytes on their own. | `0` (off) to `1099511627776` (1 TiB). Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip it. |
 | `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs or bare IPs. Empty means the header is ignored. |
 
-The limiter counts in memory on each replica, so the effective limit grows with the replica count.
+The limiter counts in memory on each replica, so the effective limit grows with the replica count; the
+upload budget is a counter of declared padded bytes under the same rule.
 
 ### Networks
 

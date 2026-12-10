@@ -97,10 +97,31 @@ tests:
     asserts:
       - failedTemplate: {}
 
-  - it: leaves the eviction override unset by default
+  - it: leaves the upload quota and the eviction override unset by default
     asserts:
       - notExists:
+          path: data.SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR
+      - notExists:
           path: data.SEALBOX_VALKEY_ALLOW_EVICTION
+  - it: renders the upload quota when it is set
+    set:
+      config.rateLimit.uploadBytesPerIPPerHour: 4194304
+    asserts:
+      - equal:
+          path: data.SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR
+          value: "4194304"
+  - it: renders the upload quota off as zero
+    set:
+      config.rateLimit.uploadBytesPerIPPerHour: 0
+    asserts:
+      - equal:
+          path: data.SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR
+          value: "0"
+  - it: rejects a negative upload quota
+    set:
+      config.rateLimit.uploadBytesPerIPPerHour: -1
+    asserts:
+      - failedTemplate: {}
   - it: renders the eviction override only when it is set
     set:
       valkey.allowEviction: true

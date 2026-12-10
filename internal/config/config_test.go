@@ -51,6 +51,7 @@ var rateLimitDefaults = RateLimitConfig{
 	FailedReadsPerIDPerMinute: 50,
 	MetaPerMinute:             60,
 	MaxKeys:                   100000,
+	UploadBytesPerIPPerHour:   DefaultUploadBytesPerIPPerHour,
 }
 
 var requestDefaults = RequestConfig{
@@ -108,6 +109,19 @@ func TestLoadRateLimits(t *testing.T) {
 			}
 		}},
 		{"bad trusted proxy", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.0.0.0/8,proxy"}, true, nil},
+		{"upload quota off", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "0"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.UploadBytesPerIPPerHour != 0 {
+				t.Errorf("UploadBytesPerIPPerHour = %d, want 0 (off)", rl.UploadBytesPerIPPerHour)
+			}
+		}},
+		{"upload quota set", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1048576"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.UploadBytesPerIPPerHour != 1<<20 {
+				t.Errorf("UploadBytesPerIPPerHour = %d, want %d", rl.UploadBytesPerIPPerHour, 1<<20)
+			}
+		}},
+		{"upload quota above max is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1099511627777"}, true, nil},
+		{"upload quota negative is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "-1"}, true, nil},
+		{"upload quota not a number", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1GiB"}, true, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

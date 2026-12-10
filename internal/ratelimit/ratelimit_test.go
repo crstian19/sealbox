@@ -348,3 +348,102 @@ func TestContains(t *testing.T) {
 		t.Error("an empty list must contain nothing")
 	}
 }
+
+// TestSpend covers the byte budget of the upload quota (§9): a spend exactly
+// at the limit passes, the next byte does not, a refused spend costs nothing,
+// and the window resets the total.
+func TestSpend(t *testing.T) {
+	clk := newClock()
+	l := NewMemLimiter(clk, 0)
+	ctx := t.Context()
+	const limit = 1000
+
+	// Under the budget.
+	if ok, _, err := l.Spend(ctx, "k", 400, limit, time.Hour); err != nil || !ok {
+		t.Fatalf("spend 400: ok=%v err=%v, want allowed", ok, err)
+	}
+	// Exactly at the budget.
+	if ok, _, err := l.Spend(ctx, "k", 600, limit, time.Hour); err != nil || !ok {
+		t.Fatalf("spend 600: ok=%v err=%v, want allowed", ok, err)
+	}
+	// One byte over: refused, with a Retry-After inside the window.
+	ok, retry, err := l.Spend(ctx, "k", 1, limit, time.Hour)
+	if err != nil || ok {
+		t.Fatalf("spend over the budget: ok=%v err=%v, want denied", ok, err)
+	}
+	if retry <= 0 || retry > time.Hour {
+		t.Fatalf("retryAfter = %v, want in (0, %v]", retry, time.Hour)
+	}
+	// The refused spend left the budget untouched: a zero-byte spend still
+	// fits at the limit.
+	if ok, _, err := l.Spend(ctx, "k", 0, limit, time.Hour); err != nil || !ok {
+		t.Fatalf("spend 0 at the budget: ok=%v err=%v, want allowed", ok, err)
+	}
+	// Another key has its own budget.
+	if ok, _, err := l.Spend(ctx, "other", limit, limit, time.Hour); err != nil || !ok {
+		t.Fatalf("other key: ok=%v err=%v, want allowed", ok, err)
+	}
+
+	// The window reset frees the whole budget.
+	clk.Advance(time.Hour)
+	if ok, _, err := l.Spend(ctx, "k", limit, limit, time.Hour); err != nil || !ok {
+		t.Fatalf("after the window: ok=%v err=%v, want allowed", ok, err)
+	}
+}
+
+// TestSpendBadArgs checks the argument guard of the budget.
+func TestSpendBadArgs(t *testing.T) {
+	l := NewMemLimiter(newClock(), 0)
+	ctx := t.Context()
+	tests := []struct {
+		name   string
+		amount int64
+		limit  int64
+		window time.Duration
+	}{
+		{"zero limit", 1, 0, time.Hour},
+		{"negative limit", 1, -1, time.Hour},
+		{"zero window", 1, 100, 0},
+		{"negative amount", -1, 100, time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if ok, _, err := l.Spend(ctx, "k", tt.amount, tt.limit, tt.window); err == nil || ok {
+				t.Fatalf("Spend(amount=%d limit=%d window=%v) = ok=%v err=%v, want an error", tt.amount, tt.limit, tt.window, ok, err)
+			}
+		})
+	}
+}
+
+// TestSpendConcurrent checks that concurrent spends never let the total pass
+// the limit: the budget is checked and taken under the same lock.
+func TestSpendConcurrent(t *testing.T) {
+	l := NewMemLimiter(newClock(), 0)
+	ctx := t.Context()
+	const (
+		limit = 1000
+		spend = 10
+		// 2x the number of spends the budget allows.
+		workers = 200
+	)
+	var wg sync.WaitGroup
+	var accepted atomic.Int64
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ok, _, err := l.Spend(ctx, "k", spend, limit, time.Hour)
+			if err != nil {
+				t.Errorf("spend: %v", err)
+				return
+			}
+			if ok {
+				accepted.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := accepted.Load(); got != limit/spend {
+		t.Fatalf("accepted spends = %d, want %d", got, limit/spend)
+	}
+}

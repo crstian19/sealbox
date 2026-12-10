@@ -35,9 +35,9 @@ data:
   SEALBOX_VALKEY_ALLOW_EVICTION: "true"
   {{- end }}
   {{- $rl := .Values.config.rateLimit | default dict }}
-  {{- range $key, $env := dict "createPerIP" "SEALBOX_CREATE_PER_IP" "pendingPerIP" "SEALBOX_PENDING_PER_IP" "readPerMinute" "SEALBOX_READ_PER_MINUTE" "failedReadsPerMinute" "SEALBOX_FAILED_READS_PER_MINUTE" "failedReadsPerIDPerMinute" "SEALBOX_FAILED_READS_PER_ID_PER_MINUTE" "metaPerMinute" "SEALBOX_META_PER_MINUTE" "maxKeys" "SEALBOX_RATELIMIT_MAX_KEYS" }}
+  {{- range $key, $env := dict "createPerIP" "SEALBOX_CREATE_PER_IP" "pendingPerIP" "SEALBOX_PENDING_PER_IP" "readPerMinute" "SEALBOX_READ_PER_MINUTE" "failedReadsPerMinute" "SEALBOX_FAILED_READS_PER_MINUTE" "failedReadsPerIDPerMinute" "SEALBOX_FAILED_READS_PER_ID_PER_MINUTE" "metaPerMinute" "SEALBOX_META_PER_MINUTE" "maxKeys" "SEALBOX_RATELIMIT_MAX_KEYS" "uploadBytesPerIPPerHour" "SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR" }}
   {{- if hasKey $rl $key }}
-  {{ $env }}: {{ get $rl $key | quote }}
+  {{ $env }}: {{ int64 (get $rl $key) | quote }}
   {{- end }}
   {{- end }}
   # Auth: only the non-secret settings. The session key and the client

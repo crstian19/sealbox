@@ -179,6 +179,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		PendingTTL:                store.PendingTTL,
 		TrustedProxies:            cfg.RateLimit.TrustedProxies,
 		RateLimitExempt:           cfg.Networks.RateLimitExempt,
+		UploadBytesPerIPPerHour:   cfg.RateLimit.UploadBytesPerIPPerHour,
 	}
 
 	// Blob store (§6.2): use the configured backend.
