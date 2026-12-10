@@ -3,6 +3,7 @@ import '../app.css'
 import ActionKey from '#lib/ActionKey.svelte'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
+import DotField from '#lib/DotField.svelte'
 import Icon from '#lib/Icon.svelte'
 import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
@@ -44,6 +45,7 @@ let auth = $derived.by(() => getMe())
 	{/if}
 	<link rel="stylesheet" href="/brand.css" />
 </svelte:head>
+<DotField />
 <div class="shell">
 	<header class="navbar">
 		<a class="brand" href="/" aria-label={brandingData.name}>
