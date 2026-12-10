@@ -660,6 +660,19 @@ func (a *Auth) sessionKey() []byte {
 	return deriveKey(a.SessionKey, sessionPurpose)
 }
 
+// splitList parses a comma-separated config list, dropping blanks and the
+// spaces around every entry: the allowlist of domains and the list of orgs are
+// the same shape.
+func splitList(v string) []string {
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // isAllowedDomain checks whether email's domain is in the allowlist.
 func (a *Auth) isAllowedDomain(email string) bool {
 	if a.AllowedDomains == "" {
@@ -679,15 +692,7 @@ func (a *Auth) isAllowedDomain(email string) bool {
 	if strings.ContainsAny(email, " \t") {
 		return false
 	}
-	// Build cleaned domain list (drop empty entries).
-	var allowed []string
-	for _, d := range strings.Split(a.AllowedDomains, ",") {
-		d = strings.TrimSpace(d)
-		if d != "" {
-			allowed = append(allowed, d)
-		}
-	}
-	for _, d := range allowed {
+	for _, d := range splitList(a.AllowedDomains) {
 		if d == domainPart {
 			return true
 		}
@@ -702,11 +707,7 @@ func (a *Auth) isGitHubOrgMember(ctx context.Context, token string) bool {
 	if a.GitHubOrgs == "" {
 		return a.GitHubAllowAny
 	}
-	for _, org := range strings.Split(a.GitHubOrgs, ",") {
-		org = strings.TrimSpace(org)
-		if org == "" {
-			continue
-		}
+	for _, org := range splitList(a.GitHubOrgs) {
 		if a.isGitHubMember(ctx, token, org) {
 			return true
 		}
