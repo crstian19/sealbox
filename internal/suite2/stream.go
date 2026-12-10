@@ -56,7 +56,7 @@ func NewFileEncryptor(root, requestID, fileID []byte, w io.Writer, fileLen int64
 	if err != nil {
 		return nil, err
 	}
-	return suite1.NewStreamEncryptor(p, w, fileLen)
+	return suite1.NewStreamEncryptor(p, nil, w, fileLen)
 }
 
 // NewFileDecryptor returns an io.Reader that decrypts one response file
@@ -93,5 +93,5 @@ func newFileEncryptor(root, requestID, fileID, fileNonce []byte, w io.Writer, fi
 	if len(fileNonce) != IDSize {
 		return nil, ErrInvalidLength
 	}
-	return suite1.NewStreamEncryptorWithNonce(p, fileNonce, w, fileLen)
+	return suite1.NewStreamEncryptor(p, fileNonce, w, fileLen)
 }

@@ -30,6 +30,21 @@ func testKeys() (root, srv, secretID, fileID []byte) {
 	return
 }
 
+// encryptWithNonce is the test-only deterministic encryptor: the file nonce is
+// caller-provided so the shared vectors are reproducible.
+func encryptWithNonce(t testing.TB, root, srv, secretID, fileID, nonce []byte, w io.Writer, fileLen int64) io.WriteCloser {
+	t.Helper()
+	p, err := suite1Params(root, srv, secretID, fileID)
+	if err != nil {
+		t.Fatalf("suite1 params: %v", err)
+	}
+	enc, err := NewStreamEncryptor(p, nonce, w, fileLen)
+	if err != nil {
+		t.Fatalf("NewStreamEncryptor: %v", err)
+	}
+	return enc
+}
+
 // encryptBlob is a test helper that encrypts plaintext at fileLen into a blob.
 func encryptBlob(t testing.TB, root, srv, secretID, fileID []byte, plaintext []byte, fileLen int64) []byte {
 	t.Helper()
@@ -261,10 +276,7 @@ func TestFileEncryptorWithNonce(t *testing.T) {
 	fileLen := int64(256)
 	plaintext := bytes.Repeat([]byte("q"), int(fileLen))
 	var blob bytes.Buffer
-	enc, err := newFileEncryptor(root, srv, secretID, fileID, nonce, &blob, fileLen)
-	if err != nil {
-		t.Fatalf("newFileEncryptor: %v", err)
-	}
+	enc := encryptWithNonce(t, root, srv, secretID, fileID, nonce, &blob, fileLen)
 	if _, err := enc.Write(plaintext); err != nil {
 		t.Fatalf("Write: %v", err)
 	}

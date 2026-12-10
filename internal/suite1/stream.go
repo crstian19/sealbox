@@ -188,7 +188,7 @@ func NewFileEncryptor(root, srv, secretID, fileID []byte, w io.Writer, fileLen i
 	if err != nil {
 		return nil, err
 	}
-	return NewStreamEncryptor(p, w, fileLen)
+	return NewStreamEncryptor(p, nil, w, fileLen)
 }
 
 // NewStreamEncryptor returns an io.WriteCloser that encrypts one STREAM blob
@@ -196,47 +196,28 @@ func NewFileEncryptor(root, srv, secretID, fileID []byte, w io.Writer, fileLen i
 // suite 1 and suite 2: the caller supplies the key derivation and the AAD.
 //
 // fileLen is the declared plaintext length; the encryptor pads exactly that
-// many bytes and rejects every other count. The file nonce is drawn from
-// crypto/rand and written as the 16-byte blob header. Memory stays
-// O(chunkSize): each full chunk is encrypted and written as it fills, and the
-// padding is emitted chunk by chunk at Close.
-func NewStreamEncryptor(p StreamParams, w io.Writer, fileLen int64) (io.WriteCloser, error) {
-	return newStreamEncryptor(p, RandomBytes(fileNonceSize), w, fileLen)
-}
-
-// newFileEncryptor is the deterministic suite 1 core: the nonce is
-// caller-provided so test vectors are reproducible. Production code must use
-// NewFileEncryptor, which draws the nonce itself.
-func newFileEncryptor(root, srv, secretID, fileID, nonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
-	p, err := suite1Params(root, srv, secretID, fileID)
-	if err != nil {
-		return nil, err
-	}
-	return newStreamEncryptor(p, nonce, w, fileLen)
-}
-
-// NewStreamEncryptorWithNonce is the deterministic core of
-// NewStreamEncryptor: the nonce is caller-provided, so the blob is
-// reproducible for test vectors. Production code must use NewStreamEncryptor,
-// which draws a fresh nonce from crypto/rand; reusing a nonce under the same
+// many bytes and rejects every other count. A nil fileNonce makes the encryptor
+// draw a fresh nonce from crypto/rand and write it as the 16-byte blob header,
+// which is what every production caller does; the shared test vectors pass
+// their own nonce so the blob is reproducible. Reusing a nonce under the same
 // file key breaks AES-GCM (§3.6).
-func NewStreamEncryptorWithNonce(p StreamParams, nonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
-	return newStreamEncryptor(p, nonce, w, fileLen)
-}
-
-// newStreamEncryptor is the deterministic core of NewStreamEncryptor: the
-// nonce is caller-provided so test vectors are reproducible.
-func newStreamEncryptor(p StreamParams, nonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
+//
+// Memory stays O(chunkSize): each full chunk is encrypted and written as it
+// fills, and the padding is emitted chunk by chunk at Close.
+func NewStreamEncryptor(p StreamParams, fileNonce []byte, w io.Writer, fileLen int64) (io.WriteCloser, error) {
 	if err := p.validate(); err != nil {
 		return nil, err
 	}
-	if len(nonce) != fileNonceSize {
+	if fileNonce == nil {
+		fileNonce = RandomBytes(fileNonceSize)
+	}
+	if len(fileNonce) != fileNonceSize {
 		return nil, ErrInvalidLength
 	}
 	if fileLen < 0 || fileLen > maxPayloadLen {
 		return nil, errors.New("suite1: file length out of range")
 	}
-	key, err := p.FileKey(nonce)
+	key, err := p.FileKey(fileNonce)
 	if err != nil {
 		return nil, err
 	}
@@ -259,11 +240,10 @@ func newStreamEncryptor(p StreamParams, nonce []byte, w io.Writer, fileLen int64
 		fileLen:   fileLen,
 		paddedLen: int64(paddedLen),
 		buf:       make([]byte, 0, chunkSize),
-		zeros:     make([]byte, chunkSize),
 		scratch:   make([]byte, 0, chunkSize),
 	}
 	// The file nonce is the 16-byte blob header (§3.6).
-	if _, err := w.Write(nonce); err != nil {
+	if _, err := w.Write(fileNonce); err != nil {
 		return nil, fmt.Errorf("suite1: write header: %w", err)
 	}
 	return enc, nil
@@ -285,7 +265,6 @@ type fileEncryptor struct {
 	chunk     uint64 // index of the next chunk to flush
 	closed    bool
 	err       error  // sticky first error
-	zeros     []byte // chunkSize zero bytes, reused for padding
 	scratch   []byte // reused buffer for one outgoing chunk
 }
 
@@ -312,10 +291,11 @@ func (e *fileEncryptor) Write(p []byte) (int, error) {
 		e.buf = append(e.buf, p[:n]...)
 		p = p[n:]
 		if int64(len(e.buf)) == chunkSize {
-			if err := e.flushChunk(false); err != nil {
+			if err := e.flush(e.buf, false); err != nil {
 				e.err = err
 				return written - len(p), err
 			}
+			e.buf = e.buf[:0]
 		}
 	}
 	e.written += int64(written)
@@ -363,7 +343,7 @@ func (e *fileEncryptor) Close() error {
 		}
 		pos += n
 		last := pos == e.paddedLen
-		if err := e.flushBytes(chunk, last); err != nil {
+		if err := e.flush(chunk, last); err != nil {
 			e.err = err
 			return err
 		}
@@ -371,24 +351,9 @@ func (e *fileEncryptor) Close() error {
 	return nil
 }
 
-// flushChunk encrypts the buffered plaintext as chunk e.chunk and writes
-// ciphertext + tag. last sets the last-chunk flag of the nonce (§3.6).
-func (e *fileEncryptor) flushChunk(last bool) error {
-	if len(e.buf) == 0 && !last {
-		return nil
-	}
-	out := e.gcm.Seal(nil, chunkNonce(e.chunk, last), e.buf, e.aad)
-	if _, err := e.w.Write(out); err != nil {
-		return fmt.Errorf("suite1: write chunk: %w", err)
-	}
-	e.buf = e.buf[:0]
-	e.chunk++
-	return nil
-}
-
-// flushBytes encrypts the given plaintext as chunk e.chunk and writes
-// ciphertext + tag. It is used by Close to emit the padding chunk by chunk.
-func (e *fileEncryptor) flushBytes(plain []byte, last bool) error {
+// flush encrypts plaintext as chunk e.chunk and writes ciphertext + tag. last
+// sets the last-chunk flag of the nonce (§3.6).
+func (e *fileEncryptor) flush(plain []byte, last bool) error {
 	out := e.gcm.Seal(nil, chunkNonce(e.chunk, last), plain, e.aad)
 	if _, err := e.w.Write(out); err != nil {
 		return fmt.Errorf("suite1: write chunk: %w", err)
