@@ -127,19 +127,6 @@ async function fetchKey() {
 	}
 }
 
-/** streamToBlob drains an encrypted stream so fetch can send an exact
- * Content-Length, which the upload route requires (§4.3). */
-async function streamToBlob(stream: ReadableStream<Uint8Array>): Promise<Blob> {
-	const chunks: BlobPart[] = []
-	const reader = stream.getReader()
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		chunks.push(value as BlobPart)
-	}
-	return new Blob(chunks)
-}
-
 async function attemptSend() {
 	const files = pickedFiles
 	const hasFiles = files.length > 0
@@ -192,19 +179,17 @@ async function attemptSend() {
 			for (const f of files) {
 				progress = t('uploadingFile', { name: f.file.name })
 				const data = await readFileBytes(f.file)
-				const stream = await s2.encryptRequestFile(
-					sender.root,
-					requestId,
-					decode(f.fileId),
-					f.file.size,
-					data,
-				)
-				await uploadResponseFile(
-					id,
-					f.fileId,
-					reservation.uploadToken,
-					await streamToBlob(stream),
-				)
+				// The upload route requires an exact Content-Length (§4.3): the
+				// encrypted blob goes in one piece, as on the create page.
+				const blob = new Blob([
+					(await s2.encryptRequestFile(
+						sender.root,
+						requestId,
+						decode(f.fileId),
+						data,
+					)) as BlobPart,
+				])
+				await uploadResponseFile(id, f.fileId, reservation.uploadToken, blob)
 				done++
 				progress = t('fileDone', {
 					name: f.file.name,

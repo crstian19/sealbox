@@ -232,26 +232,13 @@ async function uploadFile(
 	f: FileInput,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const stream = await encryptFile(
-		root,
-		srv,
-		id,
-		decode(f.fileId),
-		f.size,
-		f.data,
-	)
 	// The server requires an exact Content-Length (§9): a streamed body uses
 	// chunked transfer encoding, which it rejects. Buffer the encrypted blob
 	// so fetch sends a fixed-length body. Files are at most max_file_bytes
 	// (100 MiB default), well within the in-memory budget.
-	const chunks: Uint8Array[] = []
-	const reader = stream.getReader()
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		chunks.push(value)
-	}
-	const blob = new Blob(chunks as BlobPart[])
+	const blob = new Blob([
+		(await encryptFile(root, srv, id, decode(f.fileId), f.data)) as BlobPart,
+	])
 	const res = await fetch(`/api/secrets/${encode(id)}/files/${f.fileId}`, {
 		method: 'PUT',
 		headers: {
