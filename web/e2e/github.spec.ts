@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 
 // GitHub e2e: the instance runs with SEALBOX_AUTH=github against the fake
 // GitHub provider (web/e2e/github-provider.ts, port 18094). This project's
@@ -59,6 +59,7 @@ test('create and reveal a secret while signed in', async ({ page }) => {
 test('reveal in a fresh context without login works', async ({
 	page,
 	context,
+	csp,
 }) => {
 	// Create a secret in this context (signed in), then open it in a fresh
 	// context with no cookies: reading never needs an account.
@@ -72,15 +73,15 @@ test('reveal in a fresh context without login works', async ({
 	).toBeVisible()
 	const link = await page.locator('#link').inputValue()
 
-	const fresh = await context.browser()?.newContext()
-	const anon = await fresh?.newPage()
-	await anon?.goto(link)
+	const fresh = await csp.context(context.browser())
+	const anon = await fresh.newPage()
+	await anon.goto(link)
 	await expect(
-		anon?.getByRole('button', { name: 'Reveal secret' }),
+		anon.getByRole('button', { name: 'Reveal secret' }),
 	).toBeVisible()
-	await anon?.getByRole('button', { name: 'Reveal secret' }).click()
-	await expect(anon?.locator('#secret-text')).toHaveText('fresh-context secret')
-	await fresh?.close()
+	await anon.getByRole('button', { name: 'Reveal secret' }).click()
+	await expect(anon.locator('#secret-text')).toHaveText('fresh-context secret')
+	await fresh.close()
 })
 
 // A user who is not an active member of the allowed org cannot sign in: the

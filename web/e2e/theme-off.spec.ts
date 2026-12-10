@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 
 // The instance that fixes its colour (SEALBOX_THEME_PICKER=false, green brand
 // stylesheet): the user gets no picker and the palette still comes from the

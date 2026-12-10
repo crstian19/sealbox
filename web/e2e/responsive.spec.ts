@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 const WIDTHS = [320, 360, 390, 768, 1280]

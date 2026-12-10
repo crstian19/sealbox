@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 
 // The branded e2e instance runs with SEALBOX_BRAND_NAME=Acme Corp, a brand CSS
 // file, and two footer links (see playwright.config.ts). The sealbox signature

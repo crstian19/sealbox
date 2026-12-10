@@ -26,6 +26,11 @@ export default defineConfig({
 			// Strict CSP: scripts only from this origin or by
 			// hash; WebAssembly is needed for Argon2id (hash-wasm); no third
 			// parties anywhere. frame-ancestors is set by the server header.
+			//
+			// Trusted Types (require-trusted-types-for and the policy allowlist)
+			// is the other half and it is not here: a meta tag cannot carry the
+			// report-only variant used to list the sinks, so web/embed.go sends
+			// it as a header on the shell and web/embed_test.go pins the value.
 			csp: {
 				mode: 'hash',
 				directives: {
