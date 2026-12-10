@@ -24,6 +24,10 @@ export default defineConfig({
 	testDir: 'e2e',
 	fullyParallel: true,
 	retries: process.env.CI ? 1 : 0,
+	// The CI runners have 3 CPUs; one worker per CPU keeps the crypto-heavy
+	// request tests from starving each other into timeouts. Locally Playwright
+	// picks half the cores.
+	workers: process.env.CI ? 3 : undefined,
 	use: {
 		baseURL: `http://127.0.0.1:${apiPort}`,
 		trace: 'retain-on-failure',

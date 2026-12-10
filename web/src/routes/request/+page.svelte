@@ -6,6 +6,7 @@ import CopyField from '#lib/CopyField.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
+import QrShare from '#lib/QrShare.svelte'
 import {
 	completeRequest,
 	type RequestReservation,
@@ -152,6 +153,7 @@ async function finish(): Promise<boolean> {
 
 		<CopyField id="req-public" label={t('copyPublicLink')} value={links.publicLink} primary />
 		<p class="hint">{t('publicLinkLead')}</p>
+		<QrShare text={links.publicLink} id="qr-public" />
 
 		<div class="private">
 			<CopyField id="req-private" label={t('copyPrivateLink')} value={links.privateLink} />

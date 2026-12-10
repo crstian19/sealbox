@@ -12,6 +12,25 @@ export const es: Record<keyof typeof en, string> = {
 		'El enlace sirve las veces que elijas y después el secreto se borra. Se cifra antes de salir de esta página.',
 	secretLabel: 'Secreto',
 	secretPlaceholder: 'Pega una contraseña, una clave, una nota…',
+	genKind: 'Tipo de valor',
+	genKindPassword: 'Contraseña aleatoria',
+	genKindPassphrase: 'Frase de paso',
+	genKindKey: 'Clave de API',
+	genGenerate: 'Generar',
+	genLength: 'Longitud',
+	genSymbols: 'Símbolos',
+	genWords: 'Palabras',
+	genSeparator: 'Separador',
+	genSepDash: 'Guion',
+	genSepSpace: 'Espacio',
+	genSepDot: 'Punto',
+	genSepUnderscore: 'Guion bajo',
+	genFormat: 'Formato',
+	genFormatBase64: 'Base64url',
+	genFormatHex: 'Hex',
+	genDone: 'Valor nuevo generado.',
+	codeView: 'Vista de código',
+	codeViewLabel: 'Secreto como código con números de línea',
 	expiresLabel: 'Caduca en',
 	viewsLabel: 'Se puede abrir',
 	passwordLabel: 'Contraseña',
@@ -76,6 +95,34 @@ export const es: Record<keyof typeof en, string> = {
 	manageLead:
 		'Guarda este enlace privado para ver si se ha leído o para borrarlo. Solo se muestra una vez.',
 	newSecret: 'Compartir otro secreto',
+	// Entregar el enlace: el QR para un móvil, el correo para una bandeja.
+	showQr: 'Ver QR',
+	qrAlt: 'Código QR del enlace',
+	qrHint:
+		'El código lleva el enlace completo, con la clave: apunta la cámara del móvil y el secreto se abre ahí.',
+	shareByEmail: 'Enviar por correo',
+	emailSubject: 'Un secreto para ti',
+	emailIntro: 'Te he compartido un secreto. Abre este enlace para leerlo:',
+	emailNote:
+		'El enlace funciona para el número de veces que elegí. Si es delicado, pídeme la clave por otro medio.',
+	emailHint:
+		'Tu proveedor de correo verá este enlace. Para un secreto delicado, envía el enlace y la clave por separado.',
+	rememberLabel: 'Recordar en este dispositivo',
+	rememberHint:
+		'Añade el enlace de gestión a este navegador. El enlace del secreto y la clave no se guardan nunca.',
+
+	// Enlaces recientes en este dispositivo (opcional, solo enlaces de gestión).
+	recentLink: 'Recientes',
+	recentTitle: 'Enlaces recientes en este dispositivo',
+	recentLead:
+		'Los enlaces de gestión guardados en este navegador, con su estado actual.',
+	recentNote:
+		'Cualquiera que use este navegador puede ver estos enlaces y abrir su página de gestión: muestra si un secreto se leyó y permite borrarlo. Nunca abre el secreto.',
+	recentEmpty: 'Todavía no hay enlaces guardados en este dispositivo.',
+	recentManage: 'Gestionar',
+	recentRemove: 'Quitar',
+	recentClearAll: 'Vaciar la lista',
+	recentStatusFailed: 'Estado no disponible',
 
 	revealTitle: 'Alguien ha compartido un secreto contigo',
 	revealLead:

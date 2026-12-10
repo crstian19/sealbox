@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Page, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 const WIDTHS = [320, 360, 390, 768, 1280]
@@ -131,6 +131,26 @@ test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 		page.getByRole('heading', { name: 'The secret has been deleted.' }),
 	).toBeVisible()
 	await checkWidths(page, 'created deleted')
+
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('remember responsively')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	// The QR code is a square image beside the fields: open it, so a narrow
+	// card has to hold the widest thing this page can show.
+	await touchTap(page.locator('#qr-link > summary'))
+	await expect(page.getByTestId('qr-code')).toBeVisible()
+	await checkWidths(page, 'created with the QR code open')
+
+	await touchTap(page.getByText('Remember on this device'))
+	await page.goto('/recent')
+	await expect(
+		page.getByRole('heading', { name: 'Recent links on this device' }),
+	).toBeVisible()
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+	await checkWidths(page, 'recent')
 
 	await page.goto('/')
 	await page.getByLabel('Language').selectOption('es')

@@ -1,5 +1,5 @@
 import * as fs from 'node:fs'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 /** Create a secret with attached files, then reveal and download in a fresh context. */
@@ -134,4 +134,12 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 	const path = await dl.path()
 	const got = fs.readFileSync(path, 'utf-8')
 	expect(got).toBe(content)
+})
+
+/** The attach control asks for files with a paperclip key. */
+test('the attach control shows a paperclip', async ({ page }) => {
+	await page.goto('/')
+	await expect(page.getByLabel('Attach files')).toBeVisible()
+	const drop = page.getByRole('button', { name: 'Add files' })
+	await expect(drop.locator('svg[data-icon="paperclip"]')).toBeVisible()
 })

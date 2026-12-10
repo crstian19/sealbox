@@ -1,0 +1,149 @@
+import { expect, type Locator, type Page, test } from '@playwright/test'
+import { touchTap } from './touch.ts'
+
+/**
+ * The value generator in the create form. Every generated value is
+ * round-tripped through the real server: what the browser drew is what the
+ * recipient reads back.
+ */
+
+/** settled waits until the locator stops moving: a list opens on a spring, and
+ * a tap aimed at it too early lands where the row used to be. */
+async function settled(locator: Locator): Promise<void> {
+	await locator.waitFor({ state: 'visible' })
+	let last = await locator.boundingBox()
+	for (let i = 0; i < 60; i++) {
+		await locator.page().waitForTimeout(50)
+		const next = await locator.boundingBox()
+		if (
+			last &&
+			next &&
+			Math.abs(last.x - next.x) < 0.5 &&
+			Math.abs(last.y - next.y) < 0.5
+		) {
+			return
+		}
+		last = next
+	}
+	throw new Error('settled: the element kept moving')
+}
+
+/** pickOption opens an aurora Select and chooses one of its rows. */
+async function pickOption(
+	page: Page,
+	control: string,
+	option: string,
+): Promise<void> {
+	await touchTap(page.getByRole('button', { name: control }))
+	const row = page.getByRole('option', { name: option })
+	await settled(row)
+	await touchTap(row)
+	// The list fades out for a moment after the choice and its rows still
+	// swallow taps until it goes.
+	await expect(page.getByRole('listbox')).toHaveCount(0)
+}
+
+/** generate presses the generator key and returns the value it filled in. */
+async function generate(page: Page): Promise<string> {
+	const field = page.getByLabel('Secret', { exact: true })
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await expect(field).not.toHaveValue('')
+	return field.inputValue()
+}
+
+/** roundTrip creates the secret, opens the link once and returns the text the
+ * recipient saw. */
+async function roundTrip(page: Page, text: string): Promise<string> {
+	await page.getByLabel('Secret', { exact: true }).fill(text)
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	const link = await page.locator('#link').inputValue()
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	const shown = page.locator('#secret-text')
+	await expect(shown).toBeVisible()
+	return (await shown.textContent()) ?? ''
+}
+
+test('a generated password is created, revealed and compared', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const secret = await generate(page)
+
+	// The default kind is a 24-character password with symbols.
+	expect(secret).toHaveLength(24)
+	expect(secret).toMatch(/^[A-Za-z0-9!@#$%^&*()\-_=+[\]{}:;,.?/]+$/)
+
+	expect(await roundTrip(page, secret)).toBe(secret)
+})
+
+test('length and the symbols switch shape the password', async ({ page }) => {
+	await page.goto('/')
+
+	await page.getByLabel('Length').fill('40')
+	await touchTap(page.getByRole('checkbox', { name: 'Symbols' }))
+	const lettersAndDigits = await generate(page)
+	expect(lettersAndDigits).toHaveLength(40)
+	expect(lettersAndDigits).toMatch(/^[A-Za-z0-9]{40}$/)
+
+	// Half the length with symbols back on: the alphabet grows again.
+	await page.getByLabel('Length').fill('16')
+	await touchTap(page.getByRole('checkbox', { name: 'Symbols' }))
+	const withSymbols = await generate(page)
+	expect(withSymbols).toHaveLength(16)
+})
+
+test('a generated passphrase is created, revealed and compared', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await pickOption(page, 'Value type', 'Passphrase')
+
+	const dashed = await generate(page)
+	const words = dashed.split('-')
+	expect(words).toHaveLength(6)
+	for (const word of words) expect(word).toMatch(/^[a-z]{3,5}$/)
+
+	// The separator is one of the generator's options.
+	await pickOption(page, 'Separator', 'Dot')
+	const dotted = await generate(page)
+	expect(dotted.split('.')).toHaveLength(6)
+
+	expect(await roundTrip(page, dotted)).toBe(dotted)
+})
+
+test('a generated API key is created, revealed and compared', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await pickOption(page, 'Value type', 'API key')
+
+	// 32 bytes as base64url: 43 characters, no padding.
+	const key = await generate(page)
+	expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/)
+
+	await pickOption(page, 'Format', 'Hex')
+	const hex = await generate(page)
+	expect(hex).toMatch(/^[0-9a-f]{64}$/)
+
+	expect(await roundTrip(page, hex)).toBe(hex)
+})
+
+test('the generator works from the keyboard', async ({ page }) => {
+	await page.goto('/')
+	// Tab from the top of the document to the generate key, then press it.
+	const key = page.getByRole('button', { name: 'Generate' })
+	const field = page.getByLabel('Secret', { exact: true })
+	await key.waitFor({ state: 'visible' })
+	let reached = false
+	for (let i = 0; i < 25 && !reached; i++) {
+		await page.keyboard.press('Tab')
+		reached = await key.evaluate((el) => el === document.activeElement)
+	}
+	expect(reached, 'Tab reaches the generate key').toBe(true)
+	await page.keyboard.press('Enter')
+	await expect(field).not.toHaveValue('')
+})

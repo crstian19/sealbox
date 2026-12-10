@@ -11,6 +11,25 @@ export const en = {
 		'The link works for the number of views you choose, then the secret is deleted. It is encrypted before it leaves this page.',
 	secretLabel: 'Secret',
 	secretPlaceholder: 'Paste a password, a key, a note…',
+	genKind: 'Value type',
+	genKindPassword: 'Random password',
+	genKindPassphrase: 'Passphrase',
+	genKindKey: 'API key',
+	genGenerate: 'Generate',
+	genLength: 'Length',
+	genSymbols: 'Symbols',
+	genWords: 'Words',
+	genSeparator: 'Separator',
+	genSepDash: 'Dash',
+	genSepSpace: 'Space',
+	genSepDot: 'Dot',
+	genSepUnderscore: 'Underscore',
+	genFormat: 'Format',
+	genFormatBase64: 'Base64url',
+	genFormatHex: 'Hex',
+	genDone: 'New value generated.',
+	codeView: 'Code view',
+	codeViewLabel: 'Secret as code with line numbers',
 	expiresLabel: 'Expires after',
 	viewsLabel: 'Can be opened',
 	passwordLabel: 'Password',
@@ -73,6 +92,33 @@ export const en = {
 	manageLead:
 		'Keep this private link to see whether the secret was read or to delete it. It is shown only once.',
 	newSecret: 'Share another secret',
+	// Handing the link over: the QR code for a phone, the mailto for an inbox.
+	showQr: 'Show QR',
+	qrAlt: 'QR code for the link',
+	qrHint:
+		'The code carries the whole link, key included: point a phone camera at it and the secret opens there.',
+	shareByEmail: 'Send by email',
+	emailSubject: 'A secret for you',
+	emailIntro: 'I shared a secret with you. Open this link to read it:',
+	emailNote:
+		'The link works for the number of views I chose. If it is sensitive, ask me for the key another way.',
+	emailHint:
+		'Your email provider sees this link. For a sensitive secret, send the link and the key separately.',
+	rememberLabel: 'Remember on this device',
+	rememberHint:
+		'Adds the manage link to this browser. The link itself and the key are never stored.',
+
+	// Recent links on this device (opt-in, manage links only).
+	recentLink: 'Recent',
+	recentTitle: 'Recent links on this device',
+	recentLead: 'The manage links saved in this browser, with their live status.',
+	recentNote:
+		'Anyone who uses this browser can see these links and open their manage page: it shows whether a secret was read and can delete it. It never opens the secret.',
+	recentEmpty: 'No links saved on this device yet.',
+	recentManage: 'Manage',
+	recentRemove: 'Remove',
+	recentClearAll: 'Clear the list',
+	recentStatusFailed: 'Status unavailable',
 
 	revealTitle: 'Someone shared a secret with you',
 	revealLead:

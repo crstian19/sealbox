@@ -483,20 +483,20 @@ func (h *Handlers) deny(w http.ResponseWriter, r *http.Request, reason string) {
 	http.Error(w, "forbidden", http.StatusForbidden)
 }
 
-// oidcProvider returns the OIDC provider for the configured issuer.
+// oidcProvider returns the OIDC provider for the configured issuer,
+// discovering it on first use. Logins run concurrently, so the cache is
+// guarded; only a successful discovery is kept.
 func (h *Handlers) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
-	// Use the cached provider from Auth. Initialize on first call.
-	if h.auth.oidcProviderCache == nil {
-		h.auth.oidcProviderCache = make(map[string]*oidc.Provider)
-	}
-	if p, ok := h.auth.oidcProviderCache[h.auth.OidcIssuer]; ok {
-		return p, nil
+	h.auth.oidcMu.Lock()
+	defer h.auth.oidcMu.Unlock()
+	if h.auth.oidcProv != nil {
+		return h.auth.oidcProv, nil
 	}
 	prov, err := oidc.NewProvider(ctx, h.auth.OidcIssuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc: discover issuer: %w", err)
 	}
-	h.auth.oidcProviderCache[h.auth.OidcIssuer] = prov
+	h.auth.oidcProv = prov
 	return prov, nil
 }
 
