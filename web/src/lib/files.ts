@@ -1,6 +1,7 @@
 // Pure file-attachment helpers for the create page (spec §9 limits, §3.4
 // manifest). No DOM: everything here is testable in Vitest.
 
+import { encode as b64uEncode } from './crypto/b64u'
 import { blobSize } from './crypto/stream'
 import type { Limits } from './sealbox'
 
@@ -55,17 +56,10 @@ export function checkLimits(
  */
 export function planFiles(files: File[]): PickedFile[] {
 	return files.map((file) => {
-		const fileId = encodeFileId(crypto.getRandomValues(new Uint8Array(16)))
+		const fileId = b64uEncode(crypto.getRandomValues(new Uint8Array(16)))
 		const paddedSize = blobSize(file.size)
 		return { file, fileId, paddedSize }
 	})
-}
-
-/** encodeFileId base64url-encodes 16 random bytes without padding. */
-function encodeFileId(bytes: Uint8Array): string {
-	// b64u without padding: 22 chars for 16 bytes.
-	const b64 = btoa(String.fromCharCode(...bytes))
-	return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 /**

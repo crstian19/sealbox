@@ -6,6 +6,7 @@ import {
 	Select,
 } from '@crstian/aurora-ui'
 import { onMount, tick } from 'svelte'
+import { MediaQuery } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
@@ -15,7 +16,6 @@ import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
-import { mediaQuery } from '#lib/media.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
 import { entryFromCreated, forget, remember } from '#lib/recent.ts'
 import SignIn from '#lib/SignIn.svelte'
@@ -62,7 +62,7 @@ const views = $derived(viewChoices[viewsIndex] ?? 1)
 // five options need ~420px, so the card shows it only when there is room for
 // it and keeps the same choice on an aurora Select on a phone. Only one of
 // the two is mounted, so the 'Can be opened' name is never duplicated.
-const roomy = mediaQuery('(min-width: 640px)')
+const roomy = new MediaQuery('(min-width: 640px)')
 let usePassword = $state(false)
 let password = $state('')
 let busy = $state(false)
