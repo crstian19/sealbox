@@ -314,7 +314,7 @@ func (b *Backend) Meta(ctx context.Context, id store.ID, lookupToken []byte) (st
 	if state != string(store.StateReady) {
 		return store.Meta{}, store.ErrNotFound
 	}
-	if res[1] != hashHex(hashToken(lookupToken)) {
+	if !hashHexEq(res[1], lookupToken) {
 		return store.Meta{}, store.ErrNotFound
 	}
 
