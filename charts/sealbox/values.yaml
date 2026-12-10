@@ -55,12 +55,22 @@ config:
   # the ingress controller's pod or node range, or every client shares one
   # rate limit bucket (the proxy's address).
   trustedProxies: []
+  # -- CIDRs (or bare IPs) allowed to create a secret or a request. Empty, the
+  # default, lets every client create. Outside these ranges creation answers
+  # 403; reading, responding and managing stay open to everyone. It combines
+  # with auth: both must pass.
+  createAllowedCIDRs: []
+  # -- CIDRs (or bare IPs) that skip the per-IP creation and read rate limits,
+  # for a reverse proxy or a shared NAT range. The failed-attempt counters
+  # still apply. Empty, the default, exempts nobody.
+  rateLimitExemptCIDRs: []
   # -- Per-IP rate limits. Unset keys keep the server defaults.
   rateLimit: {}
     # createPerIP: 30
     # pendingPerIP: 20
     # readPerMinute: 60
     # failedReadsPerMinute: 10
+    # failedReadsPerIDPerMinute: 100
     # metaPerMinute: 60
     # maxKeys: 100000
 
@@ -202,7 +212,7 @@ valkey:
       # -- Valkey image repository.
       repository: valkey/valkey
       # -- Valkey image tag.
-      tag: "9.1"
+      tag: "9.2"
       # -- Valkey image digest, pinned like the test suite.
       digest: sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
     # -- Number of Valkey replicas (single replica expected).

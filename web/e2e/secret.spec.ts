@@ -270,12 +270,92 @@ test('reduced motion still completes the reveal and delete flows', async ({
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 })
 
-test('Spanish interface', async ({ page }) => {
-	await page.goto('/')
-	await page.getByLabel('Language').selectOption('es')
-	await expect(
-		page.getByRole('heading', { name: 'Comparte un secreto' }),
-	).toBeVisible()
+test.describe('interface languages', () => {
+	// expiries holds the option labels duration() must produce: 1 hour,
+	// 4 hours, 1 day, 3 days, 1 week. views holds the plural forms for
+	// 1, 2, 3, 5 and 10 openings. The two controls are aurora widgets, so
+	// the labels are read from their open list, not from a native select.
+	const languages = [
+		{
+			code: 'es',
+			heading: 'Comparte un secreto',
+			expires: 'Caduca en',
+			viewsLabel: 'Se puede abrir',
+			expiries: ['1 hora', '4 horas', '1 día', '3 días', '1 semana'],
+			views: ['1 vez', '2 veces', '3 veces', '5 veces', '10 veces'],
+		},
+		{
+			code: 'fr',
+			heading: 'Partagez un secret',
+			expires: 'Expire après',
+			viewsLabel: 'Peut être ouvert',
+			expiries: ['1 heure', '4 heures', '1 jour', '3 jours', '1 semaine'],
+			views: ['1 fois', '2 fois', '3 fois', '5 fois', '10 fois'],
+		},
+		{
+			code: 'de',
+			heading: 'Geheimnis teilen',
+			expires: 'Läuft ab nach',
+			viewsLabel: 'Kann geöffnet werden',
+			expiries: ['1 Stunde', '4 Stunden', '1 Tag', '3 Tage', '1 Woche'],
+			views: ['1 Mal', '2 Mal', '3 Mal', '5 Mal', '10 Mal'],
+		},
+		{
+			code: 'pt',
+			heading: 'Partilhar um segredo',
+			expires: 'Expira após',
+			viewsLabel: 'Pode ser aberto',
+			expiries: ['1 hora', '4 horas', '1 dia', '3 dias', '1 semana'],
+			views: ['1 vez', '2 vezes', '3 vezes', '5 vezes', '10 vezes'],
+		},
+	]
+
+	/** optionLabels trims the text of the rows the open aurora Select lists:
+	 * each row carries a trailing space of its own. The query stays inside the
+	 * listbox, or the native language select answers too. */
+	async function optionLabels(page: Page): Promise<string[]> {
+		const labels = await page
+			.getByRole('listbox')
+			.getByRole('option')
+			.allInnerTexts()
+		return labels.map((label) => label.trim())
+	}
+
+	for (const {
+		code,
+		heading,
+		expires,
+		viewsLabel,
+		expiries,
+		views,
+	} of languages) {
+		test(`${code} interface`, async ({ page }) => {
+			await page.goto('/')
+			await page.getByLabel('Language').selectOption(code)
+			await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+
+			// The expiry Select lists duration() in the chosen language; choosing
+			// its default again closes it and leaves the form as it was.
+			await touchTap(page.getByRole('button', { name: expires }))
+			expect(await optionLabels(page)).toEqual(expiries)
+			await touchTap(page.getByRole('option', { name: expiries[2] ?? '' }))
+			await expect(page.getByRole('listbox')).toHaveCount(0)
+
+			// The views row is a tab row with room for it and an aurora Select on
+			// a phone; both carry the plural forms.
+			const tabs = page.getByRole('tab')
+			const select = page.getByRole('button', { name: viewsLabel })
+			await expect(tabs.or(select).first()).toBeVisible()
+			if (await tabs.count()) {
+				expect(
+					(await tabs.allInnerTexts()).map((label) => label.trim()),
+				).toEqual(views)
+			} else {
+				await touchTap(select)
+				expect(await optionLabels(page)).toEqual(views)
+			}
+		})
+	}
 })
 
 /** settledBox waits until the element stops moving (two equal reads 50 ms

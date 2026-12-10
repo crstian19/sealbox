@@ -151,13 +151,15 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	// own, so the effective limit grows with the replica count.
 	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
 	rlCfg := secret.RateLimitConfig{
-		CreatePerIP:          cfg.RateLimit.CreatePerIP,
-		PendingPerIP:         cfg.RateLimit.PendingPerIP,
-		ReadPerMinute:        cfg.RateLimit.ReadPerMinute,
-		FailedReadsPerMinute: cfg.RateLimit.FailedReadsPerMinute,
-		MetaPerMinute:        cfg.RateLimit.MetaPerMinute,
-		PendingTTL:           store.PendingTTL,
-		TrustedProxies:       cfg.RateLimit.TrustedProxies,
+		CreatePerIP:               cfg.RateLimit.CreatePerIP,
+		PendingPerIP:              cfg.RateLimit.PendingPerIP,
+		ReadPerMinute:             cfg.RateLimit.ReadPerMinute,
+		FailedReadsPerMinute:      cfg.RateLimit.FailedReadsPerMinute,
+		FailedReadsPerIDPerMinute: cfg.RateLimit.FailedReadsPerIDPerMinute,
+		MetaPerMinute:             cfg.RateLimit.MetaPerMinute,
+		PendingTTL:                store.PendingTTL,
+		TrustedProxies:            cfg.RateLimit.TrustedProxies,
+		RateLimitExempt:           cfg.Networks.RateLimitExempt,
 	}
 
 	// Blob store (§6.2): use the configured backend.
@@ -225,6 +227,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		RateLimitConfig: rlCfg,
 		BlobStore:       blobStore,
 		Auth:            authCfg,
+		CreateAllowed:   cfg.Networks.CreateAllowed,
 		Auditor:         auditor,
 	})
 

@@ -1,6 +1,6 @@
 // The seeds the picker offers: the instance brand colour first, then a
 // even spread of hues so a person can tell the palettes apart.
-import type { I18nKey } from '../i18n.svelte'
+import type { Key } from '../i18n/en'
 
 /** DEFAULT_SEED is the sealbox --brand value (oklch(0.52 0.19 275)), used
  * when the brand stylesheet does not set one. */
@@ -11,7 +11,7 @@ export const DEFAULT_SEED = '#4e56d3'
 export interface PresetSeed {
 	readonly id: string
 	readonly seed: string | null
-	readonly label: I18nKey
+	readonly label: Key
 }
 
 /** PRESETS is the picker order. The brand seed comes first because it is

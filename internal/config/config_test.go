@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,12 +44,13 @@ var authDefaults = AuthConfig{
 }
 
 var rateLimitDefaults = RateLimitConfig{
-	CreatePerIP:          30,
-	PendingPerIP:         5,
-	ReadPerMinute:        10,
-	FailedReadsPerMinute: 5,
-	MetaPerMinute:        60,
-	MaxKeys:              100000,
+	CreatePerIP:               30,
+	PendingPerIP:              5,
+	ReadPerMinute:             10,
+	FailedReadsPerMinute:      5,
+	FailedReadsPerIDPerMinute: 50,
+	MetaPerMinute:             60,
+	MaxKeys:                   100000,
 }
 
 var requestDefaults = RequestConfig{
@@ -88,6 +90,17 @@ func TestLoadRateLimits(t *testing.T) {
 		}},
 		{"zero is rejected", map[string]string{"SEALBOX_META_PER_MINUTE": "0"}, true, nil},
 		{"above max is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "101"}, true, nil},
+		{"failed reads per id derives from per-IP", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "8"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.FailedReadsPerIDPerMinute != 80 {
+				t.Errorf("FailedReadsPerIDPerMinute = %d, want 80 (10× per-IP)", rl.FailedReadsPerIDPerMinute)
+			}
+		}},
+		{"failed reads per id set explicitly", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "200"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.FailedReadsPerIDPerMinute != 200 {
+				t.Errorf("FailedReadsPerIDPerMinute = %d, want 200", rl.FailedReadsPerIDPerMinute)
+			}
+		}},
+		{"failed reads per id below per-IP is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "5"}, true, nil},
 		{"not a number", map[string]string{"SEALBOX_READ_PER_MINUTE": "ten"}, true, nil},
 		{"trusted proxies", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.1.2.3/8, 2001:db8::/32"}, false, func(t *testing.T, rl RateLimitConfig) {
 			if len(rl.TrustedProxies) != 2 || rl.TrustedProxies[0].String() != "10.0.0.0/8" {
@@ -394,11 +407,29 @@ func TestLoadBrand(t *testing.T) {
 			},
 		},
 		{
+			name: "default lang fr",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "fr"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.DefaultLang != "fr" {
+					t.Errorf("DefaultLang = %q, want fr", b.DefaultLang)
+				}
+			},
+		},
+		{
 			name: "theme picker on",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_PICKER": "yes"},
 			check: func(t *testing.T, b BrandConfig) {
 				if !b.ThemePicker {
 					t.Error("ThemePicker = false, want true")
+				}
+			},
+		},
+		{
+			name: "default lang de",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "de"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.DefaultLang != "de" {
+					t.Errorf("DefaultLang = %q, want de", b.DefaultLang)
 				}
 			},
 		},
@@ -409,8 +440,22 @@ func TestLoadBrand(t *testing.T) {
 			errText: "SEALBOX_THEME_PICKER",
 		},
 		{
-			name:    "default lang invalid is error",
-			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "fr"},
+			name: "default lang pt",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "pt"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.DefaultLang != "pt" {
+					t.Errorf("DefaultLang = %q, want pt", b.DefaultLang)
+				}
+			},
+		},
+		{
+			name:    "default lang unknown is error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "it"},
+			wantErr: true,
+		},
+		{
+			name:    "default lang region tag is error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_LANG": "pt-BR"},
 			wantErr: true,
 		},
 		{
@@ -1269,4 +1314,118 @@ func TestLoadAuditFileIsCreatedPrivate(t *testing.T) {
 	if perm := fi.Mode().Perm(); perm != 0o600 {
 		t.Errorf("mode = %o, want 600", perm)
 	}
+}
+
+// TestLoadNetworks covers SEALBOX_CREATE_ALLOWED_CIDRS and
+// SEALBOX_RATELIMIT_EXEMPT_CIDRS: comma-separated CIDRs, IPv4 and IPv6, a
+// bare address read as /32 or /128, masking of a non-canonical CIDR, and an
+// error that names the variable for anything else (spec §5, §9).
+func TestLoadNetworks(t *testing.T) {
+	tests := []struct {
+		name       string
+		env        map[string]string
+		wantCreate []string
+		wantExempt []string
+		isErr      bool
+	}{
+		{
+			name: "absent means no restriction",
+			env:  map[string]string{},
+		},
+		{
+			name: "empty strings mean no restriction",
+			env: map[string]string{
+				"SEALBOX_CREATE_ALLOWED_CIDRS":   "",
+				"SEALBOX_RATELIMIT_EXEMPT_CIDRS": " , ",
+			},
+		},
+		{
+			name: "IPv4 and IPv6 CIDRs",
+			env: map[string]string{
+				"SEALBOX_CREATE_ALLOWED_CIDRS":   "10.0.0.0/8, 2001:db8:1::/48",
+				"SEALBOX_RATELIMIT_EXEMPT_CIDRS": "192.168.0.0/16",
+			},
+			wantCreate: []string{"10.0.0.0/8", "2001:db8:1::/48"},
+			wantExempt: []string{"192.168.0.0/16"},
+		},
+		{
+			name: "bare addresses become a single-address prefix",
+			env: map[string]string{
+				"SEALBOX_CREATE_ALLOWED_CIDRS":   "203.0.113.7,2001:db8::5",
+				"SEALBOX_RATELIMIT_EXEMPT_CIDRS": "198.51.100.9",
+			},
+			wantCreate: []string{"203.0.113.7/32", "2001:db8::5/128"},
+			wantExempt: []string{"198.51.100.9/32"},
+		},
+		{
+			name:       "a non-canonical CIDR is masked",
+			env:        map[string]string{"SEALBOX_CREATE_ALLOWED_CIDRS": "10.1.2.3/8"},
+			wantCreate: []string{"10.0.0.0/8"},
+		},
+		{
+			name:  "invalid creation CIDR",
+			env:   map[string]string{"SEALBOX_CREATE_ALLOWED_CIDRS": "10.0.0.0/8,office"},
+			isErr: true,
+		},
+		{
+			name:  "invalid exemption CIDR",
+			env:   map[string]string{"SEALBOX_RATELIMIT_EXEMPT_CIDRS": "10.0.0.0/33"},
+			isErr: true,
+		},
+		{
+			name:  "prefix out of range",
+			env:   map[string]string{"SEALBOX_CREATE_ALLOWED_CIDRS": "2001:db8::/129"},
+			isErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			for k, v := range tt.env {
+				e[k] = v
+			}
+			cfg, err := Load(env(e))
+			if (err != nil) != tt.isErr {
+				t.Fatalf("err = %v, want error %v", err, tt.isErr)
+			}
+			if tt.isErr {
+				if err != nil && !strings.Contains(err.Error(), "SEALBOX_") {
+					t.Errorf("error %q does not name the variable", err)
+				}
+				return
+			}
+			if diff := cmp.Diff(tt.wantCreate, prefixStrings(cfg.Networks.CreateAllowed)); diff != "" {
+				t.Errorf("CreateAllowed mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tt.wantExempt, prefixStrings(cfg.Networks.RateLimitExempt)); diff != "" {
+				t.Errorf("RateLimitExempt mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestTrustedProxiesAcceptBareIPs checks the parser all three network lists
+// share: a bare address is a /32 or /128, exactly as in the new variables.
+func TestTrustedProxiesAcceptBareIPs(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"SEALBOX_DEV": "true", "SEALBOX_TRUSTED_PROXIES": "192.0.2.10,2001:db8::/32"}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := []string{"192.0.2.10/32", "2001:db8::/32"}
+	if diff := cmp.Diff(want, prefixStrings(cfg.RateLimit.TrustedProxies)); diff != "" {
+		t.Errorf("TrustedProxies mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// prefixStrings renders prefixes for a comparison that netip compares as text.
+func prefixStrings(prefixes []netip.Prefix) []string {
+	if len(prefixes) == 0 {
+		return nil
+	}
+	out := make([]string, len(prefixes))
+	for i, p := range prefixes {
+		out[i] = p.String()
+	}
+	return out
 }

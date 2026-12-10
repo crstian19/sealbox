@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1173,6 +1174,10 @@ func doFrom(h http.Handler, ip, method, path string, body string, headers map[st
 		rd = strings.NewReader(body)
 	}
 	req := httptest.NewRequestWithContext(context.Background(), method, path, rd)
+	// IPv6 peers need the brackets of a dial address.
+	if strings.Contains(ip, ":") {
+		ip = "[" + ip + "]"
+	}
 	req.RemoteAddr = ip + ":40000"
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
@@ -1258,8 +1263,9 @@ func TestReadPerTokenAndIP(t *testing.T) {
 	assert429(t, doFrom(h, "198.51.100.4", http.MethodPost, path, "", auth))
 }
 
-// Only failed reads count, so a recipient reading a 3-view secret is never
-// locked out by its own successful reads (§5).
+// A recipient is never locked out by another client's wrong guesses: the
+// failed-attempt counter is keyed per (id, client IP), so an attacker fills
+// its own bucket while the recipient from another IP reads on (§5, §9).
 func TestFailedReadsCountOnlyFailures(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 2})
@@ -1274,15 +1280,42 @@ func TestFailedReadsCountOnlyFailures(t *testing.T) {
 	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
 		t.Fatalf("second good read: %d (successful reads must not count)", rec.Code)
 	}
+	// An attacker fills its own bucket with wrong guesses.
 	for range 2 {
-		doFrom(h, "198.51.100.6", http.MethodPost, path, "", bad)
+		if rec := doFrom(h, "198.51.100.6", http.MethodPost, path, "", bad); rec.Code != http.StatusNotFound {
+			t.Fatalf("wrong read: %d", rec.Code)
+		}
 	}
-	// The id is locked for everyone, the real holder included.
-	assert429(t, doFrom(h, "198.51.100.5", http.MethodPost, path, "", good))
-	clk.now = clk.now.Add(time.Minute)
+	// The attacker's next attempt is limited…
+	assert429(t, doFrom(h, "198.51.100.6", http.MethodPost, path, "", bad))
+	// …but the recipient from another IP still reads successfully.
 	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
-		t.Fatalf("good read after the window: %d", rec.Code)
+		t.Fatalf("recipient read after attacker filled its bucket: %d", rec.Code)
 	}
+}
+
+// The per-id ceiling still trips when many clients guess, so a distributed
+// guesser is bounded even though one client alone cannot lock the recipient
+// out (§9).
+func TestFailedReadsPerIDCeiling(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 2, FailedReadsPerIDPerMinute: 3})
+	sec := setupReady(t, clk, h, 5)
+	good := map[string]string{"Authorization": "Sealbox " + encode(sec.readToken)}
+	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	path := "/api/secrets/" + encode(sec.id) + "/read"
+
+	// Three clients, one wrong guess each: no single IP fills its own bucket,
+	// but the id-wide ceiling trips on the fourth.
+	for i := range 3 {
+		ip := "198.51.100." + strconv.Itoa(10+i)
+		if rec := doFrom(h, ip, http.MethodPost, path, "", bad); rec.Code != http.StatusNotFound {
+			t.Fatalf("wrong read from %s: %d", ip, rec.Code)
+		}
+	}
+	assert429(t, doFrom(h, "198.51.100.20", http.MethodPost, path, "", bad))
+	// The recipient is now id-locked for the window (distributed guesser).
+	assert429(t, doFrom(h, "198.51.100.5", http.MethodPost, path, "", good))
 }
 
 // A 429 for an existing id is byte-identical to one for an unknown id, so the

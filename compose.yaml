@@ -25,7 +25,7 @@ services:
     restart: unless-stopped
 
   valkey:
-    image: valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
+    image: valkey/valkey:9.2@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
     command: --save "" --appendonly no
     ports:
       - "127.0.0.1:6379:6379"

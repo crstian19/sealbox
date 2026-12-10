@@ -5,7 +5,8 @@
 // the keyboard and a screen reader work without a focus trap.
 import { SegmentedControl } from '@crstian/aurora-ui'
 import { brandingData } from '#lib/branding.svelte.ts'
-import { type I18nKey, t } from '#lib/i18n.svelte.ts'
+import type { Key } from '#lib/i18n/en.ts'
+import { t } from '#lib/i18n.svelte.ts'
 import { PRESETS } from '#lib/theme/presets.ts'
 import {
 	activeSeed,
@@ -18,7 +19,7 @@ import {
 
 const PANEL_ID = 'theme-panel'
 
-const MODE_LABELS: Record<ThemeMode, I18nKey> = {
+const MODE_LABELS: Record<ThemeMode, Key> = {
 	light: 'themeLight',
 	dark: 'themeDark',
 	system: 'themeSystem',

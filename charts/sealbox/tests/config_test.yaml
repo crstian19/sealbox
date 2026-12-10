@@ -8,10 +8,13 @@ tests:
           path: data.SEALBOX_TRUSTED_PROXIES
       - notExists:
           path: data.SEALBOX_CREATE_PER_IP
+      - notExists:
+          path: data.SEALBOX_FAILED_READS_PER_ID_PER_MINUTE
   - it: renders trusted proxies and only the rate limits that are set
     set:
       config.trustedProxies: ["10.0.0.0/8", "fd00::/8"]
       config.rateLimit.createPerIP: 5
+      config.rateLimit.failedReadsPerIDPerMinute: 500
       config.rateLimit.maxKeys: 5000
     asserts:
       - equal:
@@ -20,6 +23,9 @@ tests:
       - equal:
           path: data.SEALBOX_CREATE_PER_IP
           value: "5"
+      - equal:
+          path: data.SEALBOX_FAILED_READS_PER_ID_PER_MINUTE
+          value: "500"
       - equal:
           path: data.SEALBOX_RATELIMIT_MAX_KEYS
           value: "5000"
@@ -60,6 +66,23 @@ tests:
           path: data.SEALBOX_MAX_FILES
           value: "3"
 
+  - it: leaves the creation allow-list and the exemption list unset by default
+    asserts:
+      - notExists:
+          path: data.SEALBOX_CREATE_ALLOWED_CIDRS
+      - notExists:
+          path: data.SEALBOX_RATELIMIT_EXEMPT_CIDRS
+  - it: renders the creation allow-list and the exemption list
+    set:
+      config.createAllowedCIDRs: ["10.0.0.0/8", "2001:db8:1::/48"]
+      config.rateLimitExemptCIDRs: ["192.168.0.0/16"]
+    asserts:
+      - equal:
+          path: data.SEALBOX_CREATE_ALLOWED_CIDRS
+          value: "10.0.0.0/8,2001:db8:1::/48"
+      - equal:
+          path: data.SEALBOX_RATELIMIT_EXEMPT_CIDRS
+          value: "192.168.0.0/16"
   - it: accepts a compound duration
     set:
       config.defaultExpiry: 1h30m

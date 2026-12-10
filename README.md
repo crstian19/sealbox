@@ -88,12 +88,23 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_CREATE_PER_IP` | `30` | Create attempts allowed per IP per hour. | `1` to `1000`. |
 | `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP. | `1` to `100`. |
 | `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
-| `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per secret id per minute. | `1` to `100`. |
+| `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per `(id, client IP)` per minute. | `1` to `100`. |
+| `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` (10× `SEALBOX_FAILED_READS_PER_MINUTE`) | Failed reads allowed per id per minute across every client, so a distributed guesser is bounded without letting one client lock the recipient out. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
 | `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
 | `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps. | `1000` to `10000000`. |
-| `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs. Empty means the header is ignored. |
+| `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs or bare IPs. Empty means the header is ignored. |
 
 The limiter counts in memory on each replica, so the effective limit grows with the replica count.
+
+### Networks
+
+| Variable | Default | What it does | Constraints |
+|---|---|---|---|
+| `SEALBOX_CREATE_ALLOWED_CIDRS` | empty | Networks allowed to create a secret or a request. Outside them creation returns `403` and the UI says so; reading, responding, managing and every other route stay open to everyone. Combines with login: both must pass. | Comma-separated CIDRs or bare IPs (IPv4 and IPv6). Empty allows every client. |
+| `SEALBOX_RATELIMIT_EXEMPT_CIDRS` | empty | Networks that skip the per-IP creation and read rate limits, for a reverse proxy or a shared NAT address. The failed-attempt counters still apply, so guessing stays bounded. | Comma-separated CIDRs or bare IPs. Empty exempts nobody. |
+
+Both lists use the same client address as the rate limits, so `SEALBOX_TRUSTED_PROXIES` decides whether
+`X-Forwarded-For` counts. The ranges are never sent to a client and never logged.
 
 ### Files and blob storage
 
@@ -156,7 +167,7 @@ would hand them the OAuth code.
 | `SEALBOX_BRAND_FAVICON` | empty | Path to the favicon file, read once at startup. | png, webp or svg by content, at most 64 KiB. Empty keeps the embedded favicon. |
 | `SEALBOX_BRAND_CSS` | empty | Path to a stylesheet that overrides the `--brand*` custom properties. | At most 32 KiB. |
 | `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header: a person picks one seed colour and the whole palette (surfaces, text, buttons in light and dark) is generated from it, Material You style. The brand colour is the default seed. | Boolean. `false` hides the picker and keeps the palette on the brand seed, for an instance whose colour is fixed. |
-| `SEALBOX_DEFAULT_LANG` | `en` | Default UI language. | `en` or `es`. |
+| `SEALBOX_DEFAULT_LANG` | `en` | Default UI language. | `en`, `es`, `fr`, `de` or `pt`. |
 | `SEALBOX_FOOTER_LINKS` | empty | Links shown in the footer. | Up to 5 `Label\|https://url` entries; labels up to 40 characters; `https` only (`http` only with `SEALBOX_DEV=true`). |
 
 The sealbox mark stays in the footer whatever the branding.

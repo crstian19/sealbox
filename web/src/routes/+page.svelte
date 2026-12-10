@@ -18,6 +18,7 @@ import SignIn from '#lib/SignIn.svelte'
 import {
 	burn,
 	type Created,
+	CreateRestricted,
 	createSecret,
 	type FileInput,
 	type Limits,
@@ -163,9 +164,11 @@ async function submit(): Promise<boolean> {
 			return false
 		}
 		error =
-			err instanceof RateLimited
-				? t('tooMany', { s: err.retryAfter })
-				: t('createFailed')
+			err instanceof CreateRestricted
+				? t('createRestricted')
+				: err instanceof RateLimited
+					? t('tooMany', { s: err.retryAfter })
+					: t('createFailed')
 		return false
 	} finally {
 		busy = false

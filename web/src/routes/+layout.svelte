@@ -5,7 +5,7 @@ import { getMe, logout, me } from '#lib/auth.svelte.ts'
 import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
 import DotField from '#lib/DotField.svelte'
 import Icon from '#lib/Icon.svelte'
-import { i18n, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
+import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Mark from '#lib/Mark.svelte'
 import ThemePicker from '#lib/ThemePicker.svelte'
 import { initTheme } from '#lib/theme/theme.svelte.ts'
@@ -66,9 +66,14 @@ let auth = $derived.by(() => getMe())
 			<ThemePicker />
 			<label class="lang">
 				<span class="sr-only">{t('language')}</span>
-				<select class="select lang-select" value={i18n.lang} onchange={(e) => setLang(e.currentTarget.value as Lang)}>
-					<option value="en">English</option>
-					<option value="es">Español</option>
+				<select
+					class="select lang-select"
+					value={i18n.lang}
+					onchange={(e) => setLang(e.currentTarget.value as Lang)}
+				>
+					{#each LANGS as lang (lang.code)}
+						<option value={lang.code}>{lang.label}</option>
+					{/each}
 				</select>
 			</label>
 		</div>
