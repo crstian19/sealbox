@@ -309,6 +309,16 @@ func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, e
 	return out, nil
 }
 
+// TimeText renders a timestamp of the API contract: RFC 3339 in UTC, or "" for
+// the zero time, which is how the API says "never" (not created, not read, not
+// burned). It is parseTime the other way round.
+func TimeText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 // parseTime parses an RFC 3339 timestamp; the empty string is the zero time,
 // which is how the API says "never" (not created, not read, not burned).
 func parseTime(s string) (time.Time, error) {

@@ -14,7 +14,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"math"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -103,18 +102,10 @@ type handler struct {
 	api *client.Client
 }
 
-// errorPayload is the error object of the CLI JSON contract, so an agent sees
-// the same code and exit status whichever surface it used.
-type errorPayload struct {
-	Code       string `json:"code"`
-	Exit       int    `json:"exit"`
-	Message    string `json:"message"`
-	RetryAfter *int   `json:"retry_after,omitempty"`
-}
-
-// toolError renders as the JSON error object on the wire: the SDK packs the
-// text of a handler error into the result and sets isError.
-type toolError struct{ payload errorPayload }
+// toolError renders as the JSON error object of the agent contract on the wire,
+// so an agent sees the same code and exit status whichever surface it used: the
+// SDK packs the text of a handler error into the result and sets isError.
+type toolError struct{ payload client.JSONError }
 
 func (e toolError) Error() string {
 	b, err := json.Marshal(e.payload)
@@ -126,16 +117,8 @@ func (e toolError) Error() string {
 
 // fail turns any failure into the JSON error object of the contract.
 func fail(err error) error {
-	code, exit := client.Classify(err)
-	payload := errorPayload{Code: string(code), Exit: exit, Message: err.Error()}
-	if wait, ok := client.RetryAfter(err); ok {
-		secs := int(math.Ceil(wait.Seconds()))
-		if secs < 1 {
-			secs = 1
-		}
-		payload.RetryAfter = &secs
-	}
-	return toolError{payload: payload}
+	code, _ := client.Classify(err)
+	return toolError{payload: client.JSONErrorOf(code, err)}
 }
 
 // checkLink parses a link and refuses one that names another server than the
@@ -211,7 +194,7 @@ func (h *handler) shareSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 	out := shareOutput{
 		Link:       res.Link,
 		ManageLink: res.ManageLink,
-		ExpiresAt:  res.ExpiresAt.Format(time.RFC3339),
+		ExpiresAt:  client.TimeText(res.ExpiresAt),
 		Views:      res.Views,
 	}
 	return nil, out, nil
@@ -241,7 +224,7 @@ func (h *handler) createRequest(ctx context.Context, _ *sdkmcp.CallToolRequest, 
 	out := createRequestOutput{
 		PublicLink:  res.PublicLink,
 		PrivateLink: res.PrivateLink,
-		ExpiresAt:   res.ExpiresAt.Format(time.RFC3339),
+		ExpiresAt:   client.TimeText(res.ExpiresAt),
 	}
 	return nil, out, nil
 }
@@ -295,10 +278,10 @@ func (h *handler) secretStatus(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		State:       st.State,
 		ViewsLeft:   st.ViewsLeft,
 		ViewsTotal:  st.ViewsTotal,
-		CreatedAt:   formatOptional(st.CreatedAt),
-		ExpiresAt:   formatOptional(st.ExpiresAt),
-		FirstReadAt: formatOptional(st.FirstReadAt),
-		BurnedAt:    formatOptional(st.BurnedAt),
+		CreatedAt:   client.TimeText(st.CreatedAt),
+		ExpiresAt:   client.TimeText(st.ExpiresAt),
+		FirstReadAt: client.TimeText(st.FirstReadAt),
+		BurnedAt:    client.TimeText(st.BurnedAt),
 	}
 	return nil, out, nil
 }
@@ -345,12 +328,4 @@ func (h *handler) readAnswer(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 		return nil, readAnswerOutput{}, fail(err)
 	}
 	return nil, readAnswerOutput{Text: text}, nil
-}
-
-// formatOptional renders a timestamp, leaving "never" as the empty string.
-func formatOptional(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }

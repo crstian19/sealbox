@@ -41,12 +41,8 @@ const (
 
 // rateLimitedError builds the 429 failure (§9) with the Retry-After it carries.
 func rateLimitedError(retryAfter time.Duration) error {
-	secs := int(math.Ceil(retryAfter.Seconds()))
-	if secs < 1 {
-		secs = 1
-	}
 	return newError(CodeRateLimited, retryAfter,
-		fmt.Errorf("rate limited by the server: retry in %ds", secs))
+		fmt.Errorf("rate limited by the server: retry in %ds", retrySeconds(retryAfter)))
 }
 
 // apiError is a response the client cannot act on: a 400, 403 or 5xx.
