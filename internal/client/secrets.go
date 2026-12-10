@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 )
 
@@ -99,11 +100,11 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err != nil {
 		return ShareResult{}, err
 	}
-	id, err := decodeID(res.ID)
+	id, err := decodeSized(res.ID, store.IDSize, "id")
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("the server sent a bad id: %w", err)
 	}
-	creatorToken, err := decodeToken(res.CreatorToken)
+	creatorToken, err := decodeSized(res.CreatorToken, store.TokenSize, "token")
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
 	}

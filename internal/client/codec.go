@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 )
 
@@ -26,31 +25,14 @@ func b64uDecode(s string) ([]byte, error) {
 	return out, nil
 }
 
-// decodeID decodes an id: exactly store.IDSize bytes (§2).
-func decodeID(s string) ([]byte, error) {
-	id, err := b64uDecode(s)
-	if err != nil || len(id) != store.IDSize {
-		return nil, fmt.Errorf("an id must be %d base64url bytes", store.IDSize)
+// decodeSized decodes s as unpadded base64url of exactly n bytes (§2), naming
+// the value in the error so a wrong link says which part is wrong.
+func decodeSized(s string, n int, noun string) ([]byte, error) {
+	b, err := b64uDecode(s)
+	if err != nil || len(b) != n {
+		return nil, fmt.Errorf("a %s must be %d base64url bytes", noun, n)
 	}
-	return id, nil
-}
-
-// decodeToken decodes a server token: exactly store.TokenSize bytes (§2).
-func decodeToken(s string) ([]byte, error) {
-	tok, err := b64uDecode(s)
-	if err != nil || len(tok) != store.TokenSize {
-		return nil, fmt.Errorf("a token must be %d base64url bytes", store.TokenSize)
-	}
-	return tok, nil
-}
-
-// decodeKey decodes a link key: exactly suite1.KeySize bytes (§2).
-func decodeKey(s string) ([]byte, error) {
-	k, err := b64uDecode(s)
-	if err != nil || len(k) != suite1.KeySize {
-		return nil, fmt.Errorf("a key must be %d base64url bytes", suite1.KeySize)
-	}
-	return k, nil
+	return b, nil
 }
 
 // randomKey returns a fresh 32-byte key: K of the link flow (§3.2) or M of

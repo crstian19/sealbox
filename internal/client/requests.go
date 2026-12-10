@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 	"github.com/crstian19/sealbox/internal/suite2"
 )
@@ -37,11 +38,11 @@ func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult,
 	if err != nil {
 		return RequestResult{}, err
 	}
-	id, err := decodeID(res.ID)
+	id, err := decodeSized(res.ID, store.IDSize, "id")
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("the server sent a bad id: %w", err)
 	}
-	creatorToken, err := decodeToken(res.CreatorToken)
+	creatorToken, err := decodeSized(res.CreatorToken, store.TokenSize, "token")
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
 	}
