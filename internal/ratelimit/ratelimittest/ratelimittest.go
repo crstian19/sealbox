@@ -64,6 +64,7 @@ func Run(t *testing.T, newLimiter Factory) {
 		{"AcquireRetryAfterIsTheOldestSlot", testAcquireRetryAfterIsTheOldestSlot},
 		{"AcquireSlotsExpire", testAcquireSlotsExpire},
 		{"Spend", testSpend},
+		{"SpendRejectedOnAFreshWindowStartsIt", testSpendRejectedOnAFreshWindowStartsIt},
 		{"SpendIsAtomicUnderConcurrency", testSpendAtomicUnderConcurrency},
 	}
 	for _, tt := range tests {
@@ -412,6 +413,38 @@ func testSpend(t *testing.T, h *harness) {
 	clk.advance(time.Hour)
 	if ok, _, err := l.Spend(ctx, h.key(t, "k"), limit, limit, time.Hour); err != nil || !ok {
 		t.Fatalf("after the window: ok=%v err=%v, want allowed", ok, err)
+	}
+}
+
+// testSpendRejectedOnAFreshWindowStartsIt pins that a spend refused on a window
+// that has not started yet still starts it, so the next window begins when the
+// refusal happened and not when the first spend that fits arrives.
+func testSpendRejectedOnAFreshWindowStartsIt(t *testing.T, h *harness) {
+	clk := newClock()
+	l := h.newLimiter(t, clk)
+	ctx := t.Context()
+	const (
+		limit  = 100
+		window = time.Hour
+	)
+	key := h.key(t, "k")
+
+	// Nothing fits at all, so the spend is refused with a whole window left.
+	ok, retry, err := l.Spend(ctx, key, limit+1, limit, window)
+	if err != nil || ok || retry != window {
+		t.Fatalf("spend over the whole budget on a fresh window: ok=%v retry=%v err=%v, want denied with %v", ok, retry, err, window)
+	}
+	// Half a window later exactly the budget fits: the refusal opened it.
+	clk.advance(window / 2)
+	if ok, _, err := l.Spend(ctx, key, limit, limit, window); err != nil || !ok {
+		t.Fatalf("whole budget after the refusal: ok=%v err=%v, want allowed", ok, err)
+	}
+	// One window after the refusal the budget is whole again. Had the refusal
+	// left no window behind, this window would only begin now and the budget
+	// would still be spent.
+	clk.advance(window / 2)
+	if ok, _, err := l.Spend(ctx, key, 1, limit, window); err != nil || !ok {
+		t.Fatalf("spend at the end of the window the refusal started: ok=%v err=%v, want allowed", ok, err)
 	}
 }
 

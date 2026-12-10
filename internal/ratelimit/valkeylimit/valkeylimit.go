@@ -149,8 +149,9 @@ func (b *Backend) window(ctx context.Context, mode, key string, limit, amount in
 // trust: server TTLs are relative, so a clock in the past cannot delete a key.
 func (b *Backend) now() string { return strconv.FormatInt(b.clock.Now().UnixMilli(), 10) }
 
-// ttlMillis rounds a duration up to whole milliseconds, so a TTL is never 0,
-// which would delete the key the script just wrote.
+// ttlMillis returns a duration in whole milliseconds, truncated, and never less
+// than 1: a TTL of 0 would delete the key the script just wrote, and a window
+// under a millisecond still has to keep its key.
 func ttlMillis(d time.Duration) int64 {
 	n := d.Milliseconds()
 	if n < 1 {

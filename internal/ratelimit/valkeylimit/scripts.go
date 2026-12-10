@@ -33,10 +33,12 @@ local spent = tonumber(f[3] or '0')
 
 -- A window that has run out starts again on this call. The key expires at the
 -- same instant, so the reset and the TTL always agree.
+local fresh = false
 if now >= reset then
   n = 0
   spent = 0
   reset = now + windowMs
+  fresh = true
 end
 
 local ttl = reset - now
@@ -48,8 +50,16 @@ if mode == 'allow' then
 elseif mode == 'hit' then
   n = n + 1
 else
-  -- A refused spend costs nothing: the budget only moves when it fits.
-  if amount > limit or spent > limit - amount then return {0, ttl} end
+  -- A refused spend costs nothing: the budget only moves when it fits. It
+  -- still starts the window it was refused in, like MemLimiter, so the reset
+  -- does not move to the first spend that fits.
+  if amount > limit or spent > limit - amount then
+    if fresh then
+      redis.call('HSET', key, 'n', tostring(n), 'r', tostring(reset), 'spent', tostring(spent))
+      redis.call('PEXPIRE', key, ttl)
+    end
+    return {0, ttl}
+  end
   spent = spent + amount
 end
 
