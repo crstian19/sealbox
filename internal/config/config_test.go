@@ -1429,3 +1429,44 @@ func prefixStrings(prefixes []netip.Prefix) []string {
 	}
 	return out
 }
+
+// TestLoadValkeyAllowEviction covers the override of the startup eviction
+// check: it is off by default, accepts the usual boolean spellings and rejects
+// anything else, so a typo never silently accepts eviction.
+func TestLoadValkeyAllowEviction(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{name: "absent is false"},
+		{name: "true", value: "true", want: true},
+		{name: "one", value: "1", want: true},
+		{name: "on", value: "ON", want: true},
+		{name: "false", value: "false", want: false},
+		{name: "off", value: "off", want: false},
+		{name: "typo", value: "yes please", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			if tt.value != "" {
+				e["SEALBOX_VALKEY_ALLOW_EVICTION"] = tt.value
+			}
+			cfg, err := Load(env(e))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if !strings.Contains(err.Error(), "SEALBOX_VALKEY_ALLOW_EVICTION") {
+					t.Errorf("error %q does not name the variable", err)
+				}
+				return
+			}
+			if cfg.ValkeyAllowEviction != tt.want {
+				t.Errorf("ValkeyAllowEviction = %v, want %v", cfg.ValkeyAllowEviction, tt.want)
+			}
+		})
+	}
+}

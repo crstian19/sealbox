@@ -97,6 +97,7 @@ The following table lists the configurable parameters.
 | valkey.bundled.persistence.enabled | bool | `false` | Persist Valkey data on a PVC. |
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
+| valkey.allowEviction | bool | `false` | Start even when the Valkey maxmemory-policy may evict a key; set the policy to `noeviction` instead. |
 | valkey.existingSecret | string | `""` | Existing Secret holding the Valkey URL. |
 | valkey.urlKey | string | `url` | Key inside the existing Secret that holds the URL. |
 | service.type | string | `ClusterIP` | Main HTTP service type. |
@@ -155,6 +156,8 @@ The following table lists the configurable parameters.
 By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled=false` and provide an existing Secret with `valkey.existingSecret` to use an external Valkey instance.
 
 The password for the bundled Valkey is generated on first install and kept stable across upgrades using the `lookup` Helm function.
+
+The bundled Valkey runs with `--maxmemory-policy noeviction` and no `maxmemory`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
 
 ## Blob store
 

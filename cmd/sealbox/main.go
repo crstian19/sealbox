@@ -104,6 +104,25 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			return client.Do(ctx, client.B().Ping().Build()).Error()
 		}
 		logger.Info("store: valkey", "host", opt.InitAddress[0])
+
+		// A policy that can evict a key can drop a live secret or the
+		// tombstone of a burned one (§6.1). Only noeviction is safe: the store
+		// puts a TTL on every key, so a volatile-* policy can evict them too.
+		policy, err := valkeystore.ReadEvictionPolicy(ctx, vkClient)
+		switch {
+		case err != nil:
+			// Managed services rename or block CONFIG. The deployment may be
+			// fine, so warn and keep serving instead of refusing to start.
+			logger.Warn("store: cannot read the Valkey eviction policy; set maxmemory-policy noeviction yourself", "error", err)
+		case policy.Safe():
+			logger.Info("store: valkey eviction policy", "maxmemory_policy", policy.MaxmemoryPolicy, "maxmemory", policy.Maxmemory)
+		default:
+			if err := policy.Check(cfg.ValkeyAllowEviction); err != nil {
+				vkClient.Close()
+				return err
+			}
+			logger.Warn("store: Valkey may evict live secrets; SEALBOX_VALKEY_ALLOW_EVICTION is set", "maxmemory_policy", policy.MaxmemoryPolicy, "maxmemory", policy.Maxmemory)
+		}
 	} else {
 		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
 		// rejects the combination otherwise). Data is lost on restart.

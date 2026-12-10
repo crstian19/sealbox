@@ -194,6 +194,11 @@ type Config struct {
 	// password and database). When empty the store must be the in-memory one,
 	// which main only allows with Dev set. Never logged: it can carry a password.
 	ValkeyURL string
+	// ValkeyAllowEviction runs anyway when Valkey's maxmemory-policy may drop
+	// sealbox keys, from SEALBOX_VALKEY_ALLOW_EVICTION (default false). It
+	// downgrades the startup failure to a warning; see the store section of
+	// the spec.
+	ValkeyAllowEviction bool
 	// Dev allows the in-memory store without Valkey, from SEALBOX_DEV
 	// (default false). The in-memory store loses data on restart, so it is a
 	// development and test switch only.
@@ -365,6 +370,17 @@ func Load(getenv func(string) string) (Config, error) {
 			cfg.Dev = false
 		default:
 			return Config{}, fmt.Errorf("SEALBOX_DEV %q: want a boolean", v)
+		}
+	}
+
+	if v := getenv("SEALBOX_VALKEY_ALLOW_EVICTION"); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			cfg.ValkeyAllowEviction = true
+		case "0", "false", "no", "off":
+			cfg.ValkeyAllowEviction = false
+		default:
+			return Config{}, fmt.Errorf("SEALBOX_VALKEY_ALLOW_EVICTION %q: want a boolean", v)
 		}
 	}
 

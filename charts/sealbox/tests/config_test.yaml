@@ -96,3 +96,15 @@ tests:
       config.rateLimit.perHour: 5
     asserts:
       - failedTemplate: {}
+
+  - it: leaves the eviction override unset by default
+    asserts:
+      - notExists:
+          path: data.SEALBOX_VALKEY_ALLOW_EVICTION
+  - it: renders the eviction override only when it is set
+    set:
+      valkey.allowEviction: true
+    asserts:
+      - equal:
+          path: data.SEALBOX_VALKEY_ALLOW_EVICTION
+          value: "true"

@@ -196,6 +196,7 @@
             }
           }
         },
+        "allowEviction": { "type": "boolean" },
         "existingSecret": { "type": "string" },
         "urlKey": { "type": "string", "minLength": 1 }
       }
