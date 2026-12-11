@@ -3,7 +3,6 @@
 import type { en } from './en'
 
 export const de: Record<keyof typeof en, string> = {
-	appName: 'sealbox',
 	footer: 'In Ihrem Browser verschlüsselt',
 	language: 'Sprache',
 
@@ -55,24 +54,14 @@ export const de: Record<keyof typeof en, string> = {
 	fileTooMany: 'Zu viele Dateien. Das Limit liegt bei {count}.',
 	totalTooBig:
 		'Die Gesamtgröße überschreitet das Limit. Entfernen Sie einige Dateien.',
-	fileReadFailed:
-		'Die Datei konnte nicht gelesen werden. Versuchen Sie es noch einmal.',
-	uploadFailed:
-		'Die Dateien konnten nicht hochgeladen werden. Es wurde nichts geteilt.',
-	updating: 'Dateien werden verschlüsselt …',
 	fileDone: '{name}: {done} von {total}',
 	uploadingFile: '{name} wird hochgeladen …',
-	uploadDone: 'Hochgeladen',
-	fileError: 'Mit den Dateien ist etwas schiefgelaufen.',
 	filesRevealed: 'Ihre Dateien',
 	downloadFile: '{name} herunterladen',
 	downloading: 'Wird heruntergeladen …',
 	downloadDone: 'Heruntergeladen',
 	downloadFailed:
 		'Der Download ist fehlgeschlagen. Versuchen Sie es noch einmal.',
-	fileSaving: '{name} wird gespeichert …',
-	fileSaved: 'Gespeichert',
-	fileSaveFailed: '{name} konnte nicht gespeichert werden.',
 
 	hour: '1 Stunde',
 	hours: '{n} Stunden',
@@ -186,7 +175,6 @@ export const de: Record<keyof typeof en, string> = {
 	deleteNow: 'Geheimnis jetzt löschen',
 	deleteConfirm:
 		'Wirklich löschen? Der Link funktioniert dann für niemanden mehr.',
-	deleteYes: 'Ja, löschen',
 	deleteFailed:
 		'Das Geheimnis konnte nicht gelöscht werden. Versuchen Sie es gleich noch einmal.',
 	cancel: 'Abbrechen',

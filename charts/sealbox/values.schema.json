@@ -49,7 +49,8 @@
             "failedReadsPerMinute": { "type": "integer", "minimum": 1 },
             "failedReadsPerIDPerMinute": { "type": "integer", "minimum": 1 },
             "metaPerMinute": { "type": "integer", "minimum": 1 },
-            "maxKeys": { "type": "integer", "minimum": 1000 }
+            "maxKeys": { "type": "integer", "minimum": 1000 },
+            "uploadBytesPerIPPerHour": { "type": "integer", "minimum": 0, "maximum": 1099511627776 }
           }
         }
       }
@@ -196,6 +197,7 @@
             }
           }
         },
+        "allowEviction": { "type": "boolean" },
         "existingSecret": { "type": "string" },
         "urlKey": { "type": "string", "minLength": 1 }
       }

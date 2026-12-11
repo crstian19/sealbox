@@ -1,6 +1,7 @@
 // Pure file-attachment helpers for the create page (spec §9 limits, §3.4
 // manifest). No DOM: everything here is testable in Vitest.
 
+import { encode as b64uEncode } from './crypto/b64u'
 import { blobSize } from './crypto/stream'
 import type { Limits } from './sealbox'
 
@@ -18,7 +19,6 @@ export type LimitError =
 	| { kind: 'too_many'; count: number }
 	| { kind: 'too_big'; size: number; max: number }
 	| { kind: 'total_too_big'; total: number; max: number }
-	| { kind: 'unreadable' }
 
 /**
  * checkLimits validates a list of picked files against the server limits.
@@ -56,17 +56,10 @@ export function checkLimits(
  */
 export function planFiles(files: File[]): PickedFile[] {
 	return files.map((file) => {
-		const fileId = encodeFileId(crypto.getRandomValues(new Uint8Array(16)))
+		const fileId = b64uEncode(crypto.getRandomValues(new Uint8Array(16)))
 		const paddedSize = blobSize(file.size)
 		return { file, fileId, paddedSize }
 	})
-}
-
-/** encodeFileId base64url-encodes 16 random bytes without padding. */
-function encodeFileId(bytes: Uint8Array): string {
-	// b64u without padding: 22 chars for 16 bytes.
-	const b64 = btoa(String.fromCharCode(...bytes))
-	return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 /**
@@ -94,9 +87,16 @@ export function sanitiseFileName(name: string): string {
 	return out
 }
 
+/** formatBytes renders a byte count with the unit the pages show it with. */
+export function formatBytes(n: number): string {
+	if (n < 1024) return `${n} B`
+	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
+	return `${Math.round(n / (1024 * 1024))} MiB`
+}
+
 /**
  * readFileBytes reads a File into a Uint8Array. It throws when the read
- * fails (permission, I/O), which the caller reports as unreadable.
+ * fails (permission, I/O), which the caller reports as a failed create.
  */
 export async function readFileBytes(file: File): Promise<Uint8Array> {
 	try {

@@ -12,8 +12,10 @@ import (
 // fakeGitHubAPIOptions holds the responses of the fake GitHub REST API.
 type fakeGitHubAPIOptions struct {
 	// userBody and emailsBody are the raw response bodies of /user and
-	// /user/emails.
-	userBody, emailsBody string
+	// /user/emails; userStatus and emailsStatus are their status codes
+	// (0 means 200).
+	userBody, emailsBody     string
+	userStatus, emailsStatus int
 	// membership reports the status code and raw response body for the
 	// org the caller asks about.
 	membership func(org string) (status int, body string)
@@ -27,11 +29,17 @@ func fakeGitHubAPI(t *testing.T, o fakeGitHubAPIOptions) *httptest.Server {
 
 	mux.HandleFunc("/user", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if o.userStatus != 0 {
+			w.WriteHeader(o.userStatus)
+		}
 		_, _ = w.Write([]byte(o.userBody))
 	})
 
 	mux.HandleFunc("/user/emails", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if o.emailsStatus != 0 {
+			w.WriteHeader(o.emailsStatus)
+		}
 		_, _ = w.Write([]byte(o.emailsBody))
 	})
 
@@ -140,6 +148,57 @@ func TestVerifyGitHubSendsBearerAndUserAgent(t *testing.T) {
 	}
 }
 
+// TestVerifyGitHubRejectsNon2xx covers the trust boundary of the two REST
+// calls: a non-2xx answer (expired token, rate limit, outage) must deny the
+// login with an error, never be decoded as a user profile. The denied bodies
+// are shaped like successes on purpose, so only the status code can reject
+// them.
+func TestVerifyGitHubRejectsNon2xx(t *testing.T) {
+	const (
+		userBody   = `{"login":"ghuser","id":1001}`
+		emailsBody = `[{"email":"user@example.com","primary":true,"verified":true}]`
+	)
+	tests := []struct {
+		name                     string
+		userStatus, emailsStatus int
+	}{
+		{name: "401 on /user denies", userStatus: http.StatusUnauthorized},
+		{name: "403 on /user denies", userStatus: http.StatusForbidden},
+		{name: "500 on /user denies", userStatus: http.StatusInternalServerError},
+		{name: "401 on /user/emails denies", emailsStatus: http.StatusUnauthorized},
+		{name: "403 on /user/emails denies", emailsStatus: http.StatusForbidden},
+		{name: "500 on /user/emails denies", emailsStatus: http.StatusInternalServerError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := fakeGitHubAPI(t, fakeGitHubAPIOptions{
+				userBody:     userBody,
+				emailsBody:   emailsBody,
+				userStatus:   tt.userStatus,
+				emailsStatus: tt.emailsStatus,
+			})
+			a := &Auth{GitHubAPIURL: fake.URL}
+
+			email, verified, id, login, err := a.VerifyGitHub(context.Background(), "tok")
+			if err == nil {
+				t.Fatalf("VerifyGitHub() with status %d/%d: error = nil, want a denial",
+					orOK(tt.userStatus), orOK(tt.emailsStatus))
+			}
+			if email != "" || verified || id != 0 || login != "" {
+				t.Errorf("VerifyGitHub() returned identity %q/%q/%d from a denied response", email, login, id)
+			}
+		})
+	}
+}
+
+// orOK reports the effective status of a fake response.
+func orOK(status int) int {
+	if status == 0 {
+		return http.StatusOK
+	}
+	return status
+}
+
 func TestVerifyGitHubBrokenUserJSON(t *testing.T) {
 	fake := fakeGitHubAPI(t, fakeGitHubAPIOptions{userBody: "not json", emailsBody: `[]`})
 	a := &Auth{GitHubAPIURL: fake.URL}
@@ -172,6 +231,9 @@ func TestIsGitHubOrgMemberTable(t *testing.T) {
 		{name: "unknown org (404) is rejected", orgs: "acme", status: 404, body: `{"message":"Not Found"}`, want: false},
 		{name: "membership of a second allowed org is enough", orgs: "acme,bravo, charlie", status: 200, body: `{"state":"active"}`, want: true},
 		{name: "malformed membership body is rejected", orgs: "acme", status: 200, body: "{ broken", want: false},
+		{name: "401 from the membership call is rejected", orgs: "acme", status: 401, body: `{"state":"active"}`, want: false},
+		{name: "403 from the membership call is rejected", orgs: "acme", status: 403, body: `{"state":"active"}`, want: false},
+		{name: "500 from the membership call is rejected", orgs: "acme", status: 500, body: `{"state":"active"}`, want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
