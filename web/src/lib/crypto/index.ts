@@ -58,7 +58,6 @@ export {
 	CHUNK_SIZE,
 	chunkOffset,
 	decryptFile,
-	ErrFileLengthMismatch,
 	ErrStreamAuth,
 	ErrStreamBadPadding,
 	ErrStreamMissingLast,

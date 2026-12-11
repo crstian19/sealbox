@@ -36,6 +36,10 @@ spec:
                 - ALL
           args:
             - valkey-server
+            # Never evict a key: an evicted secret vanishes silently, and an
+            # evicted burn marker makes a burned id readable again (§6.1).
+            - "--maxmemory-policy"
+            - "noeviction"
             {{- if not .Values.valkey.bundled.persistence.enabled }}
             - "--save"
             - ""

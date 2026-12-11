@@ -257,14 +257,6 @@ let auth = $derived.by(() => getMe())
 	.shell :global(.sheet) {
 		box-shadow: var(--shadow-card);
 	}
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		overflow: hidden;
-		clip: rect(0 0 0 0);
-		white-space: nowrap;
-	}
 
 	@media (max-width: 639px) {
 		header {

@@ -8,12 +8,9 @@ import {
 	canReveal,
 	hasFileSystemAccess,
 	IN_MEMORY_BUDGET,
-	pickSaveFile,
-	pickSink,
-	saveBlob,
-	writeToFile,
+	saveDecrypted,
 } from '#lib/downloads.ts'
-import { sanitiseFileName } from '#lib/files.ts'
+import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
@@ -22,7 +19,12 @@ import {
 	type ResponseMeta,
 	readResponse,
 } from '#lib/requests.ts'
-import { NotFound, RateLimited, takeFragment } from '#lib/sealbox.ts'
+import {
+	NotFound,
+	RateLimited,
+	reloadOnFragmentChange,
+	takeFragment,
+} from '#lib/sealbox.ts'
 import { page } from '$app/state'
 
 type Phase =
@@ -60,11 +62,11 @@ let tooLarge = $derived(
 )
 
 onMount(() => {
-	// Opening the same link again in this tab only changes the fragment,
-	// which does not reload the page: start over so it is read again.
-	const restart = () => location.reload()
-	window.addEventListener('hashchange', restart)
+	// Opening the same link again in this tab only changes the fragment:
+	// start over so it is read again.
+	const stop = reloadOnFragmentChange()
 	readLink()
+	return stop
 })
 
 /** readLink parses the fragment strictly (the URL then loses it, §3.2).
@@ -161,60 +163,21 @@ async function attemptReveal() {
 /** downloadOne writes one file; false shows the aurora key's failure label. */
 async function downloadOne(file: FileEntry): Promise<boolean> {
 	const grant = fileGrants.get(file.id)
-	if (!grant || !rootKey || !requestIdBytes) return false
+	const root = rootKey
+	const rid = requestIdBytes
+	if (!grant || !root || !rid) return false
 	const s2 = await import('#lib/crypto/suite2.ts')
-	const name = sanitiseFileName(file.name)
-	const sink = pickSink(file.size, IN_MEMORY_BUDGET, hasFileSystemAccess())
-	let handle: FileSystemFileHandle | null = null
-	if (sink === 'file-system') {
-		handle = await pickSaveFile(name)
-		if (!handle) return false
-	} else if (sink === 'none') {
-		return false
-	}
-	try {
-		// The blob fetch first, then the chunked decrypt: chunk j is
-		// released only after it verifies (§3.6).
+	return saveDecrypted(sanitiseFileName(file.name), file.size, async () => {
 		const blobStream = await fetchResponseBlob(id, file.id, grant)
-		const plain = await s2.decryptRequestFile(
-			rootKey,
-			requestIdBytes,
+		// Chunk j is released only after it verifies (§3.6).
+		return s2.decryptRequestFile(
+			root,
+			rid,
 			decode(file.id),
 			file.size,
 			blobStream,
 		)
-		const stream = new ReadableStream<Uint8Array>({
-			async start(controller) {
-				try {
-					for await (const chunk of plain) controller.enqueue(chunk)
-					controller.close()
-				} catch (e) {
-					controller.error(e)
-				}
-			},
-		})
-		if (handle) {
-			if (!(await writeToFile(handle, stream))) return false
-		} else {
-			const chunks: BlobPart[] = []
-			const reader = stream.getReader()
-			for (;;) {
-				const { done, value } = await reader.read()
-				if (done) break
-				chunks.push(value as BlobPart)
-			}
-			saveBlob(new Blob(chunks), name)
-		}
-		return true
-	} catch {
-		return false
-	}
-}
-
-function formatBytes(n: number): string {
-	if (n < 1024) return `${n} B`
-	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
-	return `${Math.round(n / (1024 * 1024))} MiB`
+	})
 }
 
 function reveal(e: SubmitEvent) {

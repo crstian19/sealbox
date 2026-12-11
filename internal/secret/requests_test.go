@@ -61,11 +61,7 @@ func testRequestServerStore(t *testing.T, clk *fakeClock, cfg RequestConfig, rl 
 		hc.DocsPath = ""
 		hc.SchemasPath = ""
 		hc.CreateHooks = nil
-		api.NotFound(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusNotFound)
-			_ = json.NewEncoder(w).Encode(&huma.ErrorModel{Status: http.StatusNotFound, Title: "Not Found", Detail: "Not Found"})
-		})
+		api.NotFound(NotFoundHandler)
 		apiHuma := humachi.New(api, hc)
 		RegisterRequests(apiHuma, st, cfg, rl, rlCfg)
 		MountRequestFileRoutes(api, st, bs, cfg, rl, rlCfg)

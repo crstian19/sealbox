@@ -357,7 +357,9 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 	}
 	pk, err := h.st.RequestKey(ctx, id, tok)
 	if err != nil {
-		h.countFailed(ctx, ipKey, idKey, err)
+		if countErr := h.countFailed(ctx, ipKey, idKey, err); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	out := &requestKeyOutput{}
@@ -400,7 +402,9 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 		return nil, err
 	}
 	if err := h.st.Respond(ctx, id, tok, envelope); err != nil {
-		h.countFailed(ctx, ipKey, idKey, err)
+		if countErr := h.countFailed(ctx, ipKey, idKey, err); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	// §10: the first response landed. A later attempt is a failed guess and
@@ -447,12 +451,17 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 
 	res, err := h.st.ReadResponse(ctx, id, tok)
 	if err != nil {
-		h.countFailed(ctx, ipKey, idKey, err)
+		countErr := h.countFailed(ctx, ipKey, idKey, err)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong.
 		if errors.Is(err, store.ErrNotFound) {
 			h.emit(ctx, audit.EventRequestRead, audit.OutcomeFailure)
+		}
+		// A guess that could not be counted answers the backend 503, never the
+		// 404 it was not counted for.
+		if countErr != nil {
+			return nil, storeError(countErr)
 		}
 		return nil, storeError(err)
 	}
@@ -526,13 +535,11 @@ func (h *requestHandler) checkFailed(ctx context.Context, ipKey, idKey string) e
 }
 
 // countFailed records one failed attempt on both counters, and only one whose
-// error is the uniform ErrNotFound.
-func (h *requestHandler) countFailed(ctx context.Context, ipKey, idKey string, err error) {
-	if h.rl == nil || !errors.Is(err, store.ErrNotFound) {
-		return
-	}
-	_ = h.rl.Hit(ctx, ipKey, time.Minute)
-	_ = h.rl.Hit(ctx, idKey, time.Minute)
+// error is the uniform ErrNotFound. A counter that cannot be written is a
+// backend fault, so the caller answers the uniform 503 instead of a 404 that
+// was never counted.
+func (h *requestHandler) countFailed(ctx context.Context, ipKey, idKey string, err error) error {
+	return countFailedRead(ctx, h.rl, err, ipKey, idKey)
 }
 
 // requestDeclaredFile is one file of a response declaration (§4.3, §9).
@@ -625,9 +632,26 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if err := h.checkFailed(ctx, ipKey, idKey); err != nil {
 		return nil, err
 	}
+
+	// Upload quota (§9): a response that declares files spends their padded
+	// bytes from the same per-client budget the secret flow uses, checked
+	// before the reservation claims the request. An exempt network skips it,
+	// and a failed attempt never spends it.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		var total int64
+		for _, f := range files {
+			total += int64(f.PaddedSize) //nolint:gosec // declaredFiles bounds PaddedSize by MaxUploadBytes
+		}
+		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
+		if err := spendBytes(ctx, h.rl, key, total, h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil {
+			return nil, err
+		}
+	}
 	res, err := h.st.ReserveResponse(ctx, id, tok, files, h.cfg.ResponseWindow)
 	if err != nil {
-		h.countFailed(ctx, ipKey, idKey, err)
+		if countErr := h.countFailed(ctx, ipKey, idKey, err); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	out := &requestReserveResponseOutput{}
@@ -707,7 +731,9 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 		return nil, err
 	}
 	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
-		h.countFailed(ctx, ipKey, idKey, err)
+		if countErr := h.countFailed(ctx, ipKey, idKey, err); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	// A response with files is answered here, like a text-only PUT (§10).
@@ -745,23 +771,23 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	fid, err := parseID(req.PathValue("file_id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	tok, err := tokenFromRequest(req)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
 	declaredSize, err := h.st.DeclaredResponseFilePaddedSize(ctx, sid, tok, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	if req.Header.Get("Content-Type") != "application/octet-stream" {
@@ -774,7 +800,7 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 	}
 	key, err := blob.NewKey(sid, fid)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 
@@ -810,7 +836,7 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 
 	if err := h.st.MarkResponseFileUploaded(ctx, sid, tok, fid); err != nil {
 		_ = h.bs.Delete(ctx, key.String())
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -825,21 +851,21 @@ func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.R
 
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	fid, err := parseID(req.PathValue("file_id"))
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	grant, err := tokenFromRequest(req)
 	if err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	if err := h.st.RequestFileGrant(ctx, sid, fid, grant); err != nil {
-		writeUniform404(w)
+		WriteNotFound(w)
 		return
 	}
 	serveBlob(w, req, h.bs, h.TransferTimeout, sid, fid)

@@ -106,14 +106,8 @@ func (b *requestBackend) ReserveRequest(ctx context.Context) (store.RequestReser
 	if err := ctx.Err(); err != nil {
 		return store.RequestReserved{}, err
 	}
-	id, err := randomBytes(store.IDSize)
-	if err != nil {
-		return store.RequestReserved{}, err
-	}
-	creator, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.RequestReserved{}, err
-	}
+	id := randomBytes(store.IDSize)
+	creator := randomBytes(store.TokenSize)
 
 	now := nowMs(b.clock)
 	keys := []string{requestKey(id)}
@@ -254,10 +248,7 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 	if err := store.ValidateResponseFiles(files); err != nil {
 		return store.ResponseReserved{}, err
 	}
-	upload, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.ResponseReserved{}, err
-	}
+	upload := randomBytes(store.TokenSize)
 
 	now := nowMs(b.clock)
 	order := make([]string, 0, len(files))
@@ -488,10 +479,7 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 		if err != nil || len(fid) != store.IDSize {
 			return store.ResponseRead{}, store.ErrNotFound
 		}
-		raw, err := randomBytes(store.TokenSize)
-		if err != nil {
-			return store.ResponseRead{}, err
-		}
+		raw := randomBytes(store.TokenSize)
 		h := hashHex(hashToken(raw))
 		grantKeys = append(grantKeys, grantKey{hash: h, file: fidB64, raw: raw, fileB: fid})
 		keys = append(keys, requestFileGrantKey(id, h))

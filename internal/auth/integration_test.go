@@ -135,12 +135,21 @@ type fakeGitHubServer struct {
 	email         string
 	emailVerified bool
 	orgMembers    map[string]bool
+	// userStatus is the status code of GET /user (200 when zero).
+	userStatus int
 }
 
 func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMembers map[string]bool) *httptest.Server {
 	t.Helper()
+	return fakeGitHubStatus(t, login, email, emailVerified, orgMembers, http.StatusOK)
+}
+
+// fakeGitHubStatus is fakeGitHub with a chosen status code for GET /user, to
+// exercise the REST trust boundary (expired token, rate limit, outage).
+func fakeGitHubStatus(t *testing.T, login, email string, emailVerified bool, orgMembers map[string]bool, userStatus int) *httptest.Server {
+	t.Helper()
 	mux := http.NewServeMux()
-	s := &fakeGitHubServer{login: login, email: email, emailVerified: emailVerified, orgMembers: orgMembers}
+	s := &fakeGitHubServer{login: login, email: email, emailVerified: emailVerified, orgMembers: orgMembers, userStatus: userStatus}
 
 	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" {
@@ -148,6 +157,13 @@ func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMember
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if s.userStatus != 0 && s.userStatus != http.StatusOK {
+			// Shaped like a user object on purpose: only the status code can
+			// reject this answer.
+			w.WriteHeader(s.userStatus)
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": login, "id": float64(1001)})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": login, "id": float64(1001)})
 	})
 
@@ -600,6 +616,35 @@ func TestGitHubNoVerifiedEmail(t *testing.T) {
 		t.Fatalf("callback: expected 403, got %d", rec.Code)
 	}
 }
+
+// TestGitHubUserStatusErrorDenies drives the whole login flow against a fake
+// whose GET /user answers a non-2xx status: the caller must get the generic
+// denial and no session, never a session built from an error body.
+func TestGitHubUserStatusErrorDenies(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			fake := fakeGitHubStatus(t, "ghuser", "user@example.com", true, map[string]bool{"acme": true}, status)
+			key := make([]byte, 32)
+			rand.Read(key)
+			store := NewMemStore(12*time.Hour, 0, time.Now)
+			h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+
+			rec := runGitHubFlow(t, h)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("callback: status = %d, want the generic 403", rec.Code)
+			}
+			if body := rec.Body.String(); body != "forbidden\n" {
+				t.Errorf("callback body = %q, want the generic denial", body)
+			}
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == cookieName || c.Name == "sealbox_session" {
+					t.Fatalf("callback set a session cookie %q on a denied login", c.Name)
+				}
+			}
+		})
+	}
+}
+
 func bigIntToBytes(e int) []byte {
 	b := make([]byte, 3)
 	b[0] = byte(e >> 16)
