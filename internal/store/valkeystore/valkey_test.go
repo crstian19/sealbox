@@ -34,6 +34,16 @@ func (c *fakeClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
 // env is set (integration must not silently pass without Valkey).
 func newTestValkey(t *testing.T) (valkey.Client, store.Store, *fakeClock) {
 	t.Helper()
+	client := newTestValkeyClient(t, startValkeyContainer(t), valkey.ClientOption{})
+
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	return client, valkeystore.New(client, clk), clk
+}
+
+// startValkeyContainer starts a Valkey container on the pinned image and
+// returns its host:port address.
+func startValkeyContainer(t *testing.T) string {
+	t.Helper()
 	ctx := t.Context()
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -64,17 +74,19 @@ func newTestValkey(t *testing.T) (valkey.Client, store.Store, *fakeClock) {
 	if err != nil {
 		t.Fatalf("container port: %v", err)
 	}
+	return fmt.Sprintf("%s:%s", host, port.Port())
+}
 
-	client, err := valkey.NewClient(valkey.ClientOption{
-		InitAddress: []string{fmt.Sprintf("%s:%s", host, port.Port())},
-	})
+// newTestValkeyClient dials addr and registers the close of the client.
+func newTestValkeyClient(t *testing.T, addr string, opt valkey.ClientOption) valkey.Client {
+	t.Helper()
+	opt.InitAddress = []string{addr}
+	client, err := valkey.NewClient(opt)
 	if err != nil {
 		t.Fatalf("valkey client: %v", err)
 	}
 	t.Cleanup(func() { client.Close() })
-
-	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	return client, valkeystore.New(client, clk), clk
+	return client
 }
 
 // countingClient wraps a valkey.Client and counts EVAL-family script calls,
@@ -449,4 +461,79 @@ func TestValkeyMalformedKDF(t *testing.T) {
 	if errors.Is(err, store.ErrNotFound) {
 		t.Errorf("meta with malformed KDF: got ErrNotFound, want wrapped backend error: %v", err)
 	}
+}
+
+// TestValkeyRequestKeysCarryTTL is the evidence behind the startup eviction
+// check (§6.1): every key the request flow writes carries a TTL, so a
+// volatile-* maxmemory-policy could evict any of them and only noeviction is
+// safe. It walks the whole flow — declaration, grants, tombstone and a lapsed
+// reservation — and checks the TTL of every key under the request's hash tag.
+func TestValkeyRequestKeysCarryTTL(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	reqs := valkeystore.NewRequests(client, clk)
+	ctx := t.Context()
+
+	// A completed request ready to take a response with files.
+	newOpen := func() (store.RequestReserved, []byte, []byte) {
+		t.Helper()
+		res, err := reqs.ReserveRequest(ctx)
+		if err != nil {
+			t.Fatalf("reserve request: %v", err)
+		}
+		read := bytes.Repeat([]byte{0x11}, store.TokenSize)
+		respond := bytes.Repeat([]byte{0x22}, store.TokenSize)
+		if err := reqs.CompleteRequest(ctx, res.ID, res.CreatorToken, store.RequestCompletion{
+			PK:          bytes.Repeat([]byte{0x42}, store.XWingPublicKeySize),
+			ReadHash:    hashOf(read),
+			RespondHash: hashOf(respond),
+			TTL:         time.Hour,
+		}); err != nil {
+			t.Fatalf("complete request: %v", err)
+		}
+		return res, read, respond
+	}
+
+	// Answered response with two files: record, then grants, the grant index
+	// and the tombstone after the read.
+	res, read, respond := newOpen()
+	files := []store.DeclaredFile{
+		{FileID: bytes.Repeat([]byte{0x71}, store.IDSize), PaddedSize: 288},
+		{FileID: bytes.Repeat([]byte{0x72}, store.IDSize), PaddedSize: 288},
+	}
+	claim, err := reqs.ReserveResponse(ctx, res.ID, respond, files, store.PendingTTL)
+	if err != nil {
+		t.Fatalf("reserve response: %v", err)
+	}
+	for _, f := range files {
+		if err := reqs.MarkResponseFileUploaded(ctx, res.ID, claim.UploadToken, f.FileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+	}
+	if err := reqs.CompleteResponse(ctx, res.ID, claim.UploadToken, []byte{0x01, 0x02}); err != nil {
+		t.Fatalf("complete response: %v", err)
+	}
+	checkTTLs(t, client, res.ID, 0, 0)
+
+	readOut, err := reqs.ReadResponse(ctx, res.ID, read)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	if len(readOut.FileGrants) != len(files) {
+		t.Fatalf("file grants = %d, want %d", len(readOut.FileGrants), len(files))
+	}
+	// Only the tombstone, the grant index and the grants are left; every one
+	// of them must expire.
+	checkTTLs(t, client, res.ID, 0, 0)
+
+	// A reservation that lapses without completing records its file ids in
+	// the lapsed hash, which the janitor reads (§6.2): it must expire too.
+	res2, _, respond2 := newOpen()
+	if _, err := reqs.ReserveResponse(ctx, res2.ID, respond2, files, store.PendingTTL); err != nil {
+		t.Fatalf("reserve response for the lapse: %v", err)
+	}
+	clk.Advance(store.PendingTTL + time.Second)
+	if _, err := reqs.RequestKey(ctx, res2.ID, respond2); err != nil {
+		t.Fatalf("request key after the lapse: %v", err)
+	}
+	checkTTLs(t, client, res2.ID, 0, 0)
 }

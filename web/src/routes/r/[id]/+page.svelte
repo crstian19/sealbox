@@ -9,18 +9,20 @@ import { t } from '#lib/i18n.svelte.ts'
 import {
 	completeResponse,
 	declareResponseFiles,
-	fetchLimits,
 	fetchRequestKey,
-	MAX_TEXT_BYTES,
 	sendResponse,
 	uploadResponseFile,
 } from '#lib/requests.ts'
 import {
+	DEFAULT_MAX_TEXT_BYTES,
+	fetchLimits,
 	type Limits,
 	NotFound,
 	RateLimited,
+	reloadOnFragmentChange,
 	takeFragment,
 } from '#lib/sealbox.ts'
+import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
 import { page } from '$app/state'
 
 type Phase = 'checking' | 'ready' | 'ratelimited' | 'sent' | 'mismatch' | 'gone'
@@ -44,21 +46,21 @@ let pickedFiles = $state<PickedFile[]>([])
 let limits = $state<Limits | null>(null)
 let progress = $state('')
 
-let bytes = $derived(new TextEncoder().encode(text).length)
-let tooLong = $derived(bytes > MAX_TEXT_BYTES)
+let bytes = $derived(textBytes(text))
+// The text limit is the server's max_text_bytes (§9); the default only shapes
+// the counter until /api/limits answers.
+let maxText = $derived(limits?.max_text_bytes ?? DEFAULT_MAX_TEXT_BYTES)
+let tooLong = $derived(bytes > maxText)
 // Show what is left only near the limit, so the field stays quiet otherwise.
-let nearLimit = $derived(bytes > MAX_TEXT_BYTES * 0.8)
-const isMac =
-	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-const shortcutKeys = isMac ? '⌘ Enter' : 'Ctrl Enter'
+let nearLimit = $derived(bytes > maxText * 0.8)
 
 onMount(() => {
-	// Opening the same link again in this tab only changes the fragment,
-	// which does not reload the page: start over so it is read again.
-	const restart = () => location.reload()
-	window.addEventListener('hashchange', restart)
+	// Opening the same link again in this tab only changes the fragment:
+	// start over so it is read again.
+	const stop = reloadOnFragmentChange()
 	void readLink()
 	void loadLimits()
+	return stop
 })
 
 /** loadLimits fetches the §9 file limits. A failure only disables the
@@ -127,19 +129,6 @@ async function fetchKey() {
 	}
 }
 
-/** streamToBlob drains an encrypted stream so fetch can send an exact
- * Content-Length, which the upload route requires (§4.3). */
-async function streamToBlob(stream: ReadableStream<Uint8Array>): Promise<Blob> {
-	const chunks: BlobPart[] = []
-	const reader = stream.getReader()
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		chunks.push(value as BlobPart)
-	}
-	return new Blob(chunks)
-}
-
 async function attemptSend() {
 	const files = pickedFiles
 	const hasFiles = files.length > 0
@@ -192,19 +181,17 @@ async function attemptSend() {
 			for (const f of files) {
 				progress = t('uploadingFile', { name: f.file.name })
 				const data = await readFileBytes(f.file)
-				const stream = await s2.encryptRequestFile(
-					sender.root,
-					requestId,
-					decode(f.fileId),
-					f.file.size,
-					data,
-				)
-				await uploadResponseFile(
-					id,
-					f.fileId,
-					reservation.uploadToken,
-					await streamToBlob(stream),
-				)
+				// The upload route requires an exact Content-Length (§4.3): the
+				// encrypted blob goes in one piece, as on the create page.
+				const blob = new Blob([
+					(await s2.encryptRequestFile(
+						sender.root,
+						requestId,
+						decode(f.fileId),
+						data,
+					)) as BlobPart,
+				])
+				await uploadResponseFile(id, f.fileId, reservation.uploadToken, blob)
 				done++
 				progress = t('fileDone', {
 					name: f.file.name,
@@ -254,13 +241,6 @@ async function retry() {
 		await fetchKey()
 	}
 }
-
-function onKeydown(e: KeyboardEvent) {
-	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-		e.preventDefault()
-		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
-	}
-}
 </script>
 
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
@@ -287,13 +267,13 @@ function onKeydown(e: KeyboardEvent) {
 				autocomplete="off"
 				aria-invalid={tooLong}
 				aria-describedby={tooLong ? 'respond-error' : nearLimit ? 'respond-left' : undefined}
-				onkeydown={onKeydown}
+				onkeydown={submitOnShortcut}
 				required
 			></textarea>
 			{#if tooLong}
-				<p id="respond-error" class="hint danger">{t('tooLong', { n: MAX_TEXT_BYTES })}</p>
+				<p id="respond-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
 			{:else if nearLimit}
-				<p id="respond-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT_BYTES - bytes })}</p>
+				<p id="respond-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
 			{/if}
 		</div>
 		{#if limits}
@@ -312,7 +292,7 @@ function onKeydown(e: KeyboardEvent) {
 				disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
 			/>
 		</div>
-		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
 	</form>
 {:else if phase === 'ratelimited'}
 	<section class="card flow appear" aria-labelledby="respond-rl-title">

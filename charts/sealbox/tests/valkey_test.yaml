@@ -14,3 +14,14 @@ tests:
       - isKind:
           of: Service
         documentIndex: 1
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - valkey-server
+            - "--maxmemory-policy"
+            - noeviction
+            - "--save"
+            - ""
+            - "--appendonly"
+            - "no"
+        documentIndex: 0

@@ -2,13 +2,15 @@
 import { ConfirmSheet } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
-import { decode } from '#lib/crypto/index.ts'
+import { deleteFailure } from '#lib/errors.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
 	burn,
 	fetchStatus,
+	parseKey,
 	RateLimited,
+	reloadOnFragmentChange,
 	type Status,
 	takeFragment,
 } from '#lib/sealbox.ts'
@@ -23,22 +25,17 @@ let error = $state('')
 let burning = $state(false)
 
 onMount(() => {
-	// Opening the same link again in this tab only changes the fragment,
-	// which does not reload the page: start over so it is read again.
-	const restart = () => location.reload()
-	window.addEventListener('hashchange', restart)
-	const f = takeFragment().replace(/^1\./, '')
-	try {
-		token = /^[A-Za-z0-9_-]{43}$/.test(f) ? decode(f) : null
-	} catch {
-		token = null
-	}
+	// Opening the same link again in this tab only changes the fragment:
+	// start over so it is read again.
+	const stop = reloadOnFragmentChange()
+	token = parseKey(takeFragment())
 	if (!token) {
 		gone = true
 		loading = false
-		return
+		return stop
 	}
 	load()
+	return stop
 })
 
 async function load() {
@@ -71,10 +68,7 @@ async function doBurn() {
 		await burn(id, token)
 		await load()
 	} catch (err) {
-		error =
-			err instanceof RateLimited
-				? t('tooMany', { s: err.retryAfter })
-				: t('deleteFailed')
+		error = deleteFailure(err)
 	} finally {
 		burning = false
 	}

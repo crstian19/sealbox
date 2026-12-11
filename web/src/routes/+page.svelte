@@ -6,29 +6,30 @@ import {
 	Select,
 } from '@crstian/aurora-ui'
 import { onMount, tick } from 'svelte'
+import { MediaQuery } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
+import { deleteFailure, failure } from '#lib/errors.ts'
 import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
-import { mediaQuery } from '#lib/media.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
 import { entryFromCreated, forget, remember } from '#lib/recent.ts'
 import SignIn from '#lib/SignIn.svelte'
 import {
 	burn,
 	type Created,
-	CreateRestricted,
 	createSecret,
+	DEFAULT_MAX_TEXT_BYTES,
 	type FileInput,
+	fetchLimits,
 	type Limits,
-	RateLimited,
-	Unauthorized,
 } from '#lib/sealbox.ts'
 import { mailtoHref } from '#lib/share.ts'
+import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
 // state; authMode and the authenticated flag come from that shared state.
@@ -37,7 +38,6 @@ let meState = $derived.by(() => getMe())
 let authMode = $derived(meState?.authMode ?? '')
 
 // Defaults and choices follow spec §9 (default 1 view, 24 h; max 100 views, 7 days).
-const MAX_TEXT = 65536
 const expiries = [3600, 4 * 3600, 24 * 3600, 3 * 86400, 7 * 86400]
 const viewChoices = [1, 2, 3, 5, 10]
 // Labels the two choice controls offer; duration() and t() stay reactive,
@@ -62,7 +62,7 @@ const views = $derived(viewChoices[viewsIndex] ?? 1)
 // five options need ~420px, so the card shows it only when there is room for
 // it and keeps the same choice on an aurora Select on a phone. Only one of
 // the two is mounted, so the 'Can be opened' name is never duplicated.
-const roomy = mediaQuery('(min-width: 640px)')
+const roomy = new MediaQuery('(min-width: 640px)')
 let usePassword = $state(false)
 let password = $state('')
 let busy = $state(false)
@@ -83,18 +83,17 @@ let cancelController = $state<AbortController | null>(null)
 // was drafting. The draft stays in memory; the card offers Sign in.
 let sessionExpired = $state(false)
 
-let bytes = $derived(new TextEncoder().encode(text).length)
-let tooLong = $derived(bytes > MAX_TEXT)
+let bytes = $derived(textBytes(text))
+// The text limit is the server's max_text_bytes (§9); the default only shapes
+// the counter until /api/limits answers, and nothing is submitted before it.
+let maxText = $derived(limits?.max_text_bytes ?? DEFAULT_MAX_TEXT_BYTES)
+let tooLong = $derived(bytes > maxText)
 // Show what is left only near the limit, so the field stays quiet otherwise.
-let nearLimit = $derived(bytes > MAX_TEXT * 0.8)
-const isMac =
-	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-const shortcutKeys = isMac ? '⌘ Enter' : 'Ctrl Enter'
+let nearLimit = $derived(bytes > maxText * 0.8)
 
 onMount(async () => {
 	try {
-		const res = await fetch('/api/limits', { cache: 'no-store' })
-		if (res.ok) limits = (await res.json()) as Limits
+		limits = await fetchLimits()
 	} catch {
 		// Limits unavailable: the Attach component shows nothing until they load.
 	}
@@ -123,13 +122,6 @@ let mailto = $derived(
 			)
 		: '',
 )
-
-function onKeydown(e: KeyboardEvent) {
-	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-		e.preventDefault()
-		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
-	}
-}
 
 // Text stays optional when at least one file is attached.
 let fileViolation = $derived(limits ? checkLimits(files, limits) : null)
@@ -188,18 +180,10 @@ async function submit(): Promise<boolean> {
 		password = ''
 		files = []
 	} catch (err) {
-		if (err instanceof Unauthorized) {
-			// Session expired mid-draft: keep the text, offer Sign in.
-			sessionExpired = true
-			error = t('sessionExpired')
-			return false
-		}
-		error =
-			err instanceof CreateRestricted
-				? t('createRestricted')
-				: err instanceof RateLimited
-					? t('tooMany', { s: err.retryAfter })
-					: t('createFailed')
+		// Session expired mid-draft: the card keeps the text and offers Sign in.
+		const f = failure(err, 'createFailed')
+		sessionExpired = f.sessionExpired
+		error = f.message
 		return false
 	} finally {
 		busy = false
@@ -228,10 +212,7 @@ async function doBurn() {
 		await tick()
 		deletedHeading?.focus()
 	} catch (err) {
-		error =
-			err instanceof RateLimited
-				? t('tooMany', { s: err.retryAfter })
-				: t('deleteFailed')
+		error = deleteFailure(err)
 	} finally {
 		burning = false
 	}
@@ -356,13 +337,13 @@ const fmtWhen = (d: Date) =>
 				autocomplete="off"
 				aria-invalid={tooLong}
 				aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
-				onkeydown={onKeydown}
+				onkeydown={submitOnShortcut}
 				required
 			></textarea>
 			{#if tooLong}
-				<p id="secret-error" class="hint danger">{t('tooLong', { n: MAX_TEXT })}</p>
+				<p id="secret-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
 			{:else if nearLimit}
-				<p id="secret-left" class="hint tabular">{t('charsLeft', { n: MAX_TEXT - bytes })}</p>
+				<p id="secret-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
 			{/if}
 		</div>
 
@@ -446,7 +427,7 @@ const fmtWhen = (d: Date) =>
 					disabled={!canSubmit}
 				/>
 			</div>
-			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: shortcutKeys })}</p>
+			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
 		{/if}
 		<a class="instead" href="/request">{t('requestInstead')}</a>
 		</div>
