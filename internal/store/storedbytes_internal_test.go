@@ -81,7 +81,9 @@ func TestStoredBytes(t *testing.T) {
 		if !b.take("a", 40, start.Add(15*time.Minute), start) {
 			t.Fatal("take refused")
 		}
-		b.rescore("a", start.Add(24*time.Hour))
+		if !b.rescore("a", start.Add(24*time.Hour), 40) {
+			t.Fatal("rescore of a held record reported it lost")
+		}
 		b.reclaim(start.Add(time.Hour))
 		if got := b.total(); got != 40 {
 			t.Fatalf("total = %d, want 40: the rescores deadline was not honoured", got)
@@ -89,6 +91,25 @@ func TestStoredBytes(t *testing.T) {
 		b.reclaim(start.Add(25 * time.Hour))
 		if got := b.total(); got != 0 {
 			t.Fatalf("total = %d, want 0 after the rescored deadline", got)
+		}
+	})
+
+	t.Run("a rescore of an entry already at that deadline still reports it held", func(t *testing.T) {
+		// The Valkey script checks the entry before it writes, so an entry that
+		// already sits at the record's expiry is present, not lost: a retried
+		// ready transition must not answer not found.
+		b := NewStoredBytes(100)
+		if !b.take("a", 40, start.Add(15*time.Minute), start) {
+			t.Fatal("take refused")
+		}
+		if !b.rescore("a", start.Add(24*time.Hour), 40) {
+			t.Fatal("first rescore: the account lost the entry")
+		}
+		if !b.rescore("a", start.Add(24*time.Hour), 40) {
+			t.Fatal("second rescore at the same deadline: the entry looked lost")
+		}
+		if got := b.total(); got != 40 {
+			t.Fatalf("total = %d, want 40: the second rescore counted again", got)
 		}
 	})
 
@@ -121,7 +142,9 @@ func TestStoredBytes(t *testing.T) {
 		if got := b.total(); got != 0 {
 			t.Fatalf("total = %d, want 0 after the reclaim", got)
 		}
-		b.rescore("a", start.Add(24*time.Hour))
+		if b.rescore("a", start.Add(24*time.Hour), 40) {
+			t.Fatal("a rescore of a record the account does not hold reported it held")
+		}
 		b.reclaim(start.Add(25 * time.Hour))
 		if got := b.total(); got != 0 {
 			t.Fatalf("total = %d, want 0: a rescore of a reclaimed record counted its bytes again", got)

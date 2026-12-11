@@ -113,9 +113,14 @@ func TestValkeyStoredAccountRescoreAfterReclaimDoesNotRecreate(t *testing.T) {
 	}
 
 	// A late re-score of the record that has been reclaimed, as a skewed
-	// clock used to do.
-	if err := valkeystore.RescoreStoredForTest(ctx, client, member, clk.Now().Add(24*time.Hour).UnixMilli()); err != nil {
+	// clock used to do. The account reports the entry gone, which is what the
+	// ready transition answers not found on.
+	moved, err := valkeystore.RescoreStoredForTest(ctx, client, member, clk.Now().Add(24*time.Hour).UnixMilli())
+	if err != nil {
 		t.Fatalf("rescore: %v", err)
+	}
+	if moved {
+		t.Fatal("rescore of a reclaimed entry reported the account still holds it")
 	}
 	if got := storedIndexSize(ctx, t, client); got != 0 {
 		t.Fatalf("index size = %d, want 0: the re-score re-created the entry", got)

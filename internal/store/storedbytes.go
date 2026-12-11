@@ -62,20 +62,31 @@ func (b *StoredBytes) take(record string, amount uint64, deadline, now time.Time
 	return true
 }
 
-// rescore moves the deadline of a record whose bytes stay counted. A record
-// counts from the moment it is reserved (its pending deadline) until it dies;
-// a secret that becomes ready lives until its expiry instead, which is later
-// than the pending window.
-func (b *StoredBytes) rescore(record string, deadline time.Time) {
+// rescore moves the deadline of a record whose bytes stay counted, and reports
+// whether the account still held it. A record counts from the moment it is
+// reserved (its pending deadline) until it dies; a secret that becomes ready
+// lives until its expiry instead, which is later than the pending window. An
+// entry the reclaim already freed is neither added back nor moved: the caller
+// answers not found instead of growing the record's life.
+func (b *StoredBytes) rescore(record string, deadline time.Time, amount uint64) bool {
+	if b.limit == 0 || amount == 0 {
+		// The account is off, or the record counts no bytes: nothing is
+		// counted, so there is nothing to move and the transition loses
+		// nothing.
+		return true
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	entry, ok := b.byRecord[record]
-	if !ok || entry.deadline.Equal(deadline) {
-		return
+	if !ok {
+		return false
 	}
-	entry.deadline = deadline
-	b.byRecord[record] = entry
-	heap.Push(&b.due, expEntry{deadline: deadline, kind: expStored, key: record})
+	if !entry.deadline.Equal(deadline) {
+		entry.deadline = deadline
+		b.byRecord[record] = entry
+		heap.Push(&b.due, expEntry{deadline: deadline, kind: expStored, key: record})
+	}
+	return true
 }
 
 // give returns the bytes a record holds. It is idempotent: a record that was

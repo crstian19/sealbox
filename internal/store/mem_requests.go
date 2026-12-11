@@ -374,11 +374,15 @@ func (s *reqMemStore) CompleteResponse(ctx context.Context, id ID, uploadToken [
 	if !allUploaded(rec.files) {
 		return ErrNotFound
 	}
+	// The response now lives until the request expiry, which is later than the
+	// reservation window, so the global account moves its deadline first (§9).
+	// An account that no longer holds the entry reclaimed those bytes already:
+	// the record must not answer with its bytes outside the counter.
+	if !s.stored.rescore(requestStoredKey(rec.id), rec.expiresAt, rec.declared) {
+		return ErrNotFound
+	}
 	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
-	// The response now lives until the request expiry, which is later than
-	// the reservation window, so the global account moves its deadline (§9).
-	s.stored.rescore(requestStoredKey(rec.id), rec.expiresAt)
 	// The upload token dies with the reservation: only its hash remains and
 	// the answered state rejects it everywhere (§4.3).
 	rec.hasUpload = false

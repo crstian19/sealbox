@@ -12,6 +12,7 @@ var (
 	ReserveStoredForTest    = reserveStored
 	ReleaseStoredForTest    = releaseStored
 	RescoreStoredForTest    = rescoreStored
+	ExtendStoredForTest     = extendStored
 	ReclaimStoredForTest    = reclaimStoredBytes
 	NewStoredMemberForTest  = newStoredMember
 	StoredCounterKeyForTest = storedCounterKey

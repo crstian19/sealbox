@@ -121,15 +121,20 @@ return 0
 
 // rescoreStoredSrc moves the deadline of a reservation whose bytes stay
 // counted, from the pending window (or the response reservation) to the
-// record's expiry. ZADD XX never re-creates an entry: a reservation whose
-// entry the reclaim already freed has no bytes in the counter, and re-creating
-// the member would let the reclaim subtract those bytes a second time
-//.
+// record's expiry, and reports whether the account still holds it. ZSCORE
+// before ZADD XX never re-creates an entry: a reservation whose entry the
+// reclaim already freed has no bytes in the counter, and re-creating the
+// member would let the reclaim subtract those bytes a second time. It does not
+// read the count ZADD returns: with CH a retried call whose entry already sits
+// at that deadline reports no change (0) and would look lost.
 const rescoreStoredSrc = storedHelpersSrc + `
 -- KEYS[1]=stored counter KEYS[2]=stored expiry index
 -- ARGV: member deadlineMs
--- Returns 1 when the entry moved, 0 when it was gone.
-return redis.call('ZADD', storedIdx, 'XX', 'CH', ARGV[2], ARGV[1])
+-- Returns 1 when the entry moved (or already sat at that deadline), 0 when
+-- it was gone.
+if not redis.call('ZSCORE', storedIdx, ARGV[1]) then return 0 end
+redis.call('ZADD', storedIdx, 'XX', ARGV[2], ARGV[1])
+return 1
 `
 
 // reclaimStoredSrc frees every entry of the stored-bytes expiry index whose

@@ -260,6 +260,16 @@ func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	if s.bytesInUse+uint64(len(c.Envelope)) > s.maxBytes {
 		return ErrFull
 	}
+	// Ready requires both completed and all files uploaded (§3.1). Files are
+	// built from rec.files by Meta(), never from client input; upload status
+	// comes from MarkFileUploaded only (§3.1 step 5).
+	ready := allUploaded(rec.files)
+	if ready && !s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt, rec.declared) {
+		// The account no longer holds this record: its bytes are already back,
+		// so the record cannot grow its life to the expiry with them outside
+		// the counter. Answer the uniform not-found and write nothing.
+		return ErrNotFound
+	}
 	// All inputs validated: now assign every field. A second Complete while
 	// pending fully replaces the first.
 	copy(rec.lookupHash[:], c.LookupHash)
@@ -276,10 +286,7 @@ func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	s.bytesInUse += rec.bytes
 	rec.envelope = bytes.Clone(c.Envelope)
 	rec.completed = true
-	// Ready requires both completed and all files uploaded (§3.1).
-	// Files are built from rec.files by Meta(), never from client input.
-	// Upload status comes from MarkFileUploaded only (§3.1 step 5).
-	if allUploaded(rec.files) {
+	if ready {
 		s.makeReady(rec)
 	}
 	return nil
@@ -304,19 +311,28 @@ func (s *MemStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	if !hashEq(creatorToken, rec.creatorHash) {
 		return ErrNotFound
 	}
-	found := false
+	found := -1
 	for i := range rec.files {
 		if equalBytes(rec.files[i].fileID, fileID) {
-			rec.files[i].uploaded = true
-			found = true
+			found = i
+			break
 		}
 	}
-	if !found {
+	if found < 0 {
 		return ErrNotFound
 	}
-	// Ready requires both completed and all files uploaded (§3.1).
-	// MarkFileUploaded alone must not make a record ready if Complete never ran.
-	if rec.completed && allUploaded(rec.files) {
+	// Ready requires both completed and all files uploaded (§3.1), counting
+	// this one. That transition grows the record's life to the expiry, so the
+	// account entry moves first (§9): an account that no longer holds the entry
+	// reclaimed the bytes already, and the call answers not found with the
+	// record left pending. MarkFileUploaded alone must not make a
+	// record ready if Complete never ran.
+	ready := rec.completed && allUploadedOnce(rec.files, found)
+	if ready && !s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt, rec.declared) {
+		return ErrNotFound
+	}
+	rec.files[found].uploaded = true
+	if ready {
 		s.makeReady(rec)
 	}
 	return nil
@@ -746,12 +762,10 @@ func (s *MemStore) expireRecord(rec *memRecord) {
 
 // makeReady turns a completed record with every file uploaded ready (§3.1)
 // and starts its receipt (§3.7): the receipt begins when the secret becomes
-// ready.
+// ready. The caller has already moved the global account entry to the record's
+// expiry (§9), because the record now lives until then.
 func (s *MemStore) makeReady(rec *memRecord) {
 	rec.state = StateReady
-	// The record now lives until its expiry, not until the pending window,
-	// so the global account moves its deadline (§9).
-	s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt)
 	s.receipts[rec.id] = &memReceipt{
 		manageHash:  rec.manageHash,
 		state:       StateReady,
@@ -771,6 +785,17 @@ func (s *MemStore) makeReady(rec *memRecord) {
 func allUploaded(files []memFile) bool {
 	for _, f := range files {
 		if !f.uploaded {
+			return false
+		}
+	}
+	return true
+}
+
+// allUploadedOnce is allUploaded counting the file at index as uploaded, so a
+// caller can ask before it writes the status.
+func allUploadedOnce(files []memFile, index int) bool {
+	for i := range files {
+		if i != index && !files[i].uploaded {
 			return false
 		}
 	}

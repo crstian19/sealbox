@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/valkey-io/valkey-go"
 
@@ -76,18 +77,36 @@ func releaseStored(ctx context.Context, client valkey.Client, member string) err
 }
 
 // rescoreStored moves the account entry of a live reservation to the moment
-// its record now dies (§6.1). ZADD XX: the entry of a reservation whose bytes
-// the reclaim already gave back is never re-created, because a member without
-// its bytes would let the reclaim subtract them a second time.
-func rescoreStored(ctx context.Context, client valkey.Client, member string, deadline int64) error {
+// its record now dies (§6.1), and reports whether the account still held it.
+// The script checks the entry before it writes: an entry of a reservation
+// whose bytes the reclaim already gave back is never re-created, because a
+// member without its bytes would let the reclaim subtract them a second time,
+// and the caller must not grow the record's life either.
+func rescoreStored(ctx context.Context, client valkey.Client, member string, deadline int64) (bool, error) {
 	if member == "" {
-		return nil
+		return false, nil
 	}
 	args := []string{member, strconv.FormatInt(deadline, 10)}
-	if _, err := rescoreStoredScript.Exec(ctx, client, storedKeys(), args).ToInt64(); err != nil {
-		return fmt.Errorf("valkeystore: rescore stored bytes: %w", err)
+	n, err := rescoreStoredScript.Exec(ctx, client, storedKeys(), args).ToInt64()
+	if err != nil {
+		return false, fmt.Errorf("valkeystore: rescore stored bytes: %w", err)
 	}
-	return nil
+	if n == 1 {
+		return true, nil
+	}
+	// A member that carries no bytes is never counted, so the account has
+	// nothing to move and the transition loses nothing.
+	return storedMemberAmount(member) == 0, nil
+}
+
+// storedMemberAmount reads the declared bytes back from an account member. It
+// is always the last field: <record key>:<reservation token>:<declared bytes>.
+func storedMemberAmount(member string) uint64 {
+	sep := strings.LastIndexByte(member, ':')
+	if sep < 0 {
+		return 0
+	}
+	return parseUint64(member[sep+1:])
 }
 
 // extendStored moves the account entry of the record a record script is about
@@ -96,6 +115,12 @@ func rescoreStored(ctx context.Context, client valkey.Client, member string, dea
 // at an earlier deadline than the record's death: an earlier one would give
 // the bytes back while the record still holds them, and the cap would
 // under-count (§6.1, §9).
+//
+// An entry the reclaim already freed answers store.ErrNotFound: those bytes
+// are back in the counter, so the record cannot grow its life with them
+// outside it. The caller returns the uniform not-found without running its
+// script again, which only happens at the deadline edge, where the
+// reservation has lapsed anyway.
 func extendStored(ctx context.Context, client valkey.Client, recKey string) error {
 	res, err := client.Do(ctx, client.B().Hmget().Key(recKey).Field("sm", "expiresAt").Build()).AsStrSlice()
 	if err != nil {
@@ -111,7 +136,14 @@ func extendStored(ctx context.Context, client valkey.Client, recKey string) erro
 		// the deadline it already had.
 		return nil
 	}
-	return rescoreStored(ctx, client, res[0], atoi64(res[1]))
+	moved, err := rescoreStored(ctx, client, res[0], atoi64(res[1]))
+	if err != nil {
+		return err
+	}
+	if !moved {
+		return store.ErrNotFound
+	}
+	return nil
 }
 
 // scriptNeedsIndex is what a record script returns when it would grow the

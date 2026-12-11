@@ -324,8 +324,9 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 		// The request expires before the window closes, so the reservation dies
 		// earlier than the entry was told. Moving it to the real death only
 		// shortens the time the account holds the bytes, never the record's
-		// life (§9).
-		_ = rescoreStored(ctx, b.client, member, endMs)
+		// life (§9). The reservation was counted a moment ago, so a missing
+		// entry is a reclaim at the edge: there is nothing left to move.
+		_, _ = rescoreStored(ctx, b.client, member, endMs)
 	}
 	return store.ResponseReserved{
 		UploadToken: upload,
