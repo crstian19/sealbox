@@ -64,14 +64,6 @@ export const ErrStreamAuth = new Error(
  */
 export const ErrStreamBadPadding = new Error('suite1: invalid padding')
 
-/**
- * Returned when the number of bytes written through a file encryptor differs
- * from the declared length.
- */
-export const ErrFileLengthMismatch = new Error(
-	'suite1: file length does not match the declared length',
-)
-
 // ── Chunk-size hook (mirrors Go's chunkSize var) ─────────────────────────────
 
 /**
@@ -81,7 +73,7 @@ export const ErrFileLengthMismatch = new Error(
  */
 let chunkSize = CHUNK_SIZE
 
-/** Test hook: set the chunk size used by newFileEncryptor and decryptFile. */
+/** Test hook: set the chunk size used by encrypt and decryptFile. */
 export function setChunkSize(size: number): void {
 	if (size <= 0 || size > CHUNK_SIZE) {
 		throw new RangeError('suite1: invalid chunk size')
@@ -320,239 +312,73 @@ async function deriveFileKey(
 	return new Uint8Array(bits)
 }
 
-// ── Deterministic encryptor (vector-compatible) ─────────────────────────────
-
-/** A STREAM encryptor: write plaintext, close to get the blob. */
-export interface FileEncryptor {
-	write(data: Uint8Array): Promise<void>
-	/** Pad, flush the remaining chunks and return the full blob. */
-	close(): Promise<Uint8Array>
-}
-
-class FileEncryptorImpl implements FileEncryptor {
-	private fileKey: Uint8Array
-	private aad: Uint8Array
-	private fileLen: number
-	private paddedLen: number
-
-	private buf = new Uint8Array(0) // pending plaintext, never longer than chunkSize
-	private bufPos = 0 // read position into buf
-	private out: Uint8Array[] = [] // emitted blob parts
-	private chunk = 0 // index of the next chunk to flush
-	private closed = false
-	private err: Error | null = null // sticky first error
-
-	constructor(
-		fileKey: Uint8Array,
-		aad: Uint8Array,
-		fileLen: number,
-		nonce: Uint8Array,
-	) {
-		this.fileKey = fileKey
-		this.aad = aad
-		this.fileLen = fileLen
-		this.paddedLen = paddedLen(fileLen)
-		this.out.push(nonce) // the 16-byte blob header (§3.6)
-	}
-
-	async write(data: Uint8Array): Promise<void> {
-		if (this.err) throw this.err
-		if (this.closed) {
-			this.err = new Error('suite1: write on closed file encryptor')
-			throw this.err
-		}
-		const pending = this.buf.length - this.bufPos
-		if (pending + data.length > this.fileLen) {
-			this.err = ErrFileLengthMismatch
-			throw this.err
-		}
-		let written = 0
-		while (written < data.length) {
-			const space = chunkSize - pending
-			const n = Math.min(data.length - written, space)
-			// Compact buffer if needed, then append.
-			const newBuf = new Uint8Array(pending + n)
-			newBuf.set(this.buf.subarray(this.bufPos, this.buf.length), 0)
-			newBuf.set(data.subarray(written, written + n), pending)
-			this.buf = newBuf
-			this.bufPos = 0
-			written += n
-			const nowPending = this.buf.length
-			if (nowPending === chunkSize) {
-				await this.flushChunk(new Uint8Array(this.buf), false)
-				this.buf = new Uint8Array(0)
-				this.bufPos = 0
-			}
-		}
-	}
-
-	async close(): Promise<Uint8Array> {
-		if (this.err) throw this.err
-		if (this.closed) {
-			this.err = new Error('suite1: close on closed file encryptor')
-			throw this.err
-		}
-		this.closed = true
-		const pending = this.buf.length - this.bufPos
-		if (pending > this.fileLen) {
-			this.err = ErrFileLengthMismatch
-			throw this.err
-		}
-		// Emit the padded remainder chunk by chunk so the padding never costs
-		// more than one chunk of memory: the plaintext remainder first, then
-		// 0x80, then zeros up to paddedLen.
-		let pos = this.fileLen - pending
-		let bufIdx = 0
-		while (pos < this.paddedLen) {
-			const n = Math.min(chunkSize, this.paddedLen - pos)
-			const chunk = new Uint8Array(n)
-			for (let i = 0; i < n; i++) {
-				const p = pos + i
-				if (p < this.fileLen) {
-					chunk[i] = this.buf[this.bufPos + bufIdx]!
-					bufIdx++
-				} else if (p === this.fileLen) {
-					chunk[i] = 0x80
-				} else {
-					chunk[i] = 0x00
-				}
-			}
-			pos += n
-			await this.flushChunk(chunk, pos === this.paddedLen)
-		}
-		this.buf = new Uint8Array(0)
-		this.bufPos = 0
-		return concatBytes(this.out)
-	}
-
-	private async flushChunk(plain: Uint8Array, last: boolean): Promise<void> {
-		const out = await encryptChunk(
-			this.fileKey,
-			chunkNonce(this.chunk, last),
-			plain,
-			this.aad,
-		)
-		this.out.push(out)
-		this.chunk++
-	}
-}
+// ── Encryptor ───────────────────────────────────────────────────────────────
 
 /**
- * newStreamEncryptor is the deterministic core of the STREAM encryptor: the
- * file nonce is caller-provided so test vectors are reproducible. Production
- * code must draw a fresh nonce (encryptStream) or use encryptFile.
+ * encrypt encrypts plaintext into a STREAM blob (spec §3.6): the 16-byte file
+ * nonce header, then one AES-256-GCM chunk per chunkSize bytes of the padded
+ * plaintext. fileLen follows from plaintext.length, which the padding (§3.4)
+ * depends on.
  *
- * fileLen is the length of the plaintext the caller will write; it must be
- * declared up front because the padding (§3.4) depends on it.
+ * One function encrypts every file the app ships: the share pages
+ * (encryptFile) and the request pages (encryptRequestFile) both call it, and
+ * the shared vectors in testdata/vectors/v1 pin its output byte for byte.
+ *
+ * The file nonce is drawn from crypto.getRandomValues unless the caller passes
+ * one, which only the vectors do, to reproduce a blob.
  */
-export async function newStreamEncryptor(
+export async function encrypt(
 	params: StreamParams,
-	fileNonce: Uint8Array,
-	fileLen: number,
-): Promise<FileEncryptor> {
-	if (fileLen < 0) {
-		throw new RangeError('suite1: file length out of range')
+	plaintext: Uint8Array,
+	fileNonce: Uint8Array = crypto.getRandomValues(
+		new Uint8Array(FILE_NONCE_SIZE),
+	),
+): Promise<Uint8Array> {
+	if (params.aad.length === 0) {
+		throw new RangeError('suite1: empty stream aad')
 	}
 	if (fileNonce.length !== FILE_NONCE_SIZE) {
 		throw new RangeError('suite1: invalid file nonce')
 	}
-	if (params.aad.length === 0) {
-		throw new RangeError('suite1: empty stream aad')
+	const fileKey = await params.fileKey(fileNonce)
+	const padded = buildPadded(plaintext)
+	const chunks = Math.ceil(padded.length / chunkSize)
+	const parts = [fileNonce]
+	for (let j = 0; j < chunks; j++) {
+		const start = j * chunkSize
+		const plain = padded.subarray(
+			start,
+			Math.min(start + chunkSize, padded.length),
+		)
+		parts.push(
+			await encryptChunk(
+				fileKey,
+				chunkNonce(j, j + 1 === chunks),
+				plain,
+				params.aad,
+			),
+		)
 	}
-	const key = await params.fileKey(fileNonce)
-	return new FileEncryptorImpl(key, params.aad, fileLen, fileNonce)
+	return concatBytes(parts)
 }
 
 /**
- * newFileEncryptor is the deterministic suite 1 core: the file nonce is
- * caller-provided so test vectors are reproducible.
- */
-export async function newFileEncryptor(
-	root: Uint8Array,
-	srv: Uint8Array,
-	secretId: Uint8Array,
-	fileId: Uint8Array,
-	fileNonce: Uint8Array,
-	fileLen: number,
-): Promise<FileEncryptor> {
-	return newStreamEncryptor(
-		await suite1StreamParams(root, srv, secretId, fileId),
-		fileNonce,
-		fileLen,
-	)
-}
-
-/**
- * encryptFile encrypts the plaintext into a STREAM blob (spec §3.6) and
- * returns a ReadableStream of the blob bytes. It does not hold the whole
- * file in memory: the plaintext is padded and encrypted chunk by chunk, and
- * the blob is emitted as the chunks verify.
- *
- * The file nonce is drawn from crypto.getRandomValues and written as the
- * 16-byte blob header. fileLen is the plaintext length; the encryptor pads
- * exactly fileLen bytes.
+ * encryptFile encrypts one suite 1 file (spec §3.3, §3.6) into a STREAM blob.
+ * The blob is built in memory: the caller already holds the plaintext.
  */
 export async function encryptFile(
 	root: Uint8Array,
 	srv: Uint8Array,
 	secretId: Uint8Array,
 	fileId: Uint8Array,
-	fileLen: number,
 	plaintext: Uint8Array,
-): Promise<ReadableStream<Uint8Array>> {
-	return encryptStream(
+	fileNonce?: Uint8Array,
+): Promise<Uint8Array> {
+	return encrypt(
 		await suite1StreamParams(root, srv, secretId, fileId),
-		fileLen,
 		plaintext,
+		fileNonce,
 	)
-}
-
-/**
- * encryptStream encrypts the plaintext into a STREAM blob (spec §3.6) with
- * caller-supplied per-file parameters and returns a ReadableStream of the blob
- * bytes. The file nonce is drawn from crypto.getRandomValues and written as
- * the 16-byte blob header.
- */
-export async function encryptStream(
-	params: StreamParams,
-	fileLen: number,
-	plaintext: Uint8Array,
-): Promise<ReadableStream<Uint8Array>> {
-	if (plaintext.length !== fileLen) {
-		throw ErrFileLengthMismatch
-	}
-	if (params.aad.length === 0) {
-		throw new RangeError('suite1: empty stream aad')
-	}
-	const fileNonce = crypto.getRandomValues(new Uint8Array(FILE_NONCE_SIZE))
-	const fileKey = await params.fileKey(fileNonce)
-	const aad = params.aad
-
-	return new ReadableStream<Uint8Array>({
-		async start(controller) {
-			try {
-				controller.enqueue(fileNonce)
-				const padded = buildPadded(plaintext)
-				let chunk = 0
-				for (let pos = 0; pos < padded.length; pos += chunkSize) {
-					const end = Math.min(pos + chunkSize, padded.length)
-					const plain = padded.slice(pos, end)
-					const last = end === padded.length
-					const out = await encryptChunk(
-						fileKey,
-						chunkNonce(chunk, last),
-						plain,
-						aad,
-					)
-					controller.enqueue(out)
-					chunk++
-				}
-				controller.close()
-			} catch (e) {
-				controller.error(e)
-			}
-		},
-	})
 }
 
 /** buildPadded returns plaintext || 0x80 || zeros up to paddedLen (§3.4). */

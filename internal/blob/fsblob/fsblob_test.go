@@ -154,7 +154,8 @@ func TestDeleteRemovesEmptyDirs(t *testing.T) {
 	}
 }
 
-// TestRemoveStaleTemp verifies stale temp files are removed.
+// TestRemoveStaleTemp verifies stale temp files are removed and fresh ones,
+// which an upload may still be writing, are kept.
 func TestRemoveStaleTemp(t *testing.T) {
 	dir := t.TempDir()
 	st := fsblob.New(dir)
@@ -174,7 +175,7 @@ func TestRemoveStaleTemp(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := st.RemoveStaleTemp(time.Hour); err != nil {
+	if err := st.RemoveStaleTemp(); err != nil {
 		t.Fatal(err)
 	}
 

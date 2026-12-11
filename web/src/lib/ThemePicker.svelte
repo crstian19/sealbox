@@ -19,6 +19,10 @@ import {
 
 const PANEL_ID = 'theme-panel'
 
+/** BRAND_SWATCH paints the instance colour the way the trigger dot does: the
+ * seed CSS reads back when it is set, else the brand colour. */
+const BRAND_SWATCH = 'var(--theme-seed, var(--brand))'
+
 const MODE_LABELS: Record<ThemeMode, Key> = {
 	light: 'themeLight',
 	dark: 'themeDark',
@@ -72,7 +76,8 @@ function chooseMode(index: number): void {
 					{#each PRESETS as preset (preset.id)}
 						<button
 							type="button"
-							class="swatch swatch-{preset.id}"
+							class="swatch"
+							style:background={preset.seed ?? BRAND_SWATCH}
 							aria-label={t(preset.label)}
 							title={t(preset.label)}
 							aria-pressed={preset.seed === theme.seed}
@@ -197,30 +202,6 @@ function chooseMode(index: number): void {
 			0 0 0 2px var(--surface),
 			0 0 0 3px var(--text);
 	}
-	.swatch-brand {
-		background: var(--theme-seed, var(--brand));
-	}
-	.swatch-blue {
-		background: #0b57d0;
-	}
-	.swatch-teal {
-		background: #00796b;
-	}
-	.swatch-green {
-		background: #2e7d32;
-	}
-	.swatch-amber {
-		background: #b26a00;
-	}
-	.swatch-orange {
-		background: #bf360c;
-	}
-	.swatch-rose {
-		background: #c2185b;
-	}
-	.swatch-violet {
-		background: #6750a4;
-	}
 	.custom {
 		display: flex;
 		align-items: center;
@@ -239,9 +220,6 @@ function chooseMode(index: number): void {
 		border-radius: 8px;
 		background: var(--surface);
 		cursor: pointer;
-	}
-	.group + .group {
-		margin-top: 16px;
 	}
 	@media (max-width: 639px) {
 		.panel {

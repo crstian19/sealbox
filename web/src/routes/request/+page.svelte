@@ -4,6 +4,7 @@ import ActionKey from '#lib/ActionKey.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { decode } from '#lib/crypto/index.ts'
+import { failure } from '#lib/errors.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
@@ -15,7 +16,6 @@ import {
 	ttlChoices,
 } from '#lib/requests.ts'
 import SignIn from '#lib/SignIn.svelte'
-import { CreateRestricted, RateLimited, Unauthorized } from '#lib/sealbox.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
 // state, like the create page does.
@@ -75,17 +75,9 @@ async function begin(): Promise<boolean> {
 		step = 'ttl'
 		return true
 	} catch (err) {
-		if (err instanceof Unauthorized) {
-			sessionExpired = true
-			error = t('sessionExpired')
-		} else {
-			error =
-				err instanceof CreateRestricted
-					? t('createRestricted')
-					: err instanceof RateLimited
-						? t('tooMany', { s: err.retryAfter })
-						: t('requestFailed')
-		}
+		const f = failure(err, 'requestFailed')
+		sessionExpired = f.sessionExpired
+		error = f.message
 		return false
 	} finally {
 		busy = false
@@ -124,17 +116,9 @@ async function finish(): Promise<boolean> {
 		step = 'ready'
 		return true
 	} catch (err) {
-		if (err instanceof Unauthorized) {
-			sessionExpired = true
-			error = t('sessionExpired')
-		} else {
-			error =
-				err instanceof CreateRestricted
-					? t('createRestricted')
-					: err instanceof RateLimited
-						? t('tooMany', { s: err.retryAfter })
-						: t('requestFailed')
-		}
+		const f = failure(err, 'requestFailed')
+		sessionExpired = f.sessionExpired
+		error = f.message
 		return false
 	} finally {
 		busy = false

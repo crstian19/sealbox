@@ -39,15 +39,25 @@ export class RateLimited extends Error {
 	}
 }
 
+/** The §9 limits the pages read; GET /api/limits carries more, unread here. */
 export interface Limits {
 	max_text_bytes: number
-	default_views: number
-	max_views: number
-	default_expiry_seconds: number
-	max_expiry_seconds: number
 	max_file_bytes: number
 	max_upload_bytes: number
 	max_files: number
+}
+
+/**
+ * DEFAULT_MAX_TEXT_BYTES is the §9 text limit the server ships with. It only
+ * shapes the counter before /api/limits answers: the server's max_text_bytes
+ * wins as soon as it is known.
+ */
+export const DEFAULT_MAX_TEXT_BYTES = 65536
+
+/** fetchLimits reads the §9 limits (GET /api/limits). The endpoint creates
+ * nothing, so every page that needs a limit can ask before it starts. */
+export async function fetchLimits(): Promise<Limits> {
+	return api<Limits>('GET', '/limits')
 }
 
 /** Low-level API call used by the secret and the request clients (§5). */
@@ -86,16 +96,6 @@ export interface Created {
 	manageLink: string
 	views: number
 	expiresAt: Date
-	files?: FileAttachment[]
-}
-
-/** One file attached to a secret, with everything needed to upload it. */
-export interface FileAttachment {
-	fileId: string
-	name: string
-	type: string
-	size: number
-	paddedSize: number
 }
 
 /**
@@ -194,13 +194,6 @@ export async function createSecret(
 		manageLink: `${base}/manage#1.${reserved.manage_token}`,
 		views,
 		expiresAt: new Date(Date.now() + expirySeconds * 1000),
-		files: files.map((f) => ({
-			fileId: f.fileId,
-			name: f.name,
-			type: f.type,
-			size: f.size,
-			paddedSize: f.paddedSize,
-		})),
 	}
 }
 
@@ -232,26 +225,13 @@ async function uploadFile(
 	f: FileInput,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const stream = await encryptFile(
-		root,
-		srv,
-		id,
-		decode(f.fileId),
-		f.size,
-		f.data,
-	)
 	// The server requires an exact Content-Length (§9): a streamed body uses
 	// chunked transfer encoding, which it rejects. Buffer the encrypted blob
 	// so fetch sends a fixed-length body. Files are at most max_file_bytes
 	// (100 MiB default), well within the in-memory budget.
-	const chunks: Uint8Array[] = []
-	const reader = stream.getReader()
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		chunks.push(value)
-	}
-	const blob = new Blob(chunks as BlobPart[])
+	const blob = new Blob([
+		(await encryptFile(root, srv, id, decode(f.fileId), f.data)) as BlobPart,
+	])
 	const res = await fetch(`/api/secrets/${encode(id)}/files/${f.fileId}`, {
 		method: 'PUT',
 		headers: {
@@ -306,7 +286,10 @@ export async function readSecretFiles(
 	}
 }
 
-/** downloadFile streams one blob through decryptFile and returns the plaintext. */
+/**
+ * downloadFile opens one blob and decrypts it into the plaintext chunks: the
+ * caller consumes them as they verify and picks the sink (spec §3.6).
+ */
 export async function downloadFile(
 	idText: string,
 	fileId: string,
@@ -315,7 +298,7 @@ export async function downloadFile(
 	srv: Uint8Array,
 	fileLen: number,
 	signal?: AbortSignal,
-): Promise<ReadableStream<Uint8Array>> {
+): Promise<AsyncIterable<Uint8Array>> {
 	const res = await fetch(`/api/secrets/${idText}/files/${fileId}`, {
 		method: 'GET',
 		headers: { Authorization: `Sealbox ${b64uEncode(grantToken)}` },
@@ -326,7 +309,7 @@ export async function downloadFile(
 	})
 	if (!res.ok) throw new Error(`download failed: ${res.status}`)
 	if (!res.body) throw new Error('download: empty body')
-	const chunks = await decryptFile(
+	return decryptFile(
 		root,
 		srv,
 		decode(idText),
@@ -334,19 +317,6 @@ export async function downloadFile(
 		fileLen,
 		res.body,
 	)
-	// Re-emit the decrypted plaintext as a stream the caller can consume.
-	return new ReadableStream<Uint8Array>({
-		async start(controller) {
-			try {
-				for await (const chunk of chunks) {
-					controller.enqueue(chunk)
-				}
-				controller.close()
-			} catch (e) {
-				controller.error(e)
-			}
-		},
-	})
 }
 
 /** parseKey accepts a fragment ("1.<key>") or a bare 43-character key. */
@@ -365,7 +335,6 @@ export interface Meta {
 	desc: KDFDesc
 	hasPassword: boolean
 	viewsLeft: number
-	expiresAt: Date
 	/**
 	 * Sum of the declared padded blob sizes (spec §3.6). The reveal page
 	 * uses it to pick a sink before spending a view. 0 when no files or the
@@ -380,7 +349,6 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 	const lookup = await lookupToken(k, id)
 	const m = await api<{
 		kdf: { m_kib: number; t: number; p: number; salt: string } | null
-		expires_at: string
 		views_left: number
 		files?: { padded_size: number }[]
 	}>('GET', `/secrets/${idText}/meta`, { token: lookup })
@@ -400,29 +368,8 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 		desc,
 		hasPassword: m.kdf !== null,
 		viewsLeft: m.views_left,
-		expiresAt: new Date(m.expires_at),
 		filesPaddedTotal,
 	}
-}
-
-/** readSecret spends one view and decrypts the text (spec §6.1). */
-export async function readSecret(
-	idText: string,
-	k: Uint8Array,
-	desc: KDFDesc,
-	password: string,
-): Promise<{ text: string; viewsLeft: number }> {
-	const id = decode(idText)
-	const keys = await deriveKeys(k, id, enc.encode(password), desc)
-	const r = await api<{ envelope: string; views_left: number }>(
-		'POST',
-		`/secrets/${idText}/read`,
-		{ token: keys.readToken },
-	)
-	const payload = unmarshal(
-		await open(keys.encKey, id, desc, decode(r.envelope)),
-	)
-	return { text: payload.text ?? '', viewsLeft: r.views_left }
 }
 
 export interface Status {
@@ -474,4 +421,16 @@ export function takeFragment(): string {
 	if (f)
 		history.replaceState(history.state, '', location.pathname + location.search)
 	return f
+}
+
+/**
+ * reloadOnFragmentChange restarts the page when the fragment changes in
+ * place: opening another link in the same tab does not reload it, and the
+ * secret or the key lives in that fragment (spec §3.2). Returns the cleanup
+ * onMount needs, so the listener does not outlive the page.
+ */
+export function reloadOnFragmentChange(): () => void {
+	const restart = () => location.reload()
+	window.addEventListener('hashchange', restart)
+	return () => window.removeEventListener('hashchange', restart)
 }
