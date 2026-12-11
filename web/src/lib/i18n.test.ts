@@ -4,6 +4,7 @@ import { en } from './i18n/en'
 import { es } from './i18n/es'
 import { fr } from './i18n/fr'
 import { pt } from './i18n/pt'
+import { pickLang } from './i18n.svelte.ts'
 
 const dictionaries: Record<string, Record<string, string>> = { es, fr, de, pt }
 
@@ -56,6 +57,50 @@ describe('initial language without navigator.language', () => {
 		try {
 			const mod = await import('./i18n.svelte.ts')
 			expect(mod.i18n.lang).toBe('en')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+})
+
+describe('pickLang', () => {
+	it.each([
+		// saved, browser, instance default, expected
+		['de', 'fr-FR', 'es', 'de'],
+		[null, 'fr-FR', 'es', 'fr'],
+		[null, 'ja-JP', 'es', 'es'],
+		[null, '', 'pt', 'pt'],
+		[null, 'ja', 'xx', 'en'],
+		['xx', 'ja', 'es', 'es'],
+	])(
+		'saved %s, browser %s, default %s → %s',
+		(saved, browser, fallback, want) => {
+			expect(pickLang(saved, browser, fallback)).toBe(want)
+		},
+	)
+})
+
+describe('instance default language', () => {
+	it('applies when the browser language is not supported and nothing is saved', async () => {
+		vi.resetModules()
+		vi.stubGlobal('navigator', { language: 'ja-JP' })
+		try {
+			const mod = await import('./i18n.svelte.ts')
+			expect(mod.i18n.lang).toBe('en')
+			mod.applyDefaultLang('es')
+			expect(mod.i18n.lang).toBe('es')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
+	it('never overrides a supported browser language', async () => {
+		vi.resetModules()
+		vi.stubGlobal('navigator', { language: 'fr-FR' })
+		try {
+			const mod = await import('./i18n.svelte.ts')
+			mod.applyDefaultLang('es')
+			expect(mod.i18n.lang).toBe('fr')
 		} finally {
 			vi.unstubAllGlobals()
 		}
