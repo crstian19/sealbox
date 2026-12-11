@@ -361,15 +361,8 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.ValkeyURL = v
 	}
 
-	if v := getenv("SEALBOX_DEV"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			cfg.Dev = true
-		case "0", "false", "no", "off":
-			cfg.Dev = false
-		default:
-			return Config{}, fmt.Errorf("SEALBOX_DEV %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_DEV", &cfg.Dev); err != nil {
+		return Config{}, err
 	}
 
 	if cfg.ValkeyURL == "" && !cfg.Dev {
@@ -415,6 +408,25 @@ func Load(getenv func(string) string) (Config, error) {
 	return cfg, nil
 }
 
+// boolEnv parses one boolean env var: unset leaves *dst untouched, the
+// spellings 1/true/yes/on and 0/false/no/off (any case) set it, and anything
+// else is an error that names the variable.
+func boolEnv(getenv func(string) string, name string, dst *bool) error {
+	v := getenv(name)
+	if v == "" {
+		return nil
+	}
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		*dst = true
+	case "0", "false", "no", "off":
+		*dst = false
+	default:
+		return fmt.Errorf("%s %q: want a boolean", name, v)
+	}
+	return nil
+}
+
 // loadAuditConfig reads the audit log env vars (spec §10) and validates them:
 // SEALBOX_AUDIT is off, stdout or file (default off); the file mode needs an
 // absolute SEALBOX_AUDIT_FILE that can be created with mode 0600, and setting
@@ -453,15 +465,8 @@ func loadAuditConfig(getenv func(string) string, ac *AuditConfig) error {
 		return fmt.Errorf("SEALBOX_AUDIT=file requires SEALBOX_AUDIT_FILE")
 	}
 
-	if v := getenv("SEALBOX_AUDIT_IP"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			ac.RecordIP = true
-		case "0", "false", "no", "off":
-			ac.RecordIP = false
-		default:
-			return fmt.Errorf("SEALBOX_AUDIT_IP %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_AUDIT_IP", &ac.RecordIP); err != nil {
+		return err
 	}
 	return nil
 }
@@ -508,7 +513,10 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
 		Region:    getenv("SEALBOX_S3_REGION"),
 		AccessKey: getenv("SEALBOX_S3_ACCESS_KEY"),
 		SecretKey: getenv("SEALBOX_S3_SECRET_KEY"),
-		UseSSL:    getenv("SEALBOX_S3_USE_SSL") != "false",
+		UseSSL:    true,
+	}
+	if err := boolEnv(getenv, "SEALBOX_S3_USE_SSL", &bc.S3.UseSSL); err != nil {
+		return err
 	}
 	if bc.Backend == "s3" {
 		if bc.S3.Endpoint == "" {
@@ -711,15 +719,8 @@ func loadAuth(getenv func(string) string, ac *AuthConfig, dev bool) error {
 	if err := loadGitHubBaseURL(getenv, "SEALBOX_GITHUB_API_URL", &ac.GitHubAPIURL, dev); err != nil {
 		return err
 	}
-	if v := getenv("SEALBOX_GITHUB_ALLOW_ANY"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			ac.GitHubAllowAny = true
-		case "0", "false", "no", "off":
-			ac.GitHubAllowAny = false
-		default:
-			return fmt.Errorf("SEALBOX_GITHUB_ALLOW_ANY %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_GITHUB_ALLOW_ANY", &ac.GitHubAllowAny); err != nil {
+		return err
 	}
 
 	if v := getenv("SEALBOX_AUTH_ALLOWED_DOMAINS"); v != "" {
@@ -922,15 +923,8 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 		b.DefaultLang = v
 	}
 
-	if v := getenv("SEALBOX_THEME_PICKER"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			b.ThemePicker = true
-		case "0", "false", "no", "off":
-			b.ThemePicker = false
-		default:
-			return fmt.Errorf("SEALBOX_THEME_PICKER %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_THEME_PICKER", &b.ThemePicker); err != nil {
+		return err
 	}
 
 	if v := getenv("SEALBOX_BRAND_LOGO"); v != "" {

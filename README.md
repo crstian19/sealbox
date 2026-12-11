@@ -116,7 +116,7 @@ Both lists use the same client address as the rate limits, so `SEALBOX_TRUSTED_P
 | `SEALBOX_S3_ENDPOINT` | empty | S3 endpoint. | `host:port`; required with `SEALBOX_BLOB_BACKEND=s3`. |
 | `SEALBOX_S3_BUCKET` | empty | S3 bucket. | Required with `SEALBOX_BLOB_BACKEND=s3`. |
 | `SEALBOX_S3_REGION` | empty | S3 region. | Optional. |
-| `SEALBOX_S3_USE_SSL` | `true` | Uses HTTPS for S3. | Only the exact value `false` turns it off. |
+| `SEALBOX_S3_USE_SSL` | `true` | Uses HTTPS for S3. | `1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`; anything else stops startup. |
 | `SEALBOX_S3_ACCESS_KEY` | empty | S3 access key. | Optional; required only by a bucket that asks for credentials. Never log it. |
 | `SEALBOX_S3_SECRET_KEY` | empty | S3 secret key. | Same as the access key. Keep it in a secret store. |
 

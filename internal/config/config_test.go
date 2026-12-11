@@ -932,6 +932,58 @@ func TestLoadBlobConfig(t *testing.T) {
 	}
 }
 
+// TestLoadS3UseSSL covers SEALBOX_S3_USE_SSL: it accepts the same boolean
+// spellings Load accepts everywhere else, keeps the default (true) when unset
+// and stops startup on anything else instead of silently meaning true.
+func TestLoadS3UseSSL(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		set     bool
+		want    bool
+		wantErr bool
+	}{
+		{name: "unset keeps the default true", want: true},
+		{name: "empty value keeps the default true", value: "", set: true, want: true},
+		{name: "1 is true", value: "1", set: true, want: true},
+		{name: "true is true", value: "true", set: true, want: true},
+		{name: "TRUE is true", value: "TRUE", set: true, want: true},
+		{name: "yes is true", value: "yes", set: true, want: true},
+		{name: "on is true", value: "on", set: true, want: true},
+		{name: "0 is false", value: "0", set: true, want: false},
+		{name: "false is false", value: "false", set: true, want: false},
+		{name: "FALSE is false", value: "FALSE", set: true, want: false},
+		{name: "no is false", value: "no", set: true, want: false},
+		{name: "off is false", value: "off", set: true, want: false},
+		{name: "a typo is rejected", value: "flase", set: true, wantErr: true},
+		{name: "a number other than 0 and 1 is rejected", value: "2", set: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			if tt.set {
+				e["SEALBOX_S3_USE_SSL"] = tt.value
+			}
+			got, err := Load(env(e))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("Load() with SEALBOX_S3_USE_SSL=%q: error = nil, want an error", tt.value)
+				}
+				if !strings.Contains(err.Error(), "SEALBOX_S3_USE_SSL") {
+					t.Errorf("Load() error = %q, want it to name SEALBOX_S3_USE_SSL", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got.Blob.S3.UseSSL != tt.want {
+				t.Errorf("UseSSL = %v, want %v", got.Blob.S3.UseSSL, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadAuth(t *testing.T) {
 	// 32 bytes of key material, base64 encoded: long enough for the session key.
 	sessionKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))
