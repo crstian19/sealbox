@@ -101,7 +101,6 @@ func newAuditStack(t *testing.T, aud audit.Auditor) (Handlers, auditSession) {
 	secCfg.MaxUploadBytes = 128 << 20
 	reqCfg := secret.RequestConfig{
 		MaxTextBytes: 65536,
-		DefaultTTL:   7 * 24 * time.Hour,
 		MaxTTL:       30 * 24 * time.Hour,
 	}
 

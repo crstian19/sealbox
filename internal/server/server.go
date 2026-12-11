@@ -164,9 +164,8 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 			})
 		})
 
-		// Store the *http.Request in the context so secret handlers can read
-		// the Authorization header and the client IP.
-		api.Use(secret.WithRequest)
+		// Resolve the client IP once for the per-IP limits. The tokens come
+		// from the Authorization header of each huma operation.
 		api.Use(secret.WithClientIP(rlCfg.TrustedProxies))
 
 		// Creation network gate (§5): when SEALBOX_CREATE_ALLOWED_CIDRS is
@@ -207,7 +206,6 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		}
 
 		apiHuma := humachi.New(api, hc)
-		registerAPI(apiHuma)
 
 		if st != nil && secCfg != nil {
 			// The handlers own their auditor: the copy keeps the caller's
@@ -276,20 +274,6 @@ func NewHTTPServer(addr string, h http.Handler, logger *slog.Logger) *http.Serve
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
-}
-
-type pingOutput struct {
-	Body struct {
-		Message string `json:"message" example:"pong"`
-	}
-}
-
-func registerAPI(api huma.API) {
-	huma.Get(api, "/ping", func(context.Context, *struct{}) (*pingOutput, error) {
-		out := &pingOutput{}
-		out.Body.Message = "pong"
-		return out, nil
-	})
 }
 
 func ok(w http.ResponseWriter, _ *http.Request) {
@@ -406,7 +390,6 @@ func serveBrandingJSON(w http.ResponseWriter, _ *http.Request, brand config.Bran
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(body)
 }
 
@@ -423,7 +406,6 @@ func serveBrandImage(w http.ResponseWriter, _ *http.Request, content []byte, con
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("ETag", etag)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	// SVG files can carry scripts; the sandbox CSP prevents that.
 	if contentType == "image/svg+xml" {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; sandbox")
@@ -437,7 +419,6 @@ func serveBrandImage(w http.ResponseWriter, _ *http.Request, content []byte, con
 func serveBrandCSS(w http.ResponseWriter, _ *http.Request, content []byte) {
 	w.Header().Set("Content-Type", "text/css; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if len(content) > 0 {
 		hash := sha256.Sum256(content)
 		w.Header().Set("ETag", `"`+hex.EncodeToString(hash[:])+`"`)

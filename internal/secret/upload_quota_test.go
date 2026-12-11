@@ -58,7 +58,6 @@ func quotaSecretServer(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, rlCfg
 func bothFlowsServer(st store.Store, reqSt store.RequestStore, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
-		api.Use(WithRequest)
 		api.Use(WithClientIP(rlCfg.TrustedProxies))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"

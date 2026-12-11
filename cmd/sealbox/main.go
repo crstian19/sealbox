@@ -26,7 +26,6 @@ import (
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
-	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
@@ -131,18 +130,6 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		readyFn = func(context.Context) error { return nil }
 	}
 
-	secCfg := secret.Config{
-		MaxTextBytes:      cfg.Secret.MaxTextBytes,
-		DefaultViews:      cfg.Secret.DefaultViews,
-		MaxViews:          cfg.Secret.MaxViews,
-		DefaultExpiry:     cfg.Secret.DefaultExpiry,
-		MaxExpiry:         cfg.Secret.MaxExpiry,
-		MaxFailedAttempts: cfg.Secret.MaxFailedAttempts,
-		MaxFileBytes:      cfg.Secret.MaxFileBytes,
-		MaxUploadBytes:    cfg.Secret.MaxUploadBytes,
-		MaxFiles:          cfg.Secret.MaxFiles,
-	}
-
 	// One store serves the API and the janitor: the janitor deletes every blob
 	// whose secret this store does not know, so they must never differ.
 	var st store.Store = store.NewMemory(realClock{})
@@ -150,21 +137,6 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	if vkClient != nil {
 		st = valkeystore.New(vkClient, realClock{})
 		reqStore = valkeystore.NewRequests(vkClient, realClock{})
-	}
-
-	// Request-a-secret limits (§4.3, §9). The response cap is derived from
-	// the secret text limit: the padded worst-case text payload plus the
-	// X-Wing encapsulation, nonce and tag.
-	reqCfg := secret.RequestConfig{
-		MaxTextBytes:     cfg.Secret.MaxTextBytes,
-		MaxResponseBytes: secret.MaxResponseEnvelopeBytes(cfg.Secret.MaxTextBytes),
-		DefaultTTL:       cfg.Request.DefaultTTL,
-		MaxTTL:           cfg.Request.MaxTTL,
-		// Response files reuse the §9 file limits of secrets: the same
-		// variables bound both flows.
-		MaxFileBytes:   cfg.Secret.MaxFileBytes,
-		MaxUploadBytes: cfg.Secret.MaxUploadBytes,
-		MaxFiles:       cfg.Secret.MaxFiles,
 	}
 
 	// Request limits (§9). The counters live where the store lives: with a
@@ -175,19 +147,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	if vkClient != nil {
 		rl = valkeylimit.New(vkClient, realClock{})
 	} else {
-		rl = ratelimit.NewMemLimiter(realClock{}, cfg.RateLimit.MaxKeys)
-	}
-	rlCfg := secret.RateLimitConfig{
-		CreatePerIP:               cfg.RateLimit.CreatePerIP,
-		PendingPerIP:              cfg.RateLimit.PendingPerIP,
-		ReadPerMinute:             cfg.RateLimit.ReadPerMinute,
-		FailedReadsPerMinute:      cfg.RateLimit.FailedReadsPerMinute,
-		FailedReadsPerIDPerMinute: cfg.RateLimit.FailedReadsPerIDPerMinute,
-		MetaPerMinute:             cfg.RateLimit.MetaPerMinute,
-		PendingTTL:                store.PendingTTL,
-		TrustedProxies:            cfg.RateLimit.TrustedProxies,
-		RateLimitExempt:           cfg.Networks.RateLimitExempt,
-		UploadBytesPerIPPerHour:   cfg.RateLimit.UploadBytesPerIPPerHour,
+		rl = ratelimit.NewMemLimiter(realClock{}, cfg.RateLimitMaxKeys)
 	}
 
 	// Blob store (§6.2): use the configured backend.
@@ -216,9 +176,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	if cfg.Auth.AuthMode != "off" {
 		var sessionStore auth.SessionStore
 		if vkClient != nil {
-			sessionStore = auth.NewValkeyStore(vkClient, cfg.Auth.SessionTTL, cfg.Auth.SessionIdle, realClock{}.Now)
+			sessionStore = auth.NewValkeyStore(vkClient, cfg.Auth.SessionTTL, config.SessionIdleTimeout, realClock{}.Now)
 		} else {
-			sessionStore = auth.NewMemStore(cfg.Auth.SessionTTL, cfg.Auth.SessionIdle, realClock{}.Now)
+			sessionStore = auth.NewMemStore(cfg.Auth.SessionTTL, config.SessionIdleTimeout, realClock{}.Now)
 		}
 		authCfg = &auth.Auth{
 			Mode:           cfg.Auth.AuthMode,
@@ -229,7 +189,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			PublicURL:      cfg.Auth.PublicURL,
 			SessionKey:     cfg.Auth.SessionKey,
 			SessionTTL:     cfg.Auth.SessionTTL,
-			SessionIdle:    cfg.Auth.SessionIdle,
+			SessionIdle:    config.SessionIdleTimeout,
 			SessionStore:   sessionStore,
 			GitHubID:       cfg.Auth.GitHubClientID,
 			GitHubSecret:   cfg.Auth.GitHubClientSecret,
@@ -246,13 +206,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		Logger:          logger,
 		SPA:             web.Handler(),
 		Store:           st,
-		SecretConfig:    &secCfg,
+		SecretConfig:    &cfg.Secret,
 		RequestStore:    reqStore,
-		RequestConfig:   &reqCfg,
+		RequestConfig:   &cfg.Request,
 		Brand:           cfg.Brand,
 		Ready:           readyFn,
 		RateLimiter:     rl,
-		RateLimitConfig: rlCfg,
+		RateLimitConfig: cfg.RateLimit,
 		BlobStore:       blobStore,
 		Auth:            authCfg,
 		CreateAllowed:   cfg.Networks.CreateAllowed,

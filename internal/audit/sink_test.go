@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/crstian19/sealbox/internal/config"
 )
 
 // fixedTime is the clock every sink test uses, so the time field is exact.
@@ -142,7 +140,7 @@ func TestSinkJSONShape(t *testing.T) {
 // appends one line per event.
 func TestSinkFileMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
-	auditor, closeFn, err := Open(config.AuditConfig{Mode: "file", File: path}, nil)
+	auditor, closeFn, err := Open(Config{Mode: "file", File: path}, nil)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -197,7 +195,7 @@ func TestSinkFileMode(t *testing.T) {
 // given writer and "off" records nothing at all.
 func TestOpenStdoutAndOff(t *testing.T) {
 	var buf bytes.Buffer
-	auditor, closeFn, err := Open(config.AuditConfig{Mode: "stdout"}, &buf)
+	auditor, closeFn, err := Open(Config{Mode: "stdout"}, &buf)
 	if err != nil {
 		t.Fatalf("Open stdout: %v", err)
 	}
@@ -209,7 +207,7 @@ func TestOpenStdoutAndOff(t *testing.T) {
 		t.Fatalf("stdout lines = %d, want 1", got)
 	}
 
-	off, offClose, err := Open(config.AuditConfig{Mode: "off"}, &buf)
+	off, offClose, err := Open(Config{Mode: "off"}, &buf)
 	if err != nil {
 		t.Fatalf("Open off: %v", err)
 	}

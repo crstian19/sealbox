@@ -7,9 +7,23 @@ import (
 	"os"
 	"sync"
 	"time"
-
-	"github.com/crstian19/sealbox/internal/config"
 )
+
+// Config is the audit log configuration (§10). It lives here, next to the sink
+// it configures, so neither this package nor the config loader depends on the
+// other.
+type Config struct {
+	// Mode is from SEALBOX_AUDIT: off, stdout or file (default off). "stdout"
+	// writes JSON lines next to the request log, tagged "log":"audit".
+	Mode string
+	// File is the JSON-lines log path when Mode is "file", from
+	// SEALBOX_AUDIT_FILE: an absolute path, created with mode 0600.
+	File string
+	// RecordIP includes the client IP in every audit event, from
+	// SEALBOX_AUDIT_IP (default false). It is personal data: turning it on is
+	// a decision the operator documents.
+	RecordIP bool
+}
 
 // Options configure a Sink.
 type Options struct {
@@ -46,7 +60,7 @@ func NewSink(w io.Writer, opts Options) *Sink {
 // "stdout" and a Sink on a file for "file". The close function releases the
 // file and is nil when there is nothing to release; the caller must run it on
 // shutdown.
-func Open(cfg config.AuditConfig, stdout io.Writer) (Auditor, func() error, error) {
+func Open(cfg Config, stdout io.Writer) (Auditor, func() error, error) {
 	opts := Options{RecordIP: cfg.RecordIP}
 	switch cfg.Mode {
 	case "stdout":

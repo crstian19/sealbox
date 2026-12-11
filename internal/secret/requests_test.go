@@ -26,10 +26,11 @@ import (
 // defaultRequestTestConfig is the request config used by most tests. The
 // response cap is the default derived from the default text limit.
 var defaultRequestTestConfig = RequestConfig{
-	MaxTextBytes:     65536,
-	MaxResponseBytes: MaxResponseEnvelopeBytes(65536),
-	DefaultTTL:       7 * 24 * time.Hour,
-	MaxTTL:           30 * 24 * time.Hour,
+	MaxTextBytes:   65536,
+	MaxTTL:         30 * 24 * time.Hour,
+	MaxFileBytes:   100 << 20,
+	MaxUploadBytes: 128 << 20,
+	MaxFiles:       10,
 }
 
 // testRequestServer builds the stack for the request endpoints: store, chi
@@ -54,7 +55,6 @@ func testRequestServerStore(t *testing.T, clk *fakeClock, cfg RequestConfig, rl 
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		api.Use(WithClientIP(nil))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
@@ -194,14 +194,14 @@ func TestRequestHappyPath(t *testing.T) {
 	if len(decodeB64(reserveBody.CreatorToken)) != store.TokenSize {
 		t.Fatalf("creator token = %q", reserveBody.CreatorToken)
 	}
-	if reserveBody.Limits.DefaultTTLSeconds != int(defaultRequestTestConfig.DefaultTTL.Seconds()) {
+	if reserveBody.Limits.DefaultTTLSeconds != int(DefaultRequestTTL.Seconds()) {
 		t.Errorf("default_ttl_seconds = %d", reserveBody.Limits.DefaultTTLSeconds)
 	}
 	if reserveBody.Limits.MaxTTLSeconds != int(defaultRequestTestConfig.MaxTTL.Seconds()) {
 		t.Errorf("max_ttl_seconds = %d", reserveBody.Limits.MaxTTLSeconds)
 	}
-	if reserveBody.Limits.MaxResponseBytes != defaultRequestTestConfig.MaxResponseBytes {
-		t.Errorf("max_response_bytes = %d, want %d", reserveBody.Limits.MaxResponseBytes, defaultRequestTestConfig.MaxResponseBytes)
+	if reserveBody.Limits.MaxResponseBytes != MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes) {
+		t.Errorf("max_response_bytes = %d, want %d", reserveBody.Limits.MaxResponseBytes, MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes))
 	}
 	if reserveBody.Limits.MaxResponseBytes != 402558 {
 		t.Errorf("default max_response_bytes = %d, want 402558", reserveBody.Limits.MaxResponseBytes)
@@ -326,7 +326,7 @@ func TestRequestBadPK(t *testing.T) {
 func TestRequestEnvelopeValidation(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	h := testRequestServer(t, clk, defaultRequestTestConfig, nil, RateLimitConfig{})
-	maxBytes := defaultRequestTestConfig.MaxResponseBytes
+	maxBytes := MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes)
 
 	atLimit := make([]byte, maxBytes)
 	atLimit[0], atLimit[1] = 0x01, 0x02

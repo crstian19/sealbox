@@ -14,6 +14,9 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+
+	"github.com/crstian19/sealbox/internal/audit"
+	"github.com/crstian19/sealbox/internal/secret"
 )
 
 func env(pairs map[string]string) func(string) string {
@@ -22,7 +25,7 @@ func env(pairs map[string]string) func(string) string {
 
 // secretDefaults is the SecretConfig that Load populates when no secret-limit
 // env vars are set.
-var secretDefaults = SecretConfig{
+var secretDefaults = secret.Config{
 	MaxTextBytes:      65536,
 	DefaultViews:      1,
 	MaxViews:          100,
@@ -38,25 +41,26 @@ var authDefaults = AuthConfig{
 	AuthMode:     "off",
 	OIDCScopes:   DefaultOIDCScopes,
 	SessionTTL:   DefaultSessionTTL,
-	SessionIdle:  SessionIdleTimeout,
 	GitHubURL:    "https://github.com",
 	GitHubAPIURL: "https://api.github.com",
 }
 
-var rateLimitDefaults = RateLimitConfig{
+var rateLimitDefaults = secret.RateLimitConfig{
 	CreatePerIP:               30,
 	PendingPerIP:              5,
 	ReadPerMinute:             10,
 	FailedReadsPerMinute:      5,
 	FailedReadsPerIDPerMinute: 50,
 	MetaPerMinute:             60,
-	MaxKeys:                   100000,
 	UploadBytesPerIPPerHour:   DefaultUploadBytesPerIPPerHour,
 }
 
-var requestDefaults = RequestConfig{
-	DefaultTTL: DefaultRequestTTL,
-	MaxTTL:     30 * 24 * time.Hour,
+var requestDefaults = secret.RequestConfig{
+	MaxTextBytes:   65536,
+	MaxTTL:         30 * 24 * time.Hour,
+	MaxFileBytes:   100 << 20,
+	MaxUploadBytes: 128 << 20,
+	MaxFiles:       10,
 }
 
 var blobDefaults = BlobConfig{
@@ -67,7 +71,7 @@ var blobDefaults = BlobConfig{
 	},
 }
 
-var auditDefaults = AuditConfig{
+var auditDefaults = audit.Config{
 	Mode: "off",
 }
 
@@ -82,39 +86,39 @@ func TestLoadRateLimits(t *testing.T) {
 		name    string
 		env     map[string]string
 		wantErr bool
-		check   func(t *testing.T, rl RateLimitConfig)
+		check   func(t *testing.T, rl secret.RateLimitConfig)
 	}{
-		{"create per IP", map[string]string{"SEALBOX_CREATE_PER_IP": "7"}, false, func(t *testing.T, rl RateLimitConfig) {
+		{"create per IP", map[string]string{"SEALBOX_CREATE_PER_IP": "7"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
 			if rl.CreatePerIP != 7 {
 				t.Errorf("CreatePerIP = %d", rl.CreatePerIP)
 			}
 		}},
 		{"zero is rejected", map[string]string{"SEALBOX_META_PER_MINUTE": "0"}, true, nil},
 		{"above max is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "101"}, true, nil},
-		{"failed reads per id derives from per-IP", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "8"}, false, func(t *testing.T, rl RateLimitConfig) {
+		{"failed reads per id derives from per-IP", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "8"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
 			if rl.FailedReadsPerIDPerMinute != 80 {
 				t.Errorf("FailedReadsPerIDPerMinute = %d, want 80 (10× per-IP)", rl.FailedReadsPerIDPerMinute)
 			}
 		}},
-		{"failed reads per id set explicitly", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "200"}, false, func(t *testing.T, rl RateLimitConfig) {
+		{"failed reads per id set explicitly", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "200"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
 			if rl.FailedReadsPerIDPerMinute != 200 {
 				t.Errorf("FailedReadsPerIDPerMinute = %d, want 200", rl.FailedReadsPerIDPerMinute)
 			}
 		}},
 		{"failed reads per id below per-IP is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_ID_PER_MINUTE": "5"}, true, nil},
 		{"not a number", map[string]string{"SEALBOX_READ_PER_MINUTE": "ten"}, true, nil},
-		{"trusted proxies", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.1.2.3/8, 2001:db8::/32"}, false, func(t *testing.T, rl RateLimitConfig) {
+		{"trusted proxies", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.1.2.3/8, 2001:db8::/32"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
 			if len(rl.TrustedProxies) != 2 || rl.TrustedProxies[0].String() != "10.0.0.0/8" {
 				t.Errorf("TrustedProxies = %v", rl.TrustedProxies)
 			}
 		}},
 		{"bad trusted proxy", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.0.0.0/8,proxy"}, true, nil},
-		{"upload quota off", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "0"}, false, func(t *testing.T, rl RateLimitConfig) {
+		{"upload quota off", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "0"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
 			if rl.UploadBytesPerIPPerHour != 0 {
 				t.Errorf("UploadBytesPerIPPerHour = %d, want 0 (off)", rl.UploadBytesPerIPPerHour)
 			}
 		}},
-		{"upload quota set", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1048576"}, false, func(t *testing.T, rl RateLimitConfig) {
+		{"upload quota set", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1048576"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
 			if rl.UploadBytesPerIPPerHour != 1<<20 {
 				t.Errorf("UploadBytesPerIPPerHour = %d, want %d", rl.UploadBytesPerIPPerHour, 1<<20)
 			}
@@ -150,17 +154,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "custom addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": ":9000"},
-			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":9000", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "custom metrics addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_METRICS_ADDR": "127.0.0.1:9100"},
-			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: "127.0.0.1:9100", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "metrics addr equal to app addr is invalid",
@@ -170,12 +174,12 @@ func TestLoad(t *testing.T) {
 		{
 			name: "drain as a duration",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "250ms"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 250 * time.Millisecond, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "zero drain",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_SHUTDOWN_DRAIN": "0s"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 0, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "drain without unit is invalid",
@@ -195,7 +199,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "both on port 0 is allowed",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:0", "SEALBOX_METRICS_ADDR": "127.0.0.1:0"},
-			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: "127.0.0.1:0", MetricsAddr: "127.0.0.1:0", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "metrics addr without port is invalid",
@@ -205,7 +209,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "host port addr",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_ADDR": "127.0.0.1:8080"},
-			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: "127.0.0.1:8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "addr without port is invalid",
@@ -220,17 +224,17 @@ func TestLoad(t *testing.T) {
 		{
 			name: "debug log level",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "debug"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelDebug, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "warn log level",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "warn"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelWarn, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "log level is case insensitive",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": "ERROR"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelError, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "unknown log level is an error",
@@ -240,7 +244,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "empty log level falls back to info",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_LOG_LEVEL": ""},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "no Valkey URL and no DEV is invalid",
@@ -250,7 +254,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "Valkey URL without DEV is valid",
 			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "Valkey URL with a bad scheme is invalid",
@@ -264,18 +268,18 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name: "Valkey URL with credentials is valid",
-			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                                                                                                                                                              //nolint:gosec // test fixture, not a real credential
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults}, //nolint:gosec // test fixture, not a real credential
+			env:  map[string]string{"SEALBOX_VALKEY_URL": "redis://user:secretpass@valkey:6379/2"},                                                                                                                                                                                                                                                                        //nolint:gosec // test fixture, not a real credential
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://user:secretpass@valkey:6379/2", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults}, //nolint:gosec // test fixture, not a real credential
 		},
 		{
 			name: "SEALBOX_DEV is case-insensitive true",
 			env:  map[string]string{"SEALBOX_DEV": "TRUE"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, Dev: true, Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name: "SEALBOX_DEV false is valid",
 			env:  map[string]string{"SEALBOX_DEV": "false", "SEALBOX_VALKEY_URL": "redis://localhost:6379/0"},
-			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
+			want: Config{Addr: ":8080", MetricsAddr: ":9090", LogLevel: slog.LevelInfo, ShutdownDrain: 5 * time.Second, ValkeyURL: "redis://localhost:6379/0", Secret: secretDefaults, Request: requestDefaults, RateLimit: rateLimitDefaults, RateLimitMaxKeys: 100000, Blob: blobDefaults, Audit: auditDefaults, Brand: brandDefaults, Auth: authDefaults},
 		},
 		{
 			name:    "SEALBOX_DEV invalid value is invalid",
@@ -598,7 +602,7 @@ func TestLoadRequestConfig(t *testing.T) {
 	tests := []struct {
 		name    string
 		env     map[string]string
-		want    RequestConfig
+		want    secret.RequestConfig
 		wantErr bool
 	}{
 		{
@@ -609,7 +613,7 @@ func TestLoadRequestConfig(t *testing.T) {
 		{
 			name: "custom max ttl",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_REQUEST_MAX_TTL": "240h"},
-			want: RequestConfig{DefaultTTL: DefaultRequestTTL, MaxTTL: 240 * time.Hour},
+			want: secret.RequestConfig{MaxTextBytes: 65536, MaxTTL: 240 * time.Hour, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max ttl too short is invalid",
@@ -652,7 +656,7 @@ func TestLoadSecretLimits(t *testing.T) {
 	tests := []struct {
 		name    string
 		env     map[string]string
-		want    SecretConfig
+		want    secret.Config
 		wantErr bool
 	}{
 		{
@@ -663,7 +667,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max text bytes",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_TEXT_BYTES": "32768"},
-			want: SecretConfig{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
+			want: secret.Config{MaxTextBytes: 32768, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max text bytes zero is invalid",
@@ -683,7 +687,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default views",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_VIEWS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
+			want: secret.Config{MaxTextBytes: 65536, DefaultViews: 5, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "default views zero is invalid",
@@ -698,7 +702,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max views",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_VIEWS": "500", "SEALBOX_DEFAULT_VIEWS": "50"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
+			want: secret.Config{MaxTextBytes: 65536, DefaultViews: 50, MaxViews: 500, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max views zero is invalid",
@@ -708,7 +712,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom default expiry",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_DEFAULT_EXPIRY": "12h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 12 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
+			want: secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 12 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "default expiry too short is invalid",
@@ -723,7 +727,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max expiry",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_EXPIRY": "168h"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
+			want: secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 168 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name:    "max expiry zero is invalid",
@@ -733,7 +737,7 @@ func TestLoadSecretLimits(t *testing.T) {
 		{
 			name: "custom max failed attempts",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FAILED_ATTEMPTS": "5"},
-			want: SecretConfig{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 5, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
+			want: secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 5, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
 			name: "zero max failed attempts means off",
@@ -820,7 +824,7 @@ func TestLoadFromEnvExample(t *testing.T) {
 
 	// Verify defaults match (MaxViews/MaxExpiry differ because .env.example
 	// overrides them to non-default values).
-	if diff := cmp.Diff(got.Secret, secretDefaults, cmpopts.IgnoreFields(SecretConfig{}, "MaxViews", "MaxExpiry")); diff != "" {
+	if diff := cmp.Diff(got.Secret, secretDefaults, cmpopts.IgnoreFields(secret.Config{}, "MaxViews", "MaxExpiry")); diff != "" {
 		t.Errorf("Secret diff (-got +want):\n%s", diff)
 	}
 }
@@ -1023,7 +1027,6 @@ func TestLoadAuth(t *testing.T) {
 		PublicURL:        "https://sealbox.example.com",
 		SessionKey:       bytes.Repeat([]byte("k"), 32),
 		SessionTTL:       6 * time.Hour,
-		SessionIdle:      SessionIdleTimeout,
 		GitHubURL:        "https://github.com",
 		GitHubAPIURL:     "https://api.github.com",
 	}
@@ -1046,7 +1049,6 @@ func TestLoadAuth(t *testing.T) {
 		PublicURL:          "https://sealbox.example.com",
 		SessionKey:         bytes.Repeat([]byte("k"), 32),
 		SessionTTL:         DefaultSessionTTL,
-		SessionIdle:        SessionIdleTimeout,
 		OIDCScopes:         DefaultOIDCScopes,
 	}
 
@@ -1089,7 +1091,7 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name: "oidc issuer http is valid in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
-			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
 		},
 		{
 			name:    "oidc issuer http without dev is invalid",
@@ -1099,7 +1101,7 @@ func TestLoadAuth(t *testing.T) {
 		{
 			name: "public url http is valid in dev",
 			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_AUTH": "oidc", "SEALBOX_OIDC_ISSUER": "http://id.example.com", "SEALBOX_OIDC_CLIENT_ID": "id", "SEALBOX_OIDC_CLIENT_SECRET": "s", "SEALBOX_PUBLIC_URL": "http://sb.example.com", "SEALBOX_SESSION_KEY": sessionKey},
-			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, SessionIdle: SessionIdleTimeout, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
+			want: AuthConfig{AuthMode: "oidc", OIDCIssuer: "http://id.example.com", OIDCClientID: "id", OIDCClientSecret: "s", OIDCScopes: DefaultOIDCScopes, PublicURL: "http://sb.example.com", SessionKey: bytes.Repeat([]byte("k"), 32), SessionTTL: DefaultSessionTTL, GitHubURL: "https://github.com", GitHubAPIURL: "https://api.github.com"},
 		},
 		{
 			name:    "public url http without dev is invalid",
@@ -1295,28 +1297,28 @@ func TestLoadAudit(t *testing.T) {
 	tests := []struct {
 		name    string
 		env     map[string]string
-		want    AuditConfig
+		want    audit.Config
 		wantErr bool
 	}{
 		{
 			name: "off by default",
 			env:  map[string]string{},
-			want: AuditConfig{Mode: "off"},
+			want: audit.Config{Mode: "off"},
 		},
 		{
 			name: "stdout",
 			env:  map[string]string{"SEALBOX_AUDIT": "stdout"},
-			want: AuditConfig{Mode: "stdout"},
+			want: audit.Config{Mode: "stdout"},
 		},
 		{
 			name: "stdout with the IP opt-in",
 			env:  map[string]string{"SEALBOX_AUDIT": "stdout", "SEALBOX_AUDIT_IP": "true"},
-			want: AuditConfig{Mode: "stdout", RecordIP: true},
+			want: audit.Config{Mode: "stdout", RecordIP: true},
 		},
 		{
 			name: "file",
 			env:  map[string]string{"SEALBOX_AUDIT": "file", "SEALBOX_AUDIT_FILE": logPath},
-			want: AuditConfig{Mode: "file", File: logPath},
+			want: audit.Config{Mode: "file", File: logPath},
 		},
 		{
 			name:    "unknown mode",
@@ -1464,7 +1466,7 @@ func TestLoadNetworks(t *testing.T) {
 			if diff := cmp.Diff(tt.wantCreate, prefixStrings(cfg.Networks.CreateAllowed)); diff != "" {
 				t.Errorf("CreateAllowed mismatch (-want +got):\n%s", diff)
 			}
-			if diff := cmp.Diff(tt.wantExempt, prefixStrings(cfg.Networks.RateLimitExempt)); diff != "" {
+			if diff := cmp.Diff(tt.wantExempt, prefixStrings(cfg.RateLimit.RateLimitExempt)); diff != "" {
 				t.Errorf("RateLimitExempt mismatch (-want +got):\n%s", diff)
 			}
 		})

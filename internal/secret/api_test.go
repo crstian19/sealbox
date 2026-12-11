@@ -59,7 +59,6 @@ func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Han
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -84,7 +83,6 @@ func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config)
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -1142,7 +1140,6 @@ func TestLimiterFaultIs503(t *testing.T) {
 	h := testServerWithLimiter(t, clk, &faultLimiter{err: fault}, RateLimitConfig{
 		CreatePerIP:   5,
 		PendingPerIP:  2,
-		PendingTTL:    store.PendingTTL,
 		MetaPerMinute: 5,
 		ReadPerMinute: 5,
 	})
@@ -1188,7 +1185,7 @@ func TestLimiterFaultOnAcquireAndSpendIs503(t *testing.T) {
 		{
 			name:  "Acquire",
 			rl:    &acquireFaultLimiter{MemLimiter: ratelimit.NewMemLimiter(clk, 0), err: fault},
-			rlCfg: RateLimitConfig{CreatePerIP: 5, PendingPerIP: 2, PendingTTL: store.PendingTTL},
+			rlCfg: RateLimitConfig{CreatePerIP: 5, PendingPerIP: 2},
 			body:  `{}`,
 		},
 		{
@@ -1314,7 +1311,6 @@ func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, r
 	st := store.NewMemory(clk)
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
-		api.Use(WithRequest)
 		api.Use(WithClientIP(rlCfg.TrustedProxies))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
@@ -1366,7 +1362,7 @@ func assert429(t *testing.T, rec *httptest.ResponseRecorder) {
 
 func TestCreatePerIP(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{CreatePerIP: 3, PendingTTL: store.PendingTTL})
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{CreatePerIP: 3})
 	for i := range 3 {
 		if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
 			t.Fatalf("reserve %d: %d", i, rec.Code)
@@ -1386,7 +1382,7 @@ func TestCreatePerIP(t *testing.T) {
 
 func TestPendingPerIP(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{PendingPerIP: 2, PendingTTL: store.PendingTTL})
+	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{PendingPerIP: 2})
 	// setupReady reserves and completes from the default httptest address,
 	// so completed reservations give their slot back.
 	for range 5 {
@@ -1520,11 +1516,13 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 	r.Route("/api", func(api chi.Router) {
 		api.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The two headers server.New's stack provides for every
+				// route; the file handlers rely on them.
 				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
 				next.ServeHTTP(w, r)
 			})
 		})
-		api.Use(WithRequest)
 		api.Use(WithClientIP(nil))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
