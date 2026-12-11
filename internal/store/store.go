@@ -226,6 +226,27 @@ var ErrInvalid = errors.New("store: invalid input")
 // is temporary, not a missing secret.
 var ErrFull = errors.New("store: backend full")
 
+// ErrStoredBytesFull marks a reservation refused because the instance-wide
+// account of declared padded bytes is full (SEALBOX_MAX_STORED_BYTES, §9). It
+// maps to the uniform 429 every other limit returns, never to ErrNotFound and
+// never to the 503 of ErrFull: the cap is a quota, and a quota refusal is
+// identical whether or not the id exists.
+var ErrStoredBytesFull = errors.New("store: stored bytes full")
+
+// Reclaimer frees the bytes of records whose deadline passed while no
+// operation touched them (§9). The janitor calls it on every sweep, so a
+// quiet instance returns the bytes without waiting for the next reservation;
+// both backends also reclaim inside the reservation that checks the cap, so
+// the account is correct at every decision point even without a sweep.
+//
+// A record's declared bytes are freed once, when the record dies (burn, last
+// read, expiry, lapsed response reservation). Deleting the blob of a record
+// that is already gone must not free them again, which is why the janitor
+// does not decrement per blob.
+type Reclaimer interface {
+	ReclaimExpired(ctx context.Context) error
+}
+
 // ErrInvalidf returns a wrapped ErrInvalid with a reason that must never
 // contain an id, a token, an envelope or file content.
 func ErrInvalidf(format string, args ...any) error {

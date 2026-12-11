@@ -295,6 +295,48 @@ func TestCapsBytes(t *testing.T) {
 		}
 	})
 
+	t.Run("the declared bytes are given back when the record dies", func(t *testing.T) {
+		t.Parallel()
+		clk := &fakeClockSweep{now: time.Unix(0, 0)}
+		// 512 bytes: a 256-byte declared file plus a 1-byte envelope uses 257.
+		// After the record dies, a 500-byte file must fit again; if the
+		// declared part leaked, only 255 would be free and it would not.
+		ms := NewMemory(clk)
+		ms.maxBytes = 512
+		ctx := context.Background()
+
+		fileID := []byte("file")
+		fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
+		res, err := ms.Reserve(ctx, Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+			LookupHash: sha256Byte([]byte("lookup")),
+			ReadHash:   sha256Byte([]byte("read")),
+			Envelope:   []byte{0x01},
+		}); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark: %v", err)
+		}
+		if err := ms.Burn(ctx, res.ID, res.ManageToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		if _, err := ms.Reserve(ctx, Reservation{
+			Views:  1,
+			Expiry: time.Hour,
+			Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 500}},
+		}); err != nil {
+			t.Fatalf("reserve after the burn: %v", err)
+		}
+	})
+
 	t.Run("complete over byte cap returns ErrFull and leaves record untouched", func(t *testing.T) {
 		t.Parallel()
 		clk := &fakeClockSweep{now: time.Unix(0, 0)}

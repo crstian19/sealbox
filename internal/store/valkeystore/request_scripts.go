@@ -4,11 +4,13 @@
 // so a fake clock in the past cannot delete a key immediately.
 //
 // The record key is sb:{<id>}:q (see requests.go); no script builds a key
-// name itself.
+// name itself. A record script touches only the keys of that record's hash
+// tag, and the stored-bytes account (§9) moves in its own single-slot scripts,
+// so every script is single-slot and a multi-node cluster runs them (§6.1). A script that frees a reservation's bytes therefore only reports
+// the account member (last slot of its reply) and the caller runs
+// releaseStoredSrc.
 
 package valkeystore
-
-import "github.com/valkey-io/valkey-go"
 
 const reserveRequestScriptSrc = `
 -- KEYS[1]=request record
@@ -58,56 +60,65 @@ return 1
 const respondRequestScriptSrc = `
 -- KEYS[1]=request record KEYS[2]=lapsed response files
 -- ARGV: nowMs respondHashHex envelopeB64 graceMs lapseHoldMs
+-- Returns {code, lapsedMember}: code 1 when applied, 0 for ErrNotFound; the
+-- member is what a lapse gave back to the account (§9), which the caller
+-- releases.
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 
 local f = redis.call('HMGET', rec, 'state', 'ph', 'expiresAt')
-if f[1] == false then return 0 end
-if now >= tonumber(f[3] or '0') then return 0 end
+if f[1] == false then return {'0', lapsedMember} end
+if now >= tonumber(f[3] or '0') then return {'0', lapsedMember} end
 -- First write wins: only an open record accepts a response, and the whole
 -- check-and-write is one atomic script (§4.3).
-if f[1] ~= 'open' then return 0 end
-if f[2] ~= ARGV[2] then return 0 end
+if f[1] ~= 'open' then return {'0', lapsedMember} end
+if f[2] ~= ARGV[2] then return {'0', lapsedMember} end
 
 redis.call('HSET', rec, 'env', ARGV[3], 'state', 'answered')
-return 1
+return {'1', lapsedMember}
 `
 
 const reserveResponseScriptSrc = `
 -- KEYS[1]=request record KEYS[2]=lapsed response files
 -- ARGV: nowMs respondHashHex windowMs uploadHashHex fileCount fileOrder
---       (fidB64 size)* graceMs lapseHoldMs
--- Returns the reservation end (epoch ms) or 0 for ErrNotFound.
+--       (fidB64 size)* declared storedMember graceMs lapseHoldMs
+-- Returns {endMs, lapsedMember}: endMs is "0" for ErrNotFound, and the member
+-- is what a lapse gave back to the account (§9), which the caller releases.
+-- The reservation's own bytes were counted before this script ran
+-- (reserveStoredSrc), so a refusal here only reports them back.
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 local windowMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[5])
 
 local f = redis.call('HMGET', rec, 'state', 'ph', 'expiresAt', 'pendingUntil')
-if f[1] == false then return 0 end
+if f[1] == false then return {'0', lapsedMember} end
 local state = f[1]
 local expiresAt = tonumber(f[3] or '0')
 local pendingUntil = tonumber(f[4] or '0')
 -- Live: pending past pendingUntil is expired (live() semantics, §6.1).
 if state == 'pending' and now >= pendingUntil then
   redis.call('DEL', rec)
-  return 0
+  return {'0', lapsedMember}
 end
-if now >= expiresAt then return 0 end
+if now >= expiresAt then return {'0', lapsedMember} end
 -- First write wins: only an open request accepts a response reservation.
-if state ~= 'open' then return 0 end
-if f[2] ~= ARGV[2] then return 0 end
+if state ~= 'open' then return {'0', lapsedMember} end
+if f[2] ~= ARGV[2] then return {'0', lapsedMember} end
 
 local endMs = now + windowMs
 if expiresAt < endMs then endMs = expiresAt end
 
+local declaredStored = ARGV[#ARGV - 3]
 redis.call('HSET', rec,
   'state', 'responding',
   'uh', ARGV[4],
   'respondingUntil', tostring(endMs),
   'fileCount', tostring(fileCount),
   'uploadedCount', '0',
-  'fileOrder', ARGV[6])
+  'fileOrder', ARGV[6],
+  'bytes', declaredStored,
+  'sm', ARGV[#ARGV - 2])
 for i = 7, 6 + 2 * fileCount, 2 do
   redis.call('HSET', rec, 'f:' .. ARGV[i], ARGV[i + 1] .. ':0')
   -- A file this claim declares is live again: its blob must not be treated
@@ -115,12 +126,15 @@ for i = 7, 6 + 2 * fileCount, 2 do
   redis.call('HDEL', KEYS[2], ARGV[i])
 end
 redis.call('PEXPIRE', rec, expiresAt - now)
-return endMs
+return {tostring(endMs), lapsedMember}
 `
 
 const completeResponseScriptSrc = `
 -- KEYS[1]=request record
--- ARGV: nowMs uploadHashHex envelopeB64
+-- ARGV: nowMs uploadHashHex envelopeB64 indexReady
+-- Returns 1 when the response is answered, 0 for ErrNotFound and -3 when the
+-- response grows the record's life to the request expiry and the caller has
+-- not moved the account entry yet (extendStored, §6.1, §9).
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 
@@ -132,6 +146,10 @@ if now >= tonumber(f[3] or '0') then return 0 end
 if f[1] ~= 'responding' then return 0 end
 if f[2] ~= ARGV[2] then return 0 end
 if tonumber(f[6] or '0') < tonumber(f[5] or '0') then return 0 end
+
+-- The response now lives until the request expiry, which is later than the
+-- reservation window, so the account entry moves to it first (§6.1, §9).
+if ARGV[4] ~= '1' then return -3 end
 
 redis.call('HSET', rec, 'state', 'answered', 'env', ARGV[3])
 -- The upload token dies with the reservation.
@@ -169,7 +187,8 @@ return 1
 const readResponseGrantsScriptSrc = `
 -- KEYS[1]=request record KEYS[2]=tombstone KEYS[3]=grant index KEYS[4..]=grant keys
 -- ARGV: nowMs readHashHex grantExpiryMs fileCount (grantHash fileIdB64)*
--- Returns {} for ErrNotFound or {envelopeB64}.
+-- Returns {} for ErrNotFound or {envelopeB64, freedMember}: the account entry
+-- of the response, which the caller releases (§9).
 local rec = KEYS[1]
 local tomb = KEYS[2]
 local gidx = KEYS[3]
@@ -177,7 +196,7 @@ local now = tonumber(ARGV[1])
 local grantExpiryMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[4])
 
-local f = redis.call('HMGET', rec, 'state', 'rh', 'expiresAt', 'env')
+local f = redis.call('HMGET', rec, 'state', 'rh', 'expiresAt', 'env', 'sm')
 if f[1] == false then return {} end
 if now >= tonumber(f[3] or '0') then return {} end
 if f[1] ~= 'answered' then return {} end
@@ -199,28 +218,33 @@ if fileCount > 0 then
 end
 
 -- One view: return the envelope and delete the record in the same step, so
--- two concurrent readers cannot both win (§4.3).
+-- two concurrent readers cannot both win (§4.3). The declared bytes go back
+-- to the global account, which the response has held since its reservation
+-- (§9).
 redis.call('DEL', rec)
-return {f[4]}
+return {f[4], f[5] or ''}
 `
 
 var (
-	reserveRequestScript       = valkey.NewLuaScript(reserveRequestScriptSrc)
-	completeRequestScript      = valkey.NewLuaScript(completeRequestScriptSrc)
-	respondRequestScript       = valkey.NewLuaScript(lapseRespondingPrelude + respondRequestScriptSrc)
-	reserveResponseScript      = valkey.NewLuaScript(lapseRespondingPrelude + reserveResponseScriptSrc)
-	completeResponseScript     = valkey.NewLuaScript(completeResponseScriptSrc)
-	markResponseUploadedScript = valkey.NewLuaScript(markResponseUploadedScriptSrc)
-	readResponseGrantsScript   = valkey.NewLuaScript(readResponseGrantsScriptSrc)
-	requestKeyScript           = valkey.NewLuaScript(lapseRespondingPrelude + requestKeyScriptSrc)
+	reserveRequestScript       = luaScript("reserveRequest", reserveRequestScriptSrc)
+	completeRequestScript      = luaScript("completeRequest", completeRequestScriptSrc)
+	respondRequestScript       = luaScript("respond", lapseRespondingPrelude+respondRequestScriptSrc)
+	reserveResponseScript      = luaScript("reserveResponse", lapseRespondingPrelude+reserveResponseScriptSrc)
+	completeResponseScript     = luaScript("completeResponse", completeResponseScriptSrc)
+	markResponseUploadedScript = luaScript("markResponseUploaded", markResponseUploadedScriptSrc)
+	readResponseGrantsScript   = luaScript("readResponseGrants", readResponseGrantsScriptSrc)
+	requestKeyScript           = luaScript("requestKey", lapseRespondingPrelude+requestKeyScriptSrc)
 )
 
 // lapseRespondingPrelude runs at the top of every request script that may
 // observe a response reservation whose window ended, and it is the only place
 // that turns such a reservation back into an open request (§4.3). Besides
 // clearing the declared files and the upload token it records the file ids of
-// the lapsed reservation in the lapsed hash (KEYS[2]), so the janitor can
-// collect their blobs once the grace window has passed (§6.2).
+// the lapsed reservation in the lapsed hash (KEYS[2]) and reports the account
+// member to give back in lapsedMember, so the janitor can collect the blobs
+// once the grace window has passed (§6.2) and the caller can release the bytes
+// (§9). It touches no key outside the request's slot: the caller releases the
+// bytes with releaseStoredSrc after the script returns.
 //
 // Every script that prepends it must pass the record as KEYS[1], the lapsed
 // hash as KEYS[2] and the lapse grace and the lapse hold as the last two
@@ -229,7 +253,8 @@ const lapseRespondingPrelude = `
 local lapsed = KEYS[2]
 local lapsedNow = tonumber(ARGV[1])
 local lapsedArgs = #ARGV
-local lapsedRec = redis.call('HMGET', KEYS[1], 'state', 'respondingUntil', 'fileOrder')
+local lapsedMember = ''
+local lapsedRec = redis.call('HMGET', KEYS[1], 'state', 'respondingUntil', 'fileOrder', 'sm')
 if lapsedRec[1] == 'responding' and lapsedNow >= tonumber(lapsedRec[2] or '0') then
   local collectAt = tostring(lapsedNow + tonumber(ARGV[lapsedArgs - 1]))
   local order = lapsedRec[3]
@@ -239,8 +264,11 @@ if lapsedRec[1] == 'responding' and lapsedNow >= tonumber(lapsedRec[2] or '0') t
       redis.call('HSET', lapsed, fid, collectAt)
     end
   end
+  -- The lapsed reservation gives its declared bytes back (§9); the blobs it
+  -- leaves behind are the janitor's concern (§6.2).
+  lapsedMember = lapsedRec[4] or ''
   redis.call('HSET', KEYS[1], 'state', 'open')
-  redis.call('HDEL', KEYS[1], 'uh', 'respondingUntil', 'fileCount', 'uploadedCount', 'fileOrder')
+  redis.call('HDEL', KEYS[1], 'uh', 'respondingUntil', 'fileCount', 'uploadedCount', 'fileOrder', 'bytes', 'sm')
   -- The lapsed hash outlives the grace by the hold window, so a sweep has
   -- time to collect the blobs; a later lapse refreshes it.
   redis.call('PEXPIRE', lapsed, tonumber(ARGV[lapsedArgs]))
@@ -250,14 +278,15 @@ end
 const requestKeyScriptSrc = `
 -- KEYS[1]=request record KEYS[2]=lapsed response files
 -- ARGV: nowMs respondHashHex graceMs lapseHoldMs
--- Returns {} for ErrNotFound or {pkB64}.
+-- Returns {'', lapsedMember} for ErrNotFound or {pkB64, lapsedMember}: the
+-- account entry a lapse gave back (§9), which the caller releases.
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 
 local f = redis.call('HMGET', rec, 'state', 'ph', 'expiresAt', 'pk')
-if f[1] == false then return {} end
-if now >= tonumber(f[3] or '0') then return {} end
-if f[1] ~= 'open' then return {} end
-if f[2] ~= ARGV[2] then return {} end
-return {f[4] or ''}
+if f[1] == false then return {'', lapsedMember} end
+if now >= tonumber(f[3] or '0') then return {'', lapsedMember} end
+if f[1] ~= 'open' then return {'', lapsedMember} end
+if f[2] ~= ARGV[2] then return {'', lapsedMember} end
+return {f[4] or '', lapsedMember}
 `

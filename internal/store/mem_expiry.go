@@ -15,6 +15,9 @@ const (
 	expReceipt
 	expTombstone
 	expGrant
+	// expStored belongs to the StoredBytes account, not to a store: its key
+	// is the record whose declared bytes the account holds.
+	expStored
 )
 
 // expEntry is one heap element: the deadline a record, receipt, tombstone or

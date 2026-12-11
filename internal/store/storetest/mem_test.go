@@ -20,6 +20,14 @@ func TestRequestConformance(t *testing.T) {
 	})
 }
 
+func TestStoredBytesConformance(t *testing.T) {
+	RunStoredBytes(t, func(t *testing.T, clock store.Clock, maxStoredBytes uint64) (store.Store, store.RequestStore) {
+		t.Helper()
+		stored := store.NewStoredBytes(maxStoredBytes)
+		return store.NewMemoryWithStoredBytes(clock, stored), store.NewRequestMemoryWithStoredBytes(clock, stored)
+	})
+}
+
 func TestRequestFilesConformance(t *testing.T) {
 	RunRequestsFiles(t, func(t *testing.T, clock store.Clock) store.RequestStore {
 		t.Helper()

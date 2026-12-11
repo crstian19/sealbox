@@ -9,12 +9,13 @@ import "github.com/valkey-io/valkey-go"
 // Multi-key operations use Lua scripts. Single-key reads (Meta, Envelope,
 // FileGrant) use plain commands — they don't need atomicity across keys.
 //
-// Script return protocol: integer 1 = success, 0 = ErrNotFound, or a flat
-// array of strings for structured reads. "now" is always ARGV[1] (epoch ms
-// from the injected clock); scripts never trust the server clock for logic,
-// only for physical TTLs, which the scripts themselves set with relative
-// PEXPIRE (a fake clock in the past would make absolute PEXPIREAT delete
-// keys immediately).
+// Script return protocol: integer 1 = success, 0 = ErrNotFound, -3 = the
+// script would grow a record's life and the caller has not moved the account's
+// expiry entry yet (see extendStored), or a flat array of strings for
+// structured reads. "now" is always ARGV[1] (epoch ms from the injected
+// clock); scripts never trust the server clock for logic, only for physical
+// TTLs, which the scripts themselves set with relative PEXPIRE (a fake clock
+// in the past would make absolute PEXPIREAT delete keys immediately).
 //
 // No script may build key names inside Lua: every key is passed through
 // KEYS by the Go side (§6.1). Burn and the failed-attempt burn read the
@@ -24,10 +25,137 @@ import "github.com/valkey-io/valkey-go"
 // The grant index (sb:{<id>}:gi) holds prefixed members: "e:<hash>" for
 // envelope grants and "g:<hash>" for file grants, so a member alone tells
 // which key prefix to build.
+//
+// One hash tag per script: a record script touches only the keys of that
+// record (`sb:{<id>}:*`), and every script of the stored-bytes account (§9)
+// touches only `sb:{stored}:*`. No script spans a record and the account, so
+// every script is single-slot and the store runs on a multi-node cluster
+// (§6.1). The account therefore moves in its own calls: the reserve
+// counts the bytes before the record exists, a record that dies reports the
+// account member it held, and the caller gives the bytes back.
 
+// storedHelpersSrc holds the account of declared padded bytes (§9
+// SEALBOX_MAX_STORED_BYTES): one string counter (KEYS[1]) and one sorted set
+// (KEYS[2]) of members `<record key>:<reservation token>:<declared bytes>`
+// scored by the moment the record dies. Only scripts of the {stored} slot
+// include it.
+//
+// The expiry index is what lets the account reclaim a record whose physical
+// TTL fired with no script running, and what heals a reserve whose record
+// script never landed: every script that checks the cap reclaims the due
+// entries first, and the janitor runs the same reclaim on its sweep.
+const storedHelpersSrc = `
+local storedCnt = KEYS[1]
+local storedIdx = KEYS[2]
+
+-- storedAmount reads back the declared bytes a member holds: always the last
+-- field of the member, because the reclaim needs it without a second lookup.
+local function storedAmount(member)
+  return tonumber(string.match(member, ':(%d+)$')) or 0
+end
+
+-- counterSub subtracts amount and never lets the counter go below zero: a
+-- member whose bytes were never counted (an entry an older instance wrote, a
+-- member a skewed clock re-created) would otherwise leave a negative account,
+-- which a cap check would read as free room.
+local function counterSub(amount)
+  if amount <= 0 then return end
+  if redis.call('DECRBY', storedCnt, amount) < 0 then
+    redis.call('SET', storedCnt, '0')
+  end
+end
+
+-- reclaimStored frees one batch of due entries and returns how many it
+-- removed. The batch keeps a single script short; the caller that checks the
+-- cap reclaims one batch, and the janitor calls it again until it returns 0,
+-- so a large expiry burst drains without any one script blocking the server.
+local function reclaimStored(now)
+  local due = redis.call('ZRANGEBYSCORE', storedIdx, '-inf', now, 'LIMIT', 0, 500)
+  for i = 1, #due do
+    local m = due[i]
+    if redis.call('ZREM', storedIdx, m) == 1 then
+      counterSub(storedAmount(m))
+    end
+  end
+  return #due
+end
+`
+
+// reserveStoredSrc counts the declared bytes of one reservation, and refuses
+// it (0) when it does not fit, before the record exists. The entry carries the
+// deadline the record dies at, so a reserve whose record script never lands (a
+// crash, a lost reply) gives its bytes back on its own.
+const reserveStoredSrc = storedHelpersSrc + `
+-- KEYS[1]=stored counter KEYS[2]=stored expiry index
+-- ARGV: nowMs cap member deadlineMs
+-- Returns 1 when the bytes are counted or the member holds no bytes, 0 when
+-- the cap refuses them (nothing counted, nothing written).
+local now = tonumber(ARGV[1])
+local cap = tonumber(ARGV[2])
+local member = ARGV[3]
+local amount = storedAmount(member)
+local deadline = tonumber(ARGV[4])
+reclaimStored(now)
+if amount <= 0 then return 1 end
+local used = tonumber(redis.call('GET', storedCnt) or '0')
+if cap > 0 and used + amount > cap then return 0 end
+redis.call('INCRBY', storedCnt, amount)
+redis.call('ZADD', storedIdx, deadline, member)
+return 1
+`
+
+// releaseStoredSrc gives the bytes of one reservation back. Only a member that
+// was still there subtracts, so the paths that free the same reservation twice
+// (an expiry the reclaim already collected and a burn, a lapse and the
+// janitor) can never subtract twice.
+const releaseStoredSrc = storedHelpersSrc + `
+-- KEYS[1]=stored counter KEYS[2]=stored expiry index
+-- ARGV: member
+-- Returns 1 when this call freed the entry, 0 when it was already gone.
+if redis.call('ZREM', storedIdx, ARGV[1]) == 1 then
+  counterSub(storedAmount(ARGV[1]))
+  return 1
+end
+return 0
+`
+
+// rescoreStoredSrc moves the deadline of a reservation whose bytes stay
+// counted, from the pending window (or the response reservation) to the
+// record's expiry, and reports whether the account still holds it. ZSCORE
+// before ZADD XX never re-creates an entry: a reservation whose entry the
+// reclaim already freed has no bytes in the counter, and re-creating the
+// member would let the reclaim subtract those bytes a second time. It does not
+// read the count ZADD returns: with CH a retried call whose entry already sits
+// at that deadline reports no change (0) and would look lost.
+const rescoreStoredSrc = storedHelpersSrc + `
+-- KEYS[1]=stored counter KEYS[2]=stored expiry index
+-- ARGV: member deadlineMs
+-- Returns 1 when the entry moved (or already sat at that deadline), 0 when
+-- it was gone.
+if not redis.call('ZSCORE', storedIdx, ARGV[1]) then return 0 end
+redis.call('ZADD', storedIdx, 'XX', ARGV[2], ARGV[1])
+return 1
+`
+
+// reclaimStoredSrc frees every entry of the stored-bytes expiry index whose
+// deadline passed. It is the janitor's sweep: the reserve reclaims the same
+// entries before it checks the cap, so a quiet instance only needs the sweep
+// to make the count visible, never to make it correct.
+const reclaimStoredSrc = storedHelpersSrc + `
+-- KEYS[1]=stored counter KEYS[2]=stored expiry index
+-- ARGV: nowMs
+-- Returns the number of entries this batch reclaimed, so the caller repeats
+-- the script until it returns 0.
+return reclaimStored(tonumber(ARGV[1]))
+`
+
+// reserveScriptSrc writes the record of a new secret, on the record's own
+// slot. Its bytes are already counted by reserveStoredSrc, and sm carries the
+// account member that gives them back (§9).
 const reserveScriptSrc = `
 -- KEYS[1]=record
--- ARGV: now views expiryMs pendingMs maxFailed ch mh srv fileCount (fidB64 size)* fileOrderStr
+-- ARGV: now views expiryMs pendingMs maxFailed ch mh srv fileCount (fidB64 size)*
+--       fileOrderStr declared storedMember
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 local views = tonumber(ARGV[2])
@@ -39,6 +167,8 @@ local mh = ARGV[7]
 local srv = ARGV[8]
 local fileCount = tonumber(ARGV[9])
 local fileOrderStr = ARGV[10 + 2 * fileCount]
+local declared = tonumber(ARGV[11 + 2 * fileCount])
+local member = ARGV[12 + 2 * fileCount]
 
 redis.call('HSET', rec,
   'state', 'pending',
@@ -48,7 +178,7 @@ redis.call('HSET', rec,
   'createdAt', tostring(now), 'expiresAt', tostring(now + expiryMs),
   'pendingUntil', tostring(now + pendingMs),
   'completed', '0', 'fileCount', tostring(fileCount), 'uploadedCount', '0',
-  'fileOrder', fileOrderStr)
+  'fileOrder', fileOrderStr, 'bytes', tostring(declared), 'sm', member)
 
 for i = 10, 9 + 2 * fileCount, 2 do
   redis.call('HSET', rec, 'f:' .. ARGV[i], ARGV[i + 1] .. ':0')
@@ -64,7 +194,9 @@ return 1
 
 const completeScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt
--- ARGV: now creatorHash lookupHash readHash kdfJSON envB64
+-- ARGV: now creatorHash lookupHash readHash kdfJSON envB64 indexReady
+-- Returns 1 when applied, 0 for ErrNotFound and -3 when this call makes the
+-- record ready and the caller has not moved the account entry yet (§6.1, §9).
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local now = tonumber(ARGV[1])
@@ -85,7 +217,6 @@ local pendingUntil = tonumber(fields[4] or '0')
 local views = tonumber(fields[5] or '0')
 local recMh = fields[6]
 local recCreatedAt = fields[7]
-local completed = fields[8]
 local fileCount = tonumber(fields[9] or '0')
 local uploadedCount = tonumber(fields[10] or '0')
 
@@ -97,10 +228,16 @@ if now >= expiresAt then return 0 end
 if recState ~= 'pending' then return 0 end
 if recCh ~= creatorHash then return 0 end
 
+-- Ready requires completed and every declared file uploaded (§3.1), and it
+-- grows the record's life from the pending window to the expiry. The account
+-- entry must sit at that later deadline before the record lives that long, so
+-- a caller that has not moved it yet gets -3 and moves it first (§6.1, §9).
+local readyNow = uploadedCount >= fileCount
+if readyNow and ARGV[7] ~= '1' then return -3 end
+
 redis.call('HSET', rec, 'lh', lookupHash, 'rh', readHash, 'kdf', kdf, 'env', env, 'completed', '1')
 
--- Ready requires completed and every declared file uploaded (§3.1).
-if uploadedCount >= fileCount then
+if readyNow then
   redis.call('HSET', rec, 'state', 'ready')
   -- Refresh the record TTL to the full expiry now that it is ready:
   -- otherwise a secret completed before its uploads finish would die at
@@ -120,7 +257,9 @@ return 1
 
 const markUploadedScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt
--- ARGV: now creatorHash fileIdB64
+-- ARGV: now creatorHash fileIdB64 indexReady
+-- Returns 1 when applied, 0 for ErrNotFound and -3 when this call makes the
+-- record ready and the caller has not moved the account entry yet.
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local now = tonumber(ARGV[1])
@@ -155,15 +294,22 @@ if val == false then return 0 end
 
 local sep = string.find(val, ':')
 local uploaded = string.sub(val, sep + 1)
+local plus = 0
+if uploaded == '0' then plus = 1 end
+
+-- Ready requires completed and every declared file uploaded (§3.1), and it
+-- grows the record's life to the expiry: the account entry moves first
+-- (§6.1, §9), so a caller that has not moved it gets -3.
+local readyNow = completed == '1' and (uploadedCount + plus) >= fileCount
+if readyNow and ARGV[4] ~= '1' then return -3 end
+
 if uploaded == '0' then
   local size = string.sub(val, 1, sep - 1)
   redis.call('HSET', rec, field, size .. ':1')
   redis.call('HINCRBY', rec, 'uploadedCount', '1')
 end
 
-if uploaded == '0' then uploadedCount = uploadedCount + 1 end
-
-if completed == '1' and uploadedCount >= fileCount then
+if readyNow then
   redis.call('HSET', rec, 'state', 'ready')
   -- Refresh the record TTL to the full expiry now that it is ready.
   redis.call('PEXPIRE', rec, expiresAt - now)
@@ -179,13 +325,18 @@ end
 return 1
 `
 
+// readScriptSrc consumes one view. When it deletes the record it reports the
+// account member that gives the bytes back: the account lives in another slot,
+// so the caller moves it with releaseStoredSrc (§9).
 const readScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
 -- KEYS[5]=envelopeGrantKey (fresh) KEYS[6..5+fileCount]=fileGrantKeys (fresh)
--- KEYS[6+fileCount..]=existing grant keys read from the grant index
+-- KEYS[6+fileCount..#KEYS]=existing grant keys read from the grant index
 -- ARGV: [1]=now [2]=readHash [3]=grantExpiryMs [4]=fileCount
 --       [5]=envGrantHash [6..5+fileCount]=fileGrantHashes
 --       [6+fileCount..5+2*fileCount]=fileIds
+-- Returns -1 to retry, {} for ErrNotFound, or
+-- {envB64, srvB64, viewsLeft, grantExpiryMs, fileOrder, freedMember}.
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local tomb = KEYS[3]
@@ -196,7 +347,7 @@ local grantExpiryMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[4])
 
 local fields = redis.call('HMGET', rec,
-  'state', 'rh', 'expiresAt', 'pendingUntil', 'views', 'fails', 'maxFailed', 'env', 'srv', 'fileOrder')
+  'state', 'rh', 'expiresAt', 'pendingUntil', 'views', 'fails', 'maxFailed', 'env', 'srv', 'fileOrder', 'sm')
 if fields[1] == false then return {} end
 local recState = fields[1]
 local recRh = fields[2]
@@ -208,6 +359,7 @@ local maxFailed = tonumber(fields[7] or '0')
 local recEnv = fields[8]
 local recSrv = fields[9]
 local recFileOrder = fields[10]
+local recMember = fields[11] or ''
 
 -- Live: pending past pendingUntil is expired (§3.1, §6.1).
 if recState == 'pending' and now >= pendingUntil then return {} end
@@ -236,6 +388,8 @@ if recRh ~= readHash then
     if redis.call('EXISTS', rcpt) == 1 then
       redis.call('HSET', rcpt, 'state', 'burned', 'burnedAt', tostring(now), 'viewsLeft', tostring(views))
     end
+    -- Not found, and the record's bytes go back to the account (§9).
+    return {'', '', '', '', '', recMember}
   end
   return {}
 end
@@ -272,19 +426,26 @@ if redis.call('EXISTS', rcpt) == 1 then
     redis.call('HSET', rcpt, 'state', 'read')
   end
 end
+
+local freed = ''
 if views == 0 then
-  -- Last view: delete the record and keep a tombstone for the grant TTL.
+  -- Last view: delete the record and keep a tombstone for the grant TTL. The
+  -- declared bytes go back to the account, which the caller moves (§9).
+  freed = recMember
   redis.call('DEL', rec)
   redis.call('SET', tomb, '1')
   redis.call('PEXPIRE', tomb, grantExpiryMs - now)
 end
-return {recEnv, recSrv, tostring(views), tostring(grantExpiryMs), recFileOrder or ''}
+return {recEnv, recSrv, tostring(views), tostring(grantExpiryMs), recFileOrder or '', freed}
 `
 
 const burnScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
--- KEYS[5..]=every grant key the Go side read from the index, one per member
+-- KEYS[5..#KEYS]=every grant key the Go side read from the index, one per member
 -- ARGV: now tokenHash
+-- Returns {code, freedMember}: code 1 = burned, 0 = ErrNotFound, -1 = the
+-- grant index changed and the caller retries. freedMember is the account entry
+-- that gives the bytes back (§9), which the caller moves with releaseStoredSrc.
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local tomb = KEYS[3]
@@ -296,17 +457,16 @@ local tokenHash = ARGV[2]
 -- index changed between the Go SMEMBERS read and this script, the caller
 -- must re-read and retry.
 local members = redis.call('SMEMBERS', gidx)
-if #members ~= #KEYS - 4 then return -1 end
+if #members ~= #KEYS - 4 then return {'-1', ''} end
 for i = 1, #members do
-  if redis.call('SISMEMBER', gidx, members[i]) == 0 then return -1 end
+  if redis.call('SISMEMBER', gidx, members[i]) == 0 then return {'-1', ''} end
 end
 
-local fields = redis.call('HMGET', rec, 'state', 'rh', 'mh', 'expiresAt', 'pendingUntil', 'views')
+local fields = redis.call('HMGET', rec, 'state', 'rh', 'mh', 'expiresAt', 'pendingUntil', 'views', 'sm')
 local hasRecord = fields[1] ~= false
+local freed = ''
 if hasRecord then
   local recState = fields[1]
-  local recRh = fields[2]
-  local recMh = fields[3]
   local expiresAt = tonumber(fields[4])
   local pendingUntil = tonumber(fields[5] or '0')
   -- Live record: not expired, not past pending TTL (§6.1).
@@ -314,14 +474,18 @@ if hasRecord then
   if recState == 'pending' and now >= pendingUntil then live = false end
   if now >= expiresAt then live = false end
   if not live then
+    -- The record is dead: its bytes were due, so return them if the account
+    -- has not reclaimed them yet (§9).
+    freed = fields[7] or ''
     redis.call('DEL', rec)
     hasRecord = false
   end
 end
 
 if hasRecord then
-  if fields[2] ~= tokenHash and fields[3] ~= tokenHash then return 0 end
+  if fields[2] ~= tokenHash and fields[3] ~= tokenHash then return {'0', ''} end
   -- burnLocked (§5): delete record, grants via the index, tombstone.
+  freed = fields[7] or ''
   redis.call('DEL', rec)
   redis.call('DEL', tomb)
   for i = 5, #KEYS do
@@ -332,19 +496,19 @@ if hasRecord then
   if redis.call('EXISTS', rcpt) == 1 then
     redis.call('HSET', rcpt, 'state', 'burned', 'burnedAt', tostring(now), 'viewsLeft', fields[6] or '0')
   end
-  return 1
+  return {'1', freed}
 end
 
 -- No live record: receipt branch (§3.7, §6.1). Burn with the manage token
 -- deletes grants and the tombstone; a manage burn after the last read keeps
 -- state = read and sets burned_at.
 local rfields = redis.call('HGETALL', rcpt)
-if #rfields == 0 then return 0 end
+if #rfields == 0 then return {'0', freed} end
 local rcptMap = {}
 for i = 1, #rfields, 2 do rcptMap[rfields[i]] = rfields[i + 1] end
 local rcptExpires = tonumber(rcptMap.expiresAt)
-if now >= rcptExpires then return 0 end
-if rcptMap.mh ~= tokenHash then return 0 end
+if now >= rcptExpires then return {'0', freed} end
+if rcptMap.mh ~= tokenHash then return {'0', freed} end
 
 for i = 5, #KEYS do
   redis.call('DEL', KEYS[i])
@@ -357,7 +521,7 @@ if rcptMap.state == 'read' then
     redis.call('HSET', rcpt, 'burnedAt', tostring(now))
   end
 end
-return 1
+return {'1', freed}
 `
 
 const envelopeLookupSrc = `
@@ -413,13 +577,28 @@ return {state, rcptMap.viewsLeft, rcptMap.viewsTotal, rcptMap.createdAt,
         rcptMap.expiresAt, rcptMap.firstReadAt, rcptMap.burnedAt}
 `
 
+// scriptSources is the body of every script that runs, keyed by the name the
+// tests use. luaScript registers each one as it wraps it, so the one-slot rule
+// of §6.1 is checked on exactly what the store executes.
+var scriptSources = map[string]string{}
+
+// luaScript wraps src for valkey-go and keeps its body for the tests.
+func luaScript(name, src string) *valkey.Lua {
+	scriptSources[name] = src
+	return valkey.NewLuaScript(src)
+}
+
 var (
-	reserveScript      = valkey.NewLuaScript(reserveScriptSrc)
-	completeScript     = valkey.NewLuaScript(completeScriptSrc)
-	markUploadedScript = valkey.NewLuaScript(markUploadedScriptSrc)
-	readScript         = valkey.NewLuaScript(readScriptSrc)
-	burnScript         = valkey.NewLuaScript(burnScriptSrc)
-	envelopeLookup     = valkey.NewLuaScript(envelopeLookupSrc)
-	fileGrantLookup    = valkey.NewLuaScript(fileGrantLookupSrc)
-	statusScript       = valkey.NewLuaScript(statusScriptSrc)
+	reserveScript       = luaScript("reserve", reserveScriptSrc)
+	completeScript      = luaScript("complete", completeScriptSrc)
+	markUploadedScript  = luaScript("markUploaded", markUploadedScriptSrc)
+	readScript          = luaScript("read", readScriptSrc)
+	burnScript          = luaScript("burn", burnScriptSrc)
+	envelopeLookup      = luaScript("envelopeLookup", envelopeLookupSrc)
+	fileGrantLookup     = luaScript("fileGrantLookup", fileGrantLookupSrc)
+	statusScript        = luaScript("status", statusScriptSrc)
+	reserveStoredScript = luaScript("reserveStored", reserveStoredSrc)
+	releaseStoredScript = luaScript("releaseStored", releaseStoredSrc)
+	rescoreStoredScript = luaScript("rescoreStored", rescoreStoredSrc)
+	reclaimStoredScript = luaScript("reclaimStored", reclaimStoredSrc)
 )

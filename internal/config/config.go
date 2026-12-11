@@ -120,6 +120,15 @@ const DefaultUploadBytesPerIPPerHour int64 = 1 << 30
 // (1 TiB, spec §9).
 const MaxUploadBytesPerIPPerHour int64 = 1 << 40
 
+// DefaultMaxStoredBytes is the default global cap on the declared padded bytes
+// the store holds (100 GiB, spec §9 SEALBOX_MAX_STORED_BYTES).
+const DefaultMaxStoredBytes int64 = 100 << 30
+
+// StoredBytesCeiling is the hard ceiling of that cap (1 PiB, spec §9): a typo
+// cannot hand out an unlimited store. The count itself is bounded far below it
+// by MaxTotalDeclaredSize per record.
+const StoredBytesCeiling int64 = 1 << 50
+
 // DefaultOIDCScopes is the default set of requested OIDC scopes.
 const DefaultOIDCScopes = "openid email profile"
 
@@ -172,6 +181,11 @@ type Config struct {
 	// RateLimitMaxKeys bounds the in-memory rate limiter's key count, from
 	// SEALBOX_RATELIMIT_MAX_KEYS (default 100000).
 	RateLimitMaxKeys int
+	// MaxStoredBytes is the global cap on the declared padded bytes the store
+	// holds, from SEALBOX_MAX_STORED_BYTES (default 100 GiB, 0 = off). It
+	// bounds the blob store as a whole, where the per-client upload quota only
+	// bounds one client.
+	MaxStoredBytes int64
 	// Networks holds the optional creation allow-list (§9). An empty list
 	// means "no restriction"; the rate-limit exemption list lives in
 	// RateLimit.
@@ -337,6 +351,10 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.RateLimit = secret.RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
 	cfg.RateLimitMaxKeys = 100_000
 	if err := loadRateLimits(getenv, &cfg.RateLimit, &cfg.RateLimitMaxKeys); err != nil {
+		return Config{}, err
+	}
+	cfg.MaxStoredBytes = DefaultMaxStoredBytes
+	if err := loadStoreLimits(getenv, &cfg.MaxStoredBytes); err != nil {
 		return Config{}, err
 	}
 	if err := loadNetworks(getenv, &cfg.Networks, &cfg.RateLimit); err != nil {
@@ -601,6 +619,21 @@ func loadSecretLimits(getenv func(string) string, sc *secret.Config) error {
 		sc.MaxFiles = n
 	}
 
+	return nil
+}
+
+// loadStoreLimits reads the store-wide limits (§9). SEALBOX_MAX_STORED_BYTES
+// is the global cap on the declared padded bytes the store holds: 0 turns it
+// off, like every other byte limit, because an operator may want the cap to
+// wait until the counter drifts in practice.
+func loadStoreLimits(getenv func(string) string, limit *int64) error {
+	if v := getenv("SEALBOX_MAX_STORED_BYTES"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 || n > StoredBytesCeiling {
+			return fmt.Errorf("SEALBOX_MAX_STORED_BYTES %q: want an integer from 0 to %d", v, StoredBytesCeiling)
+		}
+		*limit = n
+	}
 	return nil
 }
 

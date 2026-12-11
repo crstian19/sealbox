@@ -51,6 +51,9 @@ config:
   maxUploadBytes: 134217728
   # Maximum declared file count per secret (1 to 50).
   maxFiles: 10
+  # Global cap on the declared padded bytes the store holds across every
+  # client, secrets and request responses, in bytes (0 turns it off).
+  maxStoredBytes: 107374182400
   # -- CIDRs of the reverse proxies allowed to set X-Forwarded-For. Set this to
   # the ingress controller's pod or node range, or every client shares one
   # rate limit bucket (the proxy's address).

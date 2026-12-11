@@ -22,6 +22,15 @@ import (
 type fakeStore struct {
 	liveIDs      map[string]bool
 	tombstoneIDs map[string]bool
+	// reclaims counts the sweeps that asked the store to free the bytes of
+	// expired records (§9).
+	reclaims int
+}
+
+// ReclaimExpired implements store.Reclaimer.
+func (f *fakeStore) ReclaimExpired(context.Context) error {
+	f.reclaims++
+	return nil
 }
 
 func (f *fakeStore) Reserve(_ context.Context, _ store.Reservation) (store.Reserved, error) {
@@ -114,6 +123,22 @@ func TestJanitorSweep(t *testing.T) {
 	}
 }
 
+// TestJanitorReclaimsExpiredBytes verifies that a sweep frees the declared
+// bytes of records that expired while no operation touched them (§9): the
+// janitor is what makes the account current on a quiet instance.
+func TestJanitorReclaimsExpiredBytes(t *testing.T) {
+	st := &fakeStore{liveIDs: map[string]bool{}, tombstoneIDs: map[string]bool{}}
+	reqs := &fakeRequests{liveIDs: map[string]bool{}, tombstoneIDs: map[string]bool{}}
+	j := New(fsblob.New(t.TempDir()), st, reqs, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j.sweep()
+	if st.reclaims != 1 {
+		t.Errorf("secret store reclaimed %d times, want 1", st.reclaims)
+	}
+	if reqs.reclaims != 1 {
+		t.Errorf("request store reclaimed %d times, want 1", reqs.reclaims)
+	}
+}
+
 // fakeRequests is a janitor.RequestChecker with injected state.
 type fakeRequests struct {
 	liveIDs      map[string]bool
@@ -121,6 +146,15 @@ type fakeRequests struct {
 	// abandoned maps "<id>|<file-id>" to whether the grace window of a lapsed
 	// response reservation has passed.
 	abandoned map[string]bool
+	// reclaims counts the sweeps that asked the request store to free the
+	// bytes of expired records (§9).
+	reclaims int
+}
+
+// ReclaimExpired implements store.Reclaimer.
+func (f *fakeRequests) ReclaimExpired(context.Context) error {
+	f.reclaims++
+	return nil
 }
 
 func (f *fakeRequests) ExistsRequest(_ context.Context, id store.ID) (bool, error) {

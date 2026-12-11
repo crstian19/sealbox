@@ -1,0 +1,309 @@
+package storetest
+
+// The global stored-bytes cap (§9 SEALBOX_MAX_STORED_BYTES): one account of
+// declared padded bytes for the secret store and the request store of one
+// instance. The suite runs both stores at once, because the cap is global: a
+// secret and a response reservation compete for the same bytes.
+
+import (
+	"bytes"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crstian19/sealbox/internal/store"
+)
+
+// NewStores builds the secret store and the request store of one instance on
+// one clock and one global stored-bytes cap. Both backends share the account
+// the way production does: one ledger in memory, one key in Valkey.
+type NewStores func(t *testing.T, clock store.Clock, maxStoredBytes uint64) (store.Store, store.RequestStore)
+
+// RunStoredBytes exercises the global stored-bytes cap on both stores at
+// once: under, at and over the cap, every path that gives the bytes back
+// (burn, last read, expiry, a failed reservation, a lapsed response
+// reservation and the janitor's sweep), a refused reservation that changes
+// nothing, and the race that must never let the total pass the cap.
+func RunStoredBytes(t *testing.T, newStores NewStores) {
+	// unit is one declared file size. The cap is a whole number of them, so
+	// "at the cap" is exact.
+	const unit uint64 = 4096
+
+	// setup builds both stores on one clock with a cap of units×unit bytes.
+	setup := func(t *testing.T, units uint64) (store.Store, store.RequestStore, *fakeClock) {
+		t.Helper()
+		clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+		st, reqs := newStores(t, clk, units*unit)
+		return st, reqs, clk
+	}
+
+	// reserveSecret reserves a secret that declares one file of size bytes.
+	reserveSecret := func(s store.Store, size uint64, expiry time.Duration) (store.Reserved, error) {
+		return s.Reserve(t.Context(), store.Reservation{
+			Views:  1,
+			Expiry: expiry,
+			Files:  []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x5A}, store.IDSize), PaddedSize: size}},
+		})
+	}
+
+	// reserveResponse reserves the files of a request response.
+	reserveResponseWith := func(reqs store.RequestStore, rec requestRec, size uint64) (store.ResponseReserved, error) {
+		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: size}}
+		return reqs.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, store.PendingTTL)
+	}
+
+	// readyWithFile reserves, completes and marks uploaded a secret with one
+	// declared file, so it can be read or expire.
+	readyWithFile := func(t *testing.T, s store.Store, size uint64, expiry time.Duration) (store.Reserved, []byte) {
+		t.Helper()
+		res, err := reserveSecret(s, size, expiry)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		fileID := bytes.Repeat([]byte{0x5A}, store.IDSize)
+		if err := s.Complete(t.Context(), res.ID, res.CreatorToken, store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01, 0x01, 0x03},
+		}); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(t.Context(), res.ID, res.CreatorToken, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		return res, read
+	}
+
+	t.Run("under the cap, at the cap and over it", func(t *testing.T) {
+		st, _, _ := setup(t, 2)
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("under the cap: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("at the cap: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("over the cap: %v, want ErrStoredBytesFull", err)
+		}
+	})
+
+	t.Run("a refused reservation changes nothing", func(t *testing.T) {
+		st, _, _ := setup(t, 1)
+		if _, err := reserveSecret(st, 2*unit, 24*time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("over the cap: %v, want ErrStoredBytesFull", err)
+		}
+		// The refused bytes were not counted: the whole cap is still free.
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after a refusal: %v", err)
+		}
+	})
+
+	t.Run("burn gives the bytes back", func(t *testing.T) {
+		st, _, _ := setup(t, 1)
+		res, err := reserveSecret(st, unit, 24*time.Hour)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if err := st.Burn(t.Context(), res.ID, res.ManageToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after burn: %v", err)
+		}
+	})
+
+	t.Run("the last read gives the bytes back", func(t *testing.T) {
+		st, _, _ := setup(t, 1)
+		res, read := readyWithFile(t, st, unit, 24*time.Hour)
+		if _, err := st.Read(t.Context(), res.ID, read); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after the last read: %v", err)
+		}
+	})
+
+	t.Run("expiry gives the bytes back", func(t *testing.T) {
+		st, _, clk := setup(t, 1)
+		if _, err := reserveSecret(st, unit, 30*time.Second); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		clk.Advance(31 * time.Second)
+		// The janitor's sweep returns the bytes without any other call on the
+		// record.
+		reclaimer, ok := st.(store.Reclaimer)
+		if !ok {
+			t.Fatal("store does not implement store.Reclaimer")
+		}
+		if err := reclaimer.ReclaimExpired(t.Context()); err != nil {
+			t.Fatalf("reclaim: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after expiry: %v", err)
+		}
+	})
+
+	t.Run("the next reservation reclaims the due record", func(t *testing.T) {
+		st, _, clk := setup(t, 1)
+		if _, err := reserveSecret(st, unit, 30*time.Second); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		clk.Advance(31 * time.Second)
+		// No sweep: the reservation that checks the cap reclaims first.
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after expiry: %v", err)
+		}
+	})
+
+	t.Run("a failed reservation gives the bytes back", func(t *testing.T) {
+		st, _, clk := setup(t, 1)
+		// Reserved with a file and never completed: the record dies at the
+		// pending window (§3.1), and its bytes must die with it.
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		clk.Advance(store.PendingTTL + time.Second)
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after the pending window: %v", err)
+		}
+	})
+
+	t.Run("a lapsed response reservation gives the bytes back", func(t *testing.T) {
+		_, reqs, clk := setup(t, 2)
+		first := openRequest(t, reqs)
+		if _, err := reserveResponseWith(reqs, first, unit); err != nil {
+			t.Fatalf("reserve response: %v", err)
+		}
+		second := openRequest(t, reqs)
+		if _, err := reserveResponseWith(reqs, second, unit); err != nil {
+			t.Fatalf("second reserve response (at the cap): %v", err)
+		}
+		third := openRequest(t, reqs)
+		if _, err := reserveResponseWith(reqs, third, unit); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("over the cap: %v, want ErrStoredBytesFull", err)
+		}
+
+		// The first reservation lapses: RequestKey is one of the calls that
+		// notices the window ended and reopens the request (§4.3).
+		clk.Advance(store.PendingTTL + time.Second)
+		// The prelude reopens the request and frees the lapsed reservation in
+		// the same call; the key of the reopened record is then served.
+		if _, err := reqs.RequestKey(t.Context(), first.id, first.respondToken); err != nil {
+			t.Fatalf("request key after the lapse: %v", err)
+		}
+		if _, err := reserveResponseWith(reqs, third, unit); err != nil {
+			t.Fatalf("reserve after the lapse: %v", err)
+		}
+	})
+
+	t.Run("a refused response reservation gives back only its own bytes", func(t *testing.T) {
+		st, reqs, _ := setup(t, 2)
+		first := openRequest(t, reqs)
+		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
+		upload := reserveResponse(t, reqs, first, files)
+		// The second sender loses the race: the request is responding. The
+		// account counts the loser's bytes before the record refuses it, so
+		// the refusal has to give them back, and only them (§9).
+		if _, err := reserveResponseWith(reqs, first, unit); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("second reservation while responding: %v, want ErrNotFound", err)
+		}
+		res, err := reserveSecret(st, unit, 24*time.Hour)
+		if err != nil {
+			t.Fatalf("reserve after the refusal: %v, the refused reservation leaked its bytes", err)
+		}
+		// The live reservation still holds its bytes: the cap is full again.
+		if _, err := reserveSecret(st, unit, 24*time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("second reserve: %v, the refusal freed the bytes of the live reservation", err)
+		}
+		// Freeing both records leaves the account empty, which it can only be
+		// if each reservation owned its own entry.
+		completeFileResponse(t, reqs, first, files, upload, []byte{0x01, 0x02})
+		if _, err := reqs.ReadResponse(t.Context(), first.id, first.readToken); err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		if err := st.Burn(t.Context(), res.ID, res.ManageToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		if _, err := reserveSecret(st, 2*unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve of the whole cap: %v, the account still holds bytes of a dead record", err)
+		}
+	})
+
+	t.Run("reading a response gives the bytes back", func(t *testing.T) {
+		st, reqs, _ := setup(t, 1)
+		rec := openRequest(t, reqs)
+		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
+		upload := reserveResponse(t, reqs, rec, files)
+		completeFileResponse(t, reqs, rec, files, upload, []byte{0x01, 0x02})
+		if _, err := reqs.ReadResponse(t.Context(), rec.id, rec.readToken); err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after the response read: %v", err)
+		}
+	})
+
+	t.Run("an answered response gives the bytes back on expiry", func(t *testing.T) {
+		st, reqs, clk := setup(t, 1)
+		rec := openRequestTTL(t, reqs, 30*time.Second)
+		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
+		upload := reserveResponse(t, reqs, rec, files)
+		completeFileResponse(t, reqs, rec, files, upload, []byte{0x01, 0x02})
+		clk.Advance(31 * time.Second)
+		reclaimer, ok := st.(store.Reclaimer)
+		if !ok {
+			t.Fatal("store does not implement store.Reclaimer")
+		}
+		if err := reclaimer.ReclaimExpired(t.Context()); err != nil {
+			t.Fatalf("reclaim: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve after the request expiry: %v", err)
+		}
+	})
+
+	t.Run("the cap is global across both flows", func(t *testing.T) {
+		st, reqs, _ := setup(t, 1)
+		rec := openRequest(t, reqs)
+		res, err := reserveSecret(st, unit, 24*time.Hour)
+		if err != nil {
+			t.Fatalf("reserve secret: %v", err)
+		}
+		if _, err := reserveResponseWith(reqs, rec, unit); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("response over the cap: %v, want ErrStoredBytesFull", err)
+		}
+		if err := st.Burn(t.Context(), res.ID, res.ManageToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		if _, err := reserveResponseWith(reqs, rec, unit); err != nil {
+			t.Fatalf("reserve response after the burn: %v", err)
+		}
+	})
+
+	t.Run("concurrent reservations never pass the cap", func(t *testing.T) {
+		st, _, _ := setup(t, 10)
+		var reserved atomic.Int64
+		var wg sync.WaitGroup
+		for range 30 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := reserveSecret(st, unit, 24*time.Hour)
+				switch {
+				case err == nil:
+					reserved.Add(1)
+				case errors.Is(err, store.ErrStoredBytesFull):
+				default:
+					t.Errorf("reserve: %v", err)
+				}
+			}()
+		}
+		wg.Wait()
+		if got := reserved.Load(); got != 10 {
+			t.Fatalf("%d reservations fit, want exactly the 10 units of the cap", got)
+		}
+	})
+}

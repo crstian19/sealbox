@@ -40,6 +40,7 @@ The following table lists the configurable parameters.
 | config.maxFileBytes | int | `104857600` | Maximum plaintext size of one file in bytes. |
 | config.maxUploadBytes | int | `134217728` | Maximum total declared padded size per secret in bytes. |
 | config.maxFiles | int | `10` | Maximum declared file count per secret. |
+| config.maxStoredBytes | int | `107374182400` | Global cap on the declared padded bytes the store holds across every client, secrets and request responses (0 turns it off). |
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
 | config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
@@ -197,6 +198,8 @@ When `networkPolicy.enabled=true`, the policy allows egress to Valkey and DNS on
 `config.rateLimitExemptCIDRs` lists networks that skip the per-IP creation and read limits, including the hourly upload budget. Use it for the reverse proxy's own address or a shared NAT range, where many clients land on one key. The failed-attempt counters are never exempt, so guessing stays bounded.
 
 `config.rateLimit.uploadBytesPerIPPerHour` caps the declared padded bytes one client may reserve per hour across the secret and request flows. The reservation count limits alone let one client upload up to `config.maxUploadBytes` per reservation as fast as it may create. A reservation that does not fit gets `429` with `Retry-After` before anything is stored; `0` turns the budget off.
+
+`config.maxStoredBytes` is the instance-wide counterpart: one account of declared padded bytes shared by the secret store and the request store. It bounds what many clients together can fill, where the hourly budget only bounds one. A reservation that would pass it gets the same `429` with `Retry-After`, before anything is stored, and the bytes return when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. `0` turns the cap off.
 
 Both lists use the client address the rate limits use, so `config.trustedProxies` also decides here whether `X-Forwarded-For` counts. Without it every client shares the ingress controller's address, and an allow-list would either refuse everyone or admit everyone.
 

@@ -116,6 +116,7 @@ func (j *Janitor) sweep() {
 // administrative task can call it directly.
 func (j *Janitor) Sweep(ctx context.Context) {
 	j.logger.Info("blob janitor: starting sweep")
+	j.reclaimBytes(ctx)
 	j.removeStaleTemp()
 
 	var keys []string
@@ -141,6 +142,26 @@ func (j *Janitor) Sweep(ctx context.Context) {
 		}
 	}
 	j.logger.Info("blob janitor: sweep done", "deleted", deleted, "kept", kept)
+}
+
+// reclaimBytes frees the declared bytes of records whose deadline passed while
+// no operation touched them (§9). A record's bytes are freed once, when the
+// record dies (burn, last read, expiry, lapsed response reservation), so
+// deleting the blobs of a record that is already gone never decrements a
+// second time; this sweep only makes the count current on a quiet instance.
+// Both backends also reclaim the due entries inside the reservation that
+// checks the cap, so the account is correct at every decision even without a
+// sweep.
+func (j *Janitor) reclaimBytes(ctx context.Context) {
+	for _, src := range []any{j.store, j.requests} {
+		reclaimer, ok := src.(store.Reclaimer)
+		if !ok {
+			continue
+		}
+		if err := reclaimer.ReclaimExpired(ctx); err != nil {
+			j.logger.Error("blob janitor: reclaim expired stored bytes failed", "error_type", fmt.Sprintf("%T", err))
+		}
+	}
 }
 
 // removeStaleTemp deletes temp files a crashed upload left behind, when the
