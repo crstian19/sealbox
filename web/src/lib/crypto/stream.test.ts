@@ -27,7 +27,7 @@ import {
 	ErrStreamBadPadding,
 	ErrStreamMissingLast,
 	ErrStreamTrailingData,
-	newFileEncryptor,
+	encryptFile,
 	setChunkSize,
 } from './stream'
 
@@ -103,16 +103,16 @@ async function encryptVector(
 			`generator len ${plaintext.length} != file_len ${cv.file_len}`,
 		)
 	}
-	const enc = await newFileEncryptor(
+	// The same encryptor the app ships, with the vector's fixed nonce: a
+	// change in its output fails these vectors.
+	const blob = await encryptFile(
 		hexToBytes(cv.root),
 		hexToBytes(cv.srv),
 		hexToBytes(cv.secret_id),
 		hexToBytes(cv.file_id),
+		plaintext,
 		hexToBytes(cv.file_nonce),
-		cv.file_len,
 	)
-	await enc.write(plaintext)
-	const blob = await enc.close()
 	return { blob, plaintext }
 }
 
@@ -217,16 +217,14 @@ describe('stream properties', () => {
 					setChunkSize(64)
 					const plaintext = new Uint8Array(size)
 					fillPseudoRandom(plaintext)
-					const enc = await newFileEncryptor(
+					const blob = await encryptFile(
 						ROOT,
 						SRV,
 						SECRET,
 						FILE_ID,
+						plaintext,
 						NONCE,
-						size,
 					)
-					await enc.write(plaintext)
-					const blob = await enc.close()
 					const result = await decryptFile(
 						ROOT,
 						SRV,
@@ -257,16 +255,14 @@ describe('stream properties', () => {
 		for (const size of sizes) {
 			const plaintext = new Uint8Array(size)
 			fillPseudoRandom(plaintext)
-			const enc = await newFileEncryptor(
+			const blob = await encryptFile(
 				ROOT,
 				SRV,
 				SECRET,
 				FILE_ID,
+				plaintext,
 				NONCE,
-				size,
 			)
-			await enc.write(plaintext)
-			const blob = await enc.close()
 			const result = await decryptFile(
 				ROOT,
 				SRV,
@@ -285,9 +281,7 @@ describe('stream properties', () => {
 		// With chunkSize=64, a 256-byte padded file spans 4 chunks.
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 		const result = await decryptFile(
 			ROOT,
 			SRV,
@@ -304,9 +298,7 @@ describe('stream properties', () => {
 		setChunkSize(64)
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 
 		// Flip a bit in a middle chunk (not the header).
 		const chunkOff = chunkOffset(1)
@@ -329,9 +321,7 @@ describe('stream properties', () => {
 		setChunkSize(64)
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 
 		// Drop the last chunk.
 		const dropped = blob.slice(0, blob.length - (64 + 16))
@@ -350,9 +340,7 @@ describe('stream properties', () => {
 		setChunkSize(64)
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 
 		// Duplicate the last chunk.
 		const lastChunk = blob.slice(blob.length - (64 + 16))
@@ -374,9 +362,7 @@ describe('stream properties', () => {
 		setChunkSize(64)
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 
 		// Swap chunks 1 and 2 (after the header).
 		const headerLen = 16
@@ -405,9 +391,7 @@ describe('stream properties', () => {
 		setChunkSize(64)
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 
 		// Truncate mid-chunk.
 		const truncated = blob.slice(0, blob.length - 20)
@@ -426,9 +410,7 @@ describe('stream properties', () => {
 		setChunkSize(64)
 		const plaintext = new Uint8Array(200)
 		fillPseudoRandom(plaintext)
-		const enc = await newFileEncryptor(ROOT, SRV, SECRET, FILE_ID, NONCE, 200)
-		await enc.write(plaintext)
-		const blob = await enc.close()
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
 
 		// Decrypt with a smaller declared file length.
 		const result = await decryptFile(

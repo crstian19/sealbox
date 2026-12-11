@@ -6,7 +6,6 @@
 import type { en } from './en'
 
 export const pt: Record<keyof typeof en, string> = {
-	appName: 'sealbox',
 	footer: 'Cifrado no seu navegador',
 	language: 'Idioma',
 
@@ -57,22 +56,13 @@ export const pt: Record<keyof typeof en, string> = {
 	fileTooBig: '{name} é demasiado grande. O limite é {size}.',
 	fileTooMany: 'Demasiados ficheiros. O limite é {count}.',
 	totalTooBig: 'O tamanho total ultrapassa o limite. Remova alguns ficheiros.',
-	fileReadFailed: 'Não foi possível ler o ficheiro. Tente novamente.',
-	uploadFailed:
-		'Não foi possível carregar os ficheiros. Não foi partilhado nada.',
-	updating: 'A cifrar ficheiros…',
 	fileDone: '{name}: {done} de {total}',
 	uploadingFile: 'A carregar {name}…',
-	uploadDone: 'Carregado',
-	fileError: 'Algo falhou com os ficheiros.',
 	filesRevealed: 'Os seus ficheiros',
 	downloadFile: 'Transferir {name}',
 	downloading: 'A transferir…',
 	downloadDone: 'Transferido',
 	downloadFailed: 'A transferência falhou. Tente novamente.',
-	fileSaving: 'A guardar {name}…',
-	fileSaved: 'Guardado',
-	fileSaveFailed: 'Não foi possível guardar {name}.',
 
 	hour: '1 hora',
 	hours: '{n} horas',
@@ -183,7 +173,6 @@ export const pt: Record<keyof typeof en, string> = {
 	never: 'Ainda não',
 	deleteNow: 'Eliminar o segredo agora',
 	deleteConfirm: 'Eliminar? A ligação deixa de funcionar para todos.',
-	deleteYes: 'Sim, eliminar',
 	deleteFailed:
 		'Não foi possível eliminar o segredo. Tente novamente daqui a pouco.',
 	cancel: 'Cancelar',

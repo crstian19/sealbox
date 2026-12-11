@@ -3,7 +3,6 @@
 import type { en } from './en'
 
 export const es: Record<keyof typeof en, string> = {
-	appName: 'sealbox',
 	footer: 'Cifrado en tu navegador',
 	language: 'Idioma',
 
@@ -54,21 +53,13 @@ export const es: Record<keyof typeof en, string> = {
 	fileTooBig: '{name} es demasiado grande. El límite es {size}.',
 	fileTooMany: 'Demasiados archivos. El límite es {count}.',
 	totalTooBig: 'El tamaño total supera el límite. Quita algunos archivos.',
-	fileReadFailed: 'No se pudo leer el archivo. Inténtalo de nuevo.',
-	uploadFailed: 'No se pudieron subir los archivos. No se ha compartido nada.',
-	updating: 'Cifrando archivos…',
 	fileDone: '{name}: {done} de {total}',
 	uploadingFile: 'Subiendo {name}…',
-	uploadDone: 'Subido',
-	fileError: 'Algo ha fallado con los archivos.',
 	filesRevealed: 'Tus archivos',
 	downloadFile: 'Descargar {name}',
 	downloading: 'Descargando…',
 	downloadDone: 'Descargado',
 	downloadFailed: 'La descarga ha fallado. Inténtalo de nuevo.',
-	fileSaving: 'Guardando {name}…',
-	fileSaved: 'Guardado',
-	fileSaveFailed: 'No se pudo guardar {name}.',
 
 	hour: '1 hora',
 	hours: '{n} horas',
@@ -179,7 +170,6 @@ export const es: Record<keyof typeof en, string> = {
 	never: 'Todavía no',
 	deleteNow: 'Borrar el secreto ahora',
 	deleteConfirm: '¿Borrarlo? El enlace dejará de funcionar para todos.',
-	deleteYes: 'Sí, borrarlo',
 	deleteFailed:
 		'No se pudo borrar el secreto. Inténtalo de nuevo en un momento.',
 	cancel: 'Cancelar',

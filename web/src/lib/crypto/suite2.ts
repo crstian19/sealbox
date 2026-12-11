@@ -28,13 +28,7 @@ import { XWing } from '@hpke/hybridkem-x-wing'
 
 import { decode as b64uDecode, encode as b64uEncode } from './b64u'
 import { pad, unpad } from './padding'
-import {
-	decryptStream,
-	encryptStream,
-	type FileEncryptor,
-	newStreamEncryptor,
-	type StreamParams,
-} from './stream'
+import { decryptStream, encrypt, type StreamParams } from './stream'
 
 // ── Errors ───────────────────────────────────────────────────────────────────
 
@@ -713,20 +707,20 @@ async function requestStreamParams(
 
 /**
  * encryptRequestFile encrypts one response file into a STREAM blob (§3.6) with
- * the suite 2 file key and AAD (§4.3) and returns a ReadableStream of the blob
- * bytes. fileLen is the plaintext length; the file nonce is drawn fresh.
+ * the suite 2 file key and AAD (§4.3). The blob is built in memory: the caller
+ * already holds the plaintext.
  */
 export async function encryptRequestFile(
 	root: Uint8Array,
 	requestId: Uint8Array,
 	fileId: Uint8Array,
-	fileLen: number,
 	plaintext: Uint8Array,
-): Promise<ReadableStream<Uint8Array>> {
-	return encryptStream(
+	fileNonce?: Uint8Array,
+): Promise<Uint8Array> {
+	return encrypt(
 		await requestStreamParams(root, requestId, fileId),
-		fileLen,
 		plaintext,
+		fileNonce,
 	)
 }
 
@@ -746,24 +740,5 @@ export async function decryptRequestFile(
 		await requestStreamParams(root, requestId, fileId),
 		fileLen,
 		source,
-	)
-}
-
-/**
- * newRequestFileEncryptor is the deterministic core used by the vector tests:
- * the file nonce is caller-provided so the blob is reproducible. Production
- * code must use encryptRequestFile, which draws the nonce itself.
- */
-export async function newRequestFileEncryptor(
-	root: Uint8Array,
-	requestId: Uint8Array,
-	fileId: Uint8Array,
-	fileNonce: Uint8Array,
-	fileLen: number,
-): Promise<FileEncryptor> {
-	return newStreamEncryptor(
-		await requestStreamParams(root, requestId, fileId),
-		fileNonce,
-		fileLen,
 	)
 }

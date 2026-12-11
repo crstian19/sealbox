@@ -18,10 +18,3 @@ export function applyTokens(tokens: ThemeTokens, dark: boolean): void {
 	// the chosen mode, not of the operating system.
 	root.style.setProperty('color-scheme', dark ? 'dark' : 'light')
 }
-
-/** clearTokens removes the palette, so the stylesheet values apply again. */
-export function clearTokens(tokens: ThemeTokens): void {
-	const root = document.documentElement
-	for (const name of Object.keys(tokens)) root.style.removeProperty(name)
-	root.style.removeProperty('color-scheme')
-}

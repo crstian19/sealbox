@@ -26,9 +26,3 @@ export const PRESETS: readonly PresetSeed[] = [
 	{ id: 'rose', seed: '#c2185b', label: 'themeRose' },
 	{ id: 'violet', seed: '#6750a4', label: 'themeViolet' },
 ] as const
-
-/** presetSeed normalises a stored seed to the value the palette generator
- * takes, reading `null` as "the brand colour". */
-export function presetSeed(seed: string | null, brandSeed: string): string {
-	return seed ?? brandSeed
-}

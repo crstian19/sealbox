@@ -20,7 +20,6 @@ import {
 	decryptRequestFile,
 	deriveKeys,
 	encryptRequestFile,
-	newRequestFileEncryptor,
 	openWithRoot,
 	sealWithSender,
 	senderContext,
@@ -72,27 +71,6 @@ async function sha256Hex(b: Uint8Array): Promise<string> {
 	return bytesToHex(new Uint8Array(digest))
 }
 
-async function collect(
-	stream: ReadableStream<Uint8Array>,
-): Promise<Uint8Array> {
-	const chunks: Uint8Array[] = []
-	let total = 0
-	const reader = stream.getReader()
-	for (;;) {
-		const { done, value } = await reader.read()
-		if (done) break
-		chunks.push(value)
-		total += value.length
-	}
-	const out = new Uint8Array(total)
-	let off = 0
-	for (const c of chunks) {
-		out.set(c, off)
-		off += c.length
-	}
-	return out
-}
-
 function loadVectors(): RequestStreamVector[] {
 	const raw = fs.readFileSync(
 		path.join(VEC_DIR, 'request_stream.json'),
@@ -127,15 +105,14 @@ describe('request stream vectors (testdata/vectors/v1/request_stream.json)', () 
 			const plain = generatorPlaintext(cv.plaintext.repeat, cv.plaintext.len)
 			expect(plain.length).toBe(cv.file_len)
 
-			const enc = await newRequestFileEncryptor(
+			// The same encryptor the app ships, with the vector's fixed nonce.
+			const blob = await encryptRequestFile(
 				root,
 				requestId,
 				fileId,
+				plain,
 				nonce,
-				cv.file_len,
 			)
-			await enc.write(plain)
-			const blob = await enc.close()
 
 			expect(blob.length).toBe(cv.blob_len)
 			expect(await sha256Hex(blob)).toBe(cv.blob_sha256)
@@ -150,15 +127,14 @@ describe('request stream vectors (testdata/vectors/v1/request_stream.json)', () 
 			const fileId = hexToBytes(cv.file_id)
 			const nonce = hexToBytes(cv.file_nonce)
 			const plain = generatorPlaintext(cv.plaintext.repeat, cv.plaintext.len)
-			const enc = await newRequestFileEncryptor(
+			// The same encryptor the app ships, with the vector's fixed nonce.
+			const blob = await encryptRequestFile(
 				root,
 				requestId,
 				fileId,
+				plain,
 				nonce,
-				cv.file_len,
 			)
-			await enc.write(plain)
-			const blob = await enc.close()
 
 			const iter = await decryptRequestFile(
 				root,
@@ -189,9 +165,7 @@ describe('request stream round trip (properties)', () => {
 	it('decrypts what it encrypts at boundary sizes', async () => {
 		for (const n of [0, 1, 255, 256, 257, 1024, 3000]) {
 			const plain = new Uint8Array(n).map((_, i) => i & 0xff)
-			const blob = await collect(
-				await encryptRequestFile(root, requestId, fileId, n, plain),
-			)
+			const blob = await encryptRequestFile(root, requestId, fileId, plain)
 			const iter = await decryptRequestFile(
 				root,
 				requestId,
@@ -215,15 +189,7 @@ describe('request stream round trip (properties)', () => {
 	it('round-trips arbitrary plaintexts', async () => {
 		await fc.assert(
 			fc.asyncProperty(fc.uint8Array({ maxLength: 5000 }), async (plain) => {
-				const blob = await collect(
-					await encryptRequestFile(
-						root,
-						requestId,
-						fileId,
-						plain.length,
-						plain,
-					),
-				)
+				const blob = await encryptRequestFile(root, requestId, fileId, plain)
 				const iter = await decryptRequestFile(
 					root,
 					requestId,
@@ -248,9 +214,7 @@ describe('request stream round trip (properties)', () => {
 
 	it('binds the request id, the file id and the root', async () => {
 		const plain = new Uint8Array(300).fill(3)
-		const blob = await collect(
-			await encryptRequestFile(root, requestId, fileId, plain.length, plain),
-		)
+		const blob = await encryptRequestFile(root, requestId, fileId, plain)
 		const others = [
 			{ root: new Uint8Array(32).fill(8), req: requestId, file: fileId },
 			{ root, req: new Uint8Array(16).fill(10), file: fileId },
@@ -276,9 +240,7 @@ describe('request stream round trip (properties)', () => {
 
 	it('rejects a flipped ciphertext byte', async () => {
 		const plain = new Uint8Array(400).fill(5)
-		const blob = await collect(
-			await encryptRequestFile(root, requestId, fileId, plain.length, plain),
-		)
+		const blob = await encryptRequestFile(root, requestId, fileId, plain)
 		const tampered = new Uint8Array(blob)
 		tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 0x01
 		const iter = await decryptRequestFile(
@@ -319,15 +281,7 @@ describe('response files and the envelope share one root (§4.3)', () => {
 		// A file encrypted with the sender root decrypts with the opened one.
 		const fileId = new Uint8Array(16).fill(0x55)
 		const plain = new Uint8Array(4321).map((_, i) => (i * 7) & 0xff)
-		const blob = await collect(
-			await encryptRequestFile(
-				sender.root,
-				requestId,
-				fileId,
-				plain.length,
-				plain,
-			),
-		)
+		const blob = await encryptRequestFile(sender.root, requestId, fileId, plain)
 		const iter = await decryptRequestFile(
 			opened.root,
 			requestId,
