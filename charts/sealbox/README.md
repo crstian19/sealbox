@@ -159,6 +159,8 @@ The password for the bundled Valkey is generated on first install and kept stabl
 
 The bundled Valkey runs with `--maxmemory-policy noeviction` and no `maxmemory`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
 
+The rate-limit and quota counters live in this Valkey too, so they are shared by every replica and each counter key carries a TTL: the limits do not grow with `replicas`. A limit check that cannot reach Valkey answers `503`, the same as a store failure, instead of letting the request through.
+
 ## Blob store
 
 The server keeps the encrypted files in a blob store. The chart mounts a writable volume at `blob.dir` for the `fs` backend, so the read-only root filesystem still accepts uploads. The volume is an `emptyDir` by default, which loses the files with the pod: enable `blob.fs.persistence` or point `blob.fs.existingClaim` at a PVC to keep them.

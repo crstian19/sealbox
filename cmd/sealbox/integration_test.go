@@ -21,6 +21,7 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/suite1"
 )
@@ -70,6 +71,30 @@ func newValkeyAddrWithArgs(t *testing.T, args ...string) string {
 		t.Fatalf("container port: %v", err)
 	}
 	return net.JoinHostPort(host, port.Port())
+}
+
+// limiterKeys returns every rate-limit counter key in Valkey.
+func limiterKeys(t *testing.T, addr string) []string {
+	t.Helper()
+	client, err := valkey.NewClient(valkey.ClientOption{InitAddress: []string{addr}})
+	if err != nil {
+		t.Fatalf("valkey client: %v", err)
+	}
+	defer client.Close()
+	ctx := t.Context()
+	var keys []string
+	var cursor uint64
+	for {
+		scan, err := client.Do(ctx, client.B().Scan().Cursor(cursor).Match("sb:rl:*").Count(100).Build()).AsScanEntry()
+		if err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		keys = append(keys, scan.Elements...)
+		cursor = scan.Cursor
+		if cursor == 0 {
+			return keys
+		}
+	}
 }
 
 // freeAddr listens on 127.0.0.1:0, then closes the listener and returns the
@@ -248,6 +273,20 @@ func TestRunAgainstValkeyRoundTrip(t *testing.T) {
 	// Full round trip with a random text payload.
 	secretIDB64, creatorToken, manageToken := reserveSecret(t, baseURL, client)
 	_ = manageToken
+
+	// The rate-limit counters live in the same Valkey as the store: the
+	// reserve above counted against a create key there, not in the process
+	//.
+	keys := limiterKeys(t, valkeyAddr)
+	createKey := false
+	for _, key := range keys {
+		if strings.Contains(key, "create") {
+			createKey = true
+		}
+	}
+	if !createKey {
+		t.Fatalf("no create counter in Valkey after a reserve; limiter keys: %v", keys)
+	}
 
 	secretID, err := base64.RawURLEncoding.DecodeString(secretIDB64)
 	if err != nil {

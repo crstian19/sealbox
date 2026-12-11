@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,117 +29,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 func newClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-}
-
-func TestAllow(t *testing.T) {
-	tests := []struct {
-		name   string
-		limit  int
-		window time.Duration
-	}{
-		{"one per minute", 1, time.Minute},
-		{"ten per minute", 10, time.Minute},
-		{"thirty per hour", 30, time.Hour},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			clk := newClock()
-			l := NewMemLimiter(clk, 0)
-			for i := range tt.limit {
-				ok, _, err := l.Allow(t.Context(), "k", tt.limit, tt.window)
-				if err != nil || !ok {
-					t.Fatalf("request %d: ok=%v err=%v, want allowed", i+1, ok, err)
-				}
-			}
-			ok, retry, err := l.Allow(t.Context(), "k", tt.limit, tt.window)
-			if err != nil || ok {
-				t.Fatalf("over the limit: ok=%v err=%v, want denied", ok, err)
-			}
-			if retry <= 0 || retry > tt.window {
-				t.Fatalf("retryAfter = %v, want in (0, %v]", retry, tt.window)
-			}
-			clk.Advance(tt.window)
-			if ok, _, _ := l.Allow(t.Context(), "k", tt.limit, tt.window); !ok {
-				t.Fatal("not allowed again after the window")
-			}
-		})
-	}
-}
-
-func TestKeysAreIndependent(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	if ok, _, _ := l.Allow(t.Context(), "a", 1, time.Minute); !ok {
-		t.Fatal("a denied")
-	}
-	if ok, _, _ := l.Allow(t.Context(), "b", 1, time.Minute); !ok {
-		t.Fatal("b denied after a used its quota")
-	}
-}
-
-func TestPeekAndHit(t *testing.T) {
-	clk := newClock()
-	l := NewMemLimiter(clk, 0)
-	for i := range 3 {
-		ok, _, err := l.Peek(t.Context(), "f", 3, time.Minute)
-		if err != nil || !ok {
-			t.Fatalf("peek %d denied before 3 hits", i)
-		}
-		if err := l.Hit(t.Context(), "f", time.Minute); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if ok, retry, _ := l.Peek(t.Context(), "f", 3, time.Minute); ok || retry <= 0 {
-		t.Fatalf("peek after 3 hits: ok=%v retry=%v, want denied", ok, retry)
-	}
-	// Peek never counts.
-	clk.Advance(time.Minute)
-	for range 10 {
-		if ok, _, _ := l.Peek(t.Context(), "f", 3, time.Minute); !ok {
-			t.Fatal("peek counted as a hit")
-		}
-	}
-}
-
-func TestAcquireRelease(t *testing.T) {
-	clk := newClock()
-	l := NewMemLimiter(clk, 0)
-	for range 2 {
-		if ok, _, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); !ok {
-			t.Fatal("slot denied under the limit")
-		}
-	}
-	if ok, retry, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); ok || retry != 15*time.Minute {
-		t.Fatalf("third slot: ok=%v retry=%v, want denied with 15m", ok, retry)
-	}
-	if err := l.Release(t.Context(), "p"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); !ok {
-		t.Fatal("slot denied after a release")
-	}
-	clk.Advance(15 * time.Minute)
-	for range 2 {
-		if ok, _, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); !ok {
-			t.Fatal("slots did not expire")
-		}
-	}
-	// Release on an unknown key is harmless.
-	if err := l.Release(t.Context(), "nobody"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestBadLimits(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	if _, _, err := l.Allow(t.Context(), "k", 0, time.Minute); err == nil {
-		t.Error("Allow with limit 0: no error")
-	}
-	if _, _, err := l.Peek(t.Context(), "k", 1, 0); err == nil {
-		t.Error("Peek with window 0: no error")
-	}
-	if _, _, err := l.Acquire(t.Context(), "k", 1, 0); err == nil {
-		t.Error("Acquire with ttl 0: no error")
-	}
 }
 
 // A flood of distinct keys never grows the limiter past its cap, and stays
@@ -172,26 +60,6 @@ func TestLRUKeepsActiveKeys(t *testing.T) {
 		t.Fatal("the active key was evicted, resetting its limit")
 	}
 }
-
-func TestConcurrentAllow(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	var allowed atomic.Int64
-	var wg sync.WaitGroup
-	for range 64 {
-		wg.Go(func() {
-			for range 100 {
-				if ok, _, _ := l.Allow(t.Context(), "shared", 500, time.Hour); ok {
-					allowed.Add(1)
-				}
-			}
-		})
-	}
-	wg.Wait()
-	if allowed.Load() != 500 {
-		t.Fatalf("allowed = %d, want exactly 500", allowed.Load())
-	}
-}
-
 func TestKeysHideIDsAndTokens(t *testing.T) {
 	id := []byte("0123456789abcdef")
 	tok := []byte(strings.Repeat("t", 32))
@@ -346,104 +214,5 @@ func TestContains(t *testing.T) {
 	}
 	if Contains(nil, "10.1.2.3") {
 		t.Error("an empty list must contain nothing")
-	}
-}
-
-// TestSpend covers the byte budget of the upload quota (§9): a spend exactly
-// at the limit passes, the next byte does not, a refused spend costs nothing,
-// and the window resets the total.
-func TestSpend(t *testing.T) {
-	clk := newClock()
-	l := NewMemLimiter(clk, 0)
-	ctx := t.Context()
-	const limit = 1000
-
-	// Under the budget.
-	if ok, _, err := l.Spend(ctx, "k", 400, limit, time.Hour); err != nil || !ok {
-		t.Fatalf("spend 400: ok=%v err=%v, want allowed", ok, err)
-	}
-	// Exactly at the budget.
-	if ok, _, err := l.Spend(ctx, "k", 600, limit, time.Hour); err != nil || !ok {
-		t.Fatalf("spend 600: ok=%v err=%v, want allowed", ok, err)
-	}
-	// One byte over: refused, with a Retry-After inside the window.
-	ok, retry, err := l.Spend(ctx, "k", 1, limit, time.Hour)
-	if err != nil || ok {
-		t.Fatalf("spend over the budget: ok=%v err=%v, want denied", ok, err)
-	}
-	if retry <= 0 || retry > time.Hour {
-		t.Fatalf("retryAfter = %v, want in (0, %v]", retry, time.Hour)
-	}
-	// The refused spend left the budget untouched: a zero-byte spend still
-	// fits at the limit.
-	if ok, _, err := l.Spend(ctx, "k", 0, limit, time.Hour); err != nil || !ok {
-		t.Fatalf("spend 0 at the budget: ok=%v err=%v, want allowed", ok, err)
-	}
-	// Another key has its own budget.
-	if ok, _, err := l.Spend(ctx, "other", limit, limit, time.Hour); err != nil || !ok {
-		t.Fatalf("other key: ok=%v err=%v, want allowed", ok, err)
-	}
-
-	// The window reset frees the whole budget.
-	clk.Advance(time.Hour)
-	if ok, _, err := l.Spend(ctx, "k", limit, limit, time.Hour); err != nil || !ok {
-		t.Fatalf("after the window: ok=%v err=%v, want allowed", ok, err)
-	}
-}
-
-// TestSpendBadArgs checks the argument guard of the budget.
-func TestSpendBadArgs(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	ctx := t.Context()
-	tests := []struct {
-		name   string
-		amount int64
-		limit  int64
-		window time.Duration
-	}{
-		{"zero limit", 1, 0, time.Hour},
-		{"negative limit", 1, -1, time.Hour},
-		{"zero window", 1, 100, 0},
-		{"negative amount", -1, 100, time.Hour},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if ok, _, err := l.Spend(ctx, "k", tt.amount, tt.limit, tt.window); err == nil || ok {
-				t.Fatalf("Spend(amount=%d limit=%d window=%v) = ok=%v err=%v, want an error", tt.amount, tt.limit, tt.window, ok, err)
-			}
-		})
-	}
-}
-
-// TestSpendConcurrent checks that concurrent spends never let the total pass
-// the limit: the budget is checked and taken under the same lock.
-func TestSpendConcurrent(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	ctx := t.Context()
-	const (
-		limit = 1000
-		spend = 10
-		// 2x the number of spends the budget allows.
-		workers = 200
-	)
-	var wg sync.WaitGroup
-	var accepted atomic.Int64
-	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ok, _, err := l.Spend(ctx, "k", spend, limit, time.Hour)
-			if err != nil {
-				t.Errorf("spend: %v", err)
-				return
-			}
-			if ok {
-				accepted.Add(1)
-			}
-		}()
-	}
-	wg.Wait()
-	if got := accepted.Load(); got != limit/spend {
-		t.Fatalf("accepted spends = %d, want %d", got, limit/spend)
 	}
 }

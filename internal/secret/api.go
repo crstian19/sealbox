@@ -469,6 +469,39 @@ func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, l
 	return nil
 }
 
+// countFailedReadTimeout bounds one failed-read counter write. The write runs
+// on a detached context, so a client that leaves right after its wrong guess is
+// still counted; this deadline is the server's, not the client's (§9).
+const countFailedReadTimeout = 2 * time.Second
+
+// countFault is a failed-read counter that could not be written. It is a
+// backend fault whatever its cause: the write runs on a detached context, so a
+// deadline here means a slow limiter, not a client that left (storeError would
+// otherwise answer "client gone"). storeError answers the uniform 503, the same
+// body a down store gets, and only the not-found branch reaches it, so the 503
+// still says nothing about whether the id exists.
+type countFault struct{ err error }
+
+func (f countFault) Error() string { return "failed-read counter: " + f.err.Error() }
+
+// countFailedRead counts one failed read on every key, and only for the uniform
+// ErrNotFound: a store fault is not a guess. A counter that cannot be written
+// fails the call rather than returning nil, because an uncounted guess would
+// leave the limit open.
+func countFailedRead(ctx context.Context, rl ratelimit.Limiter, cause error, keys ...string) error {
+	if rl == nil || !errors.Is(cause, store.ErrNotFound) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countFailedReadTimeout)
+	defer cancel()
+	for _, key := range keys {
+		if err := rl.Hit(ctx, key, time.Minute); err != nil {
+			return countFault{err: err}
+		}
+	}
+	return nil
+}
+
 // allow counts one secret request against a limit, using the shared helper.
 func (h *handler) allow(ctx context.Context, key string, limit int, window time.Duration) error {
 	return allowLimit(ctx, h.rl, key, limit, window)
@@ -893,16 +926,18 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
-		if h.rl != nil && errors.Is(err, store.ErrNotFound) {
-			_ = h.rl.Hit(ctx, failedIPKey, time.Minute)
-			_ = h.rl.Hit(ctx, failedIDKey, time.Minute)
-		}
+		countErr := countFailedRead(ctx, h.rl, err, failedIPKey, failedIDKey)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong. A failed guess stopped before the store (malformed token,
 		// rate limit) is only counted by the HTTP metrics.
 		if errors.Is(err, store.ErrNotFound) {
 			h.emit(ctx, audit.EventSecretRead, audit.OutcomeFailure, nil)
+		}
+		// A guess that could not be counted answers the backend 503, never the
+		// 404 it was not counted for.
+		if countErr != nil {
+			return nil, storeError(countErr)
 		}
 		return nil, storeError(err)
 	}

@@ -72,6 +72,8 @@ config:
     # failedReadsPerMinute: 10
     # failedReadsPerIDPerMinute: 100
     # metaPerMinute: 60
+    # Cap on the in-memory limiter keys; only used without Valkey, where every
+    # counter carries a TTL instead.
     # maxKeys: 100000
     # uploadBytesPerIPPerHour: 1073741824
 
