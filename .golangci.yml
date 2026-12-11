@@ -1,5 +1,12 @@
 version: "2"
 
+# Lint the integration build tag too, so `just lint`, CI and editors see the
+# same files as `just test-integration` compiles. Without it the
+# integration-tagged test files are never linted.
+run:
+  build-tags:
+    - integration
+
 # errcheck, govet, ineffassign, staticcheck and unused are on by default in v2
 linters:
   enable:
