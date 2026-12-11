@@ -308,12 +308,19 @@ func ValidateReservation(r Reservation) error {
 	if r.MaxFailedAttempts < 0 || r.MaxFailedAttempts > MaxFailedAttempts {
 		return ErrInvalidf("max failed attempts out of range")
 	}
-	if len(r.Files) > MaxFiles {
+	return validateDeclaredFiles(r.Files)
+}
+
+// validateDeclaredFiles checks the declared files of a secret or a response
+// (§9): count, per-file padded size and total declared size. Both flows share
+// the same bounds, so both call it.
+func validateDeclaredFiles(files []DeclaredFile) error {
+	if len(files) > MaxFiles {
 		return ErrInvalidf("too many declared files")
 	}
-	seen := make(map[[IDSize]byte]struct{}, len(r.Files))
+	seen := make(map[[IDSize]byte]struct{}, len(files))
 	var total uint64
-	for _, f := range r.Files {
+	for _, f := range files {
 		if len(f.FileID) != IDSize {
 			return ErrInvalidf("file id must be %d bytes", IDSize)
 		}

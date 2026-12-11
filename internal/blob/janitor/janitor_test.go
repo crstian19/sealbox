@@ -89,7 +89,7 @@ func TestJanitorSweep(t *testing.T) {
 		tombstoneIDs: map[string]bool{string(secretID2): true},
 	}
 
-	j := New(bs, st, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j := New(bs, st, &fakeRequests{}, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.sweep()
 
 	// secretID1 blob kept (live record).
@@ -196,7 +196,7 @@ func TestJanitorCollectsAbandonedClaimBlobs(t *testing.T) {
 		}
 	}
 
-	j := New(bs, secrets, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil))).WithRequests(requests)
+	j := New(bs, secrets, requests, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.sweep()
 
 	for _, tc := range cases {
@@ -241,7 +241,7 @@ func TestJanitorKeepsRequestBlobs(t *testing.T) {
 		liveIDs:      map[string]bool{string(liveID): true},
 		tombstoneIDs: map[string]bool{string(readID): true},
 	}
-	j := New(bs, secrets, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil))).WithRequests(requests)
+	j := New(bs, secrets, requests, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.sweep()
 
 	for _, tc := range []struct {
@@ -302,7 +302,7 @@ func TestJanitorRemovesStaleTempFiles(t *testing.T) {
 	}
 
 	st := &fakeStore{liveIDs: map[string]bool{string(secretID): true}}
-	j := New(bs, st, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	j := New(bs, st, &fakeRequests{}, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	j.sweep()
 
 	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {

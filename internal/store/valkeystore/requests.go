@@ -39,6 +39,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -97,7 +98,7 @@ func lapseArgs() []string {
 // constant time.
 func hashHexEq(stored string, raw []byte) bool {
 	h := sha256.Sum256(raw)
-	return subtle.ConstantTimeCompare([]byte(stored), []byte(hexEncode(h[:]))) == 1
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(hex.EncodeToString(h[:]))) == 1
 }
 
 // ReserveRequest creates a pending record (§4.2). Only the creator token hash
@@ -145,8 +146,8 @@ func (b *requestBackend) CompleteRequest(ctx context.Context, id store.ID, creat
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
 		base64.RawURLEncoding.EncodeToString(c.PK),
-		hexEncode(c.ReadHash),
-		hexEncode(c.RespondHash),
+		hex.EncodeToString(c.ReadHash),
+		hex.EncodeToString(c.RespondHash),
 		strconv.FormatInt(c.TTL.Milliseconds(), 10),
 	}
 
