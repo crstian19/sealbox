@@ -4,7 +4,7 @@
 // Endpoints (both the web service and the API share this server, like a
 // single GitHub instance):
 //   /login/oauth/authorize        browsed by the test browser
-//   /login/oauth/access_token     called by the sealbox server (JSON body)
+//   /login/oauth/access_token     called by the sealbox server (form body)
 //   /user, /user/emails           called by the sealbox server
 //   /user/memberships/orgs/{org}  called by the sealbox server
 //
@@ -81,32 +81,28 @@ const server = Bun.serve({
 		}
 
 		if (url.pathname === '/login/oauth/access_token') {
-			return req.json().then((body) => {
-				const form = body as {
-					client_id?: string
-					client_secret?: string
-					code?: string
-					redirect_uri?: string
-					code_verifier?: string
-				}
+			// Standard OAuth: the client POSTs x-www-form-urlencoded.
+			return req.text().then((body) => {
+				const form = new URLSearchParams(body)
 				if (
-					form.client_id !== CLIENT_ID ||
-					form.client_secret !== CLIENT_SECRET
+					form.get('client_id') !== CLIENT_ID ||
+					form.get('client_secret') !== CLIENT_SECRET
 				) {
 					return json(401, { error: 'bad_verification_code' })
 				}
-				const flow = flows.get(form.code ?? '')
-				if (!flow || form.redirect_uri !== flow.redirect) {
+				const code = form.get('code') ?? ''
+				const flow = flows.get(code)
+				if (!flow || form.get('redirect_uri') !== flow.redirect) {
 					return json(401, {
 						error: 'invalid_grant',
 						error_description: 'unknown code',
 					})
 				}
 				// PKCE: the sealbox always sends the S256 verifier for this flow.
-				if (!form.code_verifier) {
+				if (!form.get('code_verifier')) {
 					return json(401, { error: 'invalid_request' })
 				}
-				flows.delete(form.code ?? '')
+				flows.delete(code)
 				const access = `gh-token-${crypto.randomUUID()}`
 				tokens.set(access, flow.user)
 				return json(200, { access_token: access, token_type: 'Bearer' })
