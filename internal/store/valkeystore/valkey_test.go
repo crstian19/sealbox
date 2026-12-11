@@ -173,7 +173,7 @@ func TestReadSameScriptForMissingAndWrongToken(t *testing.T) {
 // container. It is skipped when Docker is unavailable.
 func TestValkeyStore(t *testing.T) {
 	client, _, _ := newTestValkey(t)
-	storetest.Run(t, func(t *testing.T, clock store.Clock) store.Store {
+	storetest.Run(t, func(_ *testing.T, clock store.Clock) store.Store {
 		return valkeystore.New(client, clock)
 	})
 }
@@ -182,7 +182,7 @@ func TestValkeyStore(t *testing.T) {
 // a real Valkey container.
 func TestValkeyRequestStore(t *testing.T) {
 	client, _, _ := newTestValkey(t)
-	storetest.RunRequests(t, func(t *testing.T, clock store.Clock) store.RequestStore {
+	storetest.RunRequests(t, func(_ *testing.T, clock store.Clock) store.RequestStore {
 		return valkeystore.NewRequests(client, clock)
 	})
 }
@@ -191,7 +191,7 @@ func TestValkeyRequestStore(t *testing.T) {
 // real Valkey container: reservation, uploads, grants and expiry.
 func TestValkeyRequestFiles(t *testing.T) {
 	client, _, _ := newTestValkey(t)
-	storetest.RunRequestsFiles(t, func(t *testing.T, clock store.Clock) store.RequestStore {
+	storetest.RunRequestsFiles(t, func(_ *testing.T, clock store.Clock) store.RequestStore {
 		return valkeystore.NewRequests(client, clock)
 	})
 }

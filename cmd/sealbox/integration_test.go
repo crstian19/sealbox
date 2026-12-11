@@ -101,7 +101,7 @@ func limiterKeys(t *testing.T, addr string) []string {
 // address. It is used to pick ports that run() will bind.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}

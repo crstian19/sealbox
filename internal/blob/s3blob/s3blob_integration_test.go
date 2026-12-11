@@ -4,7 +4,6 @@ package s3blob_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"os"
@@ -23,9 +22,7 @@ import (
 // MinIO container. It is behind the integration build tag and fails (not
 // skips) when CI is set and Docker is missing.
 func TestS3Conformance(t *testing.T) {
-	ctx := t.Context()
-
-	endpoint, bucket, cleanup := startMinIO(t, ctx)
+	endpoint, bucket, cleanup := startMinIO(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
@@ -47,7 +44,7 @@ func TestS3Conformance(t *testing.T) {
 // ErrSizeMismatch and stores nothing.
 func TestS3ExactSizeMismatch(t *testing.T) {
 	ctx := t.Context()
-	endpoint, bucket, cleanup := startMinIO(t, ctx)
+	endpoint, bucket, cleanup := startMinIO(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
@@ -77,7 +74,7 @@ func TestS3ExactSizeMismatch(t *testing.T) {
 // return ErrSizeMismatch and delete the stored object.
 func TestS3ExtraBytesRejected(t *testing.T) {
 	ctx := t.Context()
-	endpoint, bucket, cleanup := startMinIO(t, ctx)
+	endpoint, bucket, cleanup := startMinIO(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
@@ -107,7 +104,7 @@ func TestS3ExtraBytesRejected(t *testing.T) {
 // TestS3PutGetRoundTrip is a focused test for the S3 backend.
 func TestS3PutGetRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	endpoint, bucket, cleanup := startMinIO(t, ctx)
+	endpoint, bucket, cleanup := startMinIO(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
@@ -173,8 +170,9 @@ func TestS3NetworkErrorNotSizeMismatch(t *testing.T) {
 // startMinIO starts a MinIO container and returns the endpoint, bucket name
 // and a cleanup function. It fails (not skips) when CI is set and Docker is
 // missing; otherwise it skips with a message.
-func startMinIO(t *testing.T, ctx context.Context) (endpoint, bucket string, cleanup func()) {
+func startMinIO(t *testing.T) (endpoint, bucket string, cleanup func()) {
 	t.Helper()
+	ctx := t.Context()
 
 	if os.Getenv("CI") == "true" {
 		// In CI, Docker must be available; fail hard if it is not.
