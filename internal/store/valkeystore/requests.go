@@ -185,30 +185,25 @@ func (b *requestBackend) RequestKey(ctx context.Context, id store.ID, respondTok
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id), requestLapsedKey(id), storedCounterKey, storedIndexKey}
+	keys := []string{requestKey(id), requestLapsedKey(id)}
 	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
 	}, lapseArgs()...)
-	msg, err := requestKeyScript.Exec(ctx, b.client, keys, args).ToMessage()
+	arr, err := requestKeyScript.Exec(ctx, b.client, keys, args).AsStrSlice()
 	if err != nil {
 		return nil, fmt.Errorf("valkeystore: request key: %w", err)
 	}
-	arr, err := msg.ToArray()
-	if err != nil {
-		return nil, fmt.Errorf("valkeystore: request key: %w", err)
-	}
-	if len(arr) == 0 {
+	if len(arr) < 2 {
 		return nil, store.ErrNotFound
 	}
-	strs, err := msgsToStr(arr)
-	if err != nil {
-		return nil, fmt.Errorf("valkeystore: request key: %w", err)
-	}
-	if len(strs) == 0 || strs[0] == "" {
+	// The last slot is what a lapse gave back to the account (§9); a failed
+	// release leaves the bytes counted until their deadline.
+	_ = releaseStored(ctx, b.client, arr[1])
+	if arr[0] == "" {
 		return nil, store.ErrNotFound
 	}
-	pk, err := base64.RawURLEncoding.DecodeString(strs[0])
+	pk, err := base64.RawURLEncoding.DecodeString(arr[0])
 	if err != nil {
 		return nil, fmt.Errorf("valkeystore: request key: decode pk: %w", err)
 	}
@@ -229,18 +224,23 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id), requestLapsedKey(id), storedCounterKey, storedIndexKey}
+	keys := []string{requestKey(id), requestLapsedKey(id)}
 	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
 		base64.RawURLEncoding.EncodeToString(envelope),
 	}, lapseArgs()...)
 
-	res, err := respondRequestScript.Exec(ctx, b.client, keys, args).ToInt64()
+	arr, err := respondRequestScript.Exec(ctx, b.client, keys, args).AsStrSlice()
 	if err != nil {
 		return fmt.Errorf("valkeystore: respond request: %w", err)
 	}
-	if res != 1 {
+	if len(arr) < 2 {
+		return store.ErrNotFound
+	}
+	// A lapse in this call gives its reservation's bytes back (§9).
+	_ = releaseStored(ctx, b.client, arr[1])
+	if arr[0] != "1" {
 		return store.ErrNotFound
 	}
 	return nil
@@ -267,7 +267,8 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 	now := nowMs(b.clock)
 	order := make([]string, 0, len(files))
 	var declared uint64
-	keys := []string{requestKey(id), requestLapsedKey(id), storedCounterKey, storedIndexKey}
+	recKey := requestKey(id)
+	keys := []string{recKey, requestLapsedKey(id)}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
@@ -284,20 +285,47 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 		declared += f.PaddedSize
 	}
 	args[5] = strings.Join(order, ",")
-	// Global account (§9): the script counts the declared bytes until the
-	// reservation lapses or completes. The lapse arguments stay last.
-	args = append(args, strconv.FormatUint(b.maxStoredBytes, 10), strconv.FormatUint(declared, 10))
+
+	// Global account (§9): the declared bytes are counted before the request
+	// changes, held until the reservation lapses or completes, and the lapse
+	// arguments stay last. The member is unique to this reservation so a
+	// refused one can never free the entry of the reservation that won.
+	member := newStoredMember(recKey, declared)
+	args = append(args, strconv.FormatUint(declared, 10), member)
 	args = append(args, lapseArgs()...)
 
-	endMs, err := reserveResponseScript.Exec(ctx, b.client, keys, args).ToInt64()
+	windowDeadline := now + window.Milliseconds()
+	fits, err := reserveStored(ctx, b.client, member, b.maxStoredBytes, windowDeadline, now)
 	if err != nil {
 		return store.ResponseReserved{}, fmt.Errorf("valkeystore: reserve response: %w", err)
 	}
-	switch endMs {
-	case 0:
-		return store.ResponseReserved{}, store.ErrNotFound
-	case -2:
+	if !fits {
 		return store.ResponseReserved{}, store.ErrStoredBytesFull
+	}
+
+	arr, err := reserveResponseScript.Exec(ctx, b.client, keys, args).AsStrSlice()
+	if err != nil {
+		releaseOrphanResponse(ctx, b.client, recKey, hashHex(hashToken(upload)), member)
+		return store.ResponseReserved{}, fmt.Errorf("valkeystore: reserve response: %w", err)
+	}
+	if len(arr) < 2 {
+		_ = releaseStored(ctx, b.client, member)
+		return store.ResponseReserved{}, store.ErrNotFound
+	}
+	// A lapse in this call gives the previous reservation's bytes back (§9).
+	_ = releaseStored(ctx, b.client, arr[1])
+	endMs := atoi64(arr[0])
+	if endMs == 0 {
+		// The request refused the reservation: give its bytes back now.
+		_ = releaseStored(ctx, b.client, member)
+		return store.ResponseReserved{}, store.ErrNotFound
+	}
+	if endMs != windowDeadline {
+		// The request expires before the window closes, so the reservation dies
+		// earlier than the entry was told. Moving it to the real death only
+		// shortens the time the account holds the bytes, never the record's
+		// life (§9).
+		_ = rescoreStored(ctx, b.client, member, endMs)
 	}
 	return store.ResponseReserved{
 		UploadToken: upload,
@@ -434,20 +462,35 @@ func (b *requestBackend) CompleteResponse(ctx context.Context, id store.ID, uplo
 		return store.ErrInvalidf("envelope is empty")
 	}
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id), storedCounterKey, storedIndexKey}
+	recKey := requestKey(id)
+	keys := []string{recKey}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(uploadToken)),
 		base64.RawURLEncoding.EncodeToString(envelope),
+		"0", // the ready flag: "1" once the account entry has moved
 	}
-	res, err := completeResponseScript.Exec(ctx, b.client, keys, args).ToInt64()
-	if err != nil {
-		return fmt.Errorf("valkeystore: complete response: %w", err)
+
+	// An answered response lives until the request expiry, which is later than
+	// the reservation window, so the account entry moves first (§6.1, §9).
+	for indexReady := false; ; {
+		args[len(args)-1] = indexReadyArg(indexReady)
+		res, err := completeResponseScript.Exec(ctx, b.client, keys, args).ToInt64()
+		if err != nil {
+			return fmt.Errorf("valkeystore: complete response: %w", err)
+		}
+		switch {
+		case res == 1:
+			return nil
+		case res == scriptNeedsIndex && !indexReady:
+			if err := extendStored(ctx, b.client, recKey); err != nil {
+				return fmt.Errorf("valkeystore: complete response: %w", err)
+			}
+			indexReady = true
+		default:
+			return store.ErrNotFound
+		}
 	}
-	if res != 1 {
-		return store.ErrNotFound
-	}
-	return nil
 }
 
 // ReadResponse returns the envelope, mints one download grant per declared
@@ -515,8 +558,8 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 	for _, g := range grantKeys {
 		args = append(args, g.hash, g.file)
 	}
-	// The stored-bytes keys are always the last two (§9).
-	keys = append(keys, storedCounterKey, storedIndexKey)
+	// The account (§9) moves in its own call after this script, which only
+	// reports the entry to give back.
 
 	msg, err := readResponseGrantsScript.Exec(ctx, b.client, keys, args).ToMessage()
 	if err != nil {
@@ -533,7 +576,14 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 	if err != nil {
 		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
 	}
-	if len(strs) == 0 || strs[0] == "" {
+	if len(strs) < 2 {
+		return store.ResponseRead{}, store.ErrNotFound
+	}
+	// The record is gone: its bytes go back to the account (§9). A release
+	// that fails leaves them counted until their deadline; the view is spent
+	// and served either way.
+	_ = releaseStored(ctx, b.client, strs[1])
+	if strs[0] == "" {
 		return store.ResponseRead{}, store.ErrNotFound
 	}
 	envelope, err := base64.RawURLEncoding.DecodeString(strs[0])

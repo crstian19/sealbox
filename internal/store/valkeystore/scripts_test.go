@@ -1,8 +1,11 @@
 package valkeystore
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/crstian19/sealbox/internal/store"
 )
 
 // TestScriptNoLuaKeyBuilding verifies that no Lua script constructs key
@@ -46,22 +49,32 @@ func TestScriptNoLuaKeyBuilding(t *testing.T) {
 }
 
 // TestScriptKeyCountBurn verifies that burnScript receives exactly one key
-// per grant member plus the four fixed keys and the two stored-bytes keys.
-// This is the protocol the Go side must follow.
+// per grant member plus the four fixed keys. This is the protocol the Go side
+// must follow.
 func TestScriptKeyCountBurn(t *testing.T) {
-	// The script checks #members == #KEYS - 6: four fixed keys, the grant keys
-	// and the trailing stored-bytes counter and index.
-	// With 0 grants: KEYS = [rec, rcpt, tomb, gidx, cnt, idx] → #KEYS = 6,
+	// The script checks #members == #KEYS - 4: record, receipt, tombstone and
+	// grant index, then the grant keys.
+	// With 0 grants: KEYS = [rec, rcpt, tomb, gidx] → #KEYS = 4,
 	// #members = 0. OK.
-	// With 1 grant:  KEYS = [rec, rcpt, tomb, gidx, gk, cnt, idx] → #KEYS = 7,
+	// With 1 grant:  KEYS = [rec, rcpt, tomb, gidx, gk] → #KEYS = 5,
 	// #members = 1. OK.
 	// The script returns -1 on mismatch so the Go side can retry.
 	src := burnScriptSrc
-	if !strings.Contains(src, "#members ~= #KEYS - 6") {
+	if !strings.Contains(src, "#members ~= #KEYS - 4") {
 		t.Fatal("burnScript missing index mismatch check")
 	}
 	if !strings.Contains(src, "SISMEMBER") {
 		t.Fatal("burnScript missing SISMEMBER verification")
+	}
+}
+
+// TestScriptKeyCountRead verifies the grant-index protocol of readScript: of
+// the keys it receives, the record, the receipt, the tombstone, the grant
+// index, the fresh envelope grant and one fresh file grant per file are fixed,
+// and every further key is an outstanding grant listed by the index.
+func TestScriptKeyCountRead(t *testing.T) {
+	if !strings.Contains(readScriptSrc, "#members ~= (#KEYS - 5 - fileCount)") {
+		t.Fatal("readScript missing grant index mismatch check")
 	}
 }
 
@@ -104,4 +117,161 @@ func TestScriptSingleLapsePrelude(t *testing.T) {
 			t.Fatalf("script %q has %d lapse preludes, want 1", name, got)
 		}
 	}
+}
+
+// accountScripts are the scripts of the stored-bytes account (§9): the only
+// ones that may touch sb:{stored}:*.
+var accountScripts = map[string]bool{
+	"reserveStored": true,
+	"releaseStored": true,
+	"rescoreStored": true,
+	"reclaimStored": true,
+}
+
+// TestScriptOneSlot pins that no script spans a record and the stored-bytes
+// account: a record lives under sb:{<id>} and the account under sb:{stored},
+// so a script that touched both would be rejected by a multi-node cluster
+// (§6.1). It reads the bodies that actually run, so a script cannot be
+// composed with the account helpers and stay under the radar.
+func TestScriptOneSlot(t *testing.T) {
+	// Every script the store registers must be classified below; a new one
+	// fails here until someone decides which slot it belongs to.
+	const wantRegistered = 20
+	if got := len(scriptSources); got != wantRegistered {
+		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
+	}
+
+	for name, src := range scriptSources {
+		touchesAccount := strings.Contains(src, "storedCnt") || strings.Contains(src, "storedIdx")
+		switch {
+		case accountScripts[name] && !touchesAccount:
+			t.Fatalf("account script %q does not take the counter and the index", name)
+		case !accountScripts[name] && touchesAccount:
+			t.Fatalf("record script %q touches the stored-bytes account; a cluster would reject it", name)
+		}
+		if !accountScripts[name] {
+			continue
+		}
+		// The account scripts read only their two keys, both under the same
+		// hash tag.
+		if !strings.Contains(src, "local storedCnt = KEYS[1]") ||
+			!strings.Contains(src, "local storedIdx = KEYS[2]") {
+			t.Fatalf("account script %q does not take the counter and the index as its two keys", name)
+		}
+		for _, bad := range []string{"KEYS[3]", "KEYS[4]"} {
+			if strings.Contains(src, bad) {
+				t.Fatalf("account script %q reads %s; it must touch only %s and %s", name, bad, storedCounterKey, storedIndexKey)
+			}
+		}
+	}
+}
+
+// TestScriptKeysShareOneSlot checks the keys every script is called with: all
+// of them must land in one cluster slot, which for Valkey means the same
+// `{...}` hash tag (§6.1). The key lists below mirror the call sites; the
+// source check above catches a script that grows a key from the other tag.
+func TestScriptKeysShareOneSlot(t *testing.T) {
+	id := store.ID(bytes.Repeat([]byte{0x5A}, store.IDSize))
+	other := store.ID(bytes.Repeat([]byte{0x6B}, store.IDSize))
+	grantHash := strings.Repeat("ab", 32)
+	members := []string{"e:" + grantHash, "g:" + grantHash}
+
+	// readKeys is the key list of a secret read: the record, the receipt, the
+	// tombstone, the grant index, the fresh envelope grant, one fresh file
+	// grant per file and every outstanding grant key.
+	readKeys := make([]string, 0, 8)
+	readKeys = append(readKeys,
+		recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id),
+		envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash),
+		envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash),
+	)
+
+	// requestFileGrantKeys is the key list of a response read: the record,
+	// the tombstone, the grant index, one fresh grant per file and every
+	// outstanding grant key.
+	readResponseKeys := make([]string, 0, 5)
+	readResponseKeys = append(readResponseKeys, requestKey(id), requestTombstoneKey(id), requestGrantIndexKey(id))
+	for range 2 {
+		readResponseKeys = append(readResponseKeys, requestFileGrantKey(id, grantHash))
+	}
+
+	cases := []struct {
+		name string
+		keys []string
+	}{
+		{"reserve", []string{recordKey(id)}},
+		{"complete", []string{recordKey(id), receiptKey(id)}},
+		{"markUploaded", []string{recordKey(id), receiptKey(id)}},
+		{"read", readKeys}, {"burn", []string{recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id),
+			envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash)}},
+		{"envelopeGrant", []string{envelopeGrantKey(id, grantHash)}},
+		{"fileGrant", []string{fileGrantKey(id, grantHash)}},
+		{"status", []string{recordKey(id), receiptKey(id)}},
+		{"reserveRequest", []string{requestKey(id)}},
+		{"completeRequest", []string{requestKey(id)}},
+		{"requestKey", []string{requestKey(id), requestLapsedKey(id)}},
+		{"respond", []string{requestKey(id), requestLapsedKey(id)}},
+		{"reserveResponse", []string{requestKey(id), requestLapsedKey(id)}},
+		{"completeResponse", []string{requestKey(id)}},
+		{"markResponseUploaded", []string{requestKey(id)}},
+		{"readResponse", readResponseKeys},
+		{"requestFileGrant", []string{requestFileGrantKey(id, grantHash)}},
+		{"reserveStored", storedKeys()},
+		{"releaseStored", storedKeys()},
+		{"rescoreStored", storedKeys()},
+		{"reclaimStored", storedKeys()},
+	}
+
+	// The members the grant index carries must also be keys of the record's
+	// slot, which the cases above already cover through both grant builders.
+	if len(members) != 2 {
+		t.Fatalf("fixture: %d grant kinds, want 2", len(members))
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if len(tc.keys) == 0 {
+				t.Fatal("no keys")
+			}
+			want := testHashTag(t, tc.keys[0])
+			for _, k := range tc.keys {
+				if got := testHashTag(t, k); got != want {
+					t.Fatalf("key %q is in the {%s} slot, but the first key %q is in {%s}: one script cannot touch both",
+						k, got, tc.keys[0], want)
+				}
+			}
+		})
+	}
+
+	// Two records never share a slot, so a script never spans two secrets.
+	if testHashTag(t, recordKey(id)) == testHashTag(t, recordKey(other)) {
+		t.Fatal("two records landed in one slot")
+	}
+	// The account has a slot of its own, never one of a record.
+	if testHashTag(t, storedCounterKey) == testHashTag(t, recordKey(id)) ||
+		testHashTag(t, storedCounterKey) == testHashTag(t, requestKey(id)) {
+		t.Fatal("the stored-bytes account shares a slot with a record")
+	}
+}
+
+// testHashTag returns the cluster hash tag of a key: the text between the
+// first `{` and the next `}`, which is what Valkey hashes to choose the slot.
+// A key without a tag is hashed whole, so its tag is the key itself.
+func testHashTag(t *testing.T, key string) string {
+	t.Helper()
+	open := strings.IndexByte(key, '{')
+	if open < 0 {
+		return key
+	}
+	end := strings.IndexByte(key[open:], '}')
+	if end < 0 {
+		return key
+	}
+	tag := key[open+1 : open+end]
+	if tag == "" {
+		// An empty tag makes Valkey hash the whole key, so two keys with the
+		// same "tag" would land in different slots.
+		t.Fatalf("key %q has an empty hash tag", key)
+	}
+	return tag
 }

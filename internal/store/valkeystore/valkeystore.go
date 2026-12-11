@@ -58,17 +58,6 @@ func fileGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:g:" + grantHash
 }
 
-// storedCounterKey and storedIndexKey are the global account of declared
-// padded bytes (§9 SEALBOX_MAX_STORED_BYTES): one counter and one sorted set
-// of "<record key>:<declared bytes>" scored by the record's deadline. They do
-// not carry a secret id, so a member never names a secret in a dump. Both use
-// the same hash tag so they share a slot with each other; a record sits in
-// another slot by design, which is why the scripts need one Valkey node.
-const (
-	storedCounterKey = "sb:{stored}:n"
-	storedIndexKey   = "sb:{stored}:x"
-)
-
 func hashHex(h [sha256.Size]byte) string { return hex.EncodeToString(h[:]) }
 
 func hashToken(b []byte) [sha256.Size]byte { return sha256.Sum256(b) }
@@ -193,27 +182,37 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 	}
 	args = append(args, strings.Join(fileOrder, ","))
 
-	// Global account (§9): the script counts the declared bytes and gives
-	// them the pending deadline (or the expiry when that is shorter).
 	var declared uint64
 	for _, f := range r.Files {
 		declared += f.PaddedSize
 	}
-	args = append(args,
-		strconv.FormatUint(b.maxStoredBytes, 10),
-		strconv.FormatUint(declared, 10),
-	)
 
-	keys := []string{recordKey(id), storedCounterKey, storedIndexKey}
-	res, err := reserveScript.Exec(ctx, b.client, keys, args).ToInt64()
+	// Global account (§9): the declared bytes are counted on the account's own
+	// slot before the record exists, so a reservation that does not fit is
+	// refused with nothing written, and a reserve whose record script never
+	// lands gives the bytes back at their deadline (§6.1).
+	recKey := recordKey(id)
+	member := newStoredMember(recKey, declared)
+	args = append(args, strconv.FormatUint(declared, 10), member)
+
+	deadline := now + store.PendingTTL.Milliseconds()
+	if exp := now + r.Expiry.Milliseconds(); exp < deadline {
+		deadline = exp
+	}
+	fits, err := reserveStored(ctx, b.client, member, b.maxStoredBytes, deadline, now)
 	if err != nil {
 		return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)
 	}
-	switch res {
-	case 1:
-	case -2:
+	if !fits {
 		return store.Reserved{}, store.ErrStoredBytesFull
-	default:
+	}
+
+	res, err := reserveScript.Exec(ctx, b.client, []string{recKey}, args).ToInt64()
+	if err != nil || res != 1 {
+		releaseOrphanSecret(ctx, b.client, recKey, member)
+		if err != nil {
+			return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)
+		}
 		return store.Reserved{}, store.ErrNotFound
 	}
 
@@ -250,7 +249,8 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{recordKey(id), receiptKey(id), storedCounterKey, storedIndexKey}
+	recKey := recordKey(id)
+	keys := []string{recKey, receiptKey(id)}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
@@ -258,16 +258,31 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 		hex.EncodeToString(c.ReadHash),
 		kdfJSON(c.KDF),
 		base64.RawURLEncoding.EncodeToString(c.Envelope),
+		"0", // the ready flag: "1" once the account entry has moved
 	}
 
-	res, err := completeScript.Exec(ctx, b.client, keys, args).ToInt64()
-	if err != nil {
-		return fmt.Errorf("valkeystore: complete: %w", err)
+	// A call that makes the record ready grows its life from the pending
+	// window to the expiry. The script answers scriptNeedsIndex the first time,
+	// so the account entry moves to that later deadline before the record does
+	// (§6.1, §9); the second run applies the change.
+	for indexReady := false; ; {
+		args[len(args)-1] = indexReadyArg(indexReady)
+		res, err := completeScript.Exec(ctx, b.client, keys, args).ToInt64()
+		if err != nil {
+			return fmt.Errorf("valkeystore: complete: %w", err)
+		}
+		switch {
+		case res == 1:
+			return nil
+		case res == scriptNeedsIndex && !indexReady:
+			if err := extendStored(ctx, b.client, recKey); err != nil {
+				return fmt.Errorf("valkeystore: complete: %w", err)
+			}
+			indexReady = true
+		default:
+			return store.ErrNotFound
+		}
 	}
-	if res != 1 {
-		return store.ErrNotFound
-	}
-	return nil
 }
 
 // MarkFileUploaded marks one declared file uploaded.
@@ -280,21 +295,35 @@ func (b *Backend) MarkFileUploaded(ctx context.Context, id store.ID, creatorToke
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{recordKey(id), receiptKey(id), storedCounterKey, storedIndexKey}
+	recKey := recordKey(id)
+	keys := []string{recKey, receiptKey(id)}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
 		base64.RawURLEncoding.EncodeToString(fileID),
+		"0", // the ready flag: "1" once the account entry has moved
 	}
 
-	res, err := markUploadedScript.Exec(ctx, b.client, keys, args).ToInt64()
-	if err != nil {
-		return fmt.Errorf("valkeystore: markUploaded: %w", err)
+	// The upload that completes a record grows its life to the expiry, so the
+	// account entry moves first (scriptNeedsIndex, §6.1, §9).
+	for indexReady := false; ; {
+		args[len(args)-1] = indexReadyArg(indexReady)
+		res, err := markUploadedScript.Exec(ctx, b.client, keys, args).ToInt64()
+		if err != nil {
+			return fmt.Errorf("valkeystore: markUploaded: %w", err)
+		}
+		switch {
+		case res == 1:
+			return nil
+		case res == scriptNeedsIndex && !indexReady:
+			if err := extendStored(ctx, b.client, recKey); err != nil {
+				return fmt.Errorf("valkeystore: markUploaded: %w", err)
+			}
+			indexReady = true
+		default:
+			return store.ErrNotFound
+		}
 	}
-	if res != 1 {
-		return store.ErrNotFound
-	}
-	return nil
 }
 
 // Meta returns the public metadata of a ready secret. Single-key read: no script.
@@ -470,8 +499,8 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 				}
 			}
 		}
-		// The stored-bytes keys are always the last two (§9).
-		keys = append(keys, storedCounterKey, storedIndexKey)
+		// The account (§9) moves in its own call after this script, which only
+		// reports what to give back.
 
 		args := []string{
 			strconv.FormatInt(now, 10),
@@ -509,7 +538,8 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 		break
 	}
 
-	// Lua returns {} for ErrNotFound or {envB64, srvB64, viewsLeft, grantExpiryMs, fileOrder}
+	// Lua returns {} for ErrNotFound or
+	// {envB64, srvB64, viewsLeft, grantExpiryMs, fileOrder, freedMember}
 	if len(res) == 0 {
 		return store.ReadResult{}, store.ErrNotFound
 	}
@@ -518,7 +548,14 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	if err != nil {
 		return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 	}
-	if len(strs) < 4 {
+	if len(strs) < 6 {
+		return store.ReadResult{}, store.ErrNotFound
+	}
+	// The last slot is the account entry the record held when it died (§9). A
+	// release that fails leaves the bytes counted until their deadline; the
+	// read already happened and is served either way.
+	_ = releaseStored(ctx, b.client, strs[5])
+	if strs[0] == "" {
 		return store.ReadResult{}, store.ErrNotFound
 	}
 
@@ -666,22 +703,29 @@ func (b *Backend) Burn(ctx context.Context, id store.ID, token []byte) error {
 				}
 			}
 		}
-		// The stored-bytes keys are always the last two (§9).
-		keys = append(keys, storedCounterKey, storedIndexKey)
+		// The account (§9) moves in its own call after this script, which only
+		// reports the entry to give back.
 
 		args := []string{
 			strconv.FormatInt(now, 10),
 			tokenHash,
 		}
 
-		res, err := burnScript.Exec(ctx, b.client, keys, args).ToInt64()
+		arr, err := burnScript.Exec(ctx, b.client, keys, args).AsStrSlice()
 		if err != nil {
 			return fmt.Errorf("valkeystore: burn: %w", err)
 		}
-		switch res {
-		case 1:
+		if len(arr) < 2 {
+			return store.ErrNotFound
+		}
+		// A burn of a record that is already dead still gives its bytes back
+		// if the account has not reclaimed them (§9). A failed release leaves
+		// them counted until their deadline.
+		_ = releaseStored(ctx, b.client, arr[1])
+		switch arr[0] {
+		case "1":
 			return nil
-		case -1:
+		case "-1":
 			// Index changed between SMEMBERS and script: retry.
 			continue
 		default:
@@ -792,31 +836,6 @@ func (b *Backend) DeclaredFilePaddedSize(ctx context.Context, id store.ID, creat
 		return 0, store.ErrNotFound
 	}
 	return n, nil
-}
-
-// maxReclaimBatches bounds one reclaim: the script frees at most 500 entries
-// per call, so a sweep frees at most 250 000 records' bytes before it returns
-// and the next sweep continues. Each call stays short, so a large expiry burst
-// never blocks the server inside one script.
-const maxReclaimBatches = 500
-
-// reclaimStoredBytes runs the reclaim script until it finds nothing due.
-func reclaimStoredBytes(ctx context.Context, client valkey.Client, clock store.Clock) error {
-	keys := []string{storedCounterKey, storedIndexKey}
-	args := []string{strconv.FormatInt(nowMs(clock), 10)}
-	for range maxReclaimBatches {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, err := reclaimStoredScript.Exec(ctx, client, keys, args).ToInt64()
-		if err != nil {
-			return fmt.Errorf("valkeystore: reclaim stored bytes: %w", err)
-		}
-		if n == 0 {
-			return nil
-		}
-	}
-	return nil
 }
 
 // ReclaimExpired frees the bytes of records whose deadline passed while no

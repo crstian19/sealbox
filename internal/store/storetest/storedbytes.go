@@ -199,6 +199,39 @@ func RunStoredBytes(t *testing.T, newStores NewStores) {
 		}
 	})
 
+	t.Run("a refused response reservation gives back only its own bytes", func(t *testing.T) {
+		st, reqs, _ := setup(t, 2)
+		first := openRequest(t, reqs)
+		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
+		upload := reserveResponse(t, reqs, first, files)
+		// The second sender loses the race: the request is responding. The
+		// account counts the loser's bytes before the record refuses it, so
+		// the refusal has to give them back, and only them (§9).
+		if _, err := reserveResponseWith(reqs, first, unit); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("second reservation while responding: %v, want ErrNotFound", err)
+		}
+		res, err := reserveSecret(st, unit, 24*time.Hour)
+		if err != nil {
+			t.Fatalf("reserve after the refusal: %v, the refused reservation leaked its bytes", err)
+		}
+		// The live reservation still holds its bytes: the cap is full again.
+		if _, err := reserveSecret(st, unit, 24*time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("second reserve: %v, the refusal freed the bytes of the live reservation", err)
+		}
+		// Freeing both records leaves the account empty, which it can only be
+		// if each reservation owned its own entry.
+		completeFileResponse(t, reqs, first, files, upload, []byte{0x01, 0x02})
+		if _, err := reqs.ReadResponse(t.Context(), first.id, first.readToken); err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		if err := st.Burn(t.Context(), res.ID, res.ManageToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+		if _, err := reserveSecret(st, 2*unit, 24*time.Hour); err != nil {
+			t.Fatalf("reserve of the whole cap: %v, the account still holds bytes of a dead record", err)
+		}
+	})
+
 	t.Run("reading a response gives the bytes back", func(t *testing.T) {
 		st, reqs, _ := setup(t, 1)
 		rec := openRequest(t, reqs)

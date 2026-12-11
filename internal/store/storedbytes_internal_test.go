@@ -106,4 +106,45 @@ func TestStoredBytes(t *testing.T) {
 			t.Fatalf("total = %d, want 100", got)
 		}
 	})
+
+	t.Run("a rescore after the bytes were given back counts nothing again", func(t *testing.T) {
+		// The Valkey script moves the expiry entry with ZADD XX, so an entry
+		// the reclaim already freed is never re-created. The account must
+		// behave the same way: a later rescore of a dead record leaves the
+		// count alone, so the counter can never go below the live records nor
+		// below zero.
+		b := NewStoredBytes(100)
+		if !b.take("a", 100, start.Add(15*time.Minute), start) {
+			t.Fatal("take refused")
+		}
+		b.reclaim(start.Add(16 * time.Minute))
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0 after the reclaim", got)
+		}
+		b.rescore("a", start.Add(24*time.Hour))
+		b.reclaim(start.Add(25 * time.Hour))
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0: a rescore of a reclaimed record counted its bytes again", got)
+		}
+		if !b.take("b", 100, start.Add(48*time.Hour), start.Add(26*time.Hour)) {
+			t.Fatal("the whole cap is free: the phantom entry still held bytes")
+		}
+	})
+
+	t.Run("a reserve whose record never landed is freed at its deadline", func(t *testing.T) {
+		// The reserve counts the bytes before the record exists. A crash in
+		// between leaves the entry alone, and the deadline gives the bytes
+		// back with no record to burn.
+		b := NewStoredBytes(100)
+		if !b.take("never-written", 100, start.Add(15*time.Minute), start) {
+			t.Fatal("take refused")
+		}
+		if got := b.total(); got != 100 {
+			t.Fatalf("total = %d, want the 100 the crash left behind", got)
+		}
+		b.reclaim(start.Add(15 * time.Minute))
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0 after the deadline", got)
+		}
+	})
 }
