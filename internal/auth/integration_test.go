@@ -627,7 +627,7 @@ func TestGitHubUserStatusErrorDenies(t *testing.T) {
 			key := make([]byte, 32)
 			rand.Read(key)
 			store := NewMemStore(12*time.Hour, 0, time.Now)
-			h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+			h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
 
 			rec := runGitHubFlow(t, h)
 			if rec.Code != http.StatusForbidden {
