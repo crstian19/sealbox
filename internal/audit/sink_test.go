@@ -42,7 +42,6 @@ func decodeLines(t *testing.T, out string) []map[string]any {
 
 // TestSinkJSONShape pins the wire shape of an audit line (spec §10).
 func TestSinkJSONShape(t *testing.T) {
-	yes := true
 	tests := []struct {
 		name        string
 		event       Event
@@ -63,7 +62,6 @@ func TestSinkJSONShape(t *testing.T) {
 			Settings: &Settings{
 				Views:         2,
 				ExpirySeconds: 3600,
-				HasPassword:   &yes,
 				Files:         3,
 				PaddedBytes:   4096,
 			},
@@ -72,12 +70,11 @@ func TestSinkJSONShape(t *testing.T) {
 		wantSetting: map[string]any{
 			"views":          float64(2),
 			"expiry_seconds": float64(3600),
-			"has_password":   true,
 			"files":          float64(3),
 			"padded_bytes":   float64(4096),
 		},
 	}, {
-		name: "an unknown password is omitted, not guessed",
+		name: "zero counts still serialize every field",
 		event: Event{
 			Name:     EventSecretCreated,
 			Outcome:  OutcomeSuccess,
