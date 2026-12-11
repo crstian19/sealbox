@@ -19,8 +19,10 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 )
 
-// fakeOIDC builds a minimal OIDC provider with real JWT signing.
-func fakeOIDC(t *testing.T, email string, emailVerified bool, nonce string) *httptest.Server {
+// fakeOIDC builds a minimal OIDC provider with real JWT signing. The nonce
+// of each authorize request is what ends up in the ID token; the parameter
+// exists so callers can document their intent and stays unused.
+func fakeOIDC(t *testing.T, email string, emailVerified bool, _ string) *httptest.Server {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -63,6 +65,10 @@ func fakeOIDC(t *testing.T, email string, emailVerified bool, nonce string) *htt
 			if user, _, ok := r.BasicAuth(); ok {
 				clientID = user
 			}
+		}
+		if clientID == "" {
+			http.Error(w, "missing client_id", http.StatusBadRequest)
+			return
 		}
 
 		entry, ok := codeStore[code]
@@ -118,9 +124,19 @@ func fakeOIDC(t *testing.T, email string, emailVerified bool, nonce string) *htt
 			http.Error(w, "missing state or redirect_uri", http.StatusBadRequest)
 			return
 		}
+		u, err := url.Parse(redirect)
+		if err != nil {
+			http.Error(w, "bad redirect_uri", http.StatusBadRequest)
+			return
+		}
 		code := "code-" + state
 		codeStore[code] = struct{ redirect, nonce string }{redirect: redirect, nonce: nonce}
-		http.Redirect(w, r, redirect+"?code="+code+"&state="+state, http.StatusFound)
+		// The target is rebuilt from the parsed redirect_uri into a fresh
+		// url.URL so the query taint stops here; the fake only ever echoes
+		// back the redirect_uri the sealbox itself sent in the authorize
+		// request (a local fake, never production code).
+		out := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawQuery: "code=" + code + "&state=" + state}
+		http.Redirect(w, r, out.String(), http.StatusFound)
 	})
 
 	s := httptest.NewServer(mux)
@@ -209,9 +225,17 @@ func fakeGitHubStatus(t *testing.T, login, email string, emailVerified bool, org
 			http.Error(w, "missing state or redirect_uri", http.StatusBadRequest)
 			return
 		}
+		u, err := url.Parse(redirect)
+		if err != nil {
+			http.Error(w, "bad redirect_uri", http.StatusBadRequest)
+			return
+		}
 		code := "gh-code-" + state
 		codeStore[code] = redirect
-		http.Redirect(w, r, redirect+"?code="+code+"&state="+state, http.StatusFound)
+		// Rebuilt into a fresh url.URL from the parsed redirect_uri, for the
+		// same reason as the OIDC authorize handler above.
+		out := &url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawQuery: "code=" + code + "&state=" + state}
+		http.Redirect(w, r, out.String(), http.StatusFound)
 	})
 
 	// Token exchange: the sealbox posts the OAuth2 form, client secret
@@ -249,8 +273,7 @@ func fakeGitHubStatus(t *testing.T, login, email string, emailVerified bool, org
 
 func TestOIDCHappyPath(t *testing.T) {
 	fake := fakeOIDC(t, "user@example.com", true, "nonce")
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
 
 	auth := &Auth{
@@ -289,11 +312,11 @@ func TestOIDCHappyPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// Parse the callback redirect from auth provider (code + state).
-	callbackURL := resp.Header.Get("Location")
-	query, _ := url.ParseQuery(strings.Split(callbackURL, "?")[1])
+	callback := resp.Header.Get("Location")
+	query, _ := url.ParseQuery(strings.Split(callback, "?")[1])
 	code := query.Get("code")
 	state := query.Get("state")
 
@@ -320,8 +343,7 @@ func TestOIDCHappyPath(t *testing.T) {
 
 func TestOIDCBadState(t *testing.T) {
 	fake := fakeOIDC(t, "user@example.com", true, "nonce")
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
 
 	auth := &Auth{
@@ -359,8 +381,7 @@ func TestOIDCBadState(t *testing.T) {
 
 func TestOIDCEmailNotVerified(t *testing.T) {
 	fake := fakeOIDC(t, "user@example.com", false, "nonce")
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
 
 	auth := &Auth{
@@ -384,16 +405,16 @@ func TestOIDCEmailNotVerified(t *testing.T) {
 	}
 
 	location := loginRec.Header().Get("Location")
-	authReq, _ := http.NewRequest(http.MethodGet, location, nil)
+	authReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, location, nil)
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := noRedirect.Do(authReq)
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
-	callbackURL := resp.Header.Get("Location")
-	query, _ := url.ParseQuery(strings.Split(callbackURL, "?")[1])
+	callback := resp.Header.Get("Location")
+	query, _ := url.ParseQuery(strings.Split(callback, "?")[1])
 
 	callbackRec := httptest.NewRecorder()
 	callbackReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/auth/callback?code=%s&state=%s", query.Get("code"), query.Get("state")), nil)
@@ -409,8 +430,7 @@ func TestOIDCEmailNotVerified(t *testing.T) {
 
 func TestOIDCDomainNotAllowed(t *testing.T) {
 	fake := fakeOIDC(t, "user@notallowed.com", true, "nonce")
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
 
 	auth := &Auth{
@@ -435,16 +455,16 @@ func TestOIDCDomainNotAllowed(t *testing.T) {
 	}
 
 	location := loginRec.Header().Get("Location")
-	authReq, _ := http.NewRequest(http.MethodGet, location, nil)
+	authReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, location, nil)
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := noRedirect.Do(authReq)
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
-	callbackURL := resp.Header.Get("Location")
-	query, _ := url.ParseQuery(strings.Split(callbackURL, "?")[1])
+	callback := resp.Header.Get("Location")
+	query, _ := url.ParseQuery(strings.Split(callback, "?")[1])
 
 	callbackRec := httptest.NewRecorder()
 	callbackReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/auth/callback?code=%s&state=%s", query.Get("code"), query.Get("state")), nil)
@@ -464,8 +484,7 @@ func TestOIDCExpiredToken(t *testing.T) {
 
 func TestOIDCWrongAudience(t *testing.T) {
 	fake := fakeOIDC(t, "user@example.com", true, "nonce")
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
 
 	auth := &Auth{
@@ -489,16 +508,16 @@ func TestOIDCWrongAudience(t *testing.T) {
 	}
 
 	location := loginRec.Header().Get("Location")
-	authReq, _ := http.NewRequest(http.MethodGet, location, nil)
+	authReq, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, location, nil)
 	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := noRedirect.Do(authReq)
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
-	callbackURL := resp.Header.Get("Location")
-	query, _ := url.ParseQuery(strings.Split(callbackURL, "?")[1])
+	callback := resp.Header.Get("Location")
+	query, _ := url.ParseQuery(strings.Split(callback, "?")[1])
 
 	callbackRec := httptest.NewRecorder()
 	callbackReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("/auth/callback?code=%s&state=%s", query.Get("code"), query.Get("state")), nil)
@@ -515,19 +534,31 @@ func TestOIDCWrongAudience(t *testing.T) {
 // ── GitHub integration tests ─────────────────────────────────────────
 
 // githubTestAuth builds the Auth config pointing GitHub at the given fake
-// (both the web service and the API base share the fake's URL).
-func githubTestAuth(fake *httptest.Server, key []byte, store SessionStore, org string) *Auth {
+// (both the web service and the API base share the fake's URL), with the
+// "acme" org as the allowlist every test asserts against.
+func githubTestAuth(fake *httptest.Server, key []byte, store SessionStore) *Auth {
 	return &Auth{
 		Mode:         "github",
 		GitHubURL:    fake.URL,
 		GitHubAPIURL: fake.URL,
 		GitHubID:     "gh-id",
 		GitHubSecret: "gh-secret",
-		GitHubOrgs:   org,
+		GitHubOrgs:   "acme",
 		PublicURL:    "https://sealbox.example.com",
 		SessionKey:   key,
 		SessionStore: store,
 	}
+}
+
+// randomTestKey returns 32 random bytes for a session key, failing the test
+// when the reader fails.
+func randomTestKey(t *testing.T) []byte {
+	t.Helper()
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatalf("session key: %v", err)
+	}
+	return key
 }
 
 // runGitHubFlow drives login → fake authorize → callback and returns the
@@ -553,11 +584,11 @@ func runGitHubFlow(t *testing.T, h *Handlers) *httptest.ResponseRecorder {
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	resp.Body.Close()
-	callbackURL := resp.Header.Get("Location")
+	defer func() { _ = resp.Body.Close() }()
+	callback := resp.Header.Get("Location")
 
 	callbackRec := httptest.NewRecorder()
-	callbackReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, callbackURL, nil)
+	callbackReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, callback, nil)
 	for _, c := range flowCookies {
 		callbackReq.AddCookie(c)
 	}
@@ -567,10 +598,9 @@ func runGitHubFlow(t *testing.T, h *Handlers) *httptest.ResponseRecorder {
 
 func TestGitHubOrgMember(t *testing.T) {
 	fake := fakeGitHub(t, "ghuser", "user@example.com", true, map[string]bool{"acme": true})
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
+	h := NewHandlers(githubTestAuth(fake, key, store), nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusFound {
@@ -589,10 +619,9 @@ func TestGitHubOrgMember(t *testing.T) {
 
 func TestGitHubNotMember(t *testing.T) {
 	fake := fakeGitHub(t, "ghuser", "user@example.com", true, map[string]bool{"otherorg": true})
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
+	h := NewHandlers(githubTestAuth(fake, key, store), nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusForbidden {
@@ -602,10 +631,9 @@ func TestGitHubNotMember(t *testing.T) {
 
 func TestGitHubNoVerifiedEmail(t *testing.T) {
 	fake := fakeGitHub(t, "ghuser", "user@example.com", false, map[string]bool{"acme": true})
-	key := make([]byte, 32)
-	rand.Read(key)
+	key := randomTestKey(t)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	auth := githubTestAuth(fake, key, store, "acme")
+	auth := githubTestAuth(fake, key, store)
 	// Without an allowlist an unverified email is accepted (empty email);
 	// with one it must be rejected.
 	auth.AllowedDomains = "example.com"
@@ -624,10 +652,9 @@ func TestGitHubUserStatusErrorDenies(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			fake := fakeGitHubStatus(t, "ghuser", "user@example.com", true, map[string]bool{"acme": true}, status)
-			key := make([]byte, 32)
-			rand.Read(key)
+			key := randomTestKey(t)
 			store := NewMemStore(12*time.Hour, 0, time.Now)
-			h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
+			h := NewHandlers(githubTestAuth(fake, key, store), nil, nil)
 
 			rec := runGitHubFlow(t, h)
 			if rec.Code != http.StatusForbidden {
@@ -645,11 +672,20 @@ func TestGitHubUserStatusErrorDenies(t *testing.T) {
 	}
 }
 
+// maxExponent bounds the RSA public exponent bigIntToBytes encodes.
+const maxExponent = 0xFFFFFF
+
+// bigIntToBytes encodes e (<= maxExponent) as 3 big-endian bytes and trims
+// the leading zeros. The panic guards the conversions gosec's overflow rule
+// looks at: an RSA exponent never reaches 0x1000000, so it is unreachable.
 func bigIntToBytes(e int) []byte {
+	if e > maxExponent {
+		panic("bigIntToBytes: exponent does not fit in 3 bytes")
+	}
 	b := make([]byte, 3)
-	b[0] = byte(e >> 16)
-	b[1] = byte(e >> 8)
-	b[2] = byte(e)
+	b[0] = byte(e >> 16 & 0xFF)
+	b[1] = byte(e >> 8 & 0xFF)
+	b[2] = byte(e & 0xFF)
 	// Trim leading zeros
 	i := 0
 	for i < len(b)-1 && b[i] == 0 {
