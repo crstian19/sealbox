@@ -55,12 +55,25 @@ import (
 type requestBackend struct {
 	client valkey.Client
 	clock  store.Clock
+	// maxStoredBytes caps the instance-wide account of declared padded bytes
+	// (§9 SEALBOX_MAX_STORED_BYTES). 0 turns the cap off.
+	maxStoredBytes uint64
 }
 
-// NewRequests returns a Valkey-backed request store (§4). It shares the
-// client and clock with the secrets backend in production.
+// NewRequests returns a Valkey-backed request store with the stored-bytes cap
+// off (§4). It shares the client and clock with the secrets backend in
+// production.
 func NewRequests(client valkey.Client, clock store.Clock) store.RequestStore {
 	return &requestBackend{client: client, clock: clock}
+}
+
+// NewRequestsWithMaxStoredBytes returns a Valkey-backed request store that
+// refuses a response reservation that would push the instance-wide account of
+// declared padded bytes over limit (§9). A limit of 0 turns the cap off. The
+// counter lives in Valkey, so the secrets backend of the same instance shares
+// it without passing anything between them.
+func NewRequestsWithMaxStoredBytes(client valkey.Client, clock store.Clock, limit uint64) store.RequestStore {
+	return &requestBackend{client: client, clock: clock, maxStoredBytes: limit}
 }
 
 // requestKey is the record key (§6.1): the hash tag {<id>} keeps every key
@@ -172,7 +185,7 @@ func (b *requestBackend) RequestKey(ctx context.Context, id store.ID, respondTok
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id), requestLapsedKey(id)}
+	keys := []string{requestKey(id), requestLapsedKey(id), storedCounterKey, storedIndexKey}
 	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
@@ -216,7 +229,7 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id), requestLapsedKey(id)}
+	keys := []string{requestKey(id), requestLapsedKey(id), storedCounterKey, storedIndexKey}
 	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
@@ -253,7 +266,8 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 
 	now := nowMs(b.clock)
 	order := make([]string, 0, len(files))
-	keys := []string{requestKey(id), requestLapsedKey(id)}
+	var declared uint64
+	keys := []string{requestKey(id), requestLapsedKey(id), storedCounterKey, storedIndexKey}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
@@ -267,16 +281,23 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 		fid := base64.RawURLEncoding.EncodeToString(f.FileID)
 		order = append(order, fid)
 		args = append(args, fid, strconv.FormatUint(f.PaddedSize, 10))
+		declared += f.PaddedSize
 	}
 	args[5] = strings.Join(order, ",")
+	// Global account (§9): the script counts the declared bytes until the
+	// reservation lapses or completes. The lapse arguments stay last.
+	args = append(args, strconv.FormatUint(b.maxStoredBytes, 10), strconv.FormatUint(declared, 10))
 	args = append(args, lapseArgs()...)
 
 	endMs, err := reserveResponseScript.Exec(ctx, b.client, keys, args).ToInt64()
 	if err != nil {
 		return store.ResponseReserved{}, fmt.Errorf("valkeystore: reserve response: %w", err)
 	}
-	if endMs == 0 {
+	switch endMs {
+	case 0:
 		return store.ResponseReserved{}, store.ErrNotFound
+	case -2:
+		return store.ResponseReserved{}, store.ErrStoredBytesFull
 	}
 	return store.ResponseReserved{
 		UploadToken: upload,
@@ -413,7 +434,7 @@ func (b *requestBackend) CompleteResponse(ctx context.Context, id store.ID, uplo
 		return store.ErrInvalidf("envelope is empty")
 	}
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id)}
+	keys := []string{requestKey(id), storedCounterKey, storedIndexKey}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(uploadToken)),
@@ -494,6 +515,8 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 	for _, g := range grantKeys {
 		args = append(args, g.hash, g.file)
 	}
+	// The stored-bytes keys are always the last two (§9).
+	keys = append(keys, storedCounterKey, storedIndexKey)
 
 	msg, err := readResponseGrantsScript.Exec(ctx, b.client, keys, args).ToMessage()
 	if err != nil {
@@ -623,6 +646,14 @@ func (b *requestBackend) AbandonedResponseFile(ctx context.Context, id store.ID,
 	return nowMs(b.clock) >= atoi64(val), nil
 }
 
+// ReclaimExpired frees the bytes of request records whose deadline passed
+// while no operation touched them (store.Reclaimer). The janitor calls it on
+// every sweep; the reservation that checks the cap also reclaims its own due
+// entries first.
+func (b *requestBackend) ReclaimExpired(ctx context.Context) error {
+	return reclaimStoredBytes(ctx, b.client, b.clock)
+}
+
 // liveRequest applies the logical expiry rules of a request record to a
 // state read from Valkey. A pending record only carries the pending window:
 // its request TTL is written when the record becomes open (§4.3), so
@@ -637,5 +668,8 @@ func liveRequest(state string, expiresAt, pendingUntil, now int64) bool {
 	return now < expiresAt
 }
 
-// Compile-time assertion: requestBackend implements store.RequestStore.
-var _ store.RequestStore = (*requestBackend)(nil)
+// Compile-time assertions.
+var (
+	_ store.RequestStore = (*requestBackend)(nil)
+	_ store.Reclaimer    = (*requestBackend)(nil)
+)

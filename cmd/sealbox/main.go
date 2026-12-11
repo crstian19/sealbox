@@ -131,12 +131,20 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 
 	// One store serves the API and the janitor: the janitor deletes every blob
-	// whose secret this store does not know, so they must never differ.
-	var st store.Store = store.NewMemory(realClock{})
-	reqStore := store.NewRequestMemory(realClock{})
+	// whose secret this store does not know, so they must never differ. The
+	// secret and the request backend share the global account of declared
+	// padded bytes (§9 SEALBOX_MAX_STORED_BYTES): one key in Valkey, one ledger
+	// passed to both in memory.
+	maxStoredBytes := uint64(cfg.MaxStoredBytes) //nolint:gosec // loadStoreLimits keeps it non-negative
+	var st store.Store
+	var reqStore store.RequestStore
 	if vkClient != nil {
-		st = valkeystore.New(vkClient, realClock{})
-		reqStore = valkeystore.NewRequests(vkClient, realClock{})
+		st = valkeystore.NewWithMaxStoredBytes(vkClient, realClock{}, maxStoredBytes)
+		reqStore = valkeystore.NewRequestsWithMaxStoredBytes(vkClient, realClock{}, maxStoredBytes)
+	} else {
+		stored := store.NewStoredBytes(maxStoredBytes)
+		st = store.NewMemoryWithStoredBytes(realClock{}, stored)
+		reqStore = store.NewRequestMemoryWithStoredBytes(realClock{}, stored)
 	}
 
 	// Request limits (§9). The counters live where the store lives: with a

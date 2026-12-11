@@ -15,7 +15,10 @@ import (
 // concurrent senders cannot both win and two readers cannot both spend the
 // single view (§4.3).
 type reqMemStore struct {
-	clock      Clock
+	clock Clock
+	// stored is the instance-wide account of declared padded bytes (§9
+	// SEALBOX_MAX_STORED_BYTES), shared with the secret store.
+	stored     *StoredBytes
 	mu         sync.Mutex
 	reqs       map[string]*memRequest
 	tombstones map[string]time.Time
@@ -38,6 +41,9 @@ type memRequest struct {
 	expiresAt     time.Time
 	respondingEnd time.Time
 	files         []memFile
+	// declared is the total declared padded size the response reservation
+	// holds (§9), 0 when it holds none.
+	declared uint64
 	// lapsed holds the file ids of response reservations that ended without
 	// completing, mapped to the moment their blob becomes collectable
 	// (§6.2). lapseHoldUntil mirrors the physical TTL of the Valkey lapsed
@@ -59,8 +65,17 @@ type reqMemGrant struct {
 // NewRequestMemory returns an in-memory RequestStore. It is safe for
 // concurrent use; every state change is atomic (§4.3).
 func NewRequestMemory(clock Clock) RequestStore {
+	return NewRequestMemoryWithStoredBytes(clock, NewStoredBytes(0))
+}
+
+// NewRequestMemoryWithStoredBytes returns an in-memory RequestStore whose
+// declared padded bytes are accounted in bytes (§9 SEALBOX_MAX_STORED_BYTES).
+// The secret store of the same instance takes the same account, so one cap
+// bounds both flows.
+func NewRequestMemoryWithStoredBytes(clock Clock, bytes *StoredBytes) RequestStore {
 	return &reqMemStore{
 		clock:      clock,
+		stored:     bytes,
 		reqs:       make(map[string]*memRequest),
 		tombstones: make(map[string]time.Time),
 		grants:     make(map[[sha256.Size]byte]*reqMemGrant),
@@ -221,9 +236,18 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 		end = rec.expiresAt
 	}
 	declared := make([]memFile, len(files))
+	var total uint64
 	for i, f := range files {
 		declared[i] = memFile{fileID: bytes.Clone(f.FileID), paddedSize: f.PaddedSize}
+		total += f.PaddedSize
 	}
+	// The declared bytes are held until the reservation lapses or completes,
+	// then until the response dies (§9). A refused reservation changes
+	// nothing: the request stays open.
+	if !s.stored.take(requestStoredKey(rec.id), total, end, now) {
+		return ResponseReserved{}, ErrStoredBytesFull
+	}
+	rec.declared = total
 	rec.state = RequestStateResponding
 	rec.uploadHash = sha256.Sum256(upload)
 	rec.hasUpload = true
@@ -352,6 +376,9 @@ func (s *reqMemStore) CompleteResponse(ctx context.Context, id ID, uploadToken [
 	}
 	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
+	// The response now lives until the request expiry, which is later than
+	// the reservation window, so the global account moves its deadline (§9).
+	s.stored.rescore(requestStoredKey(rec.id), rec.expiresAt)
 	// The upload token dies with the reservation: only its hash remains and
 	// the answered state rejects it everywhere (§4.3).
 	rec.hasUpload = false
@@ -403,6 +430,7 @@ func (s *reqMemStore) ReadResponse(ctx context.Context, id ID, readToken []byte)
 	}
 
 	env := bytes.Clone(rec.envelope)
+	s.stored.give(requestStoredKey(rec.id))
 	delete(s.reqs, rec.id)
 	if len(rec.files) > 0 {
 		s.tombstones[rec.id] = grantExpiry
@@ -505,6 +533,7 @@ func (s *reqMemStore) live(key string, now time.Time) *memRequest {
 		return nil
 	}
 	if !now.Before(requestDeadline(rec)) {
+		s.stored.give(requestStoredKey(rec.id))
 		delete(s.reqs, key)
 		return nil
 	}
@@ -512,7 +541,9 @@ func (s *reqMemStore) live(key string, now time.Time) *memRequest {
 		// The reservation lapsed without completing: reopen the request so
 		// an abandoned upload cannot lock it until the request TTL (§4.3),
 		// and remember its files so the janitor can collect their blobs
-		// (§6.2).
+		// (§6.2). The declared bytes go back to the global account here,
+		// because the record no longer holds them (§9).
+		s.stored.give(requestStoredKey(rec.id))
 		rec.lapse(now)
 	}
 	if !rec.lapseHoldUntil.IsZero() && !now.Before(rec.lapseHoldUntil) {
@@ -534,6 +565,10 @@ func (r *memRequest) lapse(now time.Time) {
 		r.lapsed[lapsedKey(f.fileID)] = collectAt
 	}
 	r.lapseHoldUntil = now.Add(LapseGrace + LapseHold)
+	// The lapsed reservation holds no declared bytes any more; the caller
+	// returned them to the global account. The blobs it left behind are the
+	// janitor's concern (§6.2).
+	r.declared = 0
 	r.state = RequestStateOpen
 	r.files = nil
 	r.hasUpload = false
@@ -557,6 +592,7 @@ func (s *reqMemStore) expireDue(now time.Time) {
 				// Stale entry: the record was completed and now expires later.
 				continue
 			}
+			s.stored.give(requestStoredKey(rec.id))
 			delete(s.reqs, e.key)
 		case expGrant:
 			if g := s.grants[e.hash]; g != nil && !g.expiresAt.After(now) {
@@ -569,6 +605,27 @@ func (s *reqMemStore) expireDue(now time.Time) {
 		}
 	}
 }
+
+// ReclaimExpired frees the bytes of request records whose deadline passed
+// while no operation touched them (store.Reclaimer). The janitor calls it on
+// every sweep; the reservation that checks the cap also reclaims its own due
+// entries first.
+func (s *reqMemStore) ReclaimExpired(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := s.clock.Now()
+	s.mu.Lock()
+	s.expireDue(now)
+	s.mu.Unlock()
+	s.stored.reclaim(now)
+	return nil
+}
+
+// requestStoredKey is the key of a request in the global stored-bytes
+// account. The prefix keeps the two in-memory stores from ever sharing an
+// entry.
+func requestStoredKey(id string) string { return "q:" + id }
 
 // Compile-time assertion: reqMemStore implements RequestStore.
 var _ RequestStore = (*reqMemStore)(nil)

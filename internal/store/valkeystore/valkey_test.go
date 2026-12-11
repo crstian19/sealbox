@@ -196,6 +196,21 @@ func TestValkeyRequestFiles(t *testing.T) {
 	})
 }
 
+// TestValkeyStoredBytes runs the global stored-bytes cap suite against a real
+// Valkey container. Every case starts from an empty database, because the
+// counter keys are global.
+func TestValkeyStoredBytes(t *testing.T) {
+	client, _, _ := newTestValkey(t)
+	storetest.RunStoredBytes(t, func(t *testing.T, clock store.Clock, maxStoredBytes uint64) (store.Store, store.RequestStore) {
+		t.Helper()
+		if err := client.Do(t.Context(), client.B().Flushdb().Build()).Error(); err != nil {
+			t.Fatalf("flushdb: %v", err)
+		}
+		return valkeystore.NewWithMaxStoredBytes(client, clock, maxStoredBytes),
+			valkeystore.NewRequestsWithMaxStoredBytes(client, clock, maxStoredBytes)
+	})
+}
+
 // TestValkeyRequestTTL verifies the request record's physical TTL: the
 // pending window at reserve, the request TTL at complete (not refreshed by a
 // response) and key deletion on read.

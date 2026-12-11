@@ -66,6 +66,31 @@ tests:
           path: data.SEALBOX_MAX_FILES
           value: "3"
 
+  - it: renders the global stored-bytes cap
+    asserts:
+      - equal:
+          path: data.SEALBOX_MAX_STORED_BYTES
+          value: "107374182400"
+  - it: renders the stored-bytes cap when it is set
+    set:
+      config.maxStoredBytes: 4294967296
+    asserts:
+      - equal:
+          path: data.SEALBOX_MAX_STORED_BYTES
+          value: "4294967296"
+  - it: renders the stored-bytes cap off as zero
+    set:
+      config.maxStoredBytes: 0
+    asserts:
+      - equal:
+          path: data.SEALBOX_MAX_STORED_BYTES
+          value: "0"
+  - it: rejects a negative stored-bytes cap
+    set:
+      config.maxStoredBytes: -1
+    asserts:
+      - failedTemplate: {}
+
   - it: leaves the creation allow-list and the exemption list unset by default
     asserts:
       - notExists:

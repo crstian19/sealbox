@@ -366,6 +366,12 @@ func storeError(err error) error {
 	if errors.Is(err, store.ErrFull) {
 		return huma.Error503ServiceUnavailable("Service Unavailable")
 	}
+	// The global stored-bytes cap is a quota, not a fault: it answers the
+	// uniform 429 every other limit answers, with the same body whether or not
+	// an id exists (§9).
+	if errors.Is(err, store.ErrStoredBytesFull) {
+		return rateLimitError(storedBytesRetryAfter)
+	}
 	// Any other error: generic 503, logged once. Only the error's type is
 	// logged: backend messages can quote keys, and keys carry secret ids.
 	slog.Error("store: unexpected failure", "error_type", fmt.Sprintf("%T", err))
@@ -409,6 +415,11 @@ type reserveOutput struct {
 		} `json:"limits"`
 	}
 }
+
+// storedBytesRetryAfter is the Retry-After of a reservation refused by the
+// global stored-bytes cap (§9). The cap frees up when records burn or expire,
+// which this request cannot know, so the answer names a conservative minute.
+const storedBytesRetryAfter = time.Minute
 
 // rateLimitError is the one 429 every limit returns, the same whether or
 // not the secret exists (§9). Retry-After is rounded up, never 0.

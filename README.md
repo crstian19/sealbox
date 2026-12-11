@@ -65,6 +65,13 @@ Kubernetes users set these through the Helm chart values instead of the environm
 | `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://` or `valkeys://`; may carry user, password and database. Required unless `SEALBOX_DEV=true`. Never logged. |
 | `SEALBOX_VALKEY_ALLOW_EVICTION` | `false` | Starts even when Valkey's `maxmemory-policy` may drop a key. Every sealbox key carries a TTL, so any policy but `noeviction` (including every `volatile-*` one) can evict a live secret or the burn marker of a burned one. The startup reads `CONFIG GET maxmemory-policy maxmemory`; a server that blocks `CONFIG` only logs a warning. | Boolean. Leave it `false`: set `maxmemory-policy noeviction` on the Valkey server instead. |
 | `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer, the public URL and footer links, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
+| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the declared padded bytes the store holds across every client, secrets and request responses. A reservation that would pass it answers `429` with `Retry-After`, the same bytes as every other limit, before anything is stored. The bytes come back when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. | `0` (off) to `1125899906842624` (1 PiB). |
+
+`SEALBOX_MAX_STORED_BYTES` is the store's own account, not a limiter counter: the count moves in the
+same Valkey script (or under the same mutex in memory) as the record it belongs to, so two
+reservations cannot both fit into room for one. The account also returns the bytes of records that
+expired with no call in between, and the blob janitor sweeps the same entries on every run. Deleting
+a blob whose record is already gone does not count again.
 
 ### Limits
 

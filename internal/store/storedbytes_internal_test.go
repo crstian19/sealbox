@@ -1,0 +1,109 @@
+package store
+
+// Direct tests of the in-memory stored-bytes account (§9
+// SEALBOX_MAX_STORED_BYTES). The shared conformance suite checks the same
+// rules through both backends; these pin the account's own bookkeeping,
+// including the paths the backend calls make awkward to reach twice.
+
+import (
+	"testing"
+	"time"
+)
+
+func TestStoredBytes(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	t.Run("under, at and over the cap", func(t *testing.T) {
+		b := NewStoredBytes(100)
+		if !b.take("a", 40, start.Add(time.Hour), start) {
+			t.Fatal("under the cap: refused")
+		}
+		if !b.take("b", 60, start.Add(time.Hour), start) {
+			t.Fatal("at the cap: refused")
+		}
+		if b.take("c", 1, start.Add(time.Hour), start) {
+			t.Fatal("over the cap: allowed")
+		}
+		if got := b.total(); got != 100 {
+			t.Fatalf("total = %d, want 100: a refused take counted", got)
+		}
+	})
+
+	t.Run("a cap of 0 turns the account off", func(t *testing.T) {
+		b := NewStoredBytes(0)
+		for i := range 10 {
+			if !b.take(string(rune('a'+i)), 1<<40, start.Add(time.Hour), start) {
+				t.Fatalf("take %d refused with the cap off", i)
+			}
+		}
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0 with the cap off", got)
+		}
+	})
+
+	t.Run("give is idempotent", func(t *testing.T) {
+		b := NewStoredBytes(100)
+		if !b.take("a", 60, start.Add(time.Hour), start) {
+			t.Fatal("take refused")
+		}
+		b.give("a")
+		b.give("a")
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0 after two gives of the same record", got)
+		}
+		if !b.take("b", 100, start.Add(time.Hour), start) {
+			t.Fatal("the whole cap is free after the double give")
+		}
+	})
+
+	t.Run("reclaim frees only the due entries", func(t *testing.T) {
+		b := NewStoredBytes(100)
+		if !b.take("due", 40, start.Add(time.Minute), start) {
+			t.Fatal("take refused")
+		}
+		if !b.take("later", 60, start.Add(time.Hour), start) {
+			t.Fatal("take refused")
+		}
+		b.reclaim(start.Add(2 * time.Minute))
+		if got := b.total(); got != 60 {
+			t.Fatalf("total = %d, want the 60 of the record still alive", got)
+		}
+		b.reclaim(start.Add(2 * time.Hour))
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0 after both deadlines passed", got)
+		}
+	})
+
+	t.Run("rescore moves the deadline without counting again", func(t *testing.T) {
+		b := NewStoredBytes(100)
+		// A pending record dies at the pending window; once ready it lives
+		// until its expiry.
+		if !b.take("a", 40, start.Add(15*time.Minute), start) {
+			t.Fatal("take refused")
+		}
+		b.rescore("a", start.Add(24*time.Hour))
+		b.reclaim(start.Add(time.Hour))
+		if got := b.total(); got != 40 {
+			t.Fatalf("total = %d, want 40: the rescores deadline was not honoured", got)
+		}
+		b.reclaim(start.Add(25 * time.Hour))
+		if got := b.total(); got != 0 {
+			t.Fatalf("total = %d, want 0 after the rescored deadline", got)
+		}
+	})
+
+	t.Run("the next take reclaims a due entry first", func(t *testing.T) {
+		b := NewStoredBytes(100)
+		if !b.take("old", 100, start.Add(time.Minute), start) {
+			t.Fatal("take refused")
+		}
+		// The deadline passed and nobody called reclaim: the take itself must
+		// see the freed bytes.
+		if !b.take("new", 100, start.Add(time.Hour), start.Add(2*time.Minute)) {
+			t.Fatal("take after a due entry: refused, the due bytes were not reclaimed")
+		}
+		if got := b.total(); got != 100 {
+			t.Fatalf("total = %d, want 100", got)
+		}
+	})
+}

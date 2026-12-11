@@ -22,6 +22,7 @@ data:
   SEALBOX_MAX_FILE_BYTES: {{ int64 .Values.config.maxFileBytes | quote }}
   SEALBOX_MAX_UPLOAD_BYTES: {{ int64 .Values.config.maxUploadBytes | quote }}
   SEALBOX_MAX_FILES: {{ .Values.config.maxFiles | quote }}
+  SEALBOX_MAX_STORED_BYTES: {{ int64 .Values.config.maxStoredBytes | quote }}
   {{- with .Values.config.trustedProxies }}
   SEALBOX_TRUSTED_PROXIES: {{ join "," . | quote }}
   {{- end }}

@@ -23,10 +23,19 @@ const (
 // 100 000 records and 256 MiB; an in-package test that needs a tighter cap
 // sets the fields directly.
 func NewMemory(clock Clock) *MemStore {
+	return NewMemoryWithStoredBytes(clock, NewStoredBytes(0))
+}
+
+// NewMemoryWithStoredBytes returns an in-memory Store whose declared padded
+// bytes are accounted in bytes (§9 SEALBOX_MAX_STORED_BYTES). The request
+// store of the same instance takes the same account, so one cap bounds both
+// flows.
+func NewMemoryWithStoredBytes(clock Clock, bytes *StoredBytes) *MemStore {
 	return &MemStore{
 		clock:      clock,
 		maxRecords: defaultMaxRecords,
 		maxBytes:   defaultMaxBytes,
+		stored:     bytes,
 		ids:        make(map[string]*memRecord),
 		receipts:   make(map[string]*memReceipt),
 		tombstones: make(map[string]time.Time),
@@ -43,6 +52,9 @@ type MemStore struct {
 	clock      Clock
 	maxRecords int
 	maxBytes   uint64
+	// stored is the instance-wide account of declared padded bytes (§9
+	// SEALBOX_MAX_STORED_BYTES), shared with the request store.
+	stored *StoredBytes
 	// bytesInUse is the account byte counter: envelope bytes plus declared
 	// padded sizes (§9). It grows at Reserve/Complete and shrinks when the
 	// record is removed.
@@ -83,7 +95,10 @@ type memRecord struct {
 	pendingUntil      time.Time
 	firstReadAt       time.Time
 	burnedAt          time.Time
-	bytes             uint64 // envelope bytes + declared padded sizes; shrunk on record removal
+	// declared is the total declared padded size of the files (§9). It never
+	// changes while the record lives.
+	declared uint64
+	bytes    uint64 // envelope bytes + declared padded sizes; shrunk on record removal
 }
 
 // memFile is one declared file with its upload status (§6.1 files field).
@@ -163,6 +178,8 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		expiresAt:         now.Add(r.Expiry),
 		maxFailedAttempts: r.MaxFailedAttempts,
 		pendingUntil:      now.Add(PendingTTL),
+		declared:          declared,
+		bytes:             declared,
 	}
 
 	s.mu.Lock()
@@ -173,6 +190,16 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 	}
 	if s.bytesInUse+declared > s.maxBytes {
 		return Reserved{}, ErrFull
+	}
+	// The global account (§9): the declared bytes are held from the pending
+	// window on, or until the expiry when that is shorter, so a reservation
+	// that never completes gives them back on time.
+	deadline := rec.pendingUntil
+	if rec.expiresAt.Before(deadline) {
+		deadline = rec.expiresAt
+	}
+	if !s.stored.take(secretStoredKey(idStr), declared, deadline, now) {
+		return Reserved{}, ErrStoredBytesFull
 	}
 	s.bytesInUse += declared
 	s.ids[idStr] = rec
@@ -245,7 +272,7 @@ func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 		rec.kdf = &kdfCopy
 	}
 	s.bytesInUse -= rec.bytes
-	rec.bytes = uint64(len(c.Envelope))
+	rec.bytes = rec.declared + uint64(len(c.Envelope))
 	s.bytesInUse += rec.bytes
 	rec.envelope = bytes.Clone(c.Envelope)
 	rec.completed = true
@@ -403,6 +430,7 @@ func (s *MemStore) Read(ctx context.Context, id ID, readToken []byte) (ReadResul
 		// Delete the record and keep a tombstone for the grant TTL (§6.1).
 		s.bytesInUse -= rec.bytes
 		rec.bytes = 0
+		s.stored.give(secretStoredKey(rec.id))
 		delete(s.ids, rec.id)
 		s.tombstones[rec.id] = grantExpiry
 		heap.Push(s.expHeap, expEntry{deadline: grantExpiry, kind: expTombstone, key: rec.id})
@@ -588,6 +616,26 @@ func (s *MemStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorTok
 	return 0, ErrNotFound
 }
 
+// ReclaimExpired frees the bytes of records whose deadline passed while no
+// operation touched them (store.Reclaimer). The janitor calls it on every
+// sweep; the reservation that checks the cap also reclaims its own due
+// entries first.
+func (s *MemStore) ReclaimExpired(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	now := s.clock.Now()
+	s.mu.Lock()
+	s.expireDue(now)
+	s.mu.Unlock()
+	s.stored.reclaim(now)
+	return nil
+}
+
+// secretStoredKey is the key of a secret in the global stored-bytes account.
+// The prefix keeps the two in-memory stores from ever sharing an entry.
+func secretStoredKey(id string) string { return "s:" + id }
+
 // burnLocked deletes the record, grants and tombstone, and marks the receipt
 // burned. The receipt lives until the original expiry (§3.7).
 func (s *MemStore) burnLocked(rec *memRecord, now time.Time) {
@@ -595,6 +643,7 @@ func (s *MemStore) burnLocked(rec *memRecord, now time.Time) {
 	rec.burnedAt = now
 	s.bytesInUse -= rec.bytes
 	rec.bytes = 0
+	s.stored.give(secretStoredKey(rec.id))
 	delete(s.ids, rec.id)
 	delete(s.tombstones, rec.id)
 	// Delete every outstanding grant through the per-secret index (§6.1,
@@ -678,6 +727,7 @@ func (s *MemStore) expirePending(rec *memRecord) {
 	rec.state = StateExpired
 	s.bytesInUse -= rec.bytes
 	rec.bytes = 0
+	s.stored.give(secretStoredKey(rec.id))
 	delete(s.ids, rec.id)
 	// No receipt to delete: pending records have none.
 }
@@ -689,6 +739,7 @@ func (s *MemStore) expireRecord(rec *memRecord) {
 	rec.state = StateExpired
 	s.bytesInUse -= rec.bytes
 	rec.bytes = 0
+	s.stored.give(secretStoredKey(rec.id))
 	delete(s.ids, rec.id)
 	s.updateReceiptState(rec)
 }
@@ -698,6 +749,9 @@ func (s *MemStore) expireRecord(rec *memRecord) {
 // ready.
 func (s *MemStore) makeReady(rec *memRecord) {
 	rec.state = StateReady
+	// The record now lives until its expiry, not until the pending window,
+	// so the global account moves its deadline (§9).
+	s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt)
 	s.receipts[rec.id] = &memReceipt{
 		manageHash:  rec.manageHash,
 		state:       StateReady,

@@ -46,16 +46,18 @@ func TestScriptNoLuaKeyBuilding(t *testing.T) {
 }
 
 // TestScriptKeyCountBurn verifies that burnScript receives exactly one key
-// per grant member plus the four fixed keys. This is the protocol the Go
-// side must follow.
+// per grant member plus the four fixed keys and the two stored-bytes keys.
+// This is the protocol the Go side must follow.
 func TestScriptKeyCountBurn(t *testing.T) {
-	// The script checks #members == #KEYS - 4.
-	// With 0 grants: KEYS = [rec, rcpt, tomb, gidx] → #KEYS = 4, #members = 0. OK.
-	// With 1 grant:  KEYS = [rec, rcpt, tomb, gidx, gk] → #KEYS = 5, #members = 1. OK.
-	// With 2 grants: KEYS = [rec, rcpt, tomb, gidx, gk1, gk2] → #KEYS = 6, #members = 2. OK.
+	// The script checks #members == #KEYS - 6: four fixed keys, the grant keys
+	// and the trailing stored-bytes counter and index.
+	// With 0 grants: KEYS = [rec, rcpt, tomb, gidx, cnt, idx] → #KEYS = 6,
+	// #members = 0. OK.
+	// With 1 grant:  KEYS = [rec, rcpt, tomb, gidx, gk, cnt, idx] → #KEYS = 7,
+	// #members = 1. OK.
 	// The script returns -1 on mismatch so the Go side can retry.
 	src := burnScriptSrc
-	if !strings.Contains(src, "#members ~= #KEYS - 4") {
+	if !strings.Contains(src, "#members ~= #KEYS - 6") {
 		t.Fatal("burnScript missing index mismatch check")
 	}
 	if !strings.Contains(src, "SISMEMBER") {

@@ -24,11 +24,23 @@ import (
 type Backend struct {
 	client valkey.Client
 	clock  store.Clock
+	// maxStoredBytes caps the instance-wide account of declared padded bytes
+	// (§9 SEALBOX_MAX_STORED_BYTES). 0 turns the cap off.
+	maxStoredBytes uint64
 }
 
-// New returns a Valkey-backed Store.
+// New returns a Valkey-backed Store with the stored-bytes cap off.
 func New(client valkey.Client, clock store.Clock) store.Store {
 	return &Backend{client: client, clock: clock}
+}
+
+// NewWithMaxStoredBytes returns a Valkey-backed Store that refuses a
+// reservation that would push the instance-wide account of declared padded
+// bytes over limit (§9). A limit of 0 turns the cap off. The request backend of
+// the same instance takes the same max: the counter lives in Valkey, so both
+// flows share it without passing anything between them.
+func NewWithMaxStoredBytes(client valkey.Client, clock store.Clock, limit uint64) store.Store {
+	return &Backend{client: client, clock: clock, maxStoredBytes: limit}
 }
 
 // ─── Key builders (§6.1) ────────────────────────────────────────────────
@@ -45,6 +57,17 @@ func envelopeGrantKey(id store.ID, grantHash string) string {
 func fileGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:g:" + grantHash
 }
+
+// storedCounterKey and storedIndexKey are the global account of declared
+// padded bytes (§9 SEALBOX_MAX_STORED_BYTES): one counter and one sorted set
+// of "<record key>:<declared bytes>" scored by the record's deadline. They do
+// not carry a secret id, so a member never names a secret in a dump. Both use
+// the same hash tag so they share a slot with each other; a record sits in
+// another slot by design, which is why the scripts need one Valkey node.
+const (
+	storedCounterKey = "sb:{stored}:n"
+	storedIndexKey   = "sb:{stored}:x"
+)
 
 func hashHex(h [sha256.Size]byte) string { return hex.EncodeToString(h[:]) }
 
@@ -170,12 +193,27 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 	}
 	args = append(args, strings.Join(fileOrder, ","))
 
-	keys := []string{recordKey(id)}
+	// Global account (§9): the script counts the declared bytes and gives
+	// them the pending deadline (or the expiry when that is shorter).
+	var declared uint64
+	for _, f := range r.Files {
+		declared += f.PaddedSize
+	}
+	args = append(args,
+		strconv.FormatUint(b.maxStoredBytes, 10),
+		strconv.FormatUint(declared, 10),
+	)
+
+	keys := []string{recordKey(id), storedCounterKey, storedIndexKey}
 	res, err := reserveScript.Exec(ctx, b.client, keys, args).ToInt64()
 	if err != nil {
 		return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)
 	}
-	if res != 1 {
+	switch res {
+	case 1:
+	case -2:
+		return store.Reserved{}, store.ErrStoredBytesFull
+	default:
 		return store.Reserved{}, store.ErrNotFound
 	}
 
@@ -212,7 +250,7 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{recordKey(id), receiptKey(id)}
+	keys := []string{recordKey(id), receiptKey(id), storedCounterKey, storedIndexKey}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
@@ -242,7 +280,7 @@ func (b *Backend) MarkFileUploaded(ctx context.Context, id store.ID, creatorToke
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{recordKey(id), receiptKey(id)}
+	keys := []string{recordKey(id), receiptKey(id), storedCounterKey, storedIndexKey}
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
@@ -432,6 +470,8 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 				}
 			}
 		}
+		// The stored-bytes keys are always the last two (§9).
+		keys = append(keys, storedCounterKey, storedIndexKey)
 
 		args := []string{
 			strconv.FormatInt(now, 10),
@@ -626,6 +666,8 @@ func (b *Backend) Burn(ctx context.Context, id store.ID, token []byte) error {
 				}
 			}
 		}
+		// The stored-bytes keys are always the last two (§9).
+		keys = append(keys, storedCounterKey, storedIndexKey)
 
 		args := []string{
 			strconv.FormatInt(now, 10),
@@ -751,6 +793,45 @@ func (b *Backend) DeclaredFilePaddedSize(ctx context.Context, id store.ID, creat
 	}
 	return n, nil
 }
+
+// maxReclaimBatches bounds one reclaim: the script frees at most 500 entries
+// per call, so a sweep frees at most 250 000 records' bytes before it returns
+// and the next sweep continues. Each call stays short, so a large expiry burst
+// never blocks the server inside one script.
+const maxReclaimBatches = 500
+
+// reclaimStoredBytes runs the reclaim script until it finds nothing due.
+func reclaimStoredBytes(ctx context.Context, client valkey.Client, clock store.Clock) error {
+	keys := []string{storedCounterKey, storedIndexKey}
+	args := []string{strconv.FormatInt(nowMs(clock), 10)}
+	for range maxReclaimBatches {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := reclaimStoredScript.Exec(ctx, client, keys, args).ToInt64()
+		if err != nil {
+			return fmt.Errorf("valkeystore: reclaim stored bytes: %w", err)
+		}
+		if n == 0 {
+			return nil
+		}
+	}
+	return nil
+}
+
+// ReclaimExpired frees the bytes of records whose deadline passed while no
+// operation touched them (store.Reclaimer). The janitor calls it on every
+// sweep; the reservation that checks the cap also reclaims its own due
+// entries first.
+func (b *Backend) ReclaimExpired(ctx context.Context) error {
+	return reclaimStoredBytes(ctx, b.client, b.clock)
+}
+
+// Compile-time assertions.
+var (
+	_ store.Store     = (*Backend)(nil)
+	_ store.Reclaimer = (*Backend)(nil)
+)
 
 // liveRecord mirrors live() in mem.go: a record is gone once it expires, and
 // a pending record is gone once its pending window closes (§6.1). The only
