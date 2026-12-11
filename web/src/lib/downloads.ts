@@ -111,6 +111,48 @@ export async function writeToFile(
 	}
 }
 
+/**
+ * saveDecrypted saves one decrypted file to the sink its size allows
+ * (spec §3.6): a Blob up to the in-memory budget, a picked file above it.
+ *
+ * `decrypt` runs only once the sink is known, and the picker opens before it,
+ * so a cancelled picker or an unsupported browser spends nothing. Returns true
+ * only when the whole plaintext verified and reached the sink.
+ */
+export async function saveDecrypted(
+	name: string,
+	size: number,
+	decrypt: () => Promise<AsyncIterable<Uint8Array>>,
+): Promise<boolean> {
+	const sink = pickSink(size, IN_MEMORY_BUDGET, hasFileSystemAccess())
+	let handle: FileSystemFileHandle | null = null
+	if (sink === 'file-system') {
+		handle = await pickSaveFile(name)
+		if (!handle) return false
+	} else if (sink === 'none') {
+		return false
+	}
+	try {
+		const plain = await decrypt()
+		const stream = new ReadableStream<Uint8Array>({
+			async start(controller) {
+				try {
+					for await (const chunk of plain) controller.enqueue(chunk)
+					controller.close()
+				} catch (e) {
+					controller.error(e)
+				}
+			},
+		})
+		if (handle) return await writeToFile(handle, stream)
+		saveBlob(await new Response(stream).blob(), name)
+		return true
+	} catch {
+		// An authentication or transport failure: no file is offered.
+		return false
+	}
+}
+
 /** reports whether the File System Access API is available. */
 export function hasFileSystemAccess(): boolean {
 	return typeof window !== 'undefined' && 'showSaveFilePicker' in window
