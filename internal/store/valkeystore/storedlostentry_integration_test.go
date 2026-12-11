@@ -35,23 +35,27 @@ func flushTestDB(t *testing.T, client valkey.Client) {
 }
 
 // storedIndexSum returns the bytes the expiry index holds: every member ends
-// with its amount.
-func storedIndexSum(ctx context.Context, t *testing.T, client valkey.Client) uint64 {
+// with its amount. The amounts are positive, so the sum is signed like the
+// counter it is compared against and no conversion is needed.
+func storedIndexSum(ctx context.Context, t *testing.T, client valkey.Client) int64 {
 	t.Helper()
 	members, err := client.Do(ctx, client.B().Zrange().Key(valkeystore.StoredIndexKeyForTest).
 		Min("-inf").Max("+inf").Byscore().Build()).AsStrSlice()
 	if err != nil {
 		t.Fatalf("read the stored index: %v", err)
 	}
-	var sum uint64
+	var sum int64
 	for _, m := range members {
 		sep := strings.LastIndexByte(m, ':')
 		if sep < 0 {
 			t.Fatalf("member %q carries no amount", m)
 		}
-		n, err := strconv.ParseUint(m[sep+1:], 10, 64)
+		n, err := strconv.ParseInt(m[sep+1:], 10, 64)
 		if err != nil {
 			t.Fatalf("member %q carries no amount: %v", m, err)
+		}
+		if n < 0 {
+			t.Fatalf("member %q carries a negative amount %d", m, n)
 		}
 		sum += n
 	}
@@ -63,7 +67,7 @@ func storedIndexSum(ctx context.Context, t *testing.T, client valkey.Client) uin
 func assertAccountMatchesIndex(ctx context.Context, t *testing.T, client valkey.Client) {
 	t.Helper()
 	want := storedIndexSum(ctx, t, client)
-	if got := storedCounterOf(ctx, t, client); uint64(got) != want {
+	if got := storedCounterOf(ctx, t, client); got != want {
 		t.Fatalf("counter = %d, want %d: the sum of the live entries", got, want)
 	}
 }
@@ -230,7 +234,7 @@ func TestValkeyStoredAccountRescoreAtTheSameDeadlineKeepsTheEntry(t *testing.T) 
 	if err := valkeystore.ExtendStoredForTest(ctx, client, recordKey(res.ID)); err != nil {
 		t.Fatalf("extend a second time = %v, want nil: an entry at the record expiry is not lost", err)
 	}
-	if got := storedIndexSum(ctx, t, client); got != amount {
+	if got := storedIndexSum(ctx, t, client); got != int64(amount) {
 		t.Fatalf("index sum = %d, want %d", got, amount)
 	}
 	assertAccountMatchesIndex(ctx, t, client)
