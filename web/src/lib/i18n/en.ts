@@ -2,7 +2,6 @@
 // Every other dictionary is typed against this one.
 
 export const en = {
-	appName: 'sealbox',
 	footer: 'Encrypted in your browser',
 	language: 'Language',
 
@@ -51,21 +50,13 @@ export const en = {
 	fileTooBig: '{name} is too large. The limit is {size}.',
 	fileTooMany: 'Too many files. The limit is {count}.',
 	totalTooBig: 'The total size is over the limit. Remove some files.',
-	fileReadFailed: 'The file could not be read. Try again.',
-	uploadFailed: 'The files could not be uploaded. Nothing was shared.',
-	updating: 'Encrypting files…',
 	fileDone: '{name}: {done} of {total}',
 	uploadingFile: 'Uploading {name}…',
-	uploadDone: 'Uploaded',
-	fileError: 'Something went wrong with the files.',
 	filesRevealed: 'Your files',
 	downloadFile: 'Download {name}',
 	downloading: 'Downloading…',
 	downloadDone: 'Downloaded',
 	downloadFailed: 'The download failed. Try again.',
-	fileSaving: 'Saving {name}…',
-	fileSaved: 'Saved',
-	fileSaveFailed: 'Could not save {name}.',
 
 	hour: '1 hour',
 	hours: '{n} hours',
@@ -173,7 +164,6 @@ export const en = {
 	never: 'Not yet',
 	deleteNow: 'Delete secret now',
 	deleteConfirm: 'Delete it? The link will stop working for everyone.',
-	deleteYes: 'Yes, delete it',
 	deleteFailed: 'The secret could not be deleted. Try again in a moment.',
 	cancel: 'Cancel',
 	// ConfirmSheet on the manage page: the sheet heading and the hold key.

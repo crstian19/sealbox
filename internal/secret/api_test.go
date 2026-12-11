@@ -1078,6 +1078,137 @@ func TestStoreFullIs503(t *testing.T) {
 	}
 }
 
+// faultLimiter is a limiter whose every call fails, like a Valkey that went
+// away. A limit check that cannot run must never count as allowed.
+type faultLimiter struct{ err error }
+
+func (f *faultLimiter) Allow(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+func (f *faultLimiter) Peek(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+func (f *faultLimiter) Hit(context.Context, string, time.Duration) error { return f.err }
+
+func (f *faultLimiter) Acquire(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+func (f *faultLimiter) Release(context.Context, string) error { return f.err }
+
+func (f *faultLimiter) Spend(context.Context, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+// acquireFaultLimiter allows every count and fails only when a pending slot is
+// taken, so the handler reaches the Acquire check.
+type acquireFaultLimiter struct {
+	*ratelimit.MemLimiter
+	err error
+}
+
+func (l *acquireFaultLimiter) Acquire(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
+	return false, 0, l.err
+}
+
+// spendFaultLimiter allows every count and fails only in the byte budget, so
+// the handler reaches the Spend check.
+type spendFaultLimiter struct {
+	*ratelimit.MemLimiter
+	err error
+}
+
+func (l *spendFaultLimiter) Spend(context.Context, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, l.err
+}
+
+// TestLimiterFaultIs503 verifies that a limit check that cannot run answers the
+// same uniform 503 the store returns when its backend is down: no limit check
+// ever lets a request through. The 429 is never used, because the
+// request was not counted.
+func TestLimiterFaultIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	fault := errors.New("connection refused")
+
+	// The body a down store answers, to compare against.
+	storeFault := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, clk, defaultTestConfig)
+	want := do(storeFault, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
+	if want.Code != http.StatusServiceUnavailable {
+		t.Fatalf("store fault: %d, want 503", want.Code)
+	}
+
+	h := testServerWithLimiter(t, clk, &faultLimiter{err: fault}, RateLimitConfig{
+		CreatePerIP:   5,
+		PendingPerIP:  2,
+		PendingTTL:    store.PendingTTL,
+		MetaPerMinute: 5,
+		ReadPerMinute: 5,
+	})
+	meta := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	checks := map[string]*httptest.ResponseRecorder{
+		"create (Allow)": doFrom(h, "198.51.100.40", http.MethodPost, "/api/secrets", `{}`, nil),
+		"meta (Allow)":   doFrom(h, "198.51.100.41", http.MethodGet, "/api/secrets/"+encode(randomID())+"/meta", "", meta),
+	}
+	// The request flow of reading a key peeks the failed-attempt counters
+	// before it touches the store.
+	reqH := testRequestServer(t, clk, defaultRequestTestConfig, &faultLimiter{err: fault}, RateLimitConfig{
+		FailedReadsPerMinute:      5,
+		FailedReadsPerIDPerMinute: 50,
+	})
+	checks["request key (Peek)"] = doFrom(reqH, "198.51.100.42", http.MethodGet, "/api/requests/"+encode(randomID()), "", meta)
+
+	for name, rec := range checks {
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s with a failing limiter: %d, want 503; body %s", name, rec.Code, rec.Body.String())
+			continue
+		}
+		if rec.Body.String() != want.Body.String() {
+			t.Errorf("%s: body %s, want the store-fault body %s", name, rec.Body.String(), want.Body.String())
+		}
+		if rec.Header().Get("Retry-After") != "" {
+			t.Errorf("%s: a 503 carries Retry-After, only a 429 may", name)
+		}
+	}
+}
+
+// TestLimiterFaultOnAcquireAndSpendIs503 covers the two limit checks a
+// reservation reaches only after the count limit passed: both answer the same
+// 503 and neither writes through to the store.
+func TestLimiterFaultOnAcquireAndSpendIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	fault := errors.New("connection refused")
+	tests := []struct {
+		name  string
+		rl    ratelimit.Limiter
+		rlCfg RateLimitConfig
+		body  string
+	}{
+		{
+			name:  "Acquire",
+			rl:    &acquireFaultLimiter{MemLimiter: ratelimit.NewMemLimiter(clk, 0), err: fault},
+			rlCfg: RateLimitConfig{CreatePerIP: 5, PendingPerIP: 2, PendingTTL: store.PendingTTL},
+			body:  `{}`,
+		},
+		{
+			name:  "Spend",
+			rl:    &spendFaultLimiter{MemLimiter: ratelimit.NewMemLimiter(clk, 0), err: fault},
+			rlCfg: RateLimitConfig{CreatePerIP: 5, UploadBytesPerIPPerHour: 1 << 30},
+			body:  `{"files":[{"file_id":"` + encode(randomID()) + `","padded_size":1024}]}`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := quotaSecretServer(t, clk, tt.rl, tt.rlCfg)
+			rec := doFrom(h, "198.51.100.50", http.MethodPost, "/api/secrets", tt.body, nil)
+			if rec.Code != http.StatusServiceUnavailable {
+				t.Fatalf("%s fault: %d, want 503; body %s", tt.name, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 // TestExpiryOverflowReject verifies that huge expiry_seconds are rejected
 // before multiplying by time.Second (today the multiply overflows).
 func TestExpiryOverflowReject(t *testing.T) {
@@ -1196,12 +1327,18 @@ func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, r
 }
 
 func doFrom(h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
+	return doFromCtx(context.Background(), h, ip, method, path, body, headers)
+}
+
+// doFromCtx is doFrom with the request context the test chooses, for the case
+// where the client goes away while the handler runs.
+func doFromCtx(ctx context.Context, h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	var rd io.Reader
 	if body != "" {
 		rd = strings.NewReader(body)
 	}
-	req := httptest.NewRequestWithContext(context.Background(), method, path, rd)
+	req := httptest.NewRequestWithContext(ctx, method, path, rd)
 	// IPv6 peers need the brackets of a dial address.
 	if strings.Contains(ip, ":") {
 		ip = "[" + ip + "]"

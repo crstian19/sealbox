@@ -21,6 +21,7 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/suite1"
 )
@@ -30,6 +31,14 @@ import (
 // when the CI env is set (integration must not silently pass without Valkey).
 func newValkeyAddr(t *testing.T) string {
 	t.Helper()
+	return newValkeyAddrWithArgs(t)
+}
+
+// newValkeyAddrWithArgs starts a Valkey container with extra server arguments,
+// for tests that need a configuration the default one does not have (an
+// eviction policy, an ACL user that may not run CONFIG).
+func newValkeyAddrWithArgs(t *testing.T, args ...string) string {
+	t.Helper()
 	ctx := t.Context()
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
@@ -37,6 +46,7 @@ func newValkeyAddr(t *testing.T) string {
 			Image:        "valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508",
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForLog("Ready to accept connections"),
+			Cmd:          append([]string{"valkey-server"}, args...),
 		},
 		Started: true,
 	})
@@ -61,6 +71,30 @@ func newValkeyAddr(t *testing.T) string {
 		t.Fatalf("container port: %v", err)
 	}
 	return net.JoinHostPort(host, port.Port())
+}
+
+// limiterKeys returns every rate-limit counter key in Valkey.
+func limiterKeys(t *testing.T, addr string) []string {
+	t.Helper()
+	client, err := valkey.NewClient(valkey.ClientOption{InitAddress: []string{addr}})
+	if err != nil {
+		t.Fatalf("valkey client: %v", err)
+	}
+	defer client.Close()
+	ctx := t.Context()
+	var keys []string
+	var cursor uint64
+	for {
+		scan, err := client.Do(ctx, client.B().Scan().Cursor(cursor).Match("sb:rl:*").Count(100).Build()).AsScanEntry()
+		if err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		keys = append(keys, scan.Elements...)
+		cursor = scan.Cursor
+		if cursor == 0 {
+			return keys
+		}
+	}
 }
 
 // freeAddr listens on 127.0.0.1:0, then closes the listener and returns the
@@ -240,6 +274,20 @@ func TestRunAgainstValkeyRoundTrip(t *testing.T) {
 	secretIDB64, creatorToken, manageToken := reserveSecret(t, baseURL, client)
 	_ = manageToken
 
+	// The rate-limit counters live in the same Valkey as the store: the
+	// reserve above counted against a create key there, not in the process
+	//.
+	keys := limiterKeys(t, valkeyAddr)
+	createKey := false
+	for _, key := range keys {
+		if strings.Contains(key, "create") {
+			createKey = true
+		}
+	}
+	if !createKey {
+		t.Fatalf("no create counter in Valkey after a reserve; limiter keys: %v", keys)
+	}
+
 	secretID, err := base64.RawURLEncoding.DecodeString(secretIDB64)
 	if err != nil {
 		t.Fatalf("decode secret id: %v", err)
@@ -300,5 +348,91 @@ func TestRunAgainstValkeyRoundTrip(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run returned %v, want nil", err)
+	}
+}
+
+// TestRunRefusesUnsafeEvictionPolicy starts the server against a Valkey whose
+// maxmemory-policy can evict a key: the startup fails with the setting to
+// change, and the process never serves (spec §6.1).
+func TestRunRefusesUnsafeEvictionPolicy(t *testing.T) {
+	valkeyAddr := newValkeyAddrWithArgs(t, "--maxmemory-policy", "allkeys-lru")
+	logs := &syncBuffer{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":           freeAddr(t),
+			"SEALBOX_METRICS_ADDR":   freeAddr(t),
+			"SEALBOX_SHUTDOWN_DRAIN": "0s",
+			"SEALBOX_VALKEY_URL":     "redis://" + valkeyAddr + "/0",
+		}), logs)
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatalf("the server started against allkeys-lru; logs:\n%s", logs.String())
+		}
+		if !strings.Contains(err.Error(), "maxmemory-policy") || !strings.Contains(err.Error(), "noeviction") {
+			t.Fatalf("error does not name the setting to change: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		cancel()
+		t.Fatalf("the server kept serving against allkeys-lru; logs:\n%s", logs.String())
+	}
+}
+
+// TestRunAllowsUnsafeEvictionPolicyWithOverride checks
+// SEALBOX_VALKEY_ALLOW_EVICTION=true: the same policy starts the server with a
+// warning instead of an error.
+func TestRunAllowsUnsafeEvictionPolicyWithOverride(t *testing.T) {
+	valkeyAddr := newValkeyAddrWithArgs(t, "--maxmemory-policy", "allkeys-lru")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":                  freeAddr(t),
+			"SEALBOX_METRICS_ADDR":          freeAddr(t),
+			"SEALBOX_SHUTDOWN_DRAIN":        "0s",
+			"SEALBOX_VALKEY_URL":            "redis://" + valkeyAddr + "/0",
+			"SEALBOX_VALKEY_ALLOW_EVICTION": "true",
+		}), logs)
+	}()
+	listeningAddrs(t, logs)
+	if !strings.Contains(logs.String(), "SEALBOX_VALKEY_ALLOW_EVICTION") {
+		t.Errorf("no warning about the accepted eviction policy; logs:\n%s", logs.String())
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+}
+
+// TestRunContinuesWhenConfigIsBlocked checks a managed Valkey that denies
+// CONFIG: the server warns and keeps serving instead of refusing to start.
+func TestRunContinuesWhenConfigIsBlocked(t *testing.T) {
+	valkeyAddr := newValkeyAddrWithArgs(t, "--user", "noconfig", "on", ">pw", "~*", "+@all", "-config|get")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":           freeAddr(t),
+			"SEALBOX_METRICS_ADDR":   freeAddr(t),
+			"SEALBOX_SHUTDOWN_DRAIN": "0s",
+			"SEALBOX_VALKEY_URL":     "redis://noconfig:pw@" + valkeyAddr + "/0",
+		}), logs)
+	}()
+	listeningAddrs(t, logs)
+	if !strings.Contains(logs.String(), "cannot read the Valkey eviction policy") {
+		t.Errorf("no warning about the unreadable policy; logs:\n%s", logs.String())
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
 	}
 }

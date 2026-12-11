@@ -817,7 +817,10 @@ type GitHubUserInfo struct {
 }
 
 // VerifyGitHub verifies a GitHub OAuth2 token, returning (email, emailVerified, numericID, login).
-// The numeric ID is used as the session subject (stable, unique).
+// The numeric ID is used as the session subject (stable, unique). A non-2xx
+// answer from either REST call (expired token, rate limit, outage) is an
+// error, so the caller denies the login with its generic page instead of
+// trusting a body that is not a user profile.
 func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, emailVerified bool, numericID int64, login string, err error) {
 	// Get user info.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.GitHubAPIURL+"/user", nil)
@@ -831,6 +834,9 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 		return "", false, 0, "", fmt.Errorf("github: user: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", false, 0, "", fmt.Errorf("github: user status %d", resp.StatusCode)
+	}
 	var ghUser GitHubUserInfo
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&ghUser); err != nil {
 		return "", false, 0, "", fmt.Errorf("github: parse user: %w", err)
@@ -848,6 +854,9 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 		return "", false, 0, "", fmt.Errorf("github: emails: %w", err)
 	}
 	defer emailsResp.Body.Close() //nolint:errcheck
+	if emailsResp.StatusCode < 200 || emailsResp.StatusCode >= 300 {
+		return "", false, 0, "", fmt.Errorf("github: emails status %d", emailsResp.StatusCode)
+	}
 
 	var emails []GitHubEmail
 	if err := json.NewDecoder(io.LimitReader(emailsResp.Body, maxResponseSize)).Decode(&emails); err != nil {
