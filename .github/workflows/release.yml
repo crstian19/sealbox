@@ -34,9 +34,14 @@ jobs:
 
       - run: just web-install web-build
 
-      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
-        with:
-          version: v0.19.1
+      # ko comes from mise.toml, the same pin a local run uses, so nothing gets
+      # installed outside the mise data directory. KO_DOCKER_REPO comes from the
+      # job environment, and that repository only accepts a token that carries
+      # packages: write, so the job authenticates before building.
+      - name: Log in to GHCR
+        run: echo "$GITHUB_TOKEN" | ko login ghcr.io --username github-actions --password-stdin
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
