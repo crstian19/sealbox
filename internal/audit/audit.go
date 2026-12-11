@@ -65,11 +65,6 @@ type Settings struct {
 	Views int `json:"views"`
 	// ExpirySeconds is the lifetime the creator chose, in seconds.
 	ExpirySeconds int64 `json:"expiry_seconds"`
-	// HasPassword reports whether the creator protected the secret with a
-	// password. Nil means the instance cannot know it: the Argon2id
-	// parameters travel in the completion request, and two events of one
-	// secret must not be linkable, so a reservation cannot report it.
-	HasPassword *bool `json:"has_password,omitempty"`
 	// Files is the number of declared files.
 	Files int `json:"files"`
 	// PaddedBytes is the total declared padded size of the files, in bytes.

@@ -612,7 +612,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 
 	t.Run("Meta returns KDF, ExpiresAt, ViewsLeft, Files", func(t *testing.T) {
 		// §3.3: public metadata carries KDF params (incl. salt), expiry, views left
-		// and declared files. No HasPassword, no separate Argon2 fields.
+		// and declared files. No password flag, no separate Argon2 fields.
 		s, clk := setup(t, newStore)
 		ctx := t.Context()
 		kdf := &store.KDFParams{
