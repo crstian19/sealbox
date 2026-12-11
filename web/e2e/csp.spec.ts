@@ -24,7 +24,7 @@ test('assets and the API do not carry the policy', async ({ request }) => {
 	expect(asset.ok()).toBe(true)
 	expect(asset.headers()['content-security-policy']).toBeUndefined()
 
-	const api = await request.get('/api/ping')
+	const api = await request.get('/api/openapi.json')
 	expect(api.ok()).toBe(true)
 	expect(api.headers()['content-security-policy']).toBeUndefined()
 })
