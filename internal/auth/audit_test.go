@@ -66,9 +66,9 @@ func auditTestHandlers(t *testing.T, fake *httptest.Server, events *[]audit.Even
 		PublicURL:    "https://sealbox.example.com",
 		SessionKey:   key,
 		SessionStore: NewMemStore(12*time.Hour, 0, time.Now),
-	}, nil, WithAuditor(audit.Func(func(_ context.Context, e audit.Event) {
+	}, nil, audit.Func(func(_ context.Context, e audit.Event) {
 		*events = append(*events, e)
-	})))
+	}))
 }
 
 // login drives /auth/login and /auth/callback through the fake provider and

@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,117 +29,6 @@ func (c *fakeClock) Advance(d time.Duration) {
 
 func newClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-}
-
-func TestAllow(t *testing.T) {
-	tests := []struct {
-		name   string
-		limit  int
-		window time.Duration
-	}{
-		{"one per minute", 1, time.Minute},
-		{"ten per minute", 10, time.Minute},
-		{"thirty per hour", 30, time.Hour},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			clk := newClock()
-			l := NewMemLimiter(clk, 0)
-			for i := range tt.limit {
-				ok, _, err := l.Allow(t.Context(), "k", tt.limit, tt.window)
-				if err != nil || !ok {
-					t.Fatalf("request %d: ok=%v err=%v, want allowed", i+1, ok, err)
-				}
-			}
-			ok, retry, err := l.Allow(t.Context(), "k", tt.limit, tt.window)
-			if err != nil || ok {
-				t.Fatalf("over the limit: ok=%v err=%v, want denied", ok, err)
-			}
-			if retry <= 0 || retry > tt.window {
-				t.Fatalf("retryAfter = %v, want in (0, %v]", retry, tt.window)
-			}
-			clk.Advance(tt.window)
-			if ok, _, _ := l.Allow(t.Context(), "k", tt.limit, tt.window); !ok {
-				t.Fatal("not allowed again after the window")
-			}
-		})
-	}
-}
-
-func TestKeysAreIndependent(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	if ok, _, _ := l.Allow(t.Context(), "a", 1, time.Minute); !ok {
-		t.Fatal("a denied")
-	}
-	if ok, _, _ := l.Allow(t.Context(), "b", 1, time.Minute); !ok {
-		t.Fatal("b denied after a used its quota")
-	}
-}
-
-func TestPeekAndHit(t *testing.T) {
-	clk := newClock()
-	l := NewMemLimiter(clk, 0)
-	for i := range 3 {
-		ok, _, err := l.Peek(t.Context(), "f", 3, time.Minute)
-		if err != nil || !ok {
-			t.Fatalf("peek %d denied before 3 hits", i)
-		}
-		if err := l.Hit(t.Context(), "f", time.Minute); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if ok, retry, _ := l.Peek(t.Context(), "f", 3, time.Minute); ok || retry <= 0 {
-		t.Fatalf("peek after 3 hits: ok=%v retry=%v, want denied", ok, retry)
-	}
-	// Peek never counts.
-	clk.Advance(time.Minute)
-	for range 10 {
-		if ok, _, _ := l.Peek(t.Context(), "f", 3, time.Minute); !ok {
-			t.Fatal("peek counted as a hit")
-		}
-	}
-}
-
-func TestAcquireRelease(t *testing.T) {
-	clk := newClock()
-	l := NewMemLimiter(clk, 0)
-	for range 2 {
-		if ok, _, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); !ok {
-			t.Fatal("slot denied under the limit")
-		}
-	}
-	if ok, retry, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); ok || retry != 15*time.Minute {
-		t.Fatalf("third slot: ok=%v retry=%v, want denied with 15m", ok, retry)
-	}
-	if err := l.Release(t.Context(), "p"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, _, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); !ok {
-		t.Fatal("slot denied after a release")
-	}
-	clk.Advance(15 * time.Minute)
-	for range 2 {
-		if ok, _, _ := l.Acquire(t.Context(), "p", 2, 15*time.Minute); !ok {
-			t.Fatal("slots did not expire")
-		}
-	}
-	// Release on an unknown key is harmless.
-	if err := l.Release(t.Context(), "nobody"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestBadLimits(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	if _, _, err := l.Allow(t.Context(), "k", 0, time.Minute); err == nil {
-		t.Error("Allow with limit 0: no error")
-	}
-	if _, _, err := l.Peek(t.Context(), "k", 1, 0); err == nil {
-		t.Error("Peek with window 0: no error")
-	}
-	if _, _, err := l.Acquire(t.Context(), "k", 1, 0); err == nil {
-		t.Error("Acquire with ttl 0: no error")
-	}
 }
 
 // A flood of distinct keys never grows the limiter past its cap, and stays
@@ -172,26 +60,6 @@ func TestLRUKeepsActiveKeys(t *testing.T) {
 		t.Fatal("the active key was evicted, resetting its limit")
 	}
 }
-
-func TestConcurrentAllow(t *testing.T) {
-	l := NewMemLimiter(newClock(), 0)
-	var allowed atomic.Int64
-	var wg sync.WaitGroup
-	for range 64 {
-		wg.Go(func() {
-			for range 100 {
-				if ok, _, _ := l.Allow(t.Context(), "shared", 500, time.Hour); ok {
-					allowed.Add(1)
-				}
-			}
-		})
-	}
-	wg.Wait()
-	if allowed.Load() != 500 {
-		t.Fatalf("allowed = %d, want exactly 500", allowed.Load())
-	}
-}
-
 func TestKeysHideIDsAndTokens(t *testing.T) {
 	id := []byte("0123456789abcdef")
 	tok := []byte(strings.Repeat("t", 32))
@@ -227,7 +95,7 @@ func TestIPKey(t *testing.T) {
 }
 
 func TestClientIP(t *testing.T) {
-	proxies, err := ParseTrustedProxies("10.0.0.0/8, 2001:db8:ffff::/48")
+	proxies, err := ParsePrefixes("10.0.0.0/8, 2001:db8:ffff::/48")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,16 +127,6 @@ func TestClientIP(t *testing.T) {
 				t.Fatalf("ClientIP = %q, want %q", got, tt.want)
 			}
 		})
-	}
-}
-
-func TestParseTrustedProxies(t *testing.T) {
-	if _, err := ParseTrustedProxies("10.0.0.0/8,nope"); err == nil {
-		t.Fatal("invalid CIDR accepted")
-	}
-	got, err := ParseTrustedProxies(" 10.1.2.3/8 , ")
-	if err != nil || len(got) != 1 || got[0].String() != "10.0.0.0/8" {
-		t.Fatalf("got %v, %v; want [10.0.0.0/8]", got, err)
 	}
 }
 

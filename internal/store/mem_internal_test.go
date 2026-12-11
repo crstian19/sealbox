@@ -15,7 +15,7 @@ func TestSweep(t *testing.T) {
 	t.Parallel()
 
 	clk := &fakeClockSweep{now: time.Unix(0, 0)}
-	ms := NewMemory(clk).(*memStore)
+	ms := NewMemory(clk)
 	ctx := context.Background()
 
 	// makeReady reserves a record with one declared file, completes it and
@@ -107,7 +107,7 @@ func sha256Byte(b []byte) []byte {
 
 // check asserts the internal map sizes are as expected:
 // ids, receipts, tombstones, grants.
-func (s *memStore) check(t *testing.T, phase string, ids, receipts, tombstones, grants int) {
+func (s *MemStore) check(t *testing.T, phase string, ids, receipts, tombstones, grants int) {
 	t.Helper()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,7 +141,7 @@ func TestGrantIndex(t *testing.T) {
 	t.Parallel()
 
 	clk := &fakeClockSweep{now: time.Unix(0, 0)}
-	ms := NewMemory(clk).(*memStore)
+	ms := NewMemory(clk)
 	ctx := context.Background()
 
 	fileID := []byte("file")
@@ -197,99 +197,27 @@ func TestGrantIndex(t *testing.T) {
 	ms.mu.Unlock()
 }
 
-// TestReadRandFailureSpendsNoView tests fix 7: Read generates every random
-// grant token before spending the view, so a randomBytes failure spends no
-// view and leaves no partial grants.
-func TestReadRandFailureSpendsNoView(t *testing.T) {
-	t.Parallel()
-
-	clk := &fakeClockSweep{now: time.Unix(0, 0)}
-	ms := NewMemory(clk).(*memStore)
-	ctx := context.Background()
-
-	fileID := []byte("file")
-	fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
-	res, err := ms.Reserve(ctx, Reservation{
-		Views:  1,
-		Expiry: time.Hour,
-		Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
-	})
-	if err != nil {
-		t.Fatalf("reserve: %v", err)
-	}
-	readToken := []byte("read")
-	if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
-		LookupHash: sha256Byte([]byte("lookup")),
-		ReadHash:   sha256Byte(readToken),
-		Envelope:   []byte{0x01},
-	}); err != nil {
-		t.Fatalf("complete: %v", err)
-	}
-	if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
-		t.Fatalf("mark: %v", err)
-	}
-
-	// Fail the first randomBytes call after Reserve/Complete/Mark (the first
-	// call in Read is the envelope grant).
-	ms.mu.Lock()
-	ms.randFail = func(int) error { return errors.New("rand fail") }
-	ms.mu.Unlock()
-
-	// Read fails.
-	if _, err := ms.Read(ctx, res.ID, readToken); err == nil {
-		t.Fatal("read with rand failure: got nil, want error")
-	}
-
-	// The view was NOT spent: status still shows views left.
-	st, err := ms.Status(ctx, res.ID, res.ManageToken)
-	if err != nil {
-		t.Fatalf("status: %v", err)
-	}
-	if st.ViewsLeft != 1 {
-		t.Errorf("views left = %d, want 1", st.ViewsLeft)
-	}
-
-	// No partial grants: the index is empty.
-	ms.mu.Lock()
-	if _, ok := ms.grantsByID[res.ID.String()]; ok {
-		t.Error("partial grants left after rand failure")
-	}
-	ms.mu.Unlock()
-
-	// Clear the hook: a normal read now works and spends the view.
-	ms.mu.Lock()
-	ms.randFail = nil
-	ms.mu.Unlock()
-	if _, err := ms.Read(ctx, res.ID, readToken); err != nil {
-		t.Fatalf("read after clearing randFail: %v", err)
-	}
-	st, err = ms.Status(ctx, res.ID, res.ManageToken)
-	if err != nil {
-		t.Fatalf("status after read: %v", err)
-	}
-	if st.ViewsLeft != 0 {
-		t.Errorf("views left = %d, want 0", st.ViewsLeft)
-	}
-}
-
 func TestCaps(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name   string
-		opts   []MemoryOption
-		fill   int
-		expect int
+		name       string
+		maxRecords int // 0 keeps the default cap
+		fill       int
+		expect     int
 	}{
-		{"default caps", nil, 100_000, 100_000},
-		{"max records 3", []MemoryOption{WithMaxRecords(3)}, 3, 3},
-		{"max records 1", []MemoryOption{WithMaxRecords(1)}, 1, 1},
+		{"default caps", 0, 100_000, 100_000},
+		{"max records 3", 3, 3, 3},
+		{"max records 1", 1, 1, 1},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			clk := &fakeClockSweep{now: time.Unix(0, 0)}
-			ms := NewMemory(clk, tc.opts...).(*memStore)
+			ms := NewMemory(clk)
+			if tc.maxRecords > 0 {
+				ms.maxRecords = tc.maxRecords
+			}
 			ctx := context.Background()
 
 			// Fill up to the cap.
@@ -337,7 +265,8 @@ func TestCapsBytes(t *testing.T) {
 		clk := &fakeClockSweep{now: time.Unix(0, 0)}
 		// Allow 512 bytes; declared padded 256 + envelope 1 = 257 fits.
 		// A second reserve with declared 256 would need 257+256 = 513 > 512.
-		ms := NewMemory(clk, WithMaxBytes(512)).(*memStore)
+		ms := NewMemory(clk)
+		ms.maxBytes = 512
 		ctx := context.Background()
 
 		fileID := []byte("file")
@@ -370,7 +299,8 @@ func TestCapsBytes(t *testing.T) {
 		t.Parallel()
 		clk := &fakeClockSweep{now: time.Unix(0, 0)}
 		// Max 32 bytes; envelope 33 > 32 returns ErrFull on Complete.
-		ms := NewMemory(clk, WithMaxBytes(32)).(*memStore)
+		ms := NewMemory(clk)
+		ms.maxBytes = 32
 		ctx := context.Background()
 
 		// No declared files: the record becomes ready on Complete alone.

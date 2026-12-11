@@ -1,9 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"sync"
 	"time"
@@ -20,7 +20,7 @@ type reqMemStore struct {
 	reqs       map[string]*memRequest
 	tombstones map[string]time.Time
 	grants     map[[sha256.Size]byte]*reqMemGrant
-	expHeap    reqExpHeap
+	expHeap    expHeap
 }
 
 // memRequest is one request record (§6.1 sb:{<id>}:q).
@@ -67,41 +67,6 @@ func NewRequestMemory(clock Clock) RequestStore {
 	}
 }
 
-// reqExpKind names the map an expired heap entry belongs to.
-type reqExpKind uint8
-
-const (
-	reqExpRecord reqExpKind = iota
-	reqExpGrant
-	reqExpTombstone
-)
-
-// reqExpEntry is one heap element: the deadline a record, grant or tombstone
-// expires at and the key that identifies it.
-type reqExpEntry struct {
-	deadline time.Time
-	kind     reqExpKind
-	key      string
-	hash     [sha256.Size]byte
-}
-
-// reqExpHeap is a min-heap of reqExpEntry, ordered by deadline. A record's
-// deadline moves from pendingUntil to expiresAt when it is completed, so the
-// heap can hold stale entries for the same key; expireDue skips those.
-type reqExpHeap []reqExpEntry
-
-func (h reqExpHeap) Len() int           { return len(h) }
-func (h reqExpHeap) Less(i, j int) bool { return h[i].deadline.Before(h[j].deadline) }
-func (h reqExpHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *reqExpHeap) Push(x any)        { *h = append(*h, x.(reqExpEntry)) }
-func (h *reqExpHeap) Pop() any {
-	old := *h
-	n := len(old)
-	e := old[n-1]
-	*h = old[:n-1]
-	return e
-}
-
 // requestDeadline returns the time a record expires at: pending records use
 // the short pending window, open, responding and answered records use the
 // request TTL (§4.3).
@@ -118,14 +83,8 @@ func (s *reqMemStore) ReserveRequest(ctx context.Context) (RequestReserved, erro
 	if err := ctx.Err(); err != nil {
 		return RequestReserved{}, err
 	}
-	id, err := randomRequestBytes(IDSize)
-	if err != nil {
-		return RequestReserved{}, err
-	}
-	creator, err := randomRequestBytes(TokenSize)
-	if err != nil {
-		return RequestReserved{}, err
-	}
+	id := randomBytes(IDSize)
+	creator := randomBytes(TokenSize)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,7 +97,7 @@ func (s *reqMemStore) ReserveRequest(ctx context.Context) (RequestReserved, erro
 		pendingUntil: now.Add(PendingTTL),
 	}
 	s.reqs[rec.id] = rec
-	heap.Push(&s.expHeap, reqExpEntry{deadline: rec.pendingUntil, kind: reqExpRecord, key: rec.id})
+	heap.Push(&s.expHeap, expEntry{deadline: rec.pendingUntil, kind: expRecord, key: rec.id})
 	return RequestReserved{ID: ID(id), CreatorToken: creator}, nil
 }
 
@@ -168,10 +127,10 @@ func (s *reqMemStore) CompleteRequest(ctx context.Context, id ID, creatorToken [
 	}
 	copy(rec.respondHash[:], c.RespondHash)
 	copy(rec.readHash[:], c.ReadHash)
-	rec.pk = clone(c.PK)
+	rec.pk = bytes.Clone(c.PK)
 	rec.state = RequestStateOpen
 	rec.expiresAt = now.Add(c.TTL)
-	heap.Push(&s.expHeap, reqExpEntry{deadline: rec.expiresAt, kind: reqExpRecord, key: rec.id})
+	heap.Push(&s.expHeap, expEntry{deadline: rec.expiresAt, kind: expRecord, key: rec.id})
 	return nil
 }
 
@@ -194,7 +153,7 @@ func (s *reqMemStore) RequestKey(ctx context.Context, id ID, respondToken []byte
 	if !hashEq(respondToken, rec.respondHash) {
 		return nil, ErrNotFound
 	}
-	return clone(rec.pk), nil
+	return bytes.Clone(rec.pk), nil
 }
 
 // Respond stores a text-only response and turns the record answered (§4.3).
@@ -223,7 +182,7 @@ func (s *reqMemStore) Respond(ctx context.Context, id ID, respondToken []byte, e
 	if !hashEq(respondToken, rec.respondHash) {
 		return ErrNotFound
 	}
-	rec.envelope = clone(envelope)
+	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
 	return nil
 }
@@ -244,10 +203,7 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 	if err := ValidateResponseFiles(files); err != nil {
 		return ResponseReserved{}, err
 	}
-	upload, err := randomRequestBytes(TokenSize)
-	if err != nil {
-		return ResponseReserved{}, err
-	}
+	upload := randomBytes(TokenSize)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -266,7 +222,7 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 	}
 	declared := make([]memFile, len(files))
 	for i, f := range files {
-		declared[i] = memFile{fileID: clone(f.FileID), paddedSize: f.PaddedSize}
+		declared[i] = memFile{fileID: bytes.Clone(f.FileID), paddedSize: f.PaddedSize}
 	}
 	rec.state = RequestStateResponding
 	rec.uploadHash = sha256.Sum256(upload)
@@ -305,7 +261,7 @@ func (s *reqMemStore) ResponseMeta(ctx context.Context, id ID, readToken []byte)
 	if len(rec.files) > 0 {
 		meta.Files = make([]MetaFile, len(rec.files))
 		for i, f := range rec.files {
-			meta.Files[i] = MetaFile{FileID: clone(f.fileID), PaddedSize: f.paddedSize}
+			meta.Files[i] = MetaFile{FileID: bytes.Clone(f.fileID), PaddedSize: f.paddedSize}
 		}
 	}
 	return meta, nil
@@ -391,10 +347,10 @@ func (s *reqMemStore) CompleteResponse(ctx context.Context, id ID, uploadToken [
 	if !hashEq(uploadToken, rec.uploadHash) {
 		return ErrNotFound
 	}
-	if !allRequestFilesUploaded(rec.files) {
+	if !allUploaded(rec.files) {
 		return ErrNotFound
 	}
-	rec.envelope = clone(envelope)
+	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
 	// The upload token dies with the reservation: only its hash remains and
 	// the answered state rejects it everywhere (§4.3).
@@ -432,36 +388,25 @@ func (s *reqMemStore) ReadResponse(ctx context.Context, id ID, readToken []byte)
 	if rec.expiresAt.Before(grantExpiry) {
 		grantExpiry = rec.expiresAt
 	}
-	// Create every grant before deleting the record: a random failure must
-	// not leave a half-read response with no way back.
-	created := make([][sha256.Size]byte, 0, len(rec.files))
-	undo := func() {
-		for _, h := range created {
-			delete(s.grants, h)
-		}
-	}
+	// Create every grant before deleting the record: the record is gone
+	// after the delete, so a half-read response could never be retried.
 	grants := make([]FileGrant, 0, len(rec.files))
 	for _, f := range rec.files {
-		raw, err := randomRequestBytes(TokenSize)
-		if err != nil {
-			undo()
-			return ResponseRead{}, err
-		}
+		raw := randomBytes(TokenSize)
 		h := sha256.Sum256(raw)
-		s.grants[h] = &reqMemGrant{id: rec.id, fileID: clone(f.fileID), expiresAt: grantExpiry}
-		heap.Push(&s.expHeap, reqExpEntry{deadline: grantExpiry, kind: reqExpGrant, key: rec.id, hash: h})
-		created = append(created, h)
+		s.grants[h] = &reqMemGrant{id: rec.id, fileID: bytes.Clone(f.fileID), expiresAt: grantExpiry}
+		heap.Push(&s.expHeap, expEntry{deadline: grantExpiry, kind: expGrant, key: rec.id, hash: h})
 		grants = append(grants, FileGrant{
-			FileID: clone(f.fileID),
+			FileID: bytes.Clone(f.fileID),
 			Grant:  Grant{Token: raw, ExpiresAt: grantExpiry},
 		})
 	}
 
-	env := clone(rec.envelope)
+	env := bytes.Clone(rec.envelope)
 	delete(s.reqs, rec.id)
 	if len(rec.files) > 0 {
 		s.tombstones[rec.id] = grantExpiry
-		heap.Push(&s.expHeap, reqExpEntry{deadline: grantExpiry, kind: reqExpTombstone, key: rec.id})
+		heap.Push(&s.expHeap, expEntry{deadline: grantExpiry, kind: expTombstone, key: rec.id})
 	}
 	return ResponseRead{Envelope: env, FileGrants: grants}, nil
 }
@@ -601,9 +546,9 @@ func (r *memRequest) lapse(now time.Time) {
 // responding) is skipped.
 func (s *reqMemStore) expireDue(now time.Time) {
 	for s.expHeap.Len() > 0 && !s.expHeap[0].deadline.After(now) {
-		e := heap.Pop(&s.expHeap).(reqExpEntry)
+		e := heap.Pop(&s.expHeap).(expEntry)
 		switch e.kind {
-		case reqExpRecord:
+		case expRecord:
 			rec := s.reqs[e.key]
 			if rec == nil {
 				continue
@@ -613,37 +558,16 @@ func (s *reqMemStore) expireDue(now time.Time) {
 				continue
 			}
 			delete(s.reqs, e.key)
-		case reqExpGrant:
+		case expGrant:
 			if g := s.grants[e.hash]; g != nil && !g.expiresAt.After(now) {
 				delete(s.grants, e.hash)
 			}
-		case reqExpTombstone:
+		case expTombstone:
 			if exp, ok := s.tombstones[e.key]; ok && !exp.After(now) {
 				delete(s.tombstones, e.key)
 			}
 		}
 	}
-}
-
-// allRequestFilesUploaded reports whether every declared response file has a
-// blob (§4.3).
-func allRequestFilesUploaded(files []memFile) bool {
-	for _, f := range files {
-		if !f.uploaded {
-			return false
-		}
-	}
-	return true
-}
-
-// randomRequestBytes is the only source of random material for requests
-// (depguard: crypto/rand only, no math/rand).
-func randomRequestBytes(n int) ([]byte, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return nil, err
-	}
-	return b, nil
 }
 
 // Compile-time assertion: reqMemStore implements RequestStore.

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,19 +46,9 @@ func fileGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:g:" + grantHash
 }
 
-func hashHex(h [sha256.Size]byte) string { return hexEncode(h[:]) }
+func hashHex(h [sha256.Size]byte) string { return hex.EncodeToString(h[:]) }
 
 func hashToken(b []byte) [sha256.Size]byte { return sha256.Sum256(b) }
-
-func hexEncode(b []byte) string {
-	const hexDigits = "0123456789abcdef"
-	out := make([]byte, len(b)*2)
-	for i, v := range b {
-		out[i*2] = hexDigits[v>>4]
-		out[i*2+1] = hexDigits[v&0xf]
-	}
-	return string(out)
-}
 
 // ─── helpers ─────────────────────────────────────────────────────────────
 
@@ -80,12 +71,13 @@ func msgsToStr(msgs []valkey.ValkeyMessage) ([]string, error) {
 	return out, nil
 }
 
-func randomBytes(n int) ([]byte, error) {
+// randomBytes is the only source of random material in this package
+// (depguard: crypto/rand only, no math/rand). crypto/rand.Read fills b
+// entirely and never fails, so there is no error path to handle.
+func randomBytes(n int) []byte {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return nil, fmt.Errorf("valkeystore: random: %w", err)
-	}
-	return b, nil
+	_, _ = rand.Read(b)
+	return b
 }
 
 func nowMs(c store.Clock) int64 { return c.Now().UnixMilli() }
@@ -152,22 +144,10 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 		return store.Reserved{}, err
 	}
 
-	id, err := randomBytes(store.IDSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
-	creator, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
-	manage, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
-	srv, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.Reserved{}, err
-	}
+	id := randomBytes(store.IDSize)
+	creator := randomBytes(store.TokenSize)
+	manage := randomBytes(store.TokenSize)
+	srv := randomBytes(store.TokenSize)
 
 	now := nowMs(b.clock)
 	ch := hashHex(hashToken(creator))
@@ -236,8 +216,8 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 	args := []string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(creatorToken)),
-		hexEncode(c.LookupHash),
-		hexEncode(c.ReadHash),
+		hex.EncodeToString(c.LookupHash),
+		hex.EncodeToString(c.ReadHash),
 		kdfJSON(c.KDF),
 		base64.RawURLEncoding.EncodeToString(c.Envelope),
 	}
@@ -397,11 +377,8 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	}
 	grantExpiryMs := grantExpiry.UnixMilli()
 
-	// Generate envelope grant token BEFORE spending the view.
-	envToken, err := randomBytes(store.TokenSize)
-	if err != nil {
-		return store.ReadResult{}, err
-	}
+	// Draw the grant tokens before the script runs: it consumes the view.
+	envToken := randomBytes(store.TokenSize)
 	envGrantHash := hashHex(hashToken(envToken))
 
 	// Build file grant tokens in declaration order.
@@ -410,10 +387,7 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	fileGrantHashes := make([]string, 0, len(files))
 	for _, fidB64 := range files {
 		fid, _ := base64.RawURLEncoding.DecodeString(fidB64)
-		token, err := randomBytes(store.TokenSize)
-		if err != nil {
-			return store.ReadResult{}, err
-		}
+		token := randomBytes(store.TokenSize)
 		fileGrants = append(fileGrants, store.FileGrant{
 			FileID: fid,
 			Grant: store.Grant{
@@ -779,15 +753,12 @@ func (b *Backend) DeclaredFilePaddedSize(ctx context.Context, id store.ID, creat
 }
 
 // liveRecord mirrors live() in mem.go: a record is gone once it expires, and
-// a pending record is gone once its pending window closes (§6.1).
+// a pending record is gone once its pending window closes (§6.1). The only
+// states a record hash carries are pending and ready: burn and the last read
+// delete the record, so it never holds a burned or expired state.
 func liveRecord(state string, expiresAt, pendingUntil, now int64) bool {
-	switch store.State(state) {
-	case store.StateBurned, store.StateExpired:
+	if store.State(state) == store.StatePending && now >= pendingUntil {
 		return false
-	case store.StatePending:
-		if now >= pendingUntil {
-			return false
-		}
 	}
 	return now < expiresAt
 }

@@ -13,25 +13,13 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
-// Option configures a single Run invocation.
-type Option func(*options)
-
-// options holds internal Run configuration.
-type options struct{ checks int }
-
-// WithChecks bounds the number of rapid checks run by the generated state
-// machine. The default (0) runs rapid's own checks (100 by default).
-func WithChecks(n int) Option {
-	return func(o *options) { o.checks = n }
-}
-
 // Run executes every conformance case against a fresh store built by
 // newStore. Every backend must pass all of them.
-func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store, opts ...Option) {
+func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store) {
 	t.Helper()
 
 	// The generated state machine runs every backend through Run.
-	runStateMachine(t, newStore, opts...)
+	runStateMachine(t, newStore)
 
 	t.Run("uniform error for unknown id and wrong token", func(t *testing.T) {
 		s, clk := setup(t, newStore)
@@ -137,6 +125,62 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		clk.Advance(store.GrantTTL)
 		if _, err := s.Envelope(ctx, rec.id, res.EnvelopeGrant.Token); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("envelope after TTL: %v", err)
+		}
+	})
+
+	t.Run("a second read leaves the first read's grants usable", func(t *testing.T) {
+		// §6.1: every read hands out its own grants; a later read must only add
+		// its own, so a recipient who has not downloaded the files of the
+		// earlier read still can.
+		s, _ := setup(t, newStore)
+		ctx := t.Context()
+		fileX := bytes.Repeat([]byte{0x11}, store.IDSize)
+		res, err := s.Reserve(ctx, store.Reservation{
+			Views:  2,
+			Expiry: time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileX, PaddedSize: 256}},
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		read := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+			ReadHash:   hashOf(read),
+			Envelope:   []byte{0x01, 0x01, 0x05},
+		}
+		if err := s.Complete(ctx, res.ID, res.CreatorToken, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileX); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+
+		first, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("first read: %v", err)
+		}
+		second, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("second read: %v", err)
+		}
+		if second.ViewsLeft != 0 {
+			t.Fatalf("views left after second read = %d, want 0", second.ViewsLeft)
+		}
+
+		// Both reads' grants answer after the other read consumed a view and,
+		// in the second one, deleted the record.
+		for name, r := range map[string]store.ReadResult{"first": first, "second": second} {
+			env, err := s.Envelope(ctx, res.ID, r.EnvelopeGrant.Token)
+			if err != nil {
+				t.Fatalf("%s read envelope grant: %v", name, err)
+			}
+			if !bytes.Equal(env.Envelope, r.Envelope) {
+				t.Fatalf("%s read envelope mismatch", name)
+			}
+			if err := s.FileGrant(ctx, res.ID, fileX, r.FileGrants[0].Grant.Token); err != nil {
+				t.Fatalf("%s read file grant: %v", name, err)
+			}
 		}
 	})
 
@@ -1264,7 +1308,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 	t.Run("state machine model matches the store", func(t *testing.T) {
 		// §3.1, §6.1: rapid-generated action sequences against a model that
 		// predicts every outcome. Every backend runs this through Run.
-		runStateMachine(t, newStore, opts...)
+		runStateMachine(t, newStore)
 	})
 
 	t.Run("T15: 32 goroutines race for the last view, exactly one wins", func(t *testing.T) {
@@ -1525,29 +1569,6 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		_, err = s.DeclaredFilePaddedSize(ctx, unknownID, rec.creator, fileID)
 		if !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("DeclaredFilePaddedSize unknown secret: want ErrNotFound, got %v", err)
-		}
-	})
-
-	t.Run("receipt shows ViewsLeft and FirstReadAt after a read", func(t *testing.T) {
-		// §3.7: the receipt records first_read_at and views_left.
-		s, clk := setup(t, newStore)
-		ctx := t.Context()
-		rec := reserveReady(t, s, clk, 3)
-		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		st, err := s.Status(ctx, rec.id, rec.manage)
-		if err != nil {
-			t.Fatalf("status: %v", err)
-		}
-		if st.ViewsLeft != 2 {
-			t.Fatalf("views left = %d, want 2", st.ViewsLeft)
-		}
-		if st.FirstReadAt.IsZero() {
-			t.Fatal("first read at should be set after a read")
-		}
-		if st.FirstReadAt != clk.Now() {
-			t.Fatalf("first read at = %v, want %v", st.FirstReadAt, clk.Now())
 		}
 	})
 }

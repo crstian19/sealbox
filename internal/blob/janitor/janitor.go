@@ -13,6 +13,16 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
+// TempSweeper is a blob backend that writes through a temp file next to the
+// target and renames it into place. The filesystem backend implements it; a
+// backend without local files does not.
+type TempSweeper interface {
+	// RemoveStaleTemp deletes temp files an upload left behind when it died
+	// before its rename. The backend owns the age, so a file still being
+	// written is never touched.
+	RemoveStaleTemp() error
+}
+
 // RequestChecker reports whether a request-a-secret id still needs its blobs
 // (§4.3). The request store implements it; the janitor keeps a request blob
 // while the request exists in any state or while its response grants live,
@@ -30,9 +40,9 @@ type RequestChecker interface {
 
 // Janitor sweeps the blob store periodically, deleting orphaned blobs.
 // A blob is orphaned if its secret record is gone, there is no live
-// tombstone and, when a request store is configured, either the request has
-// no live record and no live tombstone or the blob belongs to a response
-// reservation that lapsed (§6.2). Blobs of live records are kept.
+// tombstone and either its request has no live record and no live tombstone
+// or the blob belongs to a response reservation that lapsed (§6.2). Blobs of
+// live records are kept.
 type Janitor struct {
 	blobStore blob.Store
 	store     store.Store
@@ -43,25 +53,20 @@ type Janitor struct {
 	wg        sync.WaitGroup
 }
 
-// New creates a Janitor that sweeps every interval. Interval 0 disables the
-// sweep: Start returns without a goroutine and Stop is a no-op.
-func New(blobStore blob.Store, store store.Store, interval time.Duration, logger *slog.Logger) *Janitor {
+// New creates a Janitor that sweeps every interval. Both flows share the blob
+// key shape "sb/<id>/<file-id>", so a sweep asks requests before it deletes a
+// blob whose secret it does not know (§4.3); without that check request blobs
+// would be deleted as orphans. Interval 0 disables the sweep: Start returns
+// without a goroutine and Stop is a no-op.
+func New(blobStore blob.Store, store store.Store, requests RequestChecker, interval time.Duration, logger *slog.Logger) *Janitor {
 	return &Janitor{
 		blobStore: blobStore,
 		store:     store,
+		requests:  requests,
 		interval:  interval,
 		logger:    logger,
 		quit:      make(chan struct{}),
 	}
-}
-
-// WithRequests makes the janitor aware of request-a-secret blobs (§4.3).
-// Both flows share the blob key shape "sb/<id>/<file-id>", so a sweep must
-// ask the request store before it deletes a blob whose secret it does not
-// know. Without it, request blobs would be deleted as orphans.
-func (j *Janitor) WithRequests(rc RequestChecker) *Janitor {
-	j.requests = rc
-	return j
 }
 
 // Start begins the periodic sweep. If interval is 0 the janitor is disabled
@@ -105,11 +110,13 @@ func (j *Janitor) sweep() {
 }
 
 // Sweep lists all blob keys under the "sb/" prefix once and deletes the ones
-// that are orphaned. It logs only counts and error types, never blob keys
-// (which carry secret ids). The ticker calls it; a test or an administrative
-// task can call it directly.
+// that are orphaned. It sweeps stale temp files first, so a crash mid-upload
+// does not leak them (§6.2). It logs only counts and error types, never blob
+// keys (which carry secret ids). The ticker calls it; a test or an
+// administrative task can call it directly.
 func (j *Janitor) Sweep(ctx context.Context) {
 	j.logger.Info("blob janitor: starting sweep")
+	j.removeStaleTemp()
 
 	var keys []string
 	if err := j.blobStore.List(ctx, blob.KeyPrefix+"/", func(key string) error {
@@ -134,6 +141,19 @@ func (j *Janitor) Sweep(ctx context.Context) {
 		}
 	}
 	j.logger.Info("blob janitor: sweep done", "deleted", deleted, "kept", kept)
+}
+
+// removeStaleTemp deletes temp files a crashed upload left behind, when the
+// backend keeps them (§6.2). It runs before the list so the sweep never sees
+// a temp file as a blob.
+func (j *Janitor) removeStaleTemp() {
+	sweeper, ok := j.blobStore.(TempSweeper)
+	if !ok {
+		return
+	}
+	if err := sweeper.RemoveStaleTemp(); err != nil {
+		j.logger.Error("blob janitor: stale temp sweep failed", "error_type", fmt.Sprintf("%T", err))
+	}
 }
 
 // shouldDelete returns true if the secret for key has no record and no
@@ -164,11 +184,7 @@ func (j *Janitor) shouldDelete(ctx context.Context, key string) bool {
 		return false
 	}
 	// The id may belong to a request instead of a secret (§4.3).
-	if j.requests != nil {
-		return j.requestBlobCollectable(ctx, id, k.FileID())
-	}
-	// Blob is orphaned if no record and no tombstone in either flow.
-	return true
+	return j.requestBlobCollectable(ctx, id, k.FileID())
 }
 
 // requestBlobCollectable reports whether a blob whose secret record and

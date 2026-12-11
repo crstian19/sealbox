@@ -3,6 +3,7 @@ package client
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -116,12 +117,6 @@ func Usagef(format string, args ...any) *Error {
 	return Errorf(CodeUsage, format, args...)
 }
 
-// Refusedf is Errorf with a refusal code: the client will not do what was
-// asked, and the message says why.
-func Refusedf(code Code, format string, args ...any) *Error {
-	return Errorf(code, format, args...)
-}
-
 // Sentinel failures that start deep inside the client and are wrapped by the
 // code that raises them. They are values, so errors.Is keeps working through
 // any number of %w.
@@ -186,4 +181,47 @@ func RetryAfter(err error) (time.Duration, bool) {
 		return e.RetryAfter, true
 	}
 	return 0, false
+}
+
+// JSONError is the failure object of the agent contract: the --json error of
+// the CLI and the payload of an MCP tool error carry exactly this shape.
+type JSONError struct {
+	// Code is the stable code of the contract.
+	Code string `json:"code"`
+	// Exit is the process status that code maps to.
+	Exit int `json:"exit"`
+	// Message is the text for a human; it never carries secret content.
+	Message string `json:"message"`
+	// RetryAfter is the wait of a 429 in whole seconds, absent otherwise.
+	RetryAfter *int `json:"retry_after,omitempty"`
+}
+
+// JSONErrorOf renders err as the error object of the contract with the code
+// the caller resolved: the CLI maps cobra's own argument errors to usage
+// before it calls this, the MCP server uses Classify.
+func JSONErrorOf(code Code, err error) JSONError {
+	out := JSONError{Code: string(code), Exit: exitFor[code], Message: err.Error()}
+	if secs, ok := retryAfterSeconds(err); ok {
+		out.RetryAfter = &secs
+	}
+	return out
+}
+
+// retryAfterSeconds is the wait of a rate-limited error in whole seconds.
+func retryAfterSeconds(err error) (int, bool) {
+	wait, ok := RetryAfter(err)
+	if !ok {
+		return 0, false
+	}
+	return retrySeconds(wait), true
+}
+
+// retrySeconds rounds a wait up to whole seconds, never below one: a caller
+// that retries sooner than the server allows earns another 429.
+func retrySeconds(wait time.Duration) int {
+	secs := int(math.Ceil(wait.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	return secs
 }

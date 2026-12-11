@@ -465,8 +465,8 @@ func TestRequestLapsedClaimBlobsAreCollected(t *testing.T) {
 		t.Fatalf("second upload status = %d, want 204", rec.Code)
 	}
 
-	j := janitor.New(bs, store.NewMemory(clk), time.Hour,
-		slog.New(slog.NewTextHandler(io.Discard, nil))).WithRequests(st)
+	j := janitor.New(bs, store.NewMemory(clk), st, time.Hour,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
 
 	// Inside the grace window the abandoned blob is still protected: an
 	// upload of the lapsed claim may still be streaming.

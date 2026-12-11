@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
+	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 	"github.com/crstian19/sealbox/internal/suite2"
 )
@@ -34,28 +34,25 @@ func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult,
 	if err != nil {
 		return RequestResult{}, err
 	}
-	ttlSeconds, err := requestTTL(ttl, res.Limits)
+	ttlSeconds, err := ttlSeconds(ttl, res.Limits.MaxTTLSeconds, "--ttl")
 	if err != nil {
 		return RequestResult{}, err
 	}
-	id, err := decodeID(res.ID)
+	id, err := decodeSized(res.ID, store.IDSize, "id")
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("the server sent a bad id: %w", err)
 	}
-	creatorToken, err := decodeToken(res.CreatorToken)
+	creatorToken, err := decodeSized(res.CreatorToken, store.TokenSize, "token")
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
 	}
-	m, err := randomKey()
-	if err != nil {
-		return RequestResult{}, err
-	}
+	m := randomKey()
 	keys, err := suite2.DeriveKeys(m, id)
 	if err != nil {
 		return RequestResult{}, fmt.Errorf("derive the request keys: %w", err)
 	}
-	readHash := suite2.TokenHash(keys.ReadToken)
-	respondHash := suite2.TokenHash(keys.RespondToken)
+	readHash := suite1.TokenHash(keys.ReadToken)
+	respondHash := suite1.TokenHash(keys.RespondToken)
 	if err := c.completeRequest(ctx, res.ID, creatorToken, completeRequestBody{
 		PK:          b64u(keys.PublicKey),
 		ReadHash:    b64u(readHash[:]),
@@ -156,20 +153,4 @@ func (c *Client) Answer(ctx context.Context, privateLink string) (string, error)
 		return "", Errorf(CodeRefused, "the answer carries file attachments, which this client cannot save")
 	}
 	return payload.Text, nil
-}
-
-// requestTTL turns a TTL into whole seconds and checks it against the server
-// limits (§4.3). Zero means the server default.
-func requestTTL(d time.Duration, lim requestLimits) (int, error) {
-	if d == 0 {
-		return 0, nil
-	}
-	if d < time.Second || d%time.Second != 0 {
-		return 0, Usagef("--ttl must be at least 1s and a whole number of seconds")
-	}
-	secs := int(math.Ceil(d.Seconds()))
-	if lim.MaxTTLSeconds > 0 && secs > lim.MaxTTLSeconds {
-		return 0, Usagef("--ttl must be at most %s", time.Duration(lim.MaxTTLSeconds)*time.Second)
-	}
-	return secs, nil
 }

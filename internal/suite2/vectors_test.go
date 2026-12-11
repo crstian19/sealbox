@@ -120,8 +120,6 @@ func mustHex(t *testing.T, s string) []byte {
 	return b
 }
 
-func hexEncode(b []byte) string { return hex.EncodeToString(b) }
-
 // fixedScalar returns a deterministic byte string of length n filled with
 // byte(pattern + i), the same style as the suite1 generator.
 func fixedScalar(n, pattern int) []byte {
@@ -160,22 +158,22 @@ func TestRequestVectors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DeriveKeys: %v", err)
 			}
-			if hexEncode(keys.R) != c.R {
+			if hex.EncodeToString(keys.R) != c.R {
 				t.Fatalf("r mismatch")
 			}
-			if hexEncode(keys.Seed) != c.Seed {
+			if hex.EncodeToString(keys.Seed) != c.Seed {
 				t.Fatalf("seed mismatch")
 			}
-			if hexEncode(keys.PublicKey) != c.PK {
+			if hex.EncodeToString(keys.PublicKey) != c.PK {
 				t.Fatalf("pk mismatch")
 			}
-			if hexEncode(keys.HPK[:]) != c.HPK {
+			if hex.EncodeToString(keys.HPK[:]) != c.HPK {
 				t.Fatalf("hpk mismatch")
 			}
-			if hexEncode(keys.ReadToken) != c.ReadToken {
+			if hex.EncodeToString(keys.ReadToken) != c.ReadToken {
 				t.Fatalf("read_token mismatch")
 			}
-			if hexEncode(keys.RespondToken) != c.RespondToken {
+			if hex.EncodeToString(keys.RespondToken) != c.RespondToken {
 				t.Fatalf("respond_token mismatch")
 			}
 
@@ -300,18 +298,18 @@ func generateRequestVectors(t *testing.T, vectorsPath, invalidPath string) {
 		}
 		cases = append(cases, RequestVectorCase{
 			Name:            cs.name,
-			M:               hexEncode(cs.m),
-			RequestID:       hexEncode(cs.requestID),
-			R:               hexEncode(keys.R),
-			Seed:            hexEncode(keys.Seed),
-			PK:              hexEncode(keys.PublicKey),
-			HPK:             hexEncode(keys.HPK[:]),
-			ReadToken:       hexEncode(keys.ReadToken),
-			RespondToken:    hexEncode(keys.RespondToken),
+			M:               hex.EncodeToString(cs.m),
+			RequestID:       hex.EncodeToString(cs.requestID),
+			R:               hex.EncodeToString(keys.R),
+			Seed:            hex.EncodeToString(keys.Seed),
+			PK:              hex.EncodeToString(keys.PublicKey),
+			HPK:             hex.EncodeToString(keys.HPK[:]),
+			ReadToken:       hex.EncodeToString(keys.ReadToken),
+			RespondToken:    hex.EncodeToString(keys.RespondToken),
 			PublicFragment:  pubFrag,
 			PrivateFragment: privFrag,
-			Plaintext:       hexEncode(plaintext),
-			Envelope:        hexEncode(env),
+			Plaintext:       hex.EncodeToString(plaintext),
+			Envelope:        hex.EncodeToString(env),
 		})
 	}
 
@@ -406,14 +404,14 @@ func requestInvalidVectors(base RequestVectorCase) ([]RequestInvalidCase, error)
 	wrongID[0] ^= 0xff
 
 	return []RequestInvalidCase{
-		{Name: "flipped_enc_bit", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(flip(2)), Expect: "auth"},
-		{Name: "flipped_nonce_bit", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(flip(2 + EncSize)), Expect: "auth"},
-		{Name: "flipped_ciphertext_bit", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(flip(2 + EncSize + NonceSize)), Expect: "auth"},
-		{Name: "flipped_tag_bit", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(flip(len(env) - 1)), Expect: "auth"},
-		{Name: "wrong_version", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(wrongVersion), Expect: "auth"},
-		{Name: "wrong_suite", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(wrongSuite), Expect: "auth"},
-		{Name: "truncated", M: base.M, RequestID: base.RequestID, Envelope: hexEncode(truncated), Expect: "auth"},
-		{Name: "wrong_m", M: hexEncode(wrongM), RequestID: base.RequestID, Envelope: base.Envelope, Expect: "auth"},
-		{Name: "wrong_request_id", M: base.M, RequestID: hexEncode(wrongID), Envelope: base.Envelope, Expect: "auth"},
+		{Name: "flipped_enc_bit", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(flip(2)), Expect: "auth"},
+		{Name: "flipped_nonce_bit", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(flip(2 + EncSize)), Expect: "auth"},
+		{Name: "flipped_ciphertext_bit", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(flip(2 + EncSize + NonceSize)), Expect: "auth"},
+		{Name: "flipped_tag_bit", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(flip(len(env) - 1)), Expect: "auth"},
+		{Name: "wrong_version", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(wrongVersion), Expect: "auth"},
+		{Name: "wrong_suite", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(wrongSuite), Expect: "auth"},
+		{Name: "truncated", M: base.M, RequestID: base.RequestID, Envelope: hex.EncodeToString(truncated), Expect: "auth"},
+		{Name: "wrong_m", M: hex.EncodeToString(wrongM), RequestID: base.RequestID, Envelope: base.Envelope, Expect: "auth"},
+		{Name: "wrong_request_id", M: base.M, RequestID: hex.EncodeToString(wrongID), Envelope: base.Envelope, Expect: "auth"},
 	}, nil
 }

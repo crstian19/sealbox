@@ -161,6 +161,34 @@ func TestUnmarshalPayloadStrict(t *testing.T) {
 		})
 	}
 }
+
+// TestUnmarshalPayloadAcceptsInvalidUTF8 pins the behaviour the decoder had before
+// it moved to encoding/json/v2: text that is not valid UTF-8 is mangled to U+FFFD
+// instead of rejecting the payload. A browser writes a lone surrogate (which
+// JSON.parse accepts) as the escape "\ud800", so a secret created that way must
+// still open.
+func TestUnmarshalPayloadAcceptsInvalidUTF8(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{"lone surrogate escape", `{"kind":"text","text":"a\ud800b"}`, "a\uFFFDb"},
+		{"raw invalid byte", "{\"kind\":\"text\",\"text\":\"a\xffb\"}", "a\uFFFDb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := UnmarshalPayload([]byte(tt.data))
+			if err != nil {
+				t.Fatalf("UnmarshalPayload: %v", err)
+			}
+			if got.Text != tt.want {
+				t.Fatalf("text = %q, want %q", got.Text, tt.want)
+			}
+		})
+	}
+}
+
 func TestMarshalPayloadStrict(t *testing.T) {
 	tests := []struct {
 		name    string

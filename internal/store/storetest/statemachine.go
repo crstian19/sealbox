@@ -7,8 +7,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
-	"strconv"
 	"testing"
 	"time"
 
@@ -646,23 +644,8 @@ func newSMState(t *testing.T, newStore func(t *testing.T, clock store.Clock) sto
 // runStateMachine generates action sequences and compares every outcome
 // against the model. It runs once per rapid.Check invocation; rapid
 // shrinks failing sequences automatically.
-func runStateMachine(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store, opts ...Option) {
+func runStateMachine(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Store) {
 	t.Helper()
-
-	// WithChecks bounds the number of rapid checks; the default (0) uses
-	// rapid's own default (100).
-	var o options
-	for _, opt := range opts {
-		opt(&o)
-	}
-	if o.checks > 0 {
-		// rapid reads its checks count from the -rapid.checks flag at
-		// runtime (checkTB), so set it through the flag package rather
-		// than an env var (which is only read at package init).
-		if err := flag.Set("rapid.checks", strconv.Itoa(o.checks)); err != nil {
-			t.Fatalf("set rapid.checks: %v", err)
-		}
-	}
 
 	rapid.Check(t, func(rt *rapid.T) {
 		sm := newSMState(t, newStore)

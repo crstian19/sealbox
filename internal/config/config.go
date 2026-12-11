@@ -112,6 +112,14 @@ const DefaultSessionTTL = 12 * time.Hour
 // MaxSessionTTL is the maximum absolute session lifetime.
 const MaxSessionTTL = 7 * 24 * time.Hour
 
+// DefaultUploadBytesPerIPPerHour is the default per-client budget of declared
+// padded upload bytes per hour (1 GiB, spec §9).
+const DefaultUploadBytesPerIPPerHour int64 = 1 << 30
+
+// MaxUploadBytesPerIPPerHour is the hard ceiling of the hourly upload budget
+// (1 TiB, spec §9).
+const MaxUploadBytesPerIPPerHour int64 = 1 << 40
+
 // DefaultOIDCScopes is the default set of requested OIDC scopes.
 const DefaultOIDCScopes = "openid email profile"
 
@@ -133,6 +141,11 @@ type Config struct {
 	// password and database). When empty the store must be the in-memory one,
 	// which main only allows with Dev set. Never logged: it can carry a password.
 	ValkeyURL string
+	// ValkeyAllowEviction runs anyway when Valkey's maxmemory-policy may drop
+	// sealbox keys, from SEALBOX_VALKEY_ALLOW_EVICTION (default false). It
+	// downgrades the startup failure to a warning; see the store section of
+	// the spec.
+	ValkeyAllowEviction bool
 	// Dev allows the in-memory store without Valkey, from SEALBOX_DEV
 	// (default false). The in-memory store loses data on restart, so it is a
 	// development and test switch only.
@@ -153,8 +166,8 @@ type Config struct {
 	// RateLimit holds the request limits (§9), from SEALBOX_CREATE_PER_IP,
 	// SEALBOX_PENDING_PER_IP, SEALBOX_READ_PER_MINUTE,
 	// SEALBOX_FAILED_READS_PER_MINUTE, SEALBOX_FAILED_READS_PER_ID_PER_MINUTE,
-	// SEALBOX_META_PER_MINUTE and SEALBOX_TRUSTED_PROXIES. Always populated
-	// with defaults.
+	// SEALBOX_META_PER_MINUTE, SEALBOX_TRUSTED_PROXIES and
+	// SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR. Always populated with defaults.
 	RateLimit secret.RateLimitConfig
 	// RateLimitMaxKeys bounds the in-memory rate limiter's key count, from
 	// SEALBOX_RATELIMIT_MAX_KEYS (default 100000).
@@ -295,14 +308,18 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.ValkeyURL = v
 	}
 
-	if v := getenv("SEALBOX_DEV"); v != "" {
+	if err := boolEnv(getenv, "SEALBOX_DEV", &cfg.Dev); err != nil {
+		return Config{}, err
+	}
+
+	if v := getenv("SEALBOX_VALKEY_ALLOW_EVICTION"); v != "" {
 		switch strings.ToLower(v) {
 		case "1", "true", "yes", "on":
-			cfg.Dev = true
+			cfg.ValkeyAllowEviction = true
 		case "0", "false", "no", "off":
-			cfg.Dev = false
+			cfg.ValkeyAllowEviction = false
 		default:
-			return Config{}, fmt.Errorf("SEALBOX_DEV %q: want a boolean", v)
+			return Config{}, fmt.Errorf("SEALBOX_VALKEY_ALLOW_EVICTION %q: want a boolean", v)
 		}
 	}
 
@@ -317,7 +334,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.RateLimit = secret.RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60}
+	cfg.RateLimit = secret.RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
 	cfg.RateLimitMaxKeys = 100_000
 	if err := loadRateLimits(getenv, &cfg.RateLimit, &cfg.RateLimitMaxKeys); err != nil {
 		return Config{}, err
@@ -358,6 +375,25 @@ func Load(getenv func(string) string) (Config, error) {
 	return cfg, nil
 }
 
+// boolEnv parses one boolean env var: unset leaves *dst untouched, the
+// spellings 1/true/yes/on and 0/false/no/off (any case) set it, and anything
+// else is an error that names the variable.
+func boolEnv(getenv func(string) string, name string, dst *bool) error {
+	v := getenv(name)
+	if v == "" {
+		return nil
+	}
+	switch strings.ToLower(v) {
+	case "1", "true", "yes", "on":
+		*dst = true
+	case "0", "false", "no", "off":
+		*dst = false
+	default:
+		return fmt.Errorf("%s %q: want a boolean", name, v)
+	}
+	return nil
+}
+
 // loadAuditConfig reads the audit log env vars (spec §10) and validates them:
 // SEALBOX_AUDIT is off, stdout or file (default off); the file mode needs an
 // absolute SEALBOX_AUDIT_FILE that can be created with mode 0600, and setting
@@ -396,15 +432,8 @@ func loadAuditConfig(getenv func(string) string, ac *audit.Config) error {
 		return fmt.Errorf("SEALBOX_AUDIT=file requires SEALBOX_AUDIT_FILE")
 	}
 
-	if v := getenv("SEALBOX_AUDIT_IP"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			ac.RecordIP = true
-		case "0", "false", "no", "off":
-			ac.RecordIP = false
-		default:
-			return fmt.Errorf("SEALBOX_AUDIT_IP %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_AUDIT_IP", &ac.RecordIP); err != nil {
+		return err
 	}
 	return nil
 }
@@ -451,7 +480,10 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
 		Region:    getenv("SEALBOX_S3_REGION"),
 		AccessKey: getenv("SEALBOX_S3_ACCESS_KEY"),
 		SecretKey: getenv("SEALBOX_S3_SECRET_KEY"),
-		UseSSL:    getenv("SEALBOX_S3_USE_SSL") != "false",
+		UseSSL:    true,
+	}
+	if err := boolEnv(getenv, "SEALBOX_S3_USE_SSL", &bc.S3.UseSSL); err != nil {
+		return err
 	}
 	if bc.Backend == "s3" {
 		if bc.S3.Endpoint == "" {
@@ -653,15 +685,8 @@ func loadAuth(getenv func(string) string, ac *AuthConfig, dev bool) error {
 	if err := loadGitHubBaseURL(getenv, "SEALBOX_GITHUB_API_URL", &ac.GitHubAPIURL, dev); err != nil {
 		return err
 	}
-	if v := getenv("SEALBOX_GITHUB_ALLOW_ANY"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			ac.GitHubAllowAny = true
-		case "0", "false", "no", "off":
-			ac.GitHubAllowAny = false
-		default:
-			return fmt.Errorf("SEALBOX_GITHUB_ALLOW_ANY %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_GITHUB_ALLOW_ANY", &ac.GitHubAllowAny); err != nil {
+		return err
 	}
 
 	if v := getenv("SEALBOX_AUTH_ALLOWED_DOMAINS"); v != "" {
@@ -821,6 +846,17 @@ func loadRateLimits(getenv func(string) string, rl *secret.RateLimitConfig, maxK
 	}
 	rl.TrustedProxies = trusted
 
+	// The upload quota is a byte budget, not a request count: 0 turns it off,
+	// and any other value is bounded so a typo cannot hand out an unlimited
+	// budget.
+	if v := getenv("SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 || n > MaxUploadBytesPerIPPerHour {
+			return fmt.Errorf("SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR %q: want an integer from 0 to %d", v, MaxUploadBytesPerIPPerHour)
+		}
+		rl.UploadBytesPerIPPerHour = n
+	}
+
 	// The per-id failed-read ceiling defaults to 10× the per-(id, IP) limit, so
 	// one client's wrong guesses fill their own bucket long before a distributed
 	// guesser trips the id-wide ceiling (§9).
@@ -873,15 +909,8 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 		b.DefaultLang = v
 	}
 
-	if v := getenv("SEALBOX_THEME_PICKER"); v != "" {
-		switch strings.ToLower(v) {
-		case "1", "true", "yes", "on":
-			b.ThemePicker = true
-		case "0", "false", "no", "off":
-			b.ThemePicker = false
-		default:
-			return fmt.Errorf("SEALBOX_THEME_PICKER %q: want a boolean", v)
-		}
+	if err := boolEnv(getenv, "SEALBOX_THEME_PICKER", &b.ThemePicker); err != nil {
+		return err
 	}
 
 	if v := getenv("SEALBOX_BRAND_LOGO"); v != "" {

@@ -1,13 +1,12 @@
 package suite1
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 )
 
 // Kind identifies the payload type (§3.4).
@@ -22,10 +21,6 @@ const (
 
 // maxFiles bounds the number of file entries (§3.4).
 const maxFiles = 50
-
-// payloadKeys are the exact JSON keys of a payload. The decoder rejects any
-// other key, including one that only matches case-insensitively.
-var payloadKeys = map[string]bool{"kind": true, "text": true, "files": true}
 
 // Payload is the decrypted manifest (§3.4).
 type Payload struct {
@@ -78,27 +73,22 @@ func MarshalPayload(p Payload) ([]byte, error) {
 }
 
 // UnmarshalPayload deserialises a payload from JSON, rejecting unknown keys,
-// trailing data and every structural rule of MarshalPayload (§3.4).
+// keys that are not an exact match, trailing data and every structural rule of
+// MarshalPayload (§3.4).
 func UnmarshalPayload(data []byte) (Payload, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-
 	var p Payload
-	if err := dec.Decode(&p); err != nil {
-		if strings.Contains(err.Error(), "unknown field") {
-			return Payload{}, fmt.Errorf("%w: %w", ErrInvalidPayload, err)
-		}
-		return Payload{}, fmt.Errorf("suite1: unmarshal payload: %w", err)
+	// encoding/json/v2 matches member names exactly (v1 also matches a key
+	// that only differs in case) and rejects trailing data, so the strictness
+	// the spec needs is the decoder's instead of a second parse of the same
+	// bytes. Invalid UTF-8 stays accepted and is mangled to U+FFFD, as the
+	// decoder did before: a browser writes a lone surrogate in the text as the
+	// escape "\ud800", and that payload must keep opening.
+	opts := []jsonv2.Options{
+		jsonv2.RejectUnknownMembers(true),
+		jsontext.AllowInvalidUTF8(true),
 	}
-	// Reject anything after the top-level value except whitespace.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return Payload{}, fmt.Errorf("%w: trailing data", ErrInvalidPayload)
-	}
-	// The decoder matches field names case-insensitively, so {"KIND":"text"}
-	// would decode into KindText while JavaScript sees no "kind". Reject keys
-	// that are not an exact match, at the top level and in every file entry.
-	if err := checkExactKeys(data); err != nil {
-		return Payload{}, err
+	if err := jsonv2.Unmarshal(data, &p, opts...); err != nil {
+		return Payload{}, fmt.Errorf("%w: %w", ErrInvalidPayload, err)
 	}
 	switch p.Kind {
 	case KindText, KindFiles:
@@ -121,39 +111,6 @@ func UnmarshalPayload(data []byte) (Payload, error) {
 		}
 	}
 	return p, nil
-}
-
-// fileEntryKeys are the exact JSON keys of a file entry.
-var fileEntryKeys = map[string]bool{"id": true, "name": true, "type": true, "size": true}
-
-// checkExactKeys rejects keys that encoding/json would only accept through
-// its case-insensitive matching.
-func checkExactKeys(data []byte) error {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(data, &top); err != nil {
-		return fmt.Errorf("suite1: unmarshal payload: %w", err)
-	}
-	for key := range top {
-		if !payloadKeys[key] {
-			return fmt.Errorf("%w: unknown key %q", ErrInvalidPayload, key)
-		}
-	}
-	files, ok := top["files"]
-	if !ok {
-		return nil
-	}
-	var entries []map[string]json.RawMessage
-	if err := json.Unmarshal(files, &entries); err != nil {
-		return fmt.Errorf("%w: files is not an array of objects", ErrInvalidPayload)
-	}
-	for _, e := range entries {
-		for key := range e {
-			if !fileEntryKeys[key] {
-				return fmt.Errorf("%w: unknown file key %q", ErrInvalidPayload, key)
-			}
-		}
-	}
-	return nil
 }
 
 // validateFileEntry enforces the per-entry rules of §3.4.

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/suite1"
 	"github.com/crstian19/sealbox/internal/suite2"
 )
 
@@ -62,29 +64,29 @@ func parseLink(raw string) (link, error) {
 
 	switch {
 	case len(segs) == 2 && segs[0] == "s":
-		id, idErr := decodeID(segs[1])
+		id, idErr := decodeSized(segs[1], store.IDSize, "id")
 		if idErr != nil {
 			return link{}, fmt.Errorf("%w: %w", ErrInvalidLink, idErr)
 		}
-		k, kErr := parseSecretFragment(u.Fragment)
+		k, kErr := parse1Fragment(u.Fragment, "secret link", "key", suite1.KeySize)
 		if kErr != nil {
 			return link{}, kErr
 		}
 		return link{kind: linkSecret, origin: origin, id: segs[1], idBytes: id, key: k}, nil
 
 	case len(segs) == 3 && segs[0] == "s" && segs[2] == "manage":
-		id, idErr := decodeID(segs[1])
+		id, idErr := decodeSized(segs[1], store.IDSize, "id")
 		if idErr != nil {
 			return link{}, fmt.Errorf("%w: %w", ErrInvalidLink, idErr)
 		}
-		tok, tokErr := parseManageFragment(u.Fragment)
+		tok, tokErr := parse1Fragment(u.Fragment, "manage link", "token", store.TokenSize)
 		if tokErr != nil {
 			return link{}, tokErr
 		}
 		return link{kind: linkManage, origin: origin, id: segs[1], idBytes: id, manage: tok}, nil
 
 	case len(segs) == 2 && segs[0] == "r":
-		id, idErr := decodeID(segs[1])
+		id, idErr := decodeSized(segs[1], store.IDSize, "id")
 		if idErr != nil {
 			return link{}, fmt.Errorf("%w: %w", ErrInvalidLink, idErr)
 		}
@@ -95,7 +97,7 @@ func parseLink(raw string) (link, error) {
 		return link{kind: linkRequestPublic, origin: origin, id: segs[1], idBytes: id, hpk: hpk, r: r}, nil
 
 	case len(segs) == 3 && segs[0] == "r" && segs[2] == "open":
-		id, idErr := decodeID(segs[1])
+		id, idErr := decodeSized(segs[1], store.IDSize, "id")
 		if idErr != nil {
 			return link{}, fmt.Errorf("%w: %w", ErrInvalidLink, idErr)
 		}
@@ -110,38 +112,24 @@ func parseLink(raw string) (link, error) {
 		"https://host/r/<id>#2.<H(pk)>.<R> or https://host/r/<id>/open#2.<M>", ErrInvalidLink)
 }
 
-// parseSecretFragment parses the fragment of a secret link: "1.<b64u(K)>" (§3.2).
-// The prefix is the flow/suite number, not the envelope version byte.
-func parseSecretFragment(fragment string) ([]byte, error) {
+// parse1Fragment parses the fragment of a version-1 link,
+// "1.<b64u(value)>", and decodes exactly n bytes. The prefix is the
+// flow/suite number, not the envelope version byte. link and noun name the
+// link and the value it carries, for the error of an unusable one.
+func parse1Fragment(fragment, link, noun string, n int) ([]byte, error) {
 	if fragment == "" {
-		return nil, fmt.Errorf("%w: the link has no key: the full link carries one after #", ErrInvalidLink)
+		return nil, fmt.Errorf("%w: the %s has no %s: the full link carries one after #",
+			ErrInvalidLink, link, noun)
 	}
 	rest, ok := strings.CutPrefix(fragment, "1.")
 	if !ok {
-		return nil, fmt.Errorf("%w: a secret link fragment starts with #1", ErrInvalidLink)
+		return nil, fmt.Errorf("%w: a %s fragment starts with #1", ErrInvalidLink, link)
 	}
-	k, err := decodeKey(rest)
+	v, err := decodeSized(rest, n, noun)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLink, err)
 	}
-	return k, nil
-}
-
-// parseManageFragment parses the fragment of a manage link:
-// "1.<b64u(manage_token)>" (§3.7).
-func parseManageFragment(fragment string) ([]byte, error) {
-	if fragment == "" {
-		return nil, fmt.Errorf("%w: the manage link has no token: the full link carries one after #", ErrInvalidLink)
-	}
-	rest, ok := strings.CutPrefix(fragment, "1.")
-	if !ok {
-		return nil, fmt.Errorf("%w: a manage link fragment starts with #1", ErrInvalidLink)
-	}
-	tok, err := decodeToken(rest)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLink, err)
-	}
-	return tok, nil
+	return v, nil
 }
 
 // parseManageLink parses a link for `status`: /s/<id>/manage#1.<token>.
@@ -255,7 +243,7 @@ func normalizeServer(raw string) (string, error) {
 	case "https":
 	case "http":
 		if !isLoopbackHost(u.Hostname()) {
-			return "", Refusedf(CodePlainHTTP, "refusing plain HTTP to %s: use https "+
+			return "", Errorf(CodePlainHTTP, "refusing plain HTTP to %s: use https "+
 				"(plain HTTP is allowed only to 127.0.0.1, localhost or ::1)", u.Host)
 		}
 	default:

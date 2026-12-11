@@ -25,6 +25,7 @@ import (
 	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
 	"github.com/crstian19/sealbox/internal/ratelimit"
+	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
@@ -103,6 +104,25 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			return client.Do(ctx, client.B().Ping().Build()).Error()
 		}
 		logger.Info("store: valkey", "host", opt.InitAddress[0])
+
+		// A policy that can evict a key can drop a live secret or the
+		// tombstone of a burned one (§6.1). Only noeviction is safe: the store
+		// puts a TTL on every key, so a volatile-* policy can evict them too.
+		policy, err := valkeystore.ReadEvictionPolicy(ctx, vkClient)
+		switch {
+		case err != nil:
+			// Managed services rename or block CONFIG. The deployment may be
+			// fine, so warn and keep serving instead of refusing to start.
+			logger.Warn("store: cannot read the Valkey eviction policy; set maxmemory-policy noeviction yourself", "error", err)
+		case policy.Safe():
+			logger.Info("store: valkey eviction policy", "maxmemory_policy", policy.MaxmemoryPolicy, "maxmemory", policy.Maxmemory)
+		default:
+			if err := policy.Check(cfg.ValkeyAllowEviction); err != nil {
+				vkClient.Close()
+				return err
+			}
+			logger.Warn("store: Valkey may evict live secrets; SEALBOX_VALKEY_ALLOW_EVICTION is set", "maxmemory_policy", policy.MaxmemoryPolicy, "maxmemory", policy.Maxmemory)
+		}
 	} else {
 		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
 		// rejects the combination otherwise). Data is lost on restart.
@@ -112,16 +132,23 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 	// One store serves the API and the janitor: the janitor deletes every blob
 	// whose secret this store does not know, so they must never differ.
-	st := store.NewMemory(realClock{})
+	var st store.Store = store.NewMemory(realClock{})
 	reqStore := store.NewRequestMemory(realClock{})
 	if vkClient != nil {
 		st = valkeystore.New(vkClient, realClock{})
 		reqStore = valkeystore.NewRequests(vkClient, realClock{})
 	}
 
-	// Request limits (§9). In memory for now: each replica counts on its
-	// own, so the effective limit grows with the replica count.
-	rl := ratelimit.NewMemLimiter(realClock{}, cfg.RateLimitMaxKeys)
+	// Request limits (§9). The counters live where the store lives: with a
+	// Valkey store every replica counts against one set of limits, and with the
+	// in-memory store (SEALBOX_DEV) each process keeps its own, which is fine for
+	// one process and tests.
+	var rl ratelimit.Limiter
+	if vkClient != nil {
+		rl = valkeylimit.New(vkClient, realClock{})
+	} else {
+		rl = ratelimit.NewMemLimiter(realClock{}, cfg.RateLimitMaxKeys)
+	}
 
 	// Blob store (§6.2): use the configured backend.
 	var blobStore blob.Store
@@ -216,7 +243,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 	// janitor sweep (§6.2): starts with the errgroup, stops when the context
 	// is cancelled. Interval from SEALBOX_JANITOR_INTERVAL (default 5 min).
-	jan := janitor.New(blobStore, st, cfg.Blob.JanitorInterval, logger).WithRequests(reqStore)
+	jan := janitor.New(blobStore, st, reqStore, cfg.Blob.JanitorInterval, logger)
 	jan.Start()
 	defer jan.Stop()
 

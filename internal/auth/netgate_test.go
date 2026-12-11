@@ -172,7 +172,7 @@ func TestCreateNetworkGuardAndLoginBothRequired(t *testing.T) {
 	rand.Read(key)
 	sessions := NewMemStore(12*time.Hour, 0, time.Now)
 	a := &Auth{Mode: "oidc", SessionStore: sessions, SessionKey: key}
-	h := NewHandlers(a, nil)
+	h := NewHandlers(a, nil, nil)
 
 	sessionID, err := sessions.Create(Session{Subject: "alice", Email: "alice@example.com", Created: time.Now(), LastSeen: time.Now()})
 	if err != nil {

@@ -11,7 +11,6 @@ package secret
 import (
 	"cmp"
 	"context"
-	"crypto/mlkem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/suite2"
 )
 
 // Request envelope header (§4.3): version 0x01, suite 0x02 (X-Wing).
@@ -75,21 +75,10 @@ func MaxResponseEnvelopeBytes(maxTextBytes int) int {
 	return envelopeLen(maxTextBytes, requestEnvelopeOverhead)
 }
 
-// validRequestPK reports whether pk is a well-formed X-Wing public key.
-//
-// X-Wing public key layout, checked against draft-ietf-hpke-pq (§4) and the
-// X-Wing KEM draft: pk = pk_M || pk_X, the ML-KEM-768 encapsulation key first
-// (1184 bytes) and the X25519 public key second (32 bytes), 1216 bytes total.
-// Go 1.27's crypto/hpke parses it in that order: hybridKEM.NewPublicKey
-// splits the first mlkem.EncapsulationKeySize768 bytes as the ML-KEM key and
-// the rest as the X25519 point. Only the ML-KEM part can fail to parse:
-// every 32-byte string is a syntactically valid X25519 public key.
+// validRequestPK reports whether pk is a well-formed X-Wing public key: the
+// same check the client makes before it seals a response (§4.2).
 func validRequestPK(pk []byte) bool {
-	if len(pk) != store.XWingPublicKeySize {
-		return false
-	}
-	_, err := mlkem.NewEncapsulationKey768(pk[:mlkem.EncapsulationKeySize768])
-	return err == nil
+	return suite2.ValidatePublicKey(pk) == nil
 }
 
 // validRequestEnvelope reports whether envelope is a response envelope this
@@ -288,7 +277,9 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 	}
 	pk, err := h.st.RequestKey(ctx, id, tok)
 	if err != nil {
-		countFailed(ctx, h.rl, ipKey, idKey, err)
+		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	out := &requestKeyOutput{}
@@ -332,7 +323,9 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 		return nil, err
 	}
 	if err := h.st.Respond(ctx, id, tok, envelope); err != nil {
-		countFailed(ctx, h.rl, ipKey, idKey, err)
+		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	// §10: the first response landed. A later attempt is a failed guess and
@@ -379,12 +372,17 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 
 	res, err := h.st.ReadResponse(ctx, id, tok)
 	if err != nil {
-		countFailed(ctx, h.rl, ipKey, idKey, err)
+		countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong.
 		if errors.Is(err, store.ErrNotFound) {
 			h.emit(ctx, audit.EventRequestRead, audit.OutcomeFailure)
+		}
+		// A guess that could not be counted answers the backend 503, never the
+		// 404 it was not counted for.
+		if countErr != nil {
+			return nil, storeError(countErr)
 		}
 		return nil, storeError(err)
 	}
@@ -436,7 +434,7 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if len(in.Body.Files) == 0 {
 		return nil, huma.Error400BadRequest("files must declare at least one file")
 	}
-	files, _, err := validateDeclaredFiles(in.Body.Files, h.cfg.MaxFiles, h.cfg.MaxFileBytes, h.cfg.MaxUploadBytes)
+	files, total, err := validateDeclaredFiles(in.Body.Files, h.cfg.MaxFiles, h.cfg.MaxFileBytes, h.cfg.MaxUploadBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -445,9 +443,22 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	if err := checkFailed(ctx, h.rl, h.rlCfg, ipKey, idKey); err != nil {
 		return nil, err
 	}
+
+	// Upload quota (§9): a response that declares files spends their padded
+	// bytes from the same per-client budget the secret flow uses, checked
+	// before the reservation claims the request. An exempt network skips it,
+	// and a failed attempt never spends it.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
+		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+			return nil, err
+		}
+	}
 	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.PendingTTL)
 	if err != nil {
-		countFailed(ctx, h.rl, ipKey, idKey, err)
+		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	out := &requestReserveResponseOutput{}
@@ -528,7 +539,9 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 		return nil, err
 	}
 	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
-		countFailed(ctx, h.rl, ipKey, idKey, err)
+		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
+			return nil, storeError(countErr)
+		}
 		return nil, storeError(err)
 	}
 	// A response with files is answered here, like a text-only PUT (§10).

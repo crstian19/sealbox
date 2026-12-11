@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"strconv"
 	"testing"
@@ -28,6 +27,21 @@ func testKeys() (root, srv, secretID, fileID []byte) {
 		fileID[i] = byte(0xc0 + i)
 	}
 	return
+}
+
+// encryptWithNonce is the test-only deterministic encryptor: the file nonce is
+// caller-provided so the shared vectors are reproducible.
+func encryptWithNonce(t testing.TB, root, srv, secretID, fileID, nonce []byte, w io.Writer, fileLen int64) io.WriteCloser {
+	t.Helper()
+	p, err := suite1Params(root, srv, secretID, fileID)
+	if err != nil {
+		t.Fatalf("suite1 params: %v", err)
+	}
+	enc, err := NewStreamEncryptor(p, nonce, w, fileLen)
+	if err != nil {
+		t.Fatalf("NewStreamEncryptor: %v", err)
+	}
+	return enc
 }
 
 // encryptBlob is a test helper that encrypts plaintext at fileLen into a blob.
@@ -223,34 +237,6 @@ func TestFileDecryptorStreamTooShort(t *testing.T) {
 	}
 }
 
-func TestFileDecryptorAt(t *testing.T) {
-	root, srv, secretID, fileID := testKeys()
-	fileLen := int64((1 << 20) + 100)
-	plaintext := bytes.Repeat([]byte("w"), int(fileLen))
-	blob := encryptBlob(t, root, srv, secretID, fileID, plaintext, fileLen)
-
-	firstChunk := int64(1)
-	offset, err := ChunkOffset(firstChunk)
-	if err != nil {
-		t.Fatalf("ChunkOffset: %v", err)
-	}
-	fileNonce := blob[:fileNonceSize]
-	resumedReader := bytes.NewReader(blob[offset:])
-
-	dec, err := NewFileDecryptorAt(root, srv, secretID, fileID, fileNonce, fileLen, firstChunk, resumedReader)
-	if err != nil {
-		t.Fatalf("NewFileDecryptorAt: %v", err)
-	}
-	got, err := io.ReadAll(dec)
-	if err != nil {
-		t.Fatalf("ReadAll: %v", err)
-	}
-	want := plaintext[ChunkSize:]
-	if !bytes.Equal(got, want) {
-		t.Fatalf("resumed round trip mismatch: got %d bytes, want %d bytes", len(got), len(want))
-	}
-}
-
 func TestFileEncryptorWithNonce(t *testing.T) {
 	root, srv, secretID, fileID := testKeys()
 	nonce := make([]byte, fileNonceSize)
@@ -261,10 +247,7 @@ func TestFileEncryptorWithNonce(t *testing.T) {
 	fileLen := int64(256)
 	plaintext := bytes.Repeat([]byte("q"), int(fileLen))
 	var blob bytes.Buffer
-	enc, err := newFileEncryptor(root, srv, secretID, fileID, nonce, &blob, fileLen)
-	if err != nil {
-		t.Fatalf("newFileEncryptor: %v", err)
-	}
+	enc := encryptWithNonce(t, root, srv, secretID, fileID, nonce, &blob, fileLen)
 	if _, err := enc.Write(plaintext); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
@@ -310,37 +293,6 @@ func TestFileBlobSize(t *testing.T) {
 	}
 }
 
-func TestFileChunkOffset(t *testing.T) {
-	tests := []struct {
-		chunk   int64
-		want    int64
-		wantErr bool
-	}{
-		{0, 16, false},
-		{1, 16 + (1<<20 + 16), false},
-		{2, 16 + 2*(1<<20+16), false},
-		{-1, 0, true},
-	}
-
-	for _, tt := range tests {
-		t.Run(strconv.Itoa(int(tt.chunk)), func(t *testing.T) {
-			got, err := ChunkOffset(tt.chunk)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatalf("ChunkOffset(%d) expected error", tt.chunk)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("ChunkOffset(%d): %v", tt.chunk, err)
-			}
-			if got != tt.want {
-				t.Fatalf("ChunkOffset(%d) = %d, want %d", tt.chunk, got, tt.want)
-			}
-		})
-	}
-}
-
 // TestFileDecryptorPaddingAcrossChunks is a real-size test for H1: files of
 // 64 MiB and more have padding that can span multiple chunks.
 func TestFileDecryptorPaddingAcrossChunks(t *testing.T) {
@@ -380,11 +332,11 @@ func TestFileDecryptorStickyError(t *testing.T) {
 	plaintext := bytes.Repeat([]byte("s"), int(fileLen))
 	blob := encryptBlob(t, root, srv, secretID, fileID, plaintext, fileLen)
 
-	// Corrupt the second chunk.
+	// Corrupt the first byte of the second chunk: the nonce header, then one
+	// full chunk of ciphertext plus its tag.
 	corrupted := make([]byte, len(blob))
 	copy(corrupted, blob)
-	offset, _ := ChunkOffset(1)
-	corrupted[offset] ^= 0xFF
+	corrupted[int64(fileNonceSize)+ChunkSize+TagSize] ^= 0xFF
 
 	dec, err := NewFileDecryptor(root, srv, secretID, fileID, fileLen, bytes.NewReader(corrupted))
 	if err != nil {
@@ -471,96 +423,6 @@ func TestFileDecryptorConstructorChecks(t *testing.T) {
 			if !tt.wantErr && err != nil {
 				t.Fatalf("unexpected error for fileLen=%d: %v", tt.fileLen, err)
 			}
-		})
-	}
-}
-
-// TestFileDecryptorAtConstructorChecks verifies resume constructor validation.
-func TestFileDecryptorAtConstructorChecks(t *testing.T) {
-	root, srv, secretID, fileID := testKeys()
-	fileNonce := make([]byte, fileNonceSize)
-
-	tests := []struct {
-		name       string
-		fileNonce  []byte
-		fileLen    int64
-		firstChunk int64
-		wantErr    bool
-	}{
-		{"valid nonce", fileNonce, 100, 0, false},
-		{"wrong nonce length", make([]byte, 15), 100, 0, true},
-		{"negative firstChunk", fileNonce, 100, -1, true},
-		{"negative fileLen", fileNonce, -1, 0, true},
-		{"too large fileLen", fileNonce, maxPayloadLen + 1, 0, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewFileDecryptorAt(root, srv, secretID, fileID, tt.fileNonce, tt.fileLen, tt.firstChunk, bytes.NewReader(nil))
-			if tt.wantErr && err == nil {
-				t.Fatalf("expected error")
-			}
-			if !tt.wantErr && err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-		})
-	}
-}
-
-// TestFileDecryptorResumeEveryK verifies resuming at every chunk index k for a
-// stream with >= 4 chunks.
-func TestFileDecryptorResumeEveryK(t *testing.T) {
-	root, srv, secretID, fileID := testKeys()
-	restore := setChunkSize(64)
-	defer restore()
-
-	fileLen := int64(300)
-	plaintext := make([]byte, fileLen)
-	for i := range plaintext {
-		plaintext[i] = byte(i % 251)
-	}
-	blob := encryptBlob(t, root, srv, secretID, fileID, plaintext, fileLen)
-	fileNonce := blob[:fileNonceSize]
-
-	// Determine how many chunks this blob has.
-	paddedLen, _ := PaddedLen(int(fileLen))
-	chunks := (paddedLen + 63) / 64
-	if chunks < 4 {
-		t.Fatalf("need >= 4 chunks, got %d", chunks)
-	}
-
-	for k := int64(1); k < int64(chunks); k++ {
-		t.Run(fmt.Sprintf("resume_at_%d", k), func(t *testing.T) {
-			offset, err := ChunkOffset(k)
-			if err != nil {
-				t.Fatalf("ChunkOffset(%d): %v", k, err)
-			}
-			// The offset formula uses the real ChunkSize (2^20), but we're
-			// using a small chunk hook. Compute the offset manually for the hook.
-			hookOffset := int64(fileNonceSize) + k*(64+TagSize)
-
-			resumedReader := bytes.NewReader(blob[hookOffset:])
-			dec, err := NewFileDecryptorAt(root, srv, secretID, fileID, fileNonce, fileLen, k, resumedReader)
-			if err != nil {
-				t.Fatalf("NewFileDecryptorAt: %v", err)
-			}
-			got, err := io.ReadAll(dec)
-			if err != nil {
-				t.Fatalf("ReadAll: %v", err)
-			}
-			// Expected: plaintext from offset k*64 onward, up to fileLen.
-			startOff := k * 64
-			if startOff > fileLen {
-				// No bytes expected beyond fileLen.
-				if len(got) != 0 {
-					t.Fatalf("expected 0 bytes, got %d", len(got))
-				}
-				return
-			}
-			want := plaintext[startOff:]
-			if !bytes.Equal(got, want) {
-				t.Fatalf("resume at %d: got %d bytes, want %d bytes", k, len(got), len(want))
-			}
-			_ = offset // used for ChunkOffset test coverage
 		})
 	}
 }
@@ -762,10 +624,9 @@ func TestFileDecryptorCorruptSecondChunk(t *testing.T) {
 
 	corrupted := make([]byte, len(blob))
 	copy(corrupted, blob)
-	offset, _ := ChunkOffset(1)
-	if offset < int64(len(corrupted)) {
-		corrupted[offset] ^= 0xFF
-	}
+	// The first byte of the second chunk: the 16-byte nonce header, then one
+	// full chunk of ciphertext plus its tag.
+	corrupted[int64(fileNonceSize)+ChunkSize+TagSize] ^= 0xFF
 
 	dec, err := NewFileDecryptor(root, srv, secretID, fileID, fileLen, bytes.NewReader(corrupted))
 	if err != nil {

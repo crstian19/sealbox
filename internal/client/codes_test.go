@@ -92,7 +92,7 @@ func TestClassify(t *testing.T) {
 		{ErrNoPrompt, CodeNoPrompt, ExitUsage},
 		{ErrWrongHost, CodeWrongHost, ExitRefused},
 		{Usagef("bad flag"), CodeUsage, ExitUsage},
-		{Refusedf(CodeRefused, "not here"), CodeRefused, ExitRefused},
+		{Errorf(CodeRefused, "not here"), CodeRefused, ExitRefused},
 		{Errorf(CodeUnreachable, "no route"), CodeUnreachable, ExitFailure},
 		{fmt.Errorf("wrapped: %w", ErrNotFound), CodeNotFound, ExitNotFound},
 		{fmt.Errorf("wrapped: %w", Usagef("x")), CodeUsage, ExitUsage},

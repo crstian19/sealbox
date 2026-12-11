@@ -4,17 +4,10 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hpke"
-	"crypto/rand"
-	"errors"
 	"fmt"
-	"io"
 
 	"github.com/crstian19/sealbox/internal/suite1"
 )
-
-// ErrRandom is returned when crypto/rand cannot serve fresh entropy for a
-// nonce. It never carries secret material.
-var ErrRandom = errors.New("suite2: random source unavailable")
 
 // Envelope (§4.3):
 //
@@ -119,10 +112,7 @@ func Seal(pk, r, requestID, payload []byte) ([]byte, error) {
 	if padErr != nil {
 		return nil, padErr
 	}
-	nonce := make([]byte, NonceSize)
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, fmt.Errorf("suite2: %w", ErrRandom)
-	}
+	nonce := suite1.RandomBytes(NonceSize)
 	aad := requestAAD(requestID, enc)
 	block, err := aes.NewCipher(encKey)
 	if err != nil {
@@ -176,12 +166,7 @@ func OpenWithRoot(m, requestID, envelope []byte) (payload, root []byte, err erro
 	if err != nil {
 		return nil, nil, ErrInvalidEnvelope
 	}
-	pk := keys.PrivateKey.PublicKey().Bytes()
-	hpk := hashPK(pk)
-	info := make([]byte, 0, len(AADPrefix)+IDSize+HPKSize)
-	info = append(info, AADPrefix...)
-	info = append(info, requestID...)
-	info = append(info, hpk[:]...)
+	info := requestInfo(requestID, keys.PublicKey)
 
 	enc := envelope[2 : 2+EncSize]
 	nonce := envelope[2+EncSize : 2+EncSize+NonceSize]

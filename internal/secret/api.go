@@ -80,6 +80,11 @@ type RateLimitConfig struct {
 	// creation and read limits (SEALBOX_RATELIMIT_EXEMPT_CIDRS, §9). The
 	// failed-attempt counters are never exempt.
 	RateLimitExempt []netip.Prefix
+	// UploadBytesPerIPPerHour is the per-client budget of declared padded
+	// upload bytes per hour (SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR, default
+	// 1 GiB, 0 = off). A reservation whose declared padded bytes do not fit
+	// is refused before anything is stored.
+	UploadBytesPerIPPerHour int64
 }
 
 // Register adds every text-secret endpoint to api, backed by st. Call it
@@ -495,16 +500,6 @@ func checkFailed(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfi
 	return nil
 }
 
-// countFailed records one failed attempt on both counters, and only one whose
-// error is the uniform ErrNotFound.
-func countFailed(ctx context.Context, rl ratelimit.Limiter, ipKey, idKey string, err error) {
-	if rl == nil || !errors.Is(err, store.ErrNotFound) {
-		return
-	}
-	_ = rl.Hit(ctx, ipKey, time.Minute)
-	_ = rl.Hit(ctx, idKey, time.Minute)
-}
-
 // writeProblem writes one failure body in the shape the huma error handler
 // produces: the problem model in its own field order, ending with the newline
 // json.Encoder adds. Every route, huma or raw, writes its failures through
@@ -561,6 +556,58 @@ func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int
 	return nil
 }
 
+// spendBytes charges amount against the client's hourly byte budget (§9). It
+// is the upload quota: the declared padded bytes of a reservation, checked
+// before anything is stored, so an over-quota client gets the same 429 as
+// every other limit and leaves no record behind. A limiter fault is a backend
+// fault (generic 503).
+func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, limit int64, window time.Duration) error {
+	if rl == nil || limit <= 0 {
+		return nil
+	}
+	ok, retry, err := rl.Spend(ctx, key, amount, limit, window)
+	if err != nil {
+		return storeError(err)
+	}
+	if !ok {
+		return rateLimitError(retry)
+	}
+	return nil
+}
+
+// countFailedReadTimeout bounds one failed-read counter write. The write runs
+// on a detached context, so a client that leaves right after its wrong guess is
+// still counted; this deadline is the server's, not the client's (§9).
+const countFailedReadTimeout = 2 * time.Second
+
+// countFault is a failed-read counter that could not be written. It is a
+// backend fault whatever its cause: the write runs on a detached context, so a
+// deadline here means a slow limiter, not a client that left (storeError would
+// otherwise answer "client gone"). storeError answers the uniform 503, the same
+// body a down store gets, and only the not-found branch reaches it, so the 503
+// still says nothing about whether the id exists.
+type countFault struct{ err error }
+
+func (f countFault) Error() string { return "failed-read counter: " + f.err.Error() }
+
+// countFailedRead counts one failed read on every key, and only for the uniform
+// ErrNotFound: a store fault is not a guess. A counter that cannot be written
+// fails the call rather than returning nil, because an uncounted guess would
+// leave the limit open.
+func countFailedRead(ctx context.Context, rl ratelimit.Limiter, cause error, keys ...string) error {
+	if rl == nil || !errors.Is(cause, store.ErrNotFound) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countFailedReadTimeout)
+	defer cancel()
+	for _, key := range keys {
+		if err := rl.Hit(ctx, key, time.Minute); err != nil {
+			return countFault{err: err}
+		}
+	}
+	return nil
+}
+
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
 
@@ -600,6 +647,16 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 	files, total, err := validateDeclaredFiles(in.Body.Files, h.cfg.MaxFiles, h.cfg.MaxFileBytes, h.cfg.MaxUploadBytes)
 	if err != nil {
 		return nil, err
+	}
+
+	// Upload quota (§9): the declared padded bytes count against the client's
+	// hourly budget, checked here so an over-quota reservation never reaches
+	// the store. An exempt network skips it, like the other per-IP limits.
+	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
+		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
+		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+			return nil, err
+		}
 	}
 
 	res, err := h.st.Reserve(ctx, store.Reservation{
@@ -881,13 +938,18 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
-		countFailed(ctx, h.rl, failedIPKey, failedIDKey, err)
+		countErr := countFailedRead(ctx, h.rl, err, failedIPKey, failedIDKey)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong. A failed guess stopped before the store (malformed token,
 		// rate limit) is only counted by the HTTP metrics.
 		if errors.Is(err, store.ErrNotFound) {
 			h.emit(ctx, audit.EventSecretRead, audit.OutcomeFailure, nil)
+		}
+		// A guess that could not be counted answers the backend 503, never the
+		// 404 it was not counted for.
+		if countErr != nil {
+			return nil, storeError(countErr)
 		}
 		return nil, storeError(err)
 	}

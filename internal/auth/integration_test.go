@@ -135,12 +135,21 @@ type fakeGitHubServer struct {
 	email         string
 	emailVerified bool
 	orgMembers    map[string]bool
+	// userStatus is the status code of GET /user (200 when zero).
+	userStatus int
 }
 
 func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMembers map[string]bool) *httptest.Server {
 	t.Helper()
+	return fakeGitHubStatus(t, login, email, emailVerified, orgMembers, http.StatusOK)
+}
+
+// fakeGitHubStatus is fakeGitHub with a chosen status code for GET /user, to
+// exercise the REST trust boundary (expired token, rate limit, outage).
+func fakeGitHubStatus(t *testing.T, login, email string, emailVerified bool, orgMembers map[string]bool, userStatus int) *httptest.Server {
+	t.Helper()
 	mux := http.NewServeMux()
-	s := &fakeGitHubServer{login: login, email: email, emailVerified: emailVerified, orgMembers: orgMembers}
+	s := &fakeGitHubServer{login: login, email: email, emailVerified: emailVerified, orgMembers: orgMembers, userStatus: userStatus}
 
 	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" {
@@ -148,6 +157,13 @@ func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMember
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if s.userStatus != 0 && s.userStatus != http.StatusOK {
+			// Shaped like a user object on purpose: only the status code can
+			// reject this answer.
+			w.WriteHeader(s.userStatus)
+			_ = json.NewEncoder(w).Encode(map[string]any{"login": login, "id": float64(1001)})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"login": login, "id": float64(1001)})
 	})
 
@@ -198,33 +214,27 @@ func fakeGitHub(t *testing.T, login, email string, emailVerified bool, orgMember
 		http.Redirect(w, r, redirect+"?code="+code+"&state="+state, http.StatusFound)
 	})
 
-	// Token exchange: the sealbox sends a JSON body (application/json),
-	// unlike POST forms.
+	// Token exchange: the sealbox posts the OAuth2 form, client secret
+	// included, as GitHub's token endpoint expects.
 	mux.HandleFunc("/login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
-		var form struct {
-			ClientID     string `json:"client_id"`
-			ClientSecret string `json:"client_secret"`
-			Code         string `json:"code"`
-			RedirectURI  string `json:"redirect_uri"`
-			CodeVerifier string `json:"code_verifier"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&form); err != nil {
+		if err := r.ParseForm(); err != nil {
 			http.Error(w, "bad body", http.StatusBadRequest)
 			return
 		}
-		if form.ClientID != "gh-id" || form.ClientSecret != "gh-secret" {
+		if r.PostForm.Get("client_id") != "gh-id" || r.PostForm.Get("client_secret") != "gh-secret" {
 			http.Error(w, "invalid client", http.StatusUnauthorized)
 			return
 		}
-		if codeStore[form.Code] != form.RedirectURI {
+		code := r.PostForm.Get("code")
+		if codeStore[code] != r.PostForm.Get("redirect_uri") {
 			http.Error(w, "invalid code", http.StatusUnauthorized)
 			return
 		}
-		if form.CodeVerifier == "" {
+		if r.PostForm.Get("code_verifier") == "" {
 			http.Error(w, "missing code_verifier", http.StatusUnauthorized)
 			return
 		}
-		delete(codeStore, form.Code)
+		delete(codeStore, code)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "gh-token-1", "token_type": "Bearer"})
 	})
@@ -253,7 +263,7 @@ func TestOIDCHappyPath(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	// Login → flow cookie + redirect to fake provider.
 	loginRec := httptest.NewRecorder()
@@ -324,7 +334,7 @@ func TestOIDCBadState(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -363,7 +373,7 @@ func TestOIDCEmailNotVerified(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -414,7 +424,7 @@ func TestOIDCDomainNotAllowed(t *testing.T) {
 		SessionStore:   store,
 		AllowedDomains: "allowed.com",
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -468,7 +478,7 @@ func TestOIDCWrongAudience(t *testing.T) {
 		SessionKey:   key,
 		SessionStore: store,
 	}
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	loginRec := httptest.NewRecorder()
 	loginReq := httptest.NewRequestWithContext(t.Context(), "GET", "/auth/login?return_to=/dashboard", nil)
@@ -560,7 +570,7 @@ func TestGitHubOrgMember(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusFound {
@@ -582,7 +592,7 @@ func TestGitHubNotMember(t *testing.T) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	store := NewMemStore(12*time.Hour, 0, time.Now)
-	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil)
+	h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusForbidden {
@@ -599,13 +609,42 @@ func TestGitHubNoVerifiedEmail(t *testing.T) {
 	// Without an allowlist an unverified email is accepted (empty email);
 	// with one it must be rejected.
 	auth.AllowedDomains = "example.com"
-	h := NewHandlers(auth, nil)
+	h := NewHandlers(auth, nil, nil)
 
 	rec := runGitHubFlow(t, h)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("callback: expected 403, got %d", rec.Code)
 	}
 }
+
+// TestGitHubUserStatusErrorDenies drives the whole login flow against a fake
+// whose GET /user answers a non-2xx status: the caller must get the generic
+// denial and no session, never a session built from an error body.
+func TestGitHubUserStatusErrorDenies(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			fake := fakeGitHubStatus(t, "ghuser", "user@example.com", true, map[string]bool{"acme": true}, status)
+			key := make([]byte, 32)
+			rand.Read(key)
+			store := NewMemStore(12*time.Hour, 0, time.Now)
+			h := NewHandlers(githubTestAuth(fake, key, store, "acme"), nil, nil)
+
+			rec := runGitHubFlow(t, h)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("callback: status = %d, want the generic 403", rec.Code)
+			}
+			if body := rec.Body.String(); body != "forbidden\n" {
+				t.Errorf("callback body = %q, want the generic denial", body)
+			}
+			for _, c := range rec.Result().Cookies() {
+				if c.Name == cookieName || c.Name == "sealbox_session" {
+					t.Fatalf("callback set a session cookie %q on a denied login", c.Name)
+				}
+			}
+		})
+	}
+}
+
 func bigIntToBytes(e int) []byte {
 	b := make([]byte, 3)
 	b[0] = byte(e >> 16)

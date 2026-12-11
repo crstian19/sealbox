@@ -5,6 +5,7 @@
 
 import {
 	checkLimits,
+	formatBytes,
 	type PickedFile,
 	planFiles,
 	sanitiseFileName,
@@ -31,8 +32,6 @@ function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 			return t('fileTooBig', { size: formatBytes(e.max) })
 		case 'total_too_big':
 			return t('totalTooBig')
-		default:
-			return t('fileReadFailed')
 	}
 }
 
@@ -64,12 +63,6 @@ function onDrop(e: DragEvent) {
 
 function remove(index: number) {
 	files = files.filter((_, i) => i !== index)
-}
-
-function formatBytes(n: number): string {
-	if (n < 1024) return `${n} B`
-	if (n < 1024 * 1024) return `${Math.round(n / 1024)} KiB`
-	return `${Math.round(n / (1024 * 1024))} MiB`
 }
 </script>
 

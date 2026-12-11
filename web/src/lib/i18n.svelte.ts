@@ -30,20 +30,38 @@ export function isLang(v: string): v is Lang {
 
 /** initialLang picks the saved choice, then the browser language, then
  * English. */
-function initialLang(): Lang {
+/**
+ * pickLang chooses the interface language: the visitor's saved choice, then
+ * the browser language when sealbox has it, then the instance default the
+ * operator configured (SEALBOX_DEFAULT_LANG), then English.
+ */
+export function pickLang(
+	saved: string | null,
+	browser: string,
+	fallback: string,
+): Lang {
+	if (saved && isLang(saved)) return saved
+	const base = browser.toLowerCase().split('-')[0] ?? ''
+	if (isLang(base)) return base
+	return isLang(fallback) ? fallback : 'en'
+}
+
+function savedLang(): string | null {
 	try {
-		const saved = localStorage.getItem('sealbox.lang')
-		if (saved && isLang(saved)) return saved
+		return localStorage.getItem('sealbox.lang')
 	} catch {
 		// Storage can be blocked; fall through to the browser language.
+		return null
 	}
+}
+
+function browserLang(): string {
 	// Node and some test runtimes expose a navigator without a language.
-	const browser =
-		typeof navigator !== 'undefined'
-			? (navigator.language ?? '').toLowerCase()
-			: ''
-	const base = browser.split('-')[0] ?? ''
-	return isLang(base) ? base : 'en'
+	return typeof navigator !== 'undefined' ? (navigator.language ?? '') : ''
+}
+
+function initialLang(): Lang {
+	return pickLang(savedLang(), browserLang(), 'en')
 }
 
 export const i18n = $state({ lang: initialLang() })
@@ -56,6 +74,19 @@ export function setLang(lang: Lang): void {
 	} catch {
 		// Not persisting the choice is fine.
 	}
+}
+
+/**
+ * applyDefaultLang applies the instance default language once branding has
+ * loaded. It only changes the language when neither a saved choice nor the
+ * browser language picked it, and it does not store anything, so the visitor's
+ * own choice still wins on the next visit.
+ */
+export function applyDefaultLang(fallback: string): void {
+	const lang = pickLang(savedLang(), browserLang(), fallback)
+	if (lang === i18n.lang) return
+	i18n.lang = lang
+	if (typeof document !== 'undefined') document.documentElement.lang = lang
 }
 
 /** t returns the string for key in the current language, filling {name} slots. */
