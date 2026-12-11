@@ -93,7 +93,7 @@ func (a *app) share(cmd *cobra.Command, o shareFlags) error {
 	return a.result(cmd, shareJSON{
 		Link:       res.Link,
 		ManageLink: res.ManageLink,
-		ExpiresAt:  timeText(res.ExpiresAt),
+		ExpiresAt:  client.TimeText(res.ExpiresAt),
 		Views:      res.Views,
 	}, func() error { return a.printShare(cmd, res) })
 }

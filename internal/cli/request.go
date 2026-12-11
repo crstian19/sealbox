@@ -54,7 +54,7 @@ func (a *app) request(cmd *cobra.Command, ttl time.Duration) error {
 	return a.result(cmd, requestJSON{
 		PublicLink:  res.PublicLink,
 		PrivateLink: res.PrivateLink,
-		ExpiresAt:   timeText(res.ExpiresAt),
+		ExpiresAt:   client.TimeText(res.ExpiresAt),
 	}, func() error { return a.printRequest(cmd, res) })
 }
 

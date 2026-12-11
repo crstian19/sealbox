@@ -10,7 +10,6 @@ package secret
 
 import (
 	"context"
-	"crypto/mlkem"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +25,7 @@ import (
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
+	"github.com/crstian19/sealbox/internal/suite2"
 )
 
 // Request envelope header (§4.3): version 0x01, suite 0x02 (X-Wing).
@@ -132,21 +132,10 @@ func MaxResponseEnvelopeBytes(maxTextBytes int) int {
 	return requestEnvelopeOverhead + padded
 }
 
-// validRequestPK reports whether pk is a well-formed X-Wing public key.
-//
-// X-Wing public key layout, checked against draft-ietf-hpke-pq (§4) and the
-// X-Wing KEM draft: pk = pk_M || pk_X, the ML-KEM-768 encapsulation key first
-// (1184 bytes) and the X25519 public key second (32 bytes), 1216 bytes total.
-// Go 1.27's crypto/hpke parses it in that order: hybridKEM.NewPublicKey
-// splits the first mlkem.EncapsulationKeySize768 bytes as the ML-KEM key and
-// the rest as the X25519 point. Only the ML-KEM part can fail to parse:
-// every 32-byte string is a syntactically valid X25519 public key.
+// validRequestPK reports whether pk is a well-formed X-Wing public key: the
+// same check the client makes before it seals a response (§4.2).
 func validRequestPK(pk []byte) bool {
-	if len(pk) != store.XWingPublicKeySize {
-		return false
-	}
-	_, err := mlkem.NewEncapsulationKey768(pk[:mlkem.EncapsulationKeySize768])
-	return err == nil
+	return suite2.ValidatePublicKey(pk) == nil
 }
 
 // validRequestEnvelope reports whether envelope is a response envelope this

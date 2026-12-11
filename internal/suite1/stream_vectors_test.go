@@ -103,10 +103,7 @@ func TestStreamVectors(t *testing.T) {
 			}
 
 			var blob bytes.Buffer
-			enc, err := newFileEncryptor(root, srv, secretID, fileID, nonce, &blob, cv.FileLen)
-			if err != nil {
-				t.Fatalf("newFileEncryptor: %v", err)
-			}
+			enc := encryptWithNonce(t, root, srv, secretID, fileID, nonce, &blob, cv.FileLen)
 			if _, err := enc.Write(plain); err != nil {
 				t.Fatalf("Write: %v", err)
 			}
@@ -200,10 +197,7 @@ func generateStreamVectors(t *testing.T, path string) {
 		}
 
 		var blob bytes.Buffer
-		enc, err := newFileEncryptor(root, srv, secretID, fileID, nonce, &blob, fileLen)
-		if err != nil {
-			t.Fatalf("newFileEncryptor(%d): %v", fileLen, err)
-		}
+		enc := encryptWithNonce(t, root, srv, secretID, fileID, nonce, &blob, fileLen)
 		if _, err := enc.Write(plaintext); err != nil {
 			t.Fatalf("Write(%d): %v", fileLen, err)
 		}

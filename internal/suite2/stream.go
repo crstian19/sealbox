@@ -56,7 +56,7 @@ func NewFileEncryptor(root, requestID, fileID []byte, w io.Writer, fileLen int64
 	if err != nil {
 		return nil, err
 	}
-	return suite1.NewStreamEncryptor(p, w, fileLen)
+	return suite1.NewStreamEncryptor(p, nil, w, fileLen)
 }
 
 // NewFileDecryptor returns an io.Reader that decrypts one response file
@@ -71,17 +71,6 @@ func NewFileDecryptor(root, requestID, fileID []byte, fileLen int64, r io.Reader
 	return suite1.NewStreamDecryptor(p, fileLen, r)
 }
 
-// NewFileDecryptorAt returns an io.Reader that decrypts a resumed response
-// file read (§3.6): the blob starts at ChunkOffset(firstChunk) and carries no
-// file nonce header, because the caller resumes the download with HTTP Range.
-func NewFileDecryptorAt(root, requestID, fileID, fileNonce []byte, fileLen int64, firstChunk int64, r io.Reader) (io.Reader, error) {
-	p, err := streamParams(root, requestID, fileID)
-	if err != nil {
-		return nil, err
-	}
-	return suite1.NewStreamDecryptorAt(p, fileNonce, fileLen, firstChunk, r)
-}
-
 // newFileEncryptor is the deterministic core used by the vector tests: the
 // nonce is caller-provided so the blob is reproducible. Production code must
 // use NewFileEncryptor, which draws the nonce itself.
@@ -93,5 +82,5 @@ func newFileEncryptor(root, requestID, fileID, fileNonce []byte, w io.Writer, fi
 	if len(fileNonce) != IDSize {
 		return nil, ErrInvalidLength
 	}
-	return suite1.NewStreamEncryptorWithNonce(p, fileNonce, w, fileLen)
+	return suite1.NewStreamEncryptor(p, fileNonce, w, fileLen)
 }

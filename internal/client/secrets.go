@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
+	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
 )
 
@@ -67,7 +67,7 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err := validateViews(o.Views, lim); err != nil {
 		return ShareResult{}, err
 	}
-	expirySeconds, err := expirySeconds(o.Expiry, lim)
+	expirySeconds, err := ttlSeconds(o.Expiry, lim.MaxExpirySeconds, "--expiry")
 	if err != nil {
 		return ShareResult{}, err
 	}
@@ -93,29 +93,22 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 			return ShareResult{}, Usagef("the password cannot be empty")
 		}
 		pw = []byte(pass)
-		salt, saltErr := randomBytes(suite1.SaltSize)
-		if saltErr != nil {
-			return ShareResult{}, saltErr
-		}
-		desc = suite1.DefaultKDF(salt)
+		desc = suite1.DefaultKDF(suite1.RandomBytes(suite1.SaltSize))
 	}
 
 	res, err := c.reserveSecret(ctx, o.Views, expirySeconds)
 	if err != nil {
 		return ShareResult{}, err
 	}
-	id, err := decodeID(res.ID)
+	id, err := decodeSized(res.ID, store.IDSize, "id")
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("the server sent a bad id: %w", err)
 	}
-	creatorToken, err := decodeToken(res.CreatorToken)
+	creatorToken, err := decodeSized(res.CreatorToken, store.TokenSize, "token")
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("the server sent a bad creator token: %w", err)
 	}
-	k, err := randomKey()
-	if err != nil {
-		return ShareResult{}, err
-	}
+	k := randomKey()
 	keys, err := suite1.DeriveKeys(k, id, pw, desc)
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("derive the keys: %w", err)
@@ -316,6 +309,16 @@ func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, e
 	return out, nil
 }
 
+// TimeText renders a timestamp of the API contract: RFC 3339 in UTC, or "" for
+// the zero time, which is how the API says "never" (not created, not read, not
+// burned). It is parseTime the other way round.
+func TimeText(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
 // parseTime parses an RFC 3339 timestamp; the empty string is the zero time,
 // which is how the API says "never" (not created, not read, not burned).
 func parseTime(s string) (time.Time, error) {
@@ -365,20 +368,4 @@ func validateViews(views int, lim limits) error {
 		return Usagef("--views must be at most %d", lim.MaxViews)
 	}
 	return nil
-}
-
-// expirySeconds turns an expiry into whole seconds and checks it against the
-// server limits (§9). Zero means the server default.
-func expirySeconds(d time.Duration, lim limits) (int, error) {
-	if d == 0 {
-		return 0, nil
-	}
-	if d < time.Second || d%time.Second != 0 {
-		return 0, Usagef("--expiry must be at least 1s and a whole number of seconds")
-	}
-	secs := int(math.Ceil(d.Seconds()))
-	if lim.MaxExpirySeconds > 0 && secs > lim.MaxExpirySeconds {
-		return 0, Usagef("--expiry must be at most %s", time.Duration(lim.MaxExpirySeconds)*time.Second)
-	}
-	return secs, nil
 }

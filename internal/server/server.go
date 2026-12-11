@@ -148,7 +148,7 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	// /api gate.
 	var authHandlers *auth.Handlers
 	if authCfg != nil && authCfg.Mode != "off" {
-		authHandlers = auth.NewHandlers(authCfg, logger, auth.WithAuditor(aud))
+		authHandlers = auth.NewHandlers(authCfg, logger, aud)
 	}
 
 	r.Route("/api", func(api chi.Router) {

@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"charm.land/fang/v2"
 	"github.com/spf13/cobra"
@@ -29,18 +27,8 @@ type jsonEnvelope struct {
 
 // jsonFailureEnvelope is the failure object: {"ok": false, "error": {...}}.
 type jsonFailureEnvelope struct {
-	OK    bool      `json:"ok"`
-	Error jsonError `json:"error"`
-}
-
-// jsonError is the error object: a stable code, the process status it maps to,
-// a message for a human, and retry_after when the server asked the caller to
-// wait.
-type jsonError struct {
-	Code       string `json:"code"`
-	Exit       int    `json:"exit"`
-	Message    string `json:"message"`
-	RetryAfter *int   `json:"retry_after,omitempty"`
+	OK    bool             `json:"ok"`
+	Error client.JSONError `json:"error"`
 }
 
 // wantsJSON looks for --json before cobra parses anything, so even a parse
@@ -112,20 +100,8 @@ func (a *app) errorHandler(jsonMode bool) fang.ErrorHandler {
 
 // failureFor builds the failure object of the contract.
 func failureFor(err error) jsonFailureEnvelope {
-	code, exit := classify(err)
-	out := jsonFailureEnvelope{Error: jsonError{
-		Code:    string(code),
-		Exit:    exit,
-		Message: err.Error(),
-	}}
-	if wait, ok := client.RetryAfter(err); ok {
-		secs := int(math.Ceil(wait.Seconds()))
-		if secs < 1 {
-			secs = 1
-		}
-		out.Error.RetryAfter = &secs
-	}
-	return out
+	code, _ := classify(err)
+	return jsonFailureEnvelope{Error: client.JSONErrorOf(code, err)}
 }
 
 // result prints the success of a command: the JSON envelope with --json, the
@@ -148,13 +124,4 @@ func writeJSON(w io.Writer, v any) error {
 		return fmt.Errorf("write the JSON output: %w", err)
 	}
 	return nil
-}
-
-// timeText renders a timestamp of the contract: RFC 3339 in UTC, or "" for the
-// zero time (never read, never burned).
-func timeText(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }

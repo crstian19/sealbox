@@ -281,8 +281,3 @@ func FileKey(root, fileNonce, fileID []byte) ([]byte, error) {
 	info := InfoFile + string(fileID)
 	return derive(root, fileNonce, info)
 }
-
-// TokenHash returns the SHA-256 of a token, the value the server stores.
-func TokenHash(token []byte) [HPKSize]byte {
-	return sha256.Sum256(token)
-}

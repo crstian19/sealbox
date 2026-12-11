@@ -41,7 +41,7 @@ func fakeIssuer(t *testing.T, failFirst int32) (*httptest.Server, *atomic.Int32)
 // code wrote a plain map from every request and could crash the server).
 func TestOIDCProviderConcurrentFirstLogins(t *testing.T) {
 	srv, hits := fakeIssuer(t, 0)
-	h := NewHandlers(&Auth{Mode: "oidc", OidcIssuer: srv.URL}, nil)
+	h := NewHandlers(&Auth{Mode: "oidc", OidcIssuer: srv.URL}, nil, nil)
 
 	const logins = 32
 	var wg sync.WaitGroup
@@ -73,7 +73,7 @@ func TestOIDCProviderConcurrentFirstLogins(t *testing.T) {
 // down at the first login) is not cached: the next login discovers again.
 func TestOIDCProviderRetriesAfterFailure(t *testing.T) {
 	srv, hits := fakeIssuer(t, 1)
-	h := NewHandlers(&Auth{Mode: "oidc", OidcIssuer: srv.URL}, nil)
+	h := NewHandlers(&Auth{Mode: "oidc", OidcIssuer: srv.URL}, nil, nil)
 
 	if _, err := h.oidcProvider(t.Context()); err == nil {
 		t.Fatal("first discovery should fail while the issuer is down")

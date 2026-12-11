@@ -11,9 +11,7 @@ package auth
 import (
 	"context"
 	"crypto/hmac"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +28,8 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/oauth2"
+
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 // ErrNoSession is returned when a request carries no valid session.
@@ -85,6 +85,46 @@ const cookieName = "__Host-sealbox_session"
 // flow state (state, PKCE verifier, nonce, return_to) between /auth/login and
 // /auth/callback.
 const flowCookieName = "__Host-sealbox_flow"
+
+// cookieNameFor drops the __Host- prefix in dev: the prefix requires Secure,
+// which a dev server on plain http cannot set.
+func cookieNameFor(name string, dev bool) string {
+	if dev {
+		return strings.TrimPrefix(name, "__Host-")
+	}
+	return name
+}
+
+// setCookie writes one cookie of the auth flow: Path=/, HttpOnly, SameSite=Lax
+// and Secure (unless dev). ttl > 0 makes it a short-lived cookie, ttl < 0
+// clears it, and ttl == 0 leaves it as a browser-session cookie.
+func setCookie(w http.ResponseWriter, name, value string, dev bool, ttl time.Duration) {
+	c := &http.Cookie{ //nolint:gosec // HttpOnly, Secure and SameSite are set here
+		Name:     cookieNameFor(name, dev),
+		Value:    value,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   !dev,
+		SameSite: http.SameSiteLaxMode,
+	}
+	switch {
+	case ttl > 0:
+		c.Expires = time.Now().Add(ttl)
+		c.MaxAge = int(ttl.Seconds())
+	case ttl < 0:
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
+}
+
+// readCookie reads the cookie of name, trying the dev name too: a cookie set
+// before a dev/prod switch still reads.
+func readCookie(r *http.Request, name string) (*http.Cookie, error) {
+	if c, err := r.Cookie(name); err == nil {
+		return c, nil
+	}
+	return r.Cookie(cookieNameFor(name, true))
+}
 
 // flowTTL is how long the login flow cookie lives: ten minutes.
 const flowTTL = 10 * time.Minute
@@ -154,10 +194,7 @@ func NewMemStore(ttl, idle time.Duration, now func() time.Time) *MemStore {
 
 // Create stores a new session and returns its 32-byte id.
 func (m *MemStore) Create(s Session) ([]byte, error) {
-	id := make([]byte, 32)
-	if _, err := rand.Read(id); err != nil {
-		return nil, err
-	}
+	id := suite1.RandomBytes(32)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.sessions[string(id)] = memSession{
@@ -215,10 +252,9 @@ func (m *MemStore) Delete(id []byte) error {
 type flowState struct {
 	// State is the CSRF state parameter (32 random bytes, base64url).
 	State string
-	// Verifier is the PKCE code verifier (S256).
+	// Verifier is the PKCE code verifier (S256); each authorize URL derives
+	// its challenge from it when it is built.
 	Verifier string
-	// CodeChallenge is the S256 challenge derived from Verifier.
-	CodeChallenge string
 	// Nonce is the OIDC nonce claim (32 random bytes, base64url).
 	Nonce string
 	// ReturnTo is the sanitized same-origin path to return to after login.
@@ -232,34 +268,15 @@ type flowState struct {
 // newFlowState builds a fresh flow state with random state, PKCE verifier and
 // nonce. The verifier is 32 random bytes base64url-encoded (43 chars), which
 // satisfies the PKCE S256 requirement (43-128 chars).
-func newFlowState(mode, returnTo string) (*flowState, error) {
-	state := make([]byte, 32)
-	if _, err := rand.Read(state); err != nil {
-		return nil, err
-	}
-	verifier := make([]byte, 32)
-	if _, err := rand.Read(verifier); err != nil {
-		return nil, err
-	}
-	nonce := make([]byte, 32)
-	if _, err := rand.Read(nonce); err != nil {
-		return nil, err
-	}
-
-	// Compute S256 challenge from verifier (base64url-encoded).
-	verifierB64 := base64.RawURLEncoding.EncodeToString(verifier)
-	challenge := sha256.Sum256([]byte(verifierB64))
-	challengeB64 := base64.RawURLEncoding.EncodeToString(challenge[:])
-
+func newFlowState(mode, returnTo string) *flowState {
 	return &flowState{
-		State:         base64.RawURLEncoding.EncodeToString(state),
-		Verifier:      verifierB64,
-		CodeChallenge: challengeB64,
-		Nonce:         base64.RawURLEncoding.EncodeToString(nonce),
-		ReturnTo:      returnTo,
-		Mode:          mode,
-		Created:       time.Now(),
-	}, nil
+		State:    base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
+		Verifier: base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
+		Nonce:    base64.RawURLEncoding.EncodeToString(suite1.RandomBytes(32)),
+		ReturnTo: returnTo,
+		Mode:     mode,
+		Created:  time.Now(),
+	}
 }
 
 // encodeFlow serialises the flow state as base64url(json) + "." + sig, where
@@ -270,9 +287,7 @@ func encodeFlow(key []byte, fs *flowState) (string, error) {
 		return "", err
 	}
 	payload := base64.RawURLEncoding.EncodeToString(b)
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(payload))
-	sig := mac.Sum(nil)
+	sig := signCookie(key, []byte(payload))
 	return payload + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
@@ -290,10 +305,7 @@ func decodeFlow(key []byte, raw string) (*flowState, error) {
 	if err != nil {
 		return nil, errors.New("auth: malformed flow cookie signature")
 	}
-	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(payload))
-	want := mac.Sum(nil)
-	if subtle.ConstantTimeCompare(want, sigBytes) != 1 {
+	if !verifyCookie(key, []byte(payload), sigBytes) {
 		return nil, errors.New("auth: flow cookie signature mismatch")
 	}
 	var fs flowState
@@ -305,65 +317,27 @@ func decodeFlow(key []byte, raw string) (*flowState, error) {
 
 // setFlowCookie writes the signed flow cookie. It is short-lived (10 min),
 // HttpOnly, Secure (unless dev), SameSite=Lax, Path=/.
-func setFlowCookie(w http.ResponseWriter, key []byte, fs *flowState, secure bool) error {
+func setFlowCookie(w http.ResponseWriter, key []byte, fs *flowState, dev bool) error {
 	val, err := encodeFlow(key, fs)
 	if err != nil {
 		return err
 	}
-	name := flowCookieName
-	if !secure {
-		name = "sealbox_flow"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    val,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(flowTTL),
-		MaxAge:   int(flowTTL.Seconds()),
-	})
+	setCookie(w, flowCookieName, val, dev, flowTTL)
 	return nil
 }
 
-func clearFlowCookie(w http.ResponseWriter, secure bool) {
-	name := flowCookieName
-	if !secure {
-		name = "sealbox_flow"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+func clearFlowCookie(w http.ResponseWriter, dev bool) {
+	setCookie(w, flowCookieName, "", dev, -1)
 }
 
 // readFlowCookie reads and verifies the flow cookie from the request.
 func readFlowCookie(r *http.Request, key []byte) (*flowState, error) {
-	var c *http.Cookie
-	var err error
-	if c, err = r.Cookie(flowCookieName); err != nil {
-		c, err = r.Cookie("sealbox_flow")
-	}
+	c, err := readCookie(r, flowCookieName)
 	if err != nil {
 		return nil, ErrNoSession
 	}
 	return decodeFlow(key, c.Value)
 }
-
-// verifyState compares the state parameter from the callback query against the
-// stored state in constant time.
-func verifyState(want, got string) bool {
-	return subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
-}
-
-// ErrReturnTo is returned when return_to is not a safe same-origin path.
-var ErrReturnTo = errors.New("auth: unsafe return_to")
 
 // safeReturnTo validates return_to: only same-origin relative paths starting
 // with a single "/" are allowed. "//", "/\", schemes, control chars and
@@ -441,51 +415,20 @@ func checkOrigin(r *http.Request, publicURL string) bool {
 	return originURL.Scheme == publicURLParsed.Scheme && originURL.Host == publicURLParsed.Host
 }
 
-// setSessionCookie writes the signed session cookie. Format: base64url(id)+"."+base64url(sig).
-func setSessionCookie(w http.ResponseWriter, key []byte, id []byte, dev bool) {
+// setSessionCookie writes the signed session cookie.
+func setSessionCookie(w http.ResponseWriter, key, id []byte, dev bool) {
 	b64id := base64.RawURLEncoding.EncodeToString(id)
-	sig := signCookie(key, []byte(b64id))
-	b64sig := base64.RawURLEncoding.EncodeToString(sig)
-	val := b64id + "." + b64sig
-	name := cookieName
-	if dev {
-		// __Host- prefix requires Secure; in dev use names without the prefix
-		name = "sealbox_session"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    val,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   !dev,
-		SameSite: http.SameSiteLaxMode,
-	})
+	b64sig := base64.RawURLEncoding.EncodeToString(signCookie(key, []byte(b64id)))
+	setCookie(w, cookieName, b64id+"."+b64sig, dev, 0)
 }
 
 func clearSessionCookie(w http.ResponseWriter, dev bool) {
-	name := cookieName
-	if dev {
-		name = "sealbox_session"
-	}
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec
-		Name:     name,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   !dev,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   -1,
-	})
+	setCookie(w, cookieName, "", dev, -1)
 }
 
 // readSessionID reads and verifies the session cookie, returning the raw id.
 func readSessionID(r *http.Request, key []byte) ([]byte, error) {
-	// Try both cookie names (dev and production).
-	var c *http.Cookie
-	var err error
-	if c, err = r.Cookie(cookieName); err != nil {
-		c, err = r.Cookie("sealbox_session")
-	}
+	c, err := readCookie(r, cookieName)
 	if err != nil {
 		return nil, ErrNoSession
 	}
@@ -534,10 +477,7 @@ func sessionKey(id []byte) string {
 
 // Create stores a new session and returns its 32-byte id.
 func (v *ValkeyStore) Create(s Session) ([]byte, error) {
-	id := make([]byte, 32)
-	if _, err := rand.Read(id); err != nil {
-		return nil, err
-	}
+	id := suite1.RandomBytes(32)
 	key := sessionKey(id)
 	val, err := marshalSession(s)
 	if err != nil {
@@ -720,6 +660,19 @@ func (a *Auth) sessionKey() []byte {
 	return deriveKey(a.SessionKey, sessionPurpose)
 }
 
+// splitList parses a comma-separated config list, dropping blanks and the
+// spaces around every entry: the allowlist of domains and the list of orgs are
+// the same shape.
+func splitList(v string) []string {
+	var out []string
+	for _, item := range strings.Split(v, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 // isAllowedDomain checks whether email's domain is in the allowlist.
 func (a *Auth) isAllowedDomain(email string) bool {
 	if a.AllowedDomains == "" {
@@ -739,15 +692,7 @@ func (a *Auth) isAllowedDomain(email string) bool {
 	if strings.ContainsAny(email, " \t") {
 		return false
 	}
-	// Build cleaned domain list (drop empty entries).
-	var allowed []string
-	for _, d := range strings.Split(a.AllowedDomains, ",") {
-		d = strings.TrimSpace(d)
-		if d != "" {
-			allowed = append(allowed, d)
-		}
-	}
-	for _, d := range allowed {
+	for _, d := range splitList(a.AllowedDomains) {
 		if d == domainPart {
 			return true
 		}
@@ -762,11 +707,7 @@ func (a *Auth) isGitHubOrgMember(ctx context.Context, token string) bool {
 	if a.GitHubOrgs == "" {
 		return a.GitHubAllowAny
 	}
-	for _, org := range strings.Split(a.GitHubOrgs, ",") {
-		org = strings.TrimSpace(org)
-		if org == "" {
-			continue
-		}
+	for _, org := range splitList(a.GitHubOrgs) {
 		if a.isGitHubMember(ctx, token, org) {
 			return true
 		}
@@ -883,6 +824,24 @@ func (a *Auth) OIDCConfig(provider *oidc.Provider) *oauth2.Config {
 		Endpoint:     provider.Endpoint(),
 		RedirectURL:  redirectURL(a.PublicURL),
 		Scopes:       strings.Fields(a.OidcScopes),
+	}
+}
+
+// GitHubConfig builds the OAuth2 config of the GitHub web flow (§4.2 of the
+// OAuth2 spec, GitHub flavour): the endpoints are GitHub's, or the dev override
+// in GitHubURL, and the client secret travels in the body, the style GitHub's
+// token endpoint documents.
+func (a *Auth) GitHubConfig() *oauth2.Config {
+	return &oauth2.Config{
+		ClientID:     a.GitHubID,
+		ClientSecret: a.GitHubSecret,
+		Endpoint: oauth2.Endpoint{
+			AuthURL:   a.GitHubURL + "/login/oauth/authorize",
+			TokenURL:  a.GitHubURL + "/login/oauth/access_token",
+			AuthStyle: oauth2.AuthStyleInParams,
+		},
+		RedirectURL: redirectURL(a.PublicURL),
+		Scopes:      []string{"read:org", "user:email"},
 	}
 }
 
