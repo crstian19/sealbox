@@ -174,6 +174,14 @@ const DefaultSessionTTL = 12 * time.Hour
 // MaxSessionTTL is the maximum absolute session lifetime.
 const MaxSessionTTL = 7 * 24 * time.Hour
 
+// DefaultUploadBytesPerIPPerHour is the default per-client budget of declared
+// padded upload bytes per hour (1 GiB, spec §9).
+const DefaultUploadBytesPerIPPerHour int64 = 1 << 30
+
+// MaxUploadBytesPerIPPerHour is the hard ceiling of the hourly upload budget
+// (1 TiB, spec §9).
+const MaxUploadBytesPerIPPerHour int64 = 1 << 40
+
 // DefaultOIDCScopes is the default set of requested OIDC scopes.
 const DefaultOIDCScopes = "openid email profile"
 
@@ -195,6 +203,11 @@ type Config struct {
 	// password and database). When empty the store must be the in-memory one,
 	// which main only allows with Dev set. Never logged: it can carry a password.
 	ValkeyURL string
+	// ValkeyAllowEviction runs anyway when Valkey's maxmemory-policy may drop
+	// sealbox keys, from SEALBOX_VALKEY_ALLOW_EVICTION (default false). It
+	// downgrades the startup failure to a warning; see the store section of
+	// the spec.
+	ValkeyAllowEviction bool
 	// Dev allows the in-memory store without Valkey, from SEALBOX_DEV
 	// (default false). The in-memory store loses data on restart, so it is a
 	// development and test switch only.
@@ -292,6 +305,11 @@ type RateLimitConfig struct {
 	MetaPerMinute             int            // SEALBOX_META_PER_MINUTE, per IP (default 60, max 10000)
 	MaxKeys                   int            // SEALBOX_RATELIMIT_MAX_KEYS, in-memory cap (default 100000)
 	TrustedProxies            []netip.Prefix // SEALBOX_TRUSTED_PROXIES, CIDRs allowed to set X-Forwarded-For
+	// UploadBytesPerIPPerHour is the per-client budget of declared padded
+	// upload bytes per hour, from SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR
+	// (default 1 GiB, 0 = off, hard max 1 TiB). A reservation whose declared
+	// padded bytes do not fit is refused before anything is stored.
+	UploadBytesPerIPPerHour int64
 }
 
 // Load builds a Config from getenv (os.Getenv in production), so tests never
@@ -365,6 +383,17 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
+	if v := getenv("SEALBOX_VALKEY_ALLOW_EVICTION"); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes", "on":
+			cfg.ValkeyAllowEviction = true
+		case "0", "false", "no", "off":
+			cfg.ValkeyAllowEviction = false
+		default:
+			return Config{}, fmt.Errorf("SEALBOX_VALKEY_ALLOW_EVICTION %q: want a boolean", v)
+		}
+	}
+
 	if cfg.ValkeyURL == "" && !cfg.Dev {
 		return Config{}, fmt.Errorf("set SEALBOX_VALKEY_URL, or SEALBOX_DEV=true for the in-memory store")
 	}
@@ -376,7 +405,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000}
+	cfg.RateLimit = RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, MaxKeys: 100_000, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
 	if err := loadRateLimits(getenv, &cfg.RateLimit); err != nil {
 		return Config{}, err
 	}
@@ -870,6 +899,17 @@ func loadRateLimits(getenv func(string) string, rl *RateLimitConfig) error {
 		return fmt.Errorf("SEALBOX_TRUSTED_PROXIES: %w", err)
 	}
 	rl.TrustedProxies = trusted
+
+	// The upload quota is a byte budget, not a request count: 0 turns it off,
+	// and any other value is bounded so a typo cannot hand out an unlimited
+	// budget.
+	if v := getenv("SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 || n > MaxUploadBytesPerIPPerHour {
+			return fmt.Errorf("SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR %q: want an integer from 0 to %d", v, MaxUploadBytesPerIPPerHour)
+		}
+		rl.UploadBytesPerIPPerHour = n
+	}
 
 	// The per-id failed-read ceiling defaults to 10× the per-(id, IP) limit, so
 	// one client's wrong guesses fill their own bucket long before a distributed

@@ -51,6 +51,7 @@ var rateLimitDefaults = RateLimitConfig{
 	FailedReadsPerIDPerMinute: 50,
 	MetaPerMinute:             60,
 	MaxKeys:                   100000,
+	UploadBytesPerIPPerHour:   DefaultUploadBytesPerIPPerHour,
 }
 
 var requestDefaults = RequestConfig{
@@ -108,6 +109,19 @@ func TestLoadRateLimits(t *testing.T) {
 			}
 		}},
 		{"bad trusted proxy", map[string]string{"SEALBOX_TRUSTED_PROXIES": "10.0.0.0/8,proxy"}, true, nil},
+		{"upload quota off", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "0"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.UploadBytesPerIPPerHour != 0 {
+				t.Errorf("UploadBytesPerIPPerHour = %d, want 0 (off)", rl.UploadBytesPerIPPerHour)
+			}
+		}},
+		{"upload quota set", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1048576"}, false, func(t *testing.T, rl RateLimitConfig) {
+			if rl.UploadBytesPerIPPerHour != 1<<20 {
+				t.Errorf("UploadBytesPerIPPerHour = %d, want %d", rl.UploadBytesPerIPPerHour, 1<<20)
+			}
+		}},
+		{"upload quota above max is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1099511627777"}, true, nil},
+		{"upload quota negative is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "-1"}, true, nil},
+		{"upload quota not a number", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1GiB"}, true, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1480,4 +1494,45 @@ func prefixStrings(prefixes []netip.Prefix) []string {
 		out[i] = p.String()
 	}
 	return out
+}
+
+// TestLoadValkeyAllowEviction covers the override of the startup eviction
+// check: it is off by default, accepts the usual boolean spellings and rejects
+// anything else, so a typo never silently accepts eviction.
+func TestLoadValkeyAllowEviction(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		want    bool
+		wantErr bool
+	}{
+		{name: "absent is false"},
+		{name: "true", value: "true", want: true},
+		{name: "one", value: "1", want: true},
+		{name: "on", value: "ON", want: true},
+		{name: "false", value: "false", want: false},
+		{name: "off", value: "off", want: false},
+		{name: "typo", value: "yes please", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"SEALBOX_DEV": "true"}
+			if tt.value != "" {
+				e["SEALBOX_VALKEY_ALLOW_EVICTION"] = tt.value
+			}
+			cfg, err := Load(env(e))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, want error %v", err, tt.wantErr)
+			}
+			if err != nil {
+				if !strings.Contains(err.Error(), "SEALBOX_VALKEY_ALLOW_EVICTION") {
+					t.Errorf("error %q does not name the variable", err)
+				}
+				return
+			}
+			if cfg.ValkeyAllowEviction != tt.want {
+				t.Errorf("ValkeyAllowEviction = %v, want %v", cfg.ValkeyAllowEviction, tt.want)
+			}
+		})
+	}
 }

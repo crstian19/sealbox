@@ -26,7 +26,9 @@ services:
 
   valkey:
     image: valkey/valkey:9.2@sha256:1b0f8bddc9e92cfb06880738844dcfab84133c7b6a4825f5379cfcd7b8d53c70
-    command: --save "" --appendonly no
+    # noeviction: every sealbox key carries a TTL, so any other policy could
+    # drop a live secret or a burn marker (spec §6.1).
+    command: --save "" --appendonly no --maxmemory-policy noeviction
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:

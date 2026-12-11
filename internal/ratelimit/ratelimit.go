@@ -35,6 +35,11 @@ type Limiter interface {
 	Acquire(ctx context.Context, key string, limit int, ttl time.Duration) (allowed bool, retryAfter time.Duration, err error)
 	// Release frees the oldest slot held for key, if any.
 	Release(ctx context.Context, key string) error
+	// Spend adds amount to the byte budget of key for the current window
+	// and reports whether the total stays at or under limit. A refused
+	// spend leaves the budget untouched, so a failed reservation costs
+	// nothing. It is what the per-client upload quota uses (§9).
+	Spend(ctx context.Context, key string, amount, limit int64, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 }
 
 // Clock injects time. Same shape as store.Clock, so one clock drives both.
@@ -49,6 +54,9 @@ const (
 	ScopeRead    = "read"
 	ScopeFailed  = "failed"
 	ScopeMeta    = "meta"
+	// ScopeUpload scopes the byte budget of the upload quota. It is a
+	// budget, not a request count, so it never shares a key with Allow.
+	ScopeUpload = "upload"
 )
 
 // IDKey is the key part for a secret id: a hash, so a limiter key (in
@@ -109,6 +117,8 @@ type entry struct {
 	reset time.Time
 	// Held slots (Acquire, Release): expiry of each slot, oldest first.
 	slots []time.Time
+	// Bytes spent in the window (Spend).
+	spent int64
 }
 
 // NewMemLimiter returns an in-memory limiter. maxKeys <= 0 means
@@ -148,6 +158,7 @@ func (l *MemLimiter) get(key string) *entry {
 func (e *entry) window(now time.Time, window time.Duration) {
 	if !now.Before(e.reset) {
 		e.count = 0
+		e.spent = 0
 		e.reset = now.Add(window)
 	}
 }
@@ -235,6 +246,25 @@ func (l *MemLimiter) Release(_ context.Context, key string) error {
 		}
 	}
 	return nil
+}
+
+// Spend implements Limiter.
+func (l *MemLimiter) Spend(_ context.Context, key string, amount, limit int64, window time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || window <= 0 || amount < 0 {
+		return false, 0, errBadLimit
+	}
+	now := l.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.get(key)
+	e.window(now, window)
+	// amount <= limit, so limit-amount does not overflow; e.spent is never
+	// below zero and never above limit.
+	if amount > limit || e.spent > limit-amount {
+		return false, e.reset.Sub(now), nil
+	}
+	e.spent += amount
+	return true, 0, nil
 }
 
 // Len reports how many keys are tracked (tests and metrics).

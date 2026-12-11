@@ -43,7 +43,7 @@ The following table lists the configurable parameters.
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
 | config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
-| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. |
+| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
 | extraEnv | list | `[]` | Extra environment variables for the container. |
 | auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
 | auth.publicURL | string | `""` | Public https URL of the instance (required when auth is on). |
@@ -97,6 +97,7 @@ The following table lists the configurable parameters.
 | valkey.bundled.persistence.enabled | bool | `false` | Persist Valkey data on a PVC. |
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
+| valkey.allowEviction | bool | `false` | Start even when the Valkey maxmemory-policy may evict a key; set the policy to `noeviction` instead. |
 | valkey.existingSecret | string | `""` | Existing Secret holding the Valkey URL. |
 | valkey.urlKey | string | `url` | Key inside the existing Secret that holds the URL. |
 | service.type | string | `ClusterIP` | Main HTTP service type. |
@@ -156,6 +157,8 @@ By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled
 
 The password for the bundled Valkey is generated on first install and kept stable across upgrades using the `lookup` Helm function.
 
+The bundled Valkey runs with `--maxmemory-policy noeviction` and no `maxmemory`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
+
 ## Blob store
 
 The server keeps the encrypted files in a blob store. The chart mounts a writable volume at `blob.dir` for the `fs` backend, so the read-only root filesystem still accepts uploads. The volume is an `emptyDir` by default, which loses the files with the pod: enable `blob.fs.persistence` or point `blob.fs.existingClaim` at a PVC to keep them.
@@ -189,7 +192,9 @@ When `networkPolicy.enabled=true`, the policy allows egress to Valkey and DNS on
 
 `config.createAllowedCIDRs` restricts creation to a set of networks, e.g. the company office or a VPN range. A client outside them gets `403` and the UI says creation is restricted on this instance. Reading, responding, managing and burning stay open to everyone, so a recipient on a phone outside the office can still open the link. The list combines with `auth.mode`: when both are set, a client must be inside the ranges **and** logged in.
 
-`config.rateLimitExemptCIDRs` lists networks that skip the per-IP creation and read limits. Use it for the reverse proxy's own address or a shared NAT range, where many clients land on one key. The failed-attempt counters are never exempt, so guessing stays bounded.
+`config.rateLimitExemptCIDRs` lists networks that skip the per-IP creation and read limits, including the hourly upload budget. Use it for the reverse proxy's own address or a shared NAT range, where many clients land on one key. The failed-attempt counters are never exempt, so guessing stays bounded.
+
+`config.rateLimit.uploadBytesPerIPPerHour` caps the declared padded bytes one client may reserve per hour across the secret and request flows. The reservation count limits alone let one client upload up to `config.maxUploadBytes` per reservation as fast as it may create. A reservation that does not fit gets `429` with `Retry-After` before anything is stored; `0` turns the budget off.
 
 Both lists use the client address the rate limits use, so `config.trustedProxies` also decides here whether `X-Forwarded-For` counts. Without it every client shares the ingress controller's address, and an allow-list would either refuse everyone or admit everyone.
 

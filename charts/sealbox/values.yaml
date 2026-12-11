@@ -73,6 +73,7 @@ config:
     # failedReadsPerIDPerMinute: 100
     # metaPerMinute: 60
     # maxKeys: 100000
+    # uploadBytesPerIPPerHour: 1073741824
 
 # -- Extra environment variables for the sealbox container (list of EnvVar).
 extraEnv: []
@@ -205,6 +206,12 @@ brand:
   cssKey: ""
 
 valkey:
+  # -- Start even when the Valkey maxmemory-policy may evict a key. Only
+  # noeviction is safe: every sealbox key carries a TTL, so a volatile-*
+  # policy can drop a live secret or a burn marker. The bundled Valkey always
+  # runs with --maxmemory-policy noeviction; this value is for an external
+  # server whose policy you accept.
+  allowEviction: false
   # Bundled Valkey StatefulSet, used unless an existing secret is given.
   bundled:
     enabled: true
