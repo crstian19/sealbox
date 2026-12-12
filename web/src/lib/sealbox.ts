@@ -39,6 +39,13 @@ export class RateLimited extends Error {
 	}
 }
 
+/**
+ * The backend could not answer (any 5xx, including the uniform 503 that a
+ * store or limiter fault produces): a temporary failure the caller
+ * must show as retryable, never as a verdict on the secret or the request.
+ */
+export class Backend extends Error {}
+
 /** The §9 limits the pages read; GET /api/limits carries more, unread here. */
 export interface Limits {
 	max_text_bytes: number
@@ -82,6 +89,7 @@ export async function api<T>(
 	if (res.status === 404) throw new NotFound()
 	if (res.status === 429)
 		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))
+	if (res.status >= 500) throw new Backend()
 	if (!res.ok) throw new Error(`api ${method} ${res.status}`)
 	if (res.status === 204) return undefined as T
 	return (await res.json()) as T
