@@ -582,7 +582,7 @@ class StreamAccumulator {
 	 * ErrStreamTruncated when the stream ends mid-way. Returns the bytes.
 	 */
 	async readExact(n: number): Promise<Uint8Array> {
-		while (this.end === false && this.buf.length < n) {
+		while (this.end === false && this.buf.length - this.pos < n) {
 			await this.fill()
 		}
 		if (this.end && this.pos + n > this.buf.length) {
@@ -598,11 +598,14 @@ class StreamAccumulator {
 	}
 
 	/**
-	 * readUpTo reads at most n bytes. Returns null when the stream has ended
-	 * and the buffer is empty, otherwise the bytes read.
+	 * readUpTo reads up to n bytes, filling until it has n of them or the
+	 * stream ends, so a value shorter than n (a fetch body arrives in 16–64 KiB
+	 * values) never looks like the end of the data. Returns null only when the
+	 * stream has ended and the buffer is empty; otherwise the bytes, fewer than
+	 * n only at end of stream.
 	 */
 	async readUpTo(n: number): Promise<Uint8Array | null> {
-		while (this.end === false && this.pos >= this.buf.length) {
+		while (this.end === false && this.buf.length - this.pos < n) {
 			await this.fill()
 		}
 		if (this.pos >= this.buf.length) {

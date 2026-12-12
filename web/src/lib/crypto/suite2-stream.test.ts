@@ -15,7 +15,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-
+import { CHUNK_SIZE, setChunkSize } from './stream'
 import {
 	decryptRequestFile,
 	deriveKeys,
@@ -87,6 +87,45 @@ function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
 			controller.close()
 		},
 	})
+}
+
+/**
+ * streamOfSplit delivers the bytes in values of the given sizes, cycling
+ * through them: a fetch body arrives in 16–64 KiB values, not one blob.
+ */
+function streamOfSplit(
+	bytes: Uint8Array,
+	sizes: readonly number[],
+): ReadableStream<Uint8Array> {
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			let off = 0
+			let i = 0
+			while (off < bytes.length) {
+				const size = sizes[i % sizes.length]
+				if (size === undefined || size <= 0) throw new Error('bad size')
+				const end = Math.min(off + size, bytes.length)
+				controller.enqueue(bytes.slice(off, end))
+				off = end
+				i++
+			}
+			controller.close()
+		},
+	})
+}
+
+/** Read an async iterable of plaintext parts into one byte array. */
+async function drain(iter: AsyncIterable<Uint8Array>): Promise<Uint8Array> {
+	const parts: Uint8Array[] = []
+	for await (const part of iter) parts.push(part)
+	const total = parts.reduce((n, p) => n + p.length, 0)
+	const out = new Uint8Array(total)
+	let off = 0
+	for (const p of parts) {
+		out.set(p, off)
+		off += p.length
+	}
+	return out
 }
 
 describe('request stream vectors (testdata/vectors/v1/request_stream.json)', () => {
@@ -209,6 +248,60 @@ describe('request stream round trip (properties)', () => {
 				return bytesToHex(out) === bytesToHex(plain)
 			}),
 			{ numRuns: 25 },
+		)
+	})
+
+	it('decrypts a multi-chunk file delivered in network-sized values', async () => {
+		setChunkSize(64)
+		try {
+			const plain = new Uint8Array(300).map((_, i) => (i * 3) & 0xff)
+			const blob = await encryptRequestFile(root, requestId, fileId, plain)
+			// Values smaller than a chunk, the shape a download body has.
+			const got = await drain(
+				await decryptRequestFile(
+					root,
+					requestId,
+					fileId,
+					plain.length,
+					streamOfSplit(blob, [1, 7, 64, 17, 100]),
+				),
+			)
+			expect(bytesToHex(got)).toBe(bytesToHex(plain))
+		} finally {
+			setChunkSize(CHUNK_SIZE)
+		}
+	})
+
+	it('round-trips a multi-chunk file with arbitrary delivery sizes', async () => {
+		await fc.assert(
+			fc.asyncProperty(
+				fc.array(fc.integer({ min: 1, max: 200 }), { maxLength: 40 }),
+				async (sizes) => {
+					setChunkSize(64)
+					try {
+						const plain = new Uint8Array(250).map((_, i) => (i * 5) & 0xff)
+						const blob = await encryptRequestFile(
+							root,
+							requestId,
+							fileId,
+							plain,
+						)
+						const got = await drain(
+							await decryptRequestFile(
+								root,
+								requestId,
+								fileId,
+								plain.length,
+								streamOfSplit(blob, sizes.length > 0 ? sizes : [1]),
+							),
+						)
+						return bytesToHex(got) === bytesToHex(plain)
+					} finally {
+						setChunkSize(CHUNK_SIZE)
+					}
+				},
+			),
+			{ numRuns: 40 },
 		)
 	})
 
