@@ -42,6 +42,9 @@ export const de: Record<keyof typeof en, string> = {
 	tooLong: 'Dieses Geheimnis ist zu lang. Das Limit liegt bei {n} Zeichen.',
 	createFailed:
 		'Das Geheimnis konnte nicht erstellt werden. Versuchen Sie es gleich noch einmal.',
+	createCancelled: 'Hochladen abgebrochen. Es wurde nichts geteilt.',
+	backendDown:
+		'Der Dienst konnte gerade nicht antworten. Versuchen Sie es gleich noch einmal.',
 	createRestricted:
 		'Auf dieser Instanz können Geheimnisse nur aus dem Firmennetz erstellt werden.',
 	tooMany: 'Zu viele Anfragen. Versuchen Sie es in {s} Sekunden noch einmal.',
@@ -55,6 +58,7 @@ export const de: Record<keyof typeof en, string> = {
 	totalTooBig:
 		'Die Gesamtgröße überschreitet das Limit. Entfernen Sie einige Dateien.',
 	fileDone: '{name}: {done} von {total}',
+	uploadProgress: 'Hochladefortschritt',
 	uploadingFile: '{name} wird hochgeladen …',
 	filesRevealed: 'Ihre Dateien',
 	downloadFile: '{name} herunterladen',
@@ -114,6 +118,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Jede Person, die diesen Browser benutzt, sieht diese Links und kann ihre Verwaltungsseite öffnen: Sie zeigt, ob ein Geheimnis gelesen wurde, und kann es löschen. Das Geheimnis selbst öffnet sie nie.',
 	recentEmpty: 'Auf diesem Gerät sind noch keine Links gespeichert.',
 	recentManage: 'Verwalten',
+	recentManageRow: 'Dieses Geheimnis verwalten, erstellt am {date}',
 	recentRemove: 'Entfernen',
 	recentClearAll: 'Liste leeren',
 	recentStatusFailed: 'Status nicht verfügbar',
@@ -200,6 +205,8 @@ export const de: Record<keyof typeof en, string> = {
 	requestTtlButton: 'Links erstellen',
 	requestFailed:
 		'Die Anforderung konnte nicht erstellt werden. Versuchen Sie es gleich noch einmal.',
+	limitsFailed:
+		'Die Grenzen konnten nicht geladen werden. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
 	requestReadyTitle: 'Ihre Links für die Anforderung sind bereit',
 	requestReadyLead:
 		'Zwei Links: den öffentlichen zum Senden, den privaten zum Aufbewahren.',

@@ -42,6 +42,9 @@ export const es: Record<keyof typeof en, string> = {
 	tooLong: 'El secreto es demasiado largo. El límite es de {n} caracteres.',
 	createFailed:
 		'No se pudo crear el secreto. Inténtalo de nuevo en un momento.',
+	createCancelled: 'Subida cancelada. No se ha compartido nada.',
+	backendDown:
+		'El servicio no ha podido responder ahora mismo. Inténtalo de nuevo en un momento.',
 	createRestricted:
 		'Crear secretos está restringido a la red de la empresa en esta instancia.',
 	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',
@@ -54,6 +57,7 @@ export const es: Record<keyof typeof en, string> = {
 	fileTooMany: 'Demasiados archivos. El límite es {count}.',
 	totalTooBig: 'El tamaño total supera el límite. Quita algunos archivos.',
 	fileDone: '{name}: {done} de {total}',
+	uploadProgress: 'Progreso de la subida',
 	uploadingFile: 'Subiendo {name}…',
 	filesRevealed: 'Tus archivos',
 	downloadFile: 'Descargar {name}',
@@ -111,6 +115,7 @@ export const es: Record<keyof typeof en, string> = {
 		'Cualquiera que use este navegador puede ver estos enlaces y abrir su página de gestión: muestra si un secreto se leyó y permite borrarlo. Nunca abre el secreto.',
 	recentEmpty: 'Todavía no hay enlaces guardados en este dispositivo.',
 	recentManage: 'Gestionar',
+	recentManageRow: 'Gestionar este secreto, creado el {date}',
 	recentRemove: 'Quitar',
 	recentClearAll: 'Vaciar la lista',
 	recentStatusFailed: 'Estado no disponible',
@@ -196,6 +201,8 @@ export const es: Record<keyof typeof en, string> = {
 	requestTtlButton: 'Crear los enlaces',
 	requestFailed:
 		'No se pudo crear la petición. Inténtalo de nuevo en un momento.',
+	limitsFailed:
+		'No se han podido cargar los límites. Comprueba la conexión e inténtalo de nuevo.',
 	requestReadyTitle: 'Tus enlaces de petición están listos',
 	requestReadyLead:
 		'Dos enlaces: el público para enviar y el privado para guardar.',

@@ -41,6 +41,9 @@ export const fr: Record<keyof typeof en, string> = {
 	creating: 'Chiffrement…',
 	tooLong: 'Ce secret est trop long. La limite est de {n} caractères.',
 	createFailed: 'Le secret n’a pas pu être créé. Réessayez dans un instant.',
+	createCancelled: 'Envoi annulé. Rien n’a été partagé.',
+	backendDown:
+		'Le service n’a pas pu répondre pour le moment. Réessayez dans un instant.',
 	createRestricted:
 		'Sur cette instance, la création de secrets est réservée au réseau de l’entreprise.',
 	tooMany: 'Trop de requêtes. Réessayez dans {s} secondes.',
@@ -53,6 +56,7 @@ export const fr: Record<keyof typeof en, string> = {
 	fileTooMany: 'Trop de fichiers. La limite est de {count}.',
 	totalTooBig: 'La taille totale dépasse la limite. Retirez quelques fichiers.',
 	fileDone: '{name} : {done} sur {total}',
+	uploadProgress: 'Progression de l’envoi',
 	uploadingFile: 'Envoi de {name}…',
 	filesRevealed: 'Vos fichiers',
 	downloadFile: 'Télécharger {name}',
@@ -110,6 +114,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Toute personne qui utilise ce navigateur voit ces liens et peut ouvrir leur page de gestion : elle indique si un secret a été lu et permet de le supprimer. Elle n’ouvre jamais le secret.',
 	recentEmpty: 'Aucun lien enregistré sur cet appareil pour l’instant.',
 	recentManage: 'Gérer',
+	recentManageRow: 'Gérer ce secret, créé le {date}',
 	recentRemove: 'Retirer',
 	recentClearAll: 'Vider la liste',
 	recentStatusFailed: 'État indisponible',
@@ -193,6 +198,8 @@ export const fr: Record<keyof typeof en, string> = {
 	requestTtlLead: 'Passé ce délai, plus personne ne peut répondre.',
 	requestTtlButton: 'Créer les liens',
 	requestFailed: 'La demande n’a pas pu être créée. Réessayez dans un instant.',
+	limitsFailed:
+		'Les limites n’ont pas pu être chargées. Vérifiez la connexion et réessayez.',
 	requestReadyTitle: 'Vos liens de demande sont prêts',
 	requestReadyLead: 'Deux liens : le public à envoyer, le privé à conserver.',
 	copyPublicLink: 'Lien public',
