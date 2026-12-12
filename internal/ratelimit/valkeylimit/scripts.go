@@ -72,8 +72,9 @@ const peekScriptSrc = `
 -- KEYS[1]=window hash
 -- ARGV[1]=now ms ARGV[2]=limit
 -- Never writes and never counts: an unknown, expired or under-limit key is
--- allowed. Failed reads peek before the store call and count with Hit only
--- when the read fails (§9).
+-- allowed. Failed reads peek the per-(id, IP) counter before the store call
+-- and hit both counters only when the read fails; the per-id ceiling is
+-- peeked after the hit (§9).
 local f = redis.call('HMGET', KEYS[1], 'n', 'r')
 if not f[1] then return {1, 0} end
 local reset = tonumber(f[2] or '0')
