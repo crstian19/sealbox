@@ -34,16 +34,24 @@ jobs:
 
       - run: just web-install web-build
 
-      # ko comes from mise.toml, the same pin a local run uses, so nothing gets
-      # installed outside the mise data directory. KO_DOCKER_REPO comes from the
-      # job environment, and that repository only accepts a token that carries
-      # packages: write, so the job authenticates before building.
+      # ko comes from mise.toml, the same pin a local run uses, so the binary
+      # stays inside the mise data directory. KO_DOCKER_REPO comes from the job
+      # environment, and that repository only accepts a token that carries
+      # packages: write, so the job authenticates before building. DOCKER_CONFIG
+      # points the login, and the build below that reads the credentials, into
+      # this job's temp directory instead of ~/.docker/config.json, where later
+      # jobs on the runner could read the token.
       - name: Log in to GHCR
-        run: echo "$GITHUB_TOKEN" | ko login ghcr.io --username github-actions --password-stdin
         env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$DOCKER_CONFIG"
+          echo "$GITHUB_TOKEN" | ko login ghcr.io --username github-actions --password-stdin
 
-      - run: |
+      - env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             tags="${GITHUB_REF_NAME#v}"
             version="${GITHUB_REF_NAME#v}"
