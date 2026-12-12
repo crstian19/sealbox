@@ -27,8 +27,30 @@ export interface RecentEntry {
 	manage_link: string
 }
 
-/** MANAGE_LINK is the only shape this module accepts or emits (§3.7). */
+/** MANAGE_LINK is the shape of the path and fragment of a manage link (§3.7). */
 const MANAGE_LINK = /\/s\/([A-Za-z0-9_-]{22})\/manage#1\.([A-Za-z0-9_-]{43})$/
+
+/**
+ * linkOk accepts only a manage link of this instance: the shape above on an
+ * http(s) URL of the current origin, or the same path relative to it. A row
+ * that reached localStorage some other way — a shared profile, a script —
+ * can never carry another scheme (javascript:, data:, …) or another origin
+ * into an href.
+ */
+function linkOk(link: string): boolean {
+	if (!MANAGE_LINK.test(link)) return false
+	let url: URL
+	try {
+		url = new URL(link, globalThis.location?.origin)
+	} catch {
+		return false
+	}
+	if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+	// Where the origin is known (a browser), require this instance's own.
+	const origin = globalThis.location?.origin
+	if (typeof origin === 'string' && url.origin !== origin) return false
+	return true
+}
 
 /** storage returns localStorage, or null where the browser blocks it. */
 function storage(): Storage | null {
@@ -50,7 +72,7 @@ function isEntry(value: unknown): value is RecentEntry {
 	const row = value as Record<string, unknown>
 	return (
 		typeof row.manage_link === 'string' &&
-		MANAGE_LINK.test(row.manage_link) &&
+		linkOk(row.manage_link) &&
 		typeof row.views === 'number' &&
 		Number.isFinite(row.views) &&
 		row.views >= 0 &&

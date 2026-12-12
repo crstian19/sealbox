@@ -168,6 +168,36 @@ describe('recent links', () => {
 		expect(storage.dump().length).toBeGreaterThan(0)
 	})
 
+	it('rejects a link that is not a manage link of this origin', () => {
+		// W6: a row already in localStorage must never reach an href with a
+		// scheme or another origin, however it got there.
+		vi.stubGlobal('location', { origin: 'https://sealbox.example' })
+		const storage = fakeStorage()
+		vi.stubGlobal('localStorage', storage)
+		storage.setItem(
+			STORAGE_KEY,
+			JSON.stringify([
+				{
+					...row(1),
+					manage_link: `javascript:alert(1)//s/${id(1)}/manage#1.${token(1)}`,
+				},
+				{
+					...row(2),
+					manage_link: `https://evil.example/s/${id(2)}/manage#1.${token(2)}`,
+				},
+				{
+					...row(3),
+					manage_link: `/s/${id(3)}/manage#1.${token(3)}`,
+				},
+				row(4),
+			]),
+		)
+		const kept = listRecent(Date.UTC(2026, 5, 1)).map((e) => e.manage_link)
+		expect(kept).toHaveLength(2)
+		expect(kept).toContain(manageLink(4))
+		expect(kept).toContain(`/s/${id(3)}/manage#1.${token(3)}`)
+	})
+
 	it('ignores anything that is not a row this app wrote', () => {
 		const storage = fakeStorage()
 		vi.stubGlobal('localStorage', storage)

@@ -273,11 +273,15 @@ export async function checkKey(pk: Uint8Array, hpk: Uint8Array): Promise<void> {
 		)
 	}
 	const want = await hashPK(pk)
+	// Constant time over the whole digest: accumulate the difference and
+	// throw once, so no byte position leaks through an early return.
+	// The lengths are validated above, so the fallbacks never fire.
+	let diff = 0
 	for (let i = 0; i < HPK_SIZE; i++) {
-		// Constant time: both errors say the same thing either way.
-		if (want[i] !== hpk[i]) {
-			throw new ErrInvalidKey('suite2: invalid public key')
-		}
+		diff |= (want[i] ?? 0) ^ (hpk[i] ?? 0)
+	}
+	if (diff !== 0) {
+		throw new ErrInvalidKey('suite2: invalid public key')
 	}
 }
 

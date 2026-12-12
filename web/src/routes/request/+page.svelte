@@ -148,7 +148,7 @@ async function finish(): Promise<boolean> {
 		<a class="quiet" href="/">{t('shareInstead')}</a>
 	</section>
 {:else if step === 'form' && authMode && !sessionExpired && !meState?.authenticated}
-	<SignIn authMode={authMode} />
+	<SignIn authMode={authMode} returnTo="/request" />
 {:else if step === 'ttl' && reserved}
 	<form class="card flow appear" onsubmit={onFinish} aria-labelledby="req-ttl-title" novalidate>
 		<div>

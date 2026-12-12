@@ -5,6 +5,8 @@
 // verifies, so bytes handed to the browser's download manager can never be
 // withdrawn unverified.
 
+import { blobSize } from './crypto/stream'
+
 /** In-memory budget: total padded size up to this goes to a Blob (spec §3.6). */
 export const IN_MEMORY_BUDGET = 64 * 1024 * 1024 // 64 MiB
 
@@ -115,6 +117,10 @@ export async function writeToFile(
  * saveDecrypted saves one decrypted file to the sink its size allows
  * (spec §3.6): a Blob up to the in-memory budget, a picked file above it.
  *
+ * The sink is picked from the padded blob size, the same number the reveal
+ * pages compared against the budget before spending a view, so the two
+ * decisions can never disagree over the Padmé cushion.
+ *
  * `decrypt` runs only once the sink is known, and the picker opens before it,
  * so a cancelled picker or an unsupported browser spends nothing. Returns true
  * only when the whole plaintext verified and reached the sink.
@@ -124,7 +130,7 @@ export async function saveDecrypted(
 	size: number,
 	decrypt: () => Promise<AsyncIterable<Uint8Array>>,
 ): Promise<boolean> {
-	const sink = pickSink(size, IN_MEMORY_BUDGET, hasFileSystemAccess())
+	const sink = pickSink(blobSize(size), IN_MEMORY_BUDGET, hasFileSystemAccess())
 	let handle: FileSystemFileHandle | null = null
 	if (sink === 'file-system') {
 		handle = await pickSaveFile(name)
