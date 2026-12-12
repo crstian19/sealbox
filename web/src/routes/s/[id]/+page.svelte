@@ -12,6 +12,7 @@ import {
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
+import ScrambleText from '#lib/ScrambleText.svelte'
 import {
 	downloadFile,
 	fetchMeta,
@@ -297,10 +298,16 @@ function onCopySecret() {
 			{#if codeView}
 				<div class="code" role="group" aria-label={t('codeViewLabel')}>
 					<pre class="gutter mono" aria-hidden="true">{lineNumbers.join('\n')}</pre>
-					<pre id="secret-text" class="code-text mono">{secret}</pre>
+					<div class="code-box">
+						<pre id="secret-text" class="mono">{secret}</pre>
+						<ScrambleText text={secret} />
+					</div>
 				</div>
 			{:else}
-				<pre id="secret-text" class="secret mono unveil">{secret}</pre>
+				<div class="secret-box">
+					<pre id="secret-text" class="mono">{secret}</pre>
+					<ScrambleText text={secret} />
+				</div>
 			{/if}
 			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} oncopy={onCopySecret} />
 		{/if}
@@ -347,18 +354,11 @@ function onCopySecret() {
 	.danger {
 		color: var(--danger);
 	}
-	/* The secret wipes in from the left once, then is plain selectable text. */
-	.unveil {
-		animation: unveil 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-	}
-	@keyframes unveil {
-		from {
-			clip-path: inset(0 100% 0 0);
-			filter: blur(3px);
-		}
-	}
-	.secret {
-		margin: 0;
+	/* The box the revealed text lives in. The plain text sets it from the first
+	 * frame and the scramble layer draws over exactly this box, so nothing moves
+	 * when the wave ends. */
+	.secret-box {
+		position: relative;
 		padding: 16px;
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
@@ -368,6 +368,10 @@ function onCopySecret() {
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
+	}
+	.secret-box pre {
+		margin: 0;
+		white-space: inherit;
 	}
 	.view-row {
 		display: flex;
@@ -405,28 +409,32 @@ function onCopySecret() {
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
 	}
-	.code pre {
-		margin: 0;
-		padding-top: 14px;
-		padding-bottom: 14px;
-	}
 	.gutter {
 		position: sticky;
 		left: 0;
 		z-index: 1;
-		padding-left: 14px;
-		padding-right: 12px;
+		margin: 0;
+		padding: 14px 12px 14px 14px;
 		text-align: right;
 		color: var(--text-faint);
 		border-right: 1px solid var(--line);
 		background: var(--surface-sunken);
 		user-select: none;
 	}
-	.code-text {
-		padding-left: 14px;
-		padding-right: 18px;
+	/* The code text and its scramble layer share this cell: the padding, the
+	 * unbroken lines and the tab stops are the cell's, so both layers start and
+	 * run alike. */
+	.code-box {
+		position: relative;
+		padding: 14px 18px 14px 14px;
+		background: var(--surface-sunken);
 		white-space: pre;
 		tab-size: 4;
+	}
+	.code-box pre {
+		margin: 0;
+		white-space: inherit;
+		tab-size: inherit;
 	}
 	.files-title {
 		font-size: 16px;

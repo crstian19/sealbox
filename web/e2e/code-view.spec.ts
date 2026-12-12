@@ -56,5 +56,17 @@ test('code view keeps the text as it was, with line numbers', async ({
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('.code')).toBeVisible()
+
+	// The wave covers the code text too, and only the code text: the gutter
+	// stays out from under it.
+	const layer = page.getByTestId('scramble')
+	await expect(layer).toHaveCount(1)
+	const layerBox = await layer.boundingBox()
+	const gutterBox = await page.locator('.code .gutter').boundingBox()
+	expect(layerBox?.x ?? 0).toBeGreaterThanOrEqual(
+		(gutterBox?.x ?? 0) + (gutterBox?.width ?? 0) - 1,
+	)
+	await expect(layer).toHaveCount(0)
+
 	expect(await page.locator('#secret-text').textContent()).toBe(secret)
 })

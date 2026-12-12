@@ -97,6 +97,9 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	).toBeVisible()
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	await expect(opener.locator('#answer-text')).toHaveText('the answer is 42')
+	// The wave over the answer is decoration: it ends and leaves the text.
+	await expect(opener.getByTestId('scramble')).toHaveCount(0)
+	await expect(opener.locator('#answer-text')).toHaveText('the answer is 42')
 	// One view: revealing again shows the answer is gone.
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))

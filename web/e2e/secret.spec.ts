@@ -47,6 +47,105 @@ test('create, reveal once, then gone', async ({ page }) => {
 	).toBeVisible()
 })
 
+test('the reveal wave leaves the real text alone', async ({ page }) => {
+	// 'q' is not one of the glyphs, so a character of the wave can never pass
+	// for a character of the secret.
+	const secret = 'qqqq qqqq\nqqqq\tqqqq qqqq'
+	const { link } = await create(page, secret)
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+		origin: new URL(page.url()).origin,
+	})
+
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+
+	// The real text is what the page holds from the first frame, in one text
+	// node: what a copy, a download or a reader gets never depends on the wave.
+	const shown = page.locator('#secret-text')
+	await expect(shown).toHaveText(secret)
+	expect(
+		await page.evaluate(
+			() => document.getElementById('secret-text')?.childNodes.length,
+		),
+	).toBe(1)
+
+	// The layer is up, out of reach of assistive tech, and made of glyphs of
+	// the text's own length with its whitespace where it was.
+	const layer = page.getByTestId('scramble')
+	const glyphs = Array.from((await layer.textContent()) ?? '')
+	expect(glyphs).toHaveLength(Array.from(secret).length)
+	for (const [at, character] of Array.from(secret).entries()) {
+		if (!/\s/.test(character)) continue
+		expect(glyphs[at]).toBe(character)
+	}
+	await expect(layer).toHaveAttribute('aria-hidden', 'true')
+	// Caught this early, most of the characters are still cycling: they are
+	// glyphs, not the real ones.
+	expect(glyphs.filter((character) => character === 'q').length).toBeLessThan(
+		Array.from(secret).filter((character) => character === 'q').length,
+	)
+
+	// A screen reader gets the real text once: the layer is not in the tree.
+	const spoken = secret.replace(/\s+/g, ' ')
+	const snapshot = await page.locator('.secret-box').ariaSnapshot()
+	expect(snapshot).toContain(spoken)
+	expect(snapshot).toHaveLength('- text: '.length + spoken.length)
+
+	// The cover sits on the box the plain text already set, padding included,
+	// so when it goes the text does not move.
+	const textBox = await shown.boundingBox()
+	const coverBox = await layer.boundingBox()
+	expect(coverBox?.x ?? 0).toBeLessThan(textBox?.x ?? 0)
+	expect(coverBox?.y ?? 0).toBeLessThan(textBox?.y ?? 0)
+	expect(coverBox?.width ?? 0).toBeGreaterThan(textBox?.width ?? 0)
+	expect(coverBox?.height ?? 0).toBeGreaterThan(textBox?.height ?? 0)
+
+	// Selecting the text by hand takes the real one too: the layer is
+	// pointer-events: none and user-select: none, so a drag crosses it without
+	// picking a glyph up.
+	expect(
+		await page.evaluate(() => {
+			const el = document.getElementById('secret-text')
+			const selection = window.getSelection()
+			if (!el || !selection) return 'nothing selected'
+			const range = document.createRange()
+			range.selectNodeContents(el)
+			selection.removeAllRanges()
+			selection.addRange(range)
+			return selection.toString()
+		}),
+	).toBe(secret)
+
+	// A copy during the wave takes the real text, not what the layer shows.
+	await touchTap(page.getByRole('button', { name: /^Copy secret/ }))
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
+
+	// The wave ends and leaves nothing behind: the same text, no layer.
+	await expect(layer).toHaveCount(0)
+	await expect(shown).toHaveText(secret)
+	expect(
+		await page.evaluate(
+			() => document.getElementById('secret-text')?.childNodes.length,
+		),
+	).toBe(1)
+})
+
+test('a long secret reveals whole with only its start animated', async ({
+	page,
+}) => {
+	// Well past the animated part: the rest is shown at once, and the plain
+	// text of the box is complete from the start.
+	const secret = 'q'.repeat(5000)
+	const { link } = await create(page, secret)
+
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('#secret-text')).toHaveText(secret)
+	// The wave covers the same box whatever the length, then goes away.
+	await expect(page.getByTestId('scramble')).toHaveCount(0)
+	await expect(page.locator('#secret-text')).toHaveText(secret)
+})
+
 test('a link preview does not burn: loading the page spends no view', async ({
 	page,
 }) => {
@@ -87,6 +186,24 @@ test('split delivery: link without key asks for the key', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Continue' }))
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('two channels')
+})
+
+test('leaving the page mid-wave cancels the wave', async ({ page }) => {
+	const { link } = await create(page, 'wave-interrupted')
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.getByTestId('scramble')).toHaveCount(1)
+
+	// The wave belongs to the page it was drawn on: leaving takes it with it.
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	expect(
+		await page.evaluate(
+			() => document.querySelectorAll('[data-testid="scramble"]').length,
+		),
+	).toBe(0)
 })
 
 test('created page deletes the secret with a mouse hold', async ({ page }) => {
@@ -257,6 +374,9 @@ test('reduced motion still completes the reveal and delete flows', async ({
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('#secret-text')).toHaveText('reduced-motion')
+	// The reader asked for less motion: the text at once, and no layer drawn
+	// over it at any point.
+	await expect(page.getByTestId('scramble')).toHaveCount(0)
 
 	await page.goto(manage)
 	await expect(page.getByText('1 / 2')).toBeVisible()

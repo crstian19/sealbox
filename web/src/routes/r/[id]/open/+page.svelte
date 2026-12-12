@@ -19,6 +19,7 @@ import {
 	type ResponseMeta,
 	readResponse,
 } from '#lib/requests.ts'
+import ScrambleText from '#lib/ScrambleText.svelte'
 import {
 	NotFound,
 	RateLimited,
@@ -245,7 +246,10 @@ function onCopyAnswer() {
 	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
 		{#if answer}
-			<pre id="answer-text" class="answer mono unveil">{answer}</pre>
+			<div class="answer-box">
+				<pre id="answer-text" class="mono">{answer}</pre>
+				<ScrambleText text={answer} />
+			</div>
 			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} oncopy={onCopyAnswer} />
 		{/if}
 		{#if revealedFiles.length > 0}
@@ -293,15 +297,24 @@ function onCopyAnswer() {
 		gap: 10px;
 		color: var(--text-muted);
 	}
-	/* The answer wipes in from the left once, then is plain selectable text. */
-	.unveil {
-		animation: unveil 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+	/* The box the answer lives in. The plain text sets it from the first frame
+	 * and the scramble layer draws over exactly this box, so nothing moves when
+	 * the wave ends. */
+	.answer-box {
+		position: relative;
+		padding: 16px;
+		border: 1px solid var(--line);
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 50vh;
+		overflow: auto;
+		user-select: all;
 	}
-	@keyframes unveil {
-		from {
-			clip-path: inset(0 100% 0 0);
-			filter: blur(3px);
-		}
+	.answer-box pre {
+		margin: 0;
+		white-space: inherit;
 	}
 	.files-title {
 		font-size: 16px;
@@ -337,17 +350,5 @@ function onCopyAnswer() {
 		color: var(--text-faint);
 		font-size: 13px;
 		flex: none;
-	}
-	.answer {
-		margin: 0;
-		padding: 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		max-height: 50vh;
-		overflow: auto;
-		user-select: all;
 	}
 </style>
