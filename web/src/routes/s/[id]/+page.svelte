@@ -369,13 +369,16 @@ function onCopySecret() {
 	}
 	/* The box the revealed text lives in: the scramble element sits inside it and
 	 * draws the text from the first frame, so nothing moves when its layer goes.
-	 * The monospace face and size are this box's, inherited by the layer. */
+	 * The monospace face and size are this box's, inherited by the layer. Minimal
+	 * on purpose: no border, no shadow, a faint brand tint on the card, and the
+	 * text is the hero. The padding stays on this wrapper (the scramble layer
+	 * aligns with the text through it), so the wave never drifts. */
 	.secret-box {
 		position: relative;
-		padding: 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
+		padding: 24px;
+		border-radius: var(--radius);
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
+		font-size: 18px;
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
@@ -406,26 +409,32 @@ function onCopySecret() {
 		--input-color: var(--brand-contrast);
 	}
 	/* The code block scrolls inside itself: the page keeps its width however
-	 * long a line is. The gutter sticks to the left while the text moves. */
+	 * long a line is. The gutter sticks to the left while the text moves. Same
+	 * minimal treatment as the plain view: one faint tint, no border, no divider. */
 	.code {
 		display: grid;
 		grid-template-columns: auto auto;
 		max-height: 50vh;
 		overflow: auto;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
+		border-radius: var(--radius);
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
+		font-size: 18px;
+		line-height: 1.6;
 	}
 	.gutter {
 		position: sticky;
 		left: 0;
 		z-index: 1;
 		margin: 0;
-		padding: 14px 12px 14px 14px;
+		padding: 20px 14px 20px 20px;
+		/* Pinned, not inherited: the gutter carries the global .mono class, which
+		 * would otherwise drop it to 14px and misalign the numbers. */
+		font-size: 18px;
+		line-height: 1.6;
 		text-align: right;
 		color: var(--text-faint);
-		border-right: 1px solid var(--line);
-		background: var(--surface-sunken);
+		/* Opaque, the same tint as the block: text scrolls under it unseen. */
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
 		user-select: none;
 	}
 	/* The code text and its scramble layer share this cell. The lines never wrap
@@ -433,11 +442,26 @@ function onCopySecret() {
 	 * cell's, inherited by both the text and the layer. */
 	.code-box {
 		position: relative;
-		padding: 14px 18px 14px 14px;
-		background: var(--surface-sunken);
-		font-size: 14px;
+		padding: 20px 24px 20px 20px;
 		line-height: 1.6;
 		tab-size: 4;
+	}
+	/* Phones: 16px and less padding, as the plain view. */
+	@media (max-width: 639px) {
+		.secret-box {
+			padding: 20px;
+			font-size: 16px;
+		}
+		.code {
+			font-size: 16px;
+		}
+		.gutter {
+			padding: 16px 12px 16px 16px;
+			font-size: 16px;
+		}
+		.code-box {
+			padding: 16px 20px 16px 16px;
+		}
 	}
 	.files-title {
 		font-size: 16px;

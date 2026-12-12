@@ -305,16 +305,26 @@ function onCopyAnswer() {
 	}
 	/* The box the answer lives in: the scramble element sits inside it and draws
 	 * the answer from the first frame, so nothing moves when its layer goes. The
-	 * monospace face and size are this box's, inherited by the layer. */
+	 * monospace face and size are this box's, inherited by the layer. Minimal on
+	 * purpose: no border, no shadow, a faint brand tint on the card, and the text
+	 * is the hero. The padding stays on this wrapper (the scramble layer aligns
+	 * with the text through it), so the wave never drifts. */
 	.answer-box {
 		position: relative;
-		padding: 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
+		padding: 24px;
+		border-radius: var(--radius);
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
+		font-size: 18px;
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
+	}
+	/* Phones: 16px and less padding, matching the reveal page's box. */
+	@media (max-width: 639px) {
+		.answer-box {
+			padding: 20px;
+			font-size: 16px;
+		}
 	}
 	.files-title {
 		font-size: 16px;
