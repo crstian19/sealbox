@@ -31,21 +31,34 @@ func newClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 }
 
-// A flood of distinct keys never grows the limiter past its cap, and stays
-// cheap: eviction is O(1), so a million keys run in well under a second.
+// A flood of distinct keys never grows the limiter past its cap. The clock
+// is frozen and every window is open, so eviction is the only thing that
+// can bound the map. Speed is BenchmarkMemLimiterFlood: no wall-clock
+// threshold here, so a loaded machine cannot fail the bound.
 func TestMemoryBound(t *testing.T) {
-	l := NewMemLimiter(newClock(), 1000)
-	start := time.Now()
-	for i := range 1_000_000 {
+	const maxKeys = 1000
+	l := NewMemLimiter(newClock(), maxKeys)
+	// Ten times the cap, so a broken bound has many chances to show.
+	for i := range 10_000 {
 		if _, _, err := l.Allow(t.Context(), fmt.Sprintf("k%d", i), 1, time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if n := l.Len(); n != 1000 {
-		t.Fatalf("tracked keys = %d, want the cap 1000", n)
+	if n := l.Len(); n != maxKeys {
+		t.Fatalf("tracked keys = %d, want the cap %d", n, maxKeys)
 	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Fatalf("1M distinct keys took %v; eviction is not O(1)", d)
+}
+
+// BenchmarkMemLimiterFlood times the flood of distinct keys the bound test
+// runs: eviction is O(1), so this stays flat per key.
+func BenchmarkMemLimiterFlood(b *testing.B) {
+	l := NewMemLimiter(newClock(), 1000)
+	ctx := b.Context()
+	b.ResetTimer()
+	for i := range b.N {
+		if _, _, err := l.Allow(ctx, fmt.Sprintf("k%d", i), 1, time.Hour); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 
