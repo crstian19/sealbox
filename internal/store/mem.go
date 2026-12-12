@@ -305,7 +305,7 @@ func (s *MemStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	defer s.mu.Unlock()
 	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != StatePending {
+	if rec == nil {
 		return ErrNotFound
 	}
 	if !hashEq(creatorToken, rec.creatorHash) {
@@ -319,6 +319,16 @@ func (s *MemStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 		}
 	}
 	if found < 0 {
+		return ErrNotFound
+	}
+	if rec.state != StatePending {
+		// A record that left pending takes no new upload, but a file it already
+		// committed answers success: a retried upload of the same file must not
+		// look like one whose blob was never committed, or the caller deletes
+		// the blob the first upload wrote (§3.1 steps 4-5).
+		if rec.state == StateReady && rec.files[found].uploaded {
+			return nil
+		}
 		return ErrNotFound
 	}
 	// Ready requires both completed and all files uploaded (§3.1), counting

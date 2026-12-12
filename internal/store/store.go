@@ -269,7 +269,9 @@ type Store interface {
 	Complete(ctx context.Context, id ID, creatorToken []byte, c Completion) error
 
 	// MarkFileUploaded marks one declared file uploaded, authorised by the
-	// creator token, while the record is pending (§3.1 step 4).
+	// creator token, while the record is pending (§3.1 step 4). Once the
+	// record is ready, a file it already committed answers nil again, so a
+	// retried upload of that file never looks uncommitted.
 	MarkFileUploaded(ctx context.Context, id ID, creatorToken []byte, fileID []byte) error
 
 	// Meta returns the public metadata for the lookup token (§3.3). It never

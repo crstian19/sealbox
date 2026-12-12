@@ -285,7 +285,6 @@ local uploadedCount = tonumber(fields[10] or '0')
 if recState == 'pending' and now >= pendingUntil then return 0 end
 if now >= expiresAt then return 0 end
 
-if recState ~= 'pending' then return 0 end
 if recCh ~= creatorHash then return 0 end
 
 local field = 'f:' .. fileId
@@ -294,6 +293,15 @@ if val == false then return 0 end
 
 local sep = string.find(val, ':')
 local uploaded = string.sub(val, sep + 1)
+
+-- A record that left pending takes no new upload, but a file it already
+-- committed answers success: a retried upload of the same file must not look
+-- like one whose blob was never committed, or the caller deletes the blob the
+-- first upload wrote (§3.1 steps 4-5).
+if recState ~= 'pending' then
+  if recState == 'ready' and uploaded == '1' then return 1 end
+  return 0
+end
 local plus = 0
 if uploaded == '0' then plus = 1 end
 

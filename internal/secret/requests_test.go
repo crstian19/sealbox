@@ -45,8 +45,14 @@ func testRequestServer(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratel
 // the blob store, for tests that inspect or fill them directly.
 func testRequestServerStore(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) (store.RequestStore, http.Handler, blob.Store) {
 	t.Helper()
+	return testRequestServerStoreWithBlob(t, clk, cfg, rl, rlCfg, fsblob.New(t.TempDir()))
+}
+
+// testRequestServerStoreWithBlob builds the same stack over the given blob
+// store, so a test can wrap it (a gate on Put, a recording store).
+func testRequestServerStoreWithBlob(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig, bs blob.Store) (store.RequestStore, http.Handler, blob.Store) {
+	t.Helper()
 	st := store.NewRequestMemory(clk)
-	bs := fsblob.New(t.TempDir())
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(func(next http.Handler) http.Handler {

@@ -217,6 +217,13 @@ func (sm *smState) readySecrets() []*smSecret {
 	return out
 }
 
+// uploadTargets returns the live secrets a MarkFileUploaded call can name: a
+// pending one accepts an upload, and a ready one still answers for a file it
+// already committed (§3.1 steps 4-5).
+func (sm *smState) uploadTargets() []*smSecret {
+	return append(sm.pendingSecrets(), sm.readySecrets()...)
+}
+
 // pickSecret returns a random live secret or skips.
 func (sm *smState) pickSecret(rt *rapid.T, pool []*smSecret, skipMsg string) *smSecret {
 	if len(pool) == 0 {
@@ -348,9 +355,18 @@ func (sm *smState) complete(rt *rapid.T) {
 }
 
 // markFileUploaded draws a MarkFileUploaded call: right or wrong creator
-// token, a declared file or an unknown one.
+// token, a declared file or an unknown one, on a pending secret or on a ready
+// one, which answers success for a file it already committed.
 func (sm *smState) markFileUploaded(rt *rapid.T) {
-	sec := sm.pickSecret(rt, sm.pendingSecrets(), "no pending secrets")
+	// Only secrets that declared a file can be marked, so the draw lands on a
+	// real upload instead of skipping the whole sequence.
+	var pool []*smSecret
+	for _, sec := range sm.uploadTargets() {
+		if len(sec.files) > 0 {
+			pool = append(pool, sec)
+		}
+	}
+	sec := sm.pickSecret(rt, pool, "no pending or ready secrets with files")
 
 	wrongToken := rapid.Bool().Draw(rt, "wrong_token")
 	creator := sec.creator
@@ -358,9 +374,6 @@ func (sm *smState) markFileUploaded(rt *rapid.T) {
 		creator = bytes.Repeat([]byte{0xBB}, store.TokenSize)
 	}
 
-	if len(sec.files) == 0 {
-		rt.Skip("no files declared")
-	}
 	idx := rapid.IntRange(0, len(sec.files)-1).Draw(rt, "idx")
 	fileID := sec.files[idx].id
 
@@ -371,7 +384,7 @@ func (sm *smState) markFileUploaded(rt *rapid.T) {
 	}
 	sm.assertErr("mark file uploaded", err, nil)
 	sec.files[idx].uploaded = true
-	if sec.completed && sec.allUploaded() {
+	if sec.state == store.StatePending && sec.completed && sec.allUploaded() {
 		// The receipt starts when the secret becomes ready (§3.7).
 		sec.state = store.StateReady
 		sec.receipt = &smReceipt{

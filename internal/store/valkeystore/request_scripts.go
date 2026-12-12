@@ -152,8 +152,10 @@ if tonumber(f[6] or '0') < tonumber(f[5] or '0') then return 0 end
 if ARGV[4] ~= '1' then return -3 end
 
 redis.call('HSET', rec, 'state', 'answered', 'env', ARGV[3])
--- The upload token dies with the reservation.
-redis.call('HDEL', rec, 'uh')
+-- The upload token stops authorising writes when the reservation ends: the
+-- answered state rejects it for every write but the mark of a file this
+-- response already committed. That mark reads 'uh' to acknowledge a retried
+-- upload instead of deleting its blob (§4.3).
 return 1
 `
 
@@ -166,12 +168,25 @@ local now = tonumber(ARGV[1])
 local f = redis.call('HMGET', rec, 'state', 'uh', 'respondingUntil', 'expiresAt')
 if f[1] == false then return 0 end
 if now >= tonumber(f[4] or '0') then return 0 end
-if now >= tonumber(f[3] or '0') then return 0 end
-if f[1] ~= 'responding' then return 0 end
-if f[2] ~= ARGV[2] then return 0 end
 
 local field = 'f:' .. ARGV[3]
 local val = redis.call('HGET', rec, field)
+
+-- An answered response takes no new upload, but a file it already committed
+-- answers success: a retried upload of the same file must not look like one
+-- whose blob was never committed, or the caller deletes the blob the first
+-- upload wrote (§4.3).
+if f[1] == 'answered' then
+  if f[2] ~= ARGV[2] then return 0 end
+  if val == false then return 0 end
+  local answeredSep = string.find(val, ':')
+  if string.sub(val, answeredSep + 1) == '1' then return 1 end
+  return 0
+end
+
+if now >= tonumber(f[3] or '0') then return 0 end
+if f[1] ~= 'responding' then return 0 end
+if f[2] ~= ARGV[2] then return 0 end
 if val == false then return 0 end
 
 local sep = string.find(val, ':')
