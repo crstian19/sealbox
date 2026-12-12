@@ -330,7 +330,29 @@ func (s *reqMemStore) MarkResponseFileUploaded(ctx context.Context, id ID, uploa
 	defer s.mu.Unlock()
 	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != RequestStateResponding || !rec.hasUpload {
+	if rec == nil {
+		return ErrNotFound
+	}
+	if rec.state == RequestStateAnswered {
+		// The reservation is over, but a file it already committed answers
+		// success: a retried upload of the same file must not look like one
+		// whose blob was never committed, or the caller deletes the blob the
+		// first upload wrote (§4.3). The upload token hash stays on the record
+		// for this check only; every other write rejects the answered state.
+		if !hashEq(uploadToken, rec.uploadHash) {
+			return ErrNotFound
+		}
+		for i := range rec.files {
+			if equalBytes(rec.files[i].fileID, fileID) {
+				if rec.files[i].uploaded {
+					return nil
+				}
+				return ErrNotFound
+			}
+		}
+		return ErrNotFound
+	}
+	if rec.state != RequestStateResponding || !rec.hasUpload {
 		return ErrNotFound
 	}
 	if !hashEq(uploadToken, rec.uploadHash) {
@@ -383,10 +405,12 @@ func (s *reqMemStore) CompleteResponse(ctx context.Context, id ID, uploadToken [
 	}
 	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
-	// The upload token dies with the reservation: only its hash remains and
-	// the answered state rejects it everywhere (§4.3).
+	// The upload token stops authorising writes when the reservation ends: the
+	// answered state rejects it for every write but the mark of a file this
+	// response already committed, which reads the hash to acknowledge a retried
+	// upload without deleting its blob (§4.3). `hasUpload` says whether the
+	// record still takes uploads, and it is false from here on.
 	rec.hasUpload = false
-	rec.uploadHash = [sha256.Size]byte{}
 	return nil
 }
 

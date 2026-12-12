@@ -847,4 +847,47 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 			t.Fatal("file of a completed response reported abandoned")
 		}
 	})
+
+	t.Run("file response: mark uploaded is idempotent once the file is committed", func(t *testing.T) {
+		// §4.3: a response that is answered no longer takes uploads, but a
+		// retried mark of a file it already committed succeeds. Without it a
+		// duplicate PUT that raced the completion deletes the committed blob.
+		s, _ := setupRequests(t, newStore)
+		ctx := t.Context()
+		rec := openRequest(t, s)
+		files := requestFiles(1)
+		upload := reserveResponse(t, s, rec, files)
+		completeFileResponse(t, s, rec, files, upload, []byte{0x01, 0x02})
+
+		// The answering reservation keeps the credential its retry presents.
+		if err := s.MarkResponseFileUploaded(ctx, rec.id, upload, files[0].FileID); err != nil {
+			t.Fatalf("mark uploaded again on an answered response: %v, want nil", err)
+		}
+		// Nothing else matches: a wrong token, an undeclared file and an unknown id.
+		wrong := bytes.Repeat([]byte{0xEE}, store.TokenSize)
+		if err := s.MarkResponseFileUploaded(ctx, rec.id, wrong, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark uploaded with a wrong token on an answered response: %v, want ErrNotFound", err)
+		}
+		undeclared := bytes.Repeat([]byte{0x99}, store.IDSize)
+		if err := s.MarkResponseFileUploaded(ctx, rec.id, upload, undeclared); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark uploaded with an undeclared file id on an answered response: %v, want ErrNotFound", err)
+		}
+		unknown := store.ID(bytes.Repeat([]byte{0xAA}, store.IDSize))
+		if err := s.MarkResponseFileUploaded(ctx, unknown, upload, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark uploaded with an unknown request id: %v, want ErrNotFound", err)
+		}
+
+		// The response is intact: one read still returns the envelope and the
+		// grant for the declared file.
+		read, err := s.ReadResponse(ctx, rec.id, rec.readToken)
+		if err != nil {
+			t.Fatalf("read after the retry: %v", err)
+		}
+		if !bytes.Equal(read.Envelope, []byte{0x01, 0x02}) {
+			t.Fatalf("envelope after the retry = %x", read.Envelope)
+		}
+		if len(read.FileGrants) != 1 || !bytes.Equal(read.FileGrants[0].FileID, files[0].FileID) {
+			t.Fatalf("grants after the retry = %+v, want the declared file", read.FileGrants)
+		}
+	})
 }

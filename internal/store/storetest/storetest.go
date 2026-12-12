@@ -1571,6 +1571,75 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 			t.Fatalf("DeclaredFilePaddedSize unknown secret: want ErrNotFound, got %v", err)
 		}
 	})
+
+	t.Run("mark uploaded is idempotent once the file is committed", func(t *testing.T) {
+		// §3.1 step 5: a record that already committed a file answers success to
+		// a retried mark of that file. Without it a duplicate PUT that races the
+		// one that made the record ready deletes the blob it just committed.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		fileID := bytes.Repeat([]byte{0x5A}, store.IDSize)
+		rec := reserveWithCaps(t, s, clk, store.Reservation{
+			Views:  1,
+			Expiry: 24 * time.Hour,
+			Files:  []store.DeclaredFile{{FileID: fileID, PaddedSize: 288}},
+		})
+		readToken := bytes.Repeat([]byte{0x77}, store.TokenSize)
+		c := store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+			ReadHash:   hashOf(readToken),
+			Envelope:   []byte{0x01, 0x01, 0x03},
+		}
+		if err := s.Complete(ctx, rec.id, rec.creator, c); err != nil {
+			t.Fatalf("complete: %v", err)
+		}
+		if err := s.MarkFileUploaded(ctx, rec.id, rec.creator, fileID); err != nil {
+			t.Fatalf("mark uploaded: %v", err)
+		}
+		st, err := s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.State != store.StateReady {
+			t.Fatalf("state = %q, want %q", st.State, store.StateReady)
+		}
+
+		// The retry of the same file succeeds: its blob is committed already.
+		if err := s.MarkFileUploaded(ctx, rec.id, rec.creator, fileID); err != nil {
+			t.Fatalf("mark uploaded again on a ready record: %v, want nil", err)
+		}
+		st, err = s.Status(ctx, rec.id, rec.manage)
+		if err != nil {
+			t.Fatalf("status after the retry: %v", err)
+		}
+		if st.State != store.StateReady {
+			t.Fatalf("state after the retry = %q, want %q", st.State, store.StateReady)
+		}
+
+		// Every other case on a ready record stays not found: a wrong token, an
+		// undeclared file id and an unknown secret id.
+		wrongToken := bytes.Repeat([]byte{0x11}, store.TokenSize)
+		if err := s.MarkFileUploaded(ctx, rec.id, wrongToken, fileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark uploaded with a wrong token on a ready record: %v, want ErrNotFound", err)
+		}
+		undeclared := bytes.Repeat([]byte{0x22}, store.IDSize)
+		if err := s.MarkFileUploaded(ctx, rec.id, rec.creator, undeclared); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark uploaded with an undeclared file id on a ready record: %v, want ErrNotFound", err)
+		}
+		unknownID := bytes.Repeat([]byte{0x33}, store.IDSize)
+		if err := s.MarkFileUploaded(ctx, unknownID, rec.creator, fileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("mark uploaded with an unknown secret id: %v, want ErrNotFound", err)
+		}
+
+		// The record is still readable: the retry counted nothing extra.
+		rr, err := s.Read(ctx, rec.id, readToken)
+		if err != nil {
+			t.Fatalf("read after the retry: %v", err)
+		}
+		if len(rr.FileGrants) != 1 || !bytes.Equal(rr.FileGrants[0].FileID, fileID) {
+			t.Fatalf("file grants after the retry = %+v, want the declared file", rr.FileGrants)
+		}
+	})
 }
 
 // setup returns a store and the injected clock every case shares.

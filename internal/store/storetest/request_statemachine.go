@@ -331,7 +331,6 @@ func (sm *reqSM) seedRequest(rt *rapid.T) {
 	sm.assertErr("seed complete response", sm.s.CompleteResponse(sm.ctx, r.id, r.upload, envelope), nil)
 	r.state = reqStateAnswered
 	r.envelope = envelope
-	r.upload = nil
 	if stage == seedAnsweredFiles {
 		return
 	}
@@ -624,10 +623,11 @@ func (sm *reqSM) claimResponse(rt *rapid.T) {
 
 // uploadResponseFile draws the declared-size lookup and the upload marker of
 // one declared file (§4.3), with the right or a wrong upload token and a
-// declared or an undeclared file id.
+// declared or an undeclared file id. A responding claim accepts the upload; an
+// answered response only re-acknowledges a file it already committed.
 func (sm *reqSM) uploadResponseFile(rt *rapid.T) {
 	r := sm.target(rt, func(r *reqModel) bool {
-		return r.state == reqStateResponding && r.live(sm.clk.Now())
+		return (r.state == reqStateResponding || r.state == reqStateAnswered) && r.live(sm.clk.Now())
 	})
 
 	wrongToken := rarely(rt, "wrong_upload")
@@ -647,22 +647,31 @@ func (sm *reqSM) uploadResponseFile(rt *rapid.T) {
 	}
 
 	now := sm.clk.Now()
-	declared := r.state == reqStateResponding && r.live(now) && !wrongToken && r.fileByID(fileID) != nil
+	f := r.fileByID(fileID)
+	allowed := f != nil && !wrongToken
+	claimLives := r.state == reqStateResponding && r.live(now)
 	size, sizeErr := sm.s.DeclaredResponseFilePaddedSize(sm.ctx, r.id, token, fileID)
 	markErr := sm.s.MarkResponseFileUploaded(sm.ctx, r.id, token, fileID)
 
-	if !declared {
+	// The size lookup only answers while the claim accepts uploads (§4.3).
+	if !claimLives || !allowed {
 		sm.assertErr("declared size of an upload that is not allowed", sizeErr, store.ErrNotFound)
-		sm.assertErr("mark of an upload that is not allowed", markErr, store.ErrNotFound)
+	} else {
+		sm.assertErr("declared size", sizeErr, nil)
+		if size != f.padded {
+			rt.Fatalf("declared size = %d, want %d", size, f.padded)
+		}
+	}
+
+	// The mark accepts the upload while the claim lives and answers again for
+	// a file an answered response committed, but for nothing else.
+	committed := r.state == reqStateAnswered && r.live(now) && allowed && f.uploaded
+	if (claimLives && allowed) || committed {
+		sm.assertErr("mark uploaded", markErr, nil)
+		f.uploaded = true
 		return
 	}
-	sm.assertErr("declared size", sizeErr, nil)
-	sm.assertErr("mark uploaded", markErr, nil)
-	f := r.fileByID(fileID)
-	if size != f.padded {
-		rt.Fatalf("declared size = %d, want %d", size, f.padded)
-	}
-	f.uploaded = true
+	sm.assertErr("mark of an upload that is not allowed", markErr, store.ErrNotFound)
 }
 
 // completeResponse draws a CompleteResponse call (§4.3): the envelope is
@@ -693,7 +702,6 @@ func (sm *reqSM) completeResponse(rt *rapid.T) {
 		sm.assertErr("complete response", err, nil)
 		r.state = reqStateAnswered
 		r.envelope = envelope
-		r.upload = nil
 	default:
 		sm.assertErr("complete response of a claim that cannot finish", err, store.ErrNotFound)
 	}
@@ -992,6 +1000,12 @@ func (sm *reqSM) checkBlockedWrites(rt *rapid.T, r *reqModel, now time.Time) {
 			sm.s.Respond(sm.ctx, r.id, r.respondToken, probe), store.ErrNotFound)
 		_, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, probeFiles(), store.PendingTTL)
 		sm.assertErr("claim after a response landed", err, store.ErrNotFound)
+		// The reservation's upload token only re-acknowledges a committed
+		// file: it cannot complete the response a second time (§4.3).
+		if r.upload != nil {
+			sm.assertErr("second completion of an answered response",
+				sm.s.CompleteResponse(sm.ctx, r.id, r.upload, probe), store.ErrNotFound)
+		}
 	case reqStatePending, reqStateGone:
 		return
 	}
