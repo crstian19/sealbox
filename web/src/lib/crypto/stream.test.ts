@@ -28,7 +28,9 @@ import {
 	ErrStreamMissingLast,
 	ErrStreamTrailingData,
 	encryptFile,
+	FILE_NONCE_SIZE,
 	setChunkSize,
+	TAG_SIZE,
 } from './stream'
 
 /** Deterministic pseudo-random fill for test data (avoids getRandomValues 64 KiB cap). */
@@ -139,6 +141,79 @@ function bytesToStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
 			controller.enqueue(bytes)
 			controller.close()
 		},
+	})
+}
+
+/**
+ * bytesToSplitStream delivers bytes the way a fetch body does: many values,
+ * not one blob, with the sizes cycling through `sizes`.
+ */
+function bytesToSplitStream(
+	bytes: Uint8Array,
+	sizes: readonly number[],
+): ReadableStream<Uint8Array> {
+	const cuts: number[] = []
+	let off = 0
+	let i = 0
+	while (off < bytes.length) {
+		const size = sizes[i % sizes.length]
+		if (size === undefined || size <= 0) throw new Error('bad size')
+		off += size
+		cuts.push(off)
+		i++
+	}
+	return bytesToCutStream(bytes, cuts)
+}
+
+/**
+ * bytesToCutStream delivers bytes as the values delimited by the given cut
+ * points (clamped to the blob, sorted and deduplicated). No cuts is one value.
+ */
+function bytesToCutStream(
+	bytes: Uint8Array,
+	cuts: readonly number[],
+): ReadableStream<Uint8Array> {
+	const points = [
+		...new Set(cuts.map((c) => Math.max(0, Math.min(bytes.length, c)))),
+	]
+		.filter((c) => c > 0 && c < bytes.length)
+		.sort((a, b) => a - b)
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			let off = 0
+			for (const cut of points) {
+				controller.enqueue(bytes.slice(off, cut))
+				off = cut
+			}
+			if (off < bytes.length) controller.enqueue(bytes.slice(off))
+			controller.close()
+		},
+	})
+}
+
+/**
+ * splitCutsArb generates delivery cut points of a blob: uniform ones plus
+ * points that land on or one byte either side of a chunk or tag boundary
+ * (§3.6), where a short read is most likely to be mistaken for a chunk.
+ */
+function splitCutsArb(chunk: number): fc.Arbitrary<number[]> {
+	const step = chunk + TAG_SIZE
+	const boundary = fc
+		.tuple(
+			fc.nat({ max: 64 }),
+			fc.constantFrom(
+				-1,
+				0,
+				1,
+				-TAG_SIZE,
+				TAG_SIZE - 1,
+				TAG_SIZE,
+				TAG_SIZE + 1,
+			),
+		)
+		.map(([k, delta]) => FILE_NONCE_SIZE + k * step + delta)
+	return fc.array(fc.oneof(boundary, fc.nat({ max: 8 * step })), {
+		maxLength: 40,
 	})
 }
 
@@ -537,6 +612,149 @@ describe('chunk nonce properties', () => {
 				},
 			),
 			{ numRuns: 500 },
+		)
+	})
+})
+
+// ── Delivery splits (a fetch body arrives in pieces) ────────────────────────
+// A download body is whatever the network delivered, never one blob: real
+// browsers hand out 16–64 KiB values. decryptFile must read a whole chunk
+// (chunkSize + TAG_SIZE bytes) however many values carry it, and take a short
+// read only at end of stream, where the last chunk legitimately ends.
+
+describe('stream delivery splits', () => {
+	const ROOT = new Uint8Array(32).fill(0x31)
+	const SRV = new Uint8Array(32).fill(0x32)
+	const SECRET = new Uint8Array(16).fill(0x33)
+	const FILE_ID = new Uint8Array(16).fill(0x34)
+	const NONCE = new Uint8Array(16).fill(0x35)
+
+	afterEach(() => {
+		setChunkSize(CHUNK_SIZE)
+	})
+
+	it('decrypts a multi-chunk file delivered one byte at a time', async () => {
+		setChunkSize(64)
+		const plaintext = new Uint8Array(200)
+		fillPseudoRandom(plaintext)
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
+
+		const got = await readAll(
+			await decryptFile(
+				ROOT,
+				SRV,
+				SECRET,
+				FILE_ID,
+				plaintext.length,
+				bytesToSplitStream(blob, [1]),
+			),
+		)
+		expect(got).toEqual(plaintext)
+	})
+
+	it('decrypts a multi-chunk file delivered in 16 KiB values', async () => {
+		setChunkSize(64 * 1024)
+		const plaintext = new Uint8Array(200_000)
+		fillPseudoRandom(plaintext)
+		const blob = await encryptFile(ROOT, SRV, SECRET, FILE_ID, plaintext, NONCE)
+
+		// 16 KiB values: smaller than a chunk, the shape the network produces.
+		const got = await readAll(
+			await decryptFile(
+				ROOT,
+				SRV,
+				SECRET,
+				FILE_ID,
+				plaintext.length,
+				bytesToSplitStream(blob, [16 * 1024]),
+			),
+		)
+		expect(got).toEqual(plaintext)
+	})
+
+	it('decrypts a multi-chunk file whatever the delivery split points', async () => {
+		await fc.assert(
+			fc.asyncProperty(
+				fc.integer({ min: 0, max: 3 * 64 }),
+				splitCutsArb(64),
+				async (size, cuts) => {
+					setChunkSize(64)
+					const plaintext = new Uint8Array(size)
+					fillPseudoRandom(plaintext)
+					const blob = await encryptFile(
+						ROOT,
+						SRV,
+						SECRET,
+						FILE_ID,
+						plaintext,
+						NONCE,
+					)
+					const got = await readAll(
+						await decryptFile(
+							ROOT,
+							SRV,
+							SECRET,
+							FILE_ID,
+							size,
+							bytesToCutStream(blob, cuts),
+						),
+					)
+					expect(got).toEqual(plaintext)
+				},
+			),
+			{ numRuns: 100 },
+		)
+	})
+
+	it('rejects a tampered, truncated or extended blob whatever the delivery', async () => {
+		await fc.assert(
+			fc.asyncProperty(
+				fc.constantFrom('flip', 'truncate', 'extend'),
+				fc.nat({ max: 400 }),
+				splitCutsArb(64),
+				async (mutation, index, cuts) => {
+					setChunkSize(64)
+					const plaintext = new Uint8Array(200)
+					fillPseudoRandom(plaintext)
+					const blob = await encryptFile(
+						ROOT,
+						SRV,
+						SECRET,
+						FILE_ID,
+						plaintext,
+						NONCE,
+					)
+
+					let bad: Uint8Array
+					if (mutation === 'flip') {
+						bad = new Uint8Array(blob)
+						const at = index % bad.length
+						bad[at] = (bad[at] ?? 0) ^ 0x01
+					} else if (mutation === 'truncate') {
+						// Drop at least one byte; never nothing.
+						const keep = Math.min(index % blob.length, blob.length - 1)
+						bad = blob.slice(0, keep)
+					} else {
+						bad = new Uint8Array(blob.length + 1 + (index % 32))
+						bad.set(blob)
+					}
+
+					await expect(
+						(async () =>
+							readAll(
+								await decryptFile(
+									ROOT,
+									SRV,
+									SECRET,
+									FILE_ID,
+									plaintext.length,
+									bytesToCutStream(bad, cuts),
+								),
+							))(),
+					).rejects.toThrow()
+				},
+			),
+			{ numRuns: 100 },
 		)
 	})
 })

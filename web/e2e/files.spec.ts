@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import { expect, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
@@ -142,4 +143,44 @@ test('the attach control shows a paperclip', async ({ page }) => {
 	await expect(page.getByLabel('Attach files')).toBeVisible()
 	const drop = page.getByRole('button', { name: 'Add files' })
 	await expect(drop.locator('svg[data-icon="paperclip"]')).toBeVisible()
+})
+
+/**
+ * A download body arrives in 16–64 KiB values, never one blob (spec §3.6), so
+ * a file of several 1 MiB chunks only decrypts if every chunk is read whole.
+ * Small text files hid this: they fit in one network value.
+ */
+test('a multi-chunk file downloads byte for byte', async ({
+	page,
+	context,
+}) => {
+	// 2.75 MiB: three chunks at the 1 MiB chunk size, with the last one short.
+	test.slow()
+	await page.goto('/')
+	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+
+	const content = crypto.randomBytes(Math.round(2.75 * 1024 * 1024))
+	await page.locator('#attach-input').setInputFiles([
+		{
+			name: 'random.bin',
+			mimeType: 'application/octet-stream',
+			buffer: content,
+		},
+	])
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible({ timeout: 30000 })
+	const link = await page.locator('#link').inputValue()
+
+	const page2 = await context.newPage()
+	await page2.goto(link)
+	await touchTap(page2.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page2.locator('.fname', { hasText: 'random.bin' })).toBeVisible()
+
+	const download = page2.waitForEvent('download')
+	await touchTap(page2.getByRole('button', { name: /Download random\.bin/ }))
+	const got = fs.readFileSync(await (await download).path())
+	expect(got.length).toBe(content.length)
+	expect(got.equals(content)).toBe(true)
 })

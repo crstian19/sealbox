@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import { expect, type Page, test } from './fixtures.ts'
 import {
@@ -321,5 +322,58 @@ test('file-only response works (no text)', async ({ page, browser, csp }) => {
 	await touchTap(opener.getByRole('button', { name: /Download only\.txt/ }))
 	const dl = await download
 	expect(fs.readFileSync(await dl.path(), 'utf-8')).toBe(content)
+	await openerContext.close()
+})
+
+/**
+ * Response files travel through the same chunked stream as secret files
+ * (spec §3.6, §4.3), so an answer of several 1 MiB chunks only decrypts if
+ * every chunk is read whole from the many values the download body delivers.
+ */
+test('a multi-chunk response file opens byte for byte', async ({
+	page,
+	browser,
+	csp,
+}) => {
+	test.slow()
+	const { publicLink, privateLink } = await createRequest(page)
+
+	// 2.75 MiB: three chunks at the 1 MiB chunk size, with the last one short.
+	const content = crypto.randomBytes(Math.round(2.75 * 1024 * 1024))
+	const senderContext = await csp.context(browser)
+	const sender = await senderContext.newPage()
+	await sender.goto(publicLink)
+	await expect(sender.getByLabel('Attach files')).toBeVisible({
+		timeout: 5000,
+	})
+	await sender.locator('#attach-input').setInputFiles([
+		{
+			name: 'answer.bin',
+			mimeType: 'application/octet-stream',
+			buffer: content,
+		},
+	])
+	await expect(
+		sender.locator('.fname', { hasText: 'answer.bin' }),
+	).toBeVisible()
+	await touchTap(sender.getByRole('button', { name: 'Send response' }))
+	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible({
+		timeout: 60000,
+	})
+	await senderContext.close()
+
+	const openerContext = await csp.context(browser)
+	const opener = await openerContext.newPage()
+	await opener.goto(privateLink)
+	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await expect(
+		opener.locator('.fname', { hasText: 'answer.bin' }),
+	).toBeVisible()
+
+	const download = opener.waitForEvent('download')
+	await touchTap(opener.getByRole('button', { name: /Download answer\.bin/ }))
+	const got = fs.readFileSync(await (await download).path())
+	expect(got.length).toBe(content.length)
+	expect(got.equals(content)).toBe(true)
 	await openerContext.close()
 })
