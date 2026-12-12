@@ -14,6 +14,7 @@ import {
 	uploadResponseFile,
 } from '#lib/requests.ts'
 import {
+	Backend,
 	DEFAULT_MAX_TEXT_BYTES,
 	fetchLimits,
 	type Limits,
@@ -25,7 +26,7 @@ import {
 import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
 import { page } from '$app/state'
 
-type Phase = 'checking' | 'ready' | 'ratelimited' | 'sent' | 'mismatch' | 'gone'
+type Phase = 'checking' | 'ready' | 'retry' | 'sent' | 'mismatch' | 'gone'
 
 const id = page.params.id ?? ''
 
@@ -120,7 +121,12 @@ async function fetchKey() {
 	} catch (err) {
 		if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
-			phase = 'ratelimited'
+			phase = 'retry'
+		} else if (err instanceof Backend) {
+			// A temporary backend fault is not a verdict:
+			// the retry card stays reachable.
+			error = t('backendDown')
+			phase = 'retry'
 		} else {
 			// Unknown id, expired, answered or a wrong link all look the
 			// same (§5): the uniform not-found card.
@@ -213,7 +219,12 @@ async function attemptSend() {
 			phase = 'gone'
 		} else if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
-			phase = 'ratelimited'
+			phase = 'retry'
+		} else if (err instanceof Backend) {
+			// A temporary backend fault: the response was not necessarily
+			// sent; the retry card re-runs the send.
+			error = t('backendDown')
+			phase = 'retry'
 		} else {
 			error = t('respondFailed')
 		}
@@ -294,7 +305,7 @@ async function retry() {
 		</div>
 		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
 	</form>
-{:else if phase === 'ratelimited'}
+{:else if phase === 'retry'}
 	<section class="card flow appear" aria-labelledby="respond-rl-title">
 		<div>
 			<h1 id="respond-rl-title">{t('respondTitle')}</h1>

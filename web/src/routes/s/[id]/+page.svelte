@@ -13,6 +13,7 @@ import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
+	Backend,
 	downloadFile,
 	fetchMeta,
 	type Meta,
@@ -29,6 +30,7 @@ type Phase =
 	| 'checking'
 	| 'needKey'
 	| 'ready'
+	| 'retry'
 	| 'revealing'
 	| 'revealed'
 	| 'gone'
@@ -115,19 +117,39 @@ async function useKey(raw: string) {
 		keyError = !fragmentWasGiven
 		return
 	}
+	await loadMeta()
+}
+
+/** loadMeta fetches the metadata with the parsed key. A retryable failure
+ * (429, 5xx) lands on the retry card with the key kept in memory, so the
+ * reader can try again without retyping anything. */
+async function loadMeta(): Promise<boolean> {
+	if (!key) return false
 	phase = 'checking'
+	error = ''
 	try {
 		meta = await fetchMeta(id, key)
 		phase = 'ready'
+		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
-			phase = 'ready'
+			phase = 'retry'
+		} else if (err instanceof Backend) {
+			// A temporary backend fault is not a verdict on the link
+			//: offer the retry instead of the gone card.
+			error = t('backendDown')
+			phase = 'retry'
 		} else {
 			phase = 'gone'
 		}
 		return false
 	}
+}
+
+/** retryMeta repeats the metadata fetch from the retry card. */
+function retryMeta(): void {
+	void loadMeta()
 }
 
 let fragmentWasGiven = true
@@ -156,6 +178,10 @@ function onRevealForm(e: SubmitEvent) {
 
 /** reveal decrypts the secret; false puts the aurora key in its failure state. */
 async function reveal(): Promise<boolean> {
+	// One reveal at a time: the form stays mounted while the first read is
+	// in flight, so a second Enter must not spend another view (or show the
+	// gone card after a success). Only 'ready' may start a read.
+	if (phase !== 'ready') return false
 	if (!key || !meta) return false
 	// Refuse before spending a view (spec §3.6): above the budget and no
 	// File System Access API, read is never called.
@@ -177,6 +203,11 @@ async function reveal(): Promise<boolean> {
 	} catch (err) {
 		if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
+			phase = 'ready'
+		} else if (err instanceof Backend) {
+			// A temporary backend fault spent nothing: keep the form
+			// usable with a retryable error.
+			error = t('backendDown')
 			phase = 'ready'
 		} else if (err instanceof NotFound && meta.hasPassword) {
 			// The metadata was there a moment ago, so a password secret
@@ -284,6 +315,16 @@ function onCopySecret() {
 			/>
 		</div>
 	</form>
+{:else if phase === 'retry'}
+	<section class="card flow appear" aria-labelledby="meta-retry-title">
+		<div class="head">
+			<h1 id="meta-retry-title">{t('revealTitle')}</h1>
+		</div>
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<div class="key-wrap">
+			<ActionKey label={t('tryAgain')} savingLabel={t('checking')} onrun={retryMeta} />
+		</div>
+	</section>
 {:else if phase === 'revealed'}
 	<section class="card flow appear" aria-labelledby="secret-title">
 		<h1 id="secret-title">{t('secretRevealed')}</h1>
