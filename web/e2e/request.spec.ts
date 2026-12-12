@@ -1,5 +1,11 @@
 import * as fs from 'node:fs'
 import { expect, type Page, test } from './fixtures.ts'
+import {
+	clearSelection,
+	doubleClickText,
+	dragText,
+	selectedText,
+} from './selection.ts'
 import { touchTap } from './touch.ts'
 
 // Request-a-secret e2e (spec §4): against the auth-off server on port 18091.
@@ -104,6 +110,19 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await expect(opener.locator('.answer-box .real')).toHaveText(
 		'the answer is 42',
 	)
+	// Part of the answer can be taken on its own: a word by double click, a
+	// run of characters by dragging over them.
+	const answer = 'the answer is 42'
+	await doubleClickText(
+		opener,
+		'.answer-box .real',
+		answer.indexOf('answer'),
+		'answer'.length,
+	)
+	expect(await selectedText(opener)).toBe('answer')
+	await clearSelection(opener)
+	await dragText(opener, '.answer-box .real', answer.indexOf('is 42'), 5)
+	expect(await selectedText(opener)).toBe('is 42')
 	// One view: revealing again shows the answer is gone.
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))

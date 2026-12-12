@@ -372,7 +372,10 @@ function onCopySecret() {
 	 * The monospace face and size are this box's, inherited by the layer. Minimal
 	 * on purpose: no border, no shadow, a faint brand tint on the card, and the
 	 * text is the hero. The padding stays on this wrapper (the scramble layer
-	 * aligns with the text through it), so the wave never drifts. */
+	 * aligns with the text through it), so the wave never drifts. Selection is
+	 * the browser's own, over the real text: a drag or a double click takes the
+	 * part under the pointer, and the scramble layer cannot be selected, so a
+	 * copy never picks up a glyph. */
 	.secret-box {
 		position: relative;
 		padding: 24px;
@@ -381,7 +384,6 @@ function onCopySecret() {
 		font-size: 18px;
 		max-height: 50vh;
 		overflow: auto;
-		user-select: all;
 	}
 	.view-row {
 		display: flex;

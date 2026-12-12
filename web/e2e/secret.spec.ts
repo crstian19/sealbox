@@ -1,5 +1,11 @@
 import { expect, type Locator, type Page, test } from './fixtures.ts'
 import { chooseViews } from './forms.ts'
+import {
+	clearSelection,
+	doubleClickText,
+	dragText,
+	selectedText,
+} from './selection.ts'
 import { touchTap } from './touch.ts'
 
 async function create(
@@ -156,6 +162,39 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 			() => document.querySelector('.secret-box .real')?.childNodes.length,
 		),
 	).toBe(1)
+})
+
+test('part of the revealed secret can be selected, not only all of it', async ({
+	page,
+}) => {
+	const secret = 'db-prod admin: Hk7!vR2#pLq9'
+	const { link } = await create(page, secret)
+
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	const real = page.locator('.secret-box .real')
+	await expect(real).toHaveText(secret)
+	// The wave is over: what is selected from here is the text in the box.
+	await expect(page.locator('.secret-box .layer')).toHaveCount(0)
+
+	// A double click takes the word under the pointer, not the whole box.
+	await doubleClickText(page, '.secret-box .real', secret.indexOf('admin'), 5)
+	expect(await selectedText(page)).toBe('admin')
+
+	// A drag takes exactly the characters it covers, and copying it gives
+	// back those characters and nothing else.
+	await clearSelection(page)
+	await dragText(page, '.secret-box .real', secret.indexOf('Hk7'), 7)
+	expect(await selectedText(page)).toBe('Hk7!vR2')
+
+	// The same is true of the code view, which draws the secret in the same
+	// kind of box.
+	await touchTap(page.getByRole('checkbox', { name: 'Code view' }))
+	await expect(page.locator('.code-box .real')).toHaveText(secret)
+	await expect(page.locator('.code-box .layer')).toHaveCount(0)
+	await clearSelection(page)
+	await dragText(page, '.code-box .real', secret.indexOf('Hk7'), 7)
+	expect(await selectedText(page)).toBe('Hk7!vR2')
 })
 
 test('a long secret reveals whole with only its start animated', async ({
