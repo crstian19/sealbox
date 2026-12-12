@@ -29,7 +29,9 @@ type Limiter interface {
 	// limit per window. retryAfter is how long until the window frees up.
 	Allow(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 	// Peek reports whether key is still under limit without counting.
-	// Used for failed reads: check before the store call, count on failure.
+	// Used for failed reads: the per-(id, IP) counter is peeked before the
+	// store call and counted on failure; the per-id ceiling is peeked after
+	// that count, so it bounds guesses and never a reader.
 	Peek(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 	// Hit counts one event for key without checking a limit.
 	Hit(ctx context.Context, key string, window time.Duration) error

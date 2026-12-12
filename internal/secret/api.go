@@ -479,36 +479,69 @@ func failedKeys(ctx context.Context, id []byte, scope string) (ipKey, idKey stri
 	return ipKey, idKey
 }
 
-// checkFailed peeks both failed-attempt counters of an id, so a flood of wrong
-// tokens stops before touching the store (§9). One client's guesses fill the
-// per-(id, IP) counter and only block that client; the per-id counter bounds a
-// distributed guesser without letting a single attacker lock the recipient
-// out. The 429 is the same whether or not the id exists. Both keys use hashes,
-// never raw ids or IPs, so a 429 reveals nothing about whether the secret
-// exists.
-func checkFailed(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, ipKey, idKey string) error {
-	if rl == nil {
+// checkClientFailed peeks the per-(id, IP) failed-attempt counter, so one
+// client's flood of wrong tokens stops before touching the store (§9). The
+// per-id ceiling is deliberately not peeked here: it bounds guesses, not
+// readers, so it is applied after the store answered not found
+// (failedCeiling). A client holding the right token therefore always reads,
+// whatever the id-wide counter says. The 429 is the same whether or not the id
+// exists, and the key is a hash, so it reveals nothing about the secret.
+func checkClientFailed(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, ipKey string) error {
+	if rl == nil || rlCfg.FailedReadsPerMinute <= 0 {
 		return nil
 	}
-	if rlCfg.FailedReadsPerMinute > 0 {
-		ok, retry, err := rl.Peek(ctx, ipKey, rlCfg.FailedReadsPerMinute, time.Minute)
-		if err != nil {
-			return storeError(err)
-		}
-		if !ok {
-			return rateLimitError(retry)
-		}
+	ok, retry, err := rl.Peek(ctx, ipKey, rlCfg.FailedReadsPerMinute, time.Minute)
+	if err != nil {
+		return storeError(err)
 	}
-	if rlCfg.FailedReadsPerIDPerMinute > 0 {
-		ok, retry, err := rl.Peek(ctx, idKey, rlCfg.FailedReadsPerIDPerMinute, time.Minute)
-		if err != nil {
-			return storeError(err)
-		}
-		if !ok {
-			return rateLimitError(retry)
-		}
+	if !ok {
+		return rateLimitError(retry)
 	}
 	return nil
+}
+
+// failedCeiling answers the uniform 429 when the per-id failed-attempt counter
+// is full, so a distributed guesser cannot count past the ceiling (§9). It runs
+// only after the store answered not found: the ceiling bounds guesses, never a
+// reader, so the id being under attack does not lock the recipient out. The
+// same 429 answers whether or not the id exists, so the counter reveals
+// nothing about it.
+func failedCeiling(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, idKey string) error {
+	if rl == nil || rlCfg.FailedReadsPerIDPerMinute <= 0 {
+		return nil
+	}
+	ok, retry, err := rl.Peek(ctx, idKey, rlCfg.FailedReadsPerIDPerMinute, time.Minute)
+	if err != nil {
+		return storeError(err)
+	}
+	if !ok {
+		return rateLimitError(retry)
+	}
+	return nil
+}
+
+// failedRead answers a store call that came back not found: it counts the
+// failure on both counters and then answers the uniform 429 once the per-id
+// ceiling is full, else the uniform 404 (§9). A store fault is not a guess and
+// is mapped untouched. The count and the ceiling run on a context detached from
+// the request with a short deadline, so a client that leaves right after its
+// wrong guess still counts, and a limiter that cannot answer is the uniform 503
+// rather than the 404 the guess was not counted for.
+func failedRead(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, cause error, ipKey, idKey string) error {
+	if !errors.Is(cause, store.ErrNotFound) || rl == nil {
+		return storeError(cause)
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countFailedReadTimeout)
+	defer cancel()
+	for _, key := range []string{ipKey, idKey} {
+		if err := rl.Hit(ctx, key, time.Minute); err != nil {
+			return storeError(countFault{err: err})
+		}
+	}
+	if err := failedCeiling(ctx, rl, rlCfg, idKey); err != nil {
+		return err
+	}
+	return storeError(cause)
 }
 
 // writeProblem writes one failure body in the shape the huma error handler
@@ -586,9 +619,10 @@ func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, l
 	return nil
 }
 
-// countFailedReadTimeout bounds one failed-read counter write. The write runs
-// on a detached context, so a client that leaves right after its wrong guess is
-// still counted; this deadline is the server's, not the client's (§9).
+// countFailedReadTimeout bounds one failed-read counter write and the per-id
+// ceiling peek that follows it. Both run on a detached context, so a client
+// that leaves right after its wrong guess is still counted; this deadline is
+// the server's, not the client's (§9).
 const countFailedReadTimeout = 2 * time.Second
 
 // countFault is a failed-read counter that could not be written. It is a
@@ -600,24 +634,6 @@ const countFailedReadTimeout = 2 * time.Second
 type countFault struct{ err error }
 
 func (f countFault) Error() string { return "failed-read counter: " + f.err.Error() }
-
-// countFailedRead counts one failed read on every key, and only for the uniform
-// ErrNotFound: a store fault is not a guess. A counter that cannot be written
-// fails the call rather than returning nil, because an uncounted guess would
-// leave the limit open.
-func countFailedRead(ctx context.Context, rl ratelimit.Limiter, cause error, keys ...string) error {
-	if rl == nil || !errors.Is(cause, store.ErrNotFound) {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countFailedReadTimeout)
-	defer cancel()
-	for _, key := range keys {
-		if err := rl.Hit(ctx, key, time.Minute); err != nil {
-			return countFault{err: err}
-		}
-	}
-	return nil
-}
 
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
@@ -943,13 +959,12 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 		}
 	}
 	failedIPKey, failedIDKey := failedKeys(ctx, id, "read")
-	if err := checkFailed(ctx, h.rl, h.rlCfg, failedIPKey, failedIDKey); err != nil {
+	if err := checkClientFailed(ctx, h.rl, h.rlCfg, failedIPKey); err != nil {
 		return nil, err
 	}
 
 	res, err := h.st.Read(ctx, id, tok)
 	if err != nil {
-		countErr := countFailedRead(ctx, h.rl, err, failedIPKey, failedIDKey)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong. A failed guess stopped before the store (malformed token,
@@ -958,11 +973,9 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 			h.emit(ctx, audit.EventSecretRead, audit.OutcomeFailure, nil)
 		}
 		// A guess that could not be counted answers the backend 503, never the
-		// 404 it was not counted for.
-		if countErr != nil {
-			return nil, storeError(countErr)
-		}
-		return nil, storeError(err)
+		// 404 it was not counted for, and the per-id ceiling turns a
+		// counted failure into the uniform 429 (failedRead).
+		return nil, failedRead(ctx, h.rl, h.rlCfg, err, failedIPKey, failedIDKey)
 	}
 	h.emit(ctx, audit.EventSecretRead, audit.OutcomeSuccess, nil)
 

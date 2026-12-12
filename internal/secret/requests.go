@@ -270,17 +270,15 @@ func (h *requestHandler) key(ctx context.Context, in *readInput) (*requestKeyOut
 
 	// Senders (public link) and the requester (private link) fail into
 	// separate counters, so a public link holder cannot lock the requester
-	// out of reading the response (§5 failed attempts).
+	// out of reading the response (§5 failed attempts). The per-id ceiling is
+	// applied on the failure path only, so the right token always answers.
 	ipKey, idKey := failedKeys(ctx, id, "respond")
-	if err := checkFailed(ctx, h.rl, h.rlCfg, ipKey, idKey); err != nil {
+	if err := checkClientFailed(ctx, h.rl, h.rlCfg, ipKey); err != nil {
 		return nil, err
 	}
 	pk, err := h.st.RequestKey(ctx, id, tok)
 	if err != nil {
-		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
-			return nil, storeError(countErr)
-		}
-		return nil, storeError(err)
+		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
 	out := &requestKeyOutput{}
 	out.Body.PK = b64uEnc(pk)
@@ -317,16 +315,14 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 
 	// Senders (public link) and the requester (private link) fail into
 	// separate counters, so a public link holder cannot lock the requester
-	// out of reading the response (§5 failed attempts).
+	// out of reading the response (§5 failed attempts). The per-id ceiling is
+	// applied on the failure path only, so the right token always answers.
 	ipKey, idKey := failedKeys(ctx, id, "respond")
-	if err := checkFailed(ctx, h.rl, h.rlCfg, ipKey, idKey); err != nil {
+	if err := checkClientFailed(ctx, h.rl, h.rlCfg, ipKey); err != nil {
 		return nil, err
 	}
 	if err := h.st.Respond(ctx, id, tok, envelope); err != nil {
-		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
-			return nil, storeError(countErr)
-		}
-		return nil, storeError(err)
+		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
 	// §10: the first response landed. A later attempt is a failed guess and
 	// stays out of the audit log.
@@ -366,13 +362,12 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 		}
 	}
 	ipKey, idKey := failedKeys(ctx, id, "read")
-	if err := checkFailed(ctx, h.rl, h.rlCfg, ipKey, idKey); err != nil {
+	if err := checkClientFailed(ctx, h.rl, h.rlCfg, ipKey); err != nil {
 		return nil, err
 	}
 
 	res, err := h.st.ReadResponse(ctx, id, tok)
 	if err != nil {
-		countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey)
 		// §10: one event per read that reached the store, with the uniform
 		// failure: the log never says whether the id, the token or the state
 		// was wrong.
@@ -380,11 +375,9 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 			h.emit(ctx, audit.EventRequestRead, audit.OutcomeFailure)
 		}
 		// A guess that could not be counted answers the backend 503, never the
-		// 404 it was not counted for.
-		if countErr != nil {
-			return nil, storeError(countErr)
-		}
-		return nil, storeError(err)
+		// 404 it was not counted for, and the per-id ceiling turns a
+		// counted failure into the uniform 429 (failedRead).
+		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
 	h.emit(ctx, audit.EventRequestRead, audit.OutcomeSuccess)
 	out := &requestReadOutput{}
@@ -440,7 +433,7 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	}
 
 	ipKey, idKey := failedKeys(ctx, id, "respond")
-	if err := checkFailed(ctx, h.rl, h.rlCfg, ipKey, idKey); err != nil {
+	if err := checkClientFailed(ctx, h.rl, h.rlCfg, ipKey); err != nil {
 		return nil, err
 	}
 
@@ -456,10 +449,7 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	}
 	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.PendingTTL)
 	if err != nil {
-		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
-			return nil, storeError(countErr)
-		}
-		return nil, storeError(err)
+		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
 	out := &requestReserveResponseOutput{}
 	out.Body.UploadToken = b64uEnc(res.UploadToken)
@@ -535,14 +525,11 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 	}
 
 	ipKey, idKey := failedKeys(ctx, id, "respond")
-	if err := checkFailed(ctx, h.rl, h.rlCfg, ipKey, idKey); err != nil {
+	if err := checkClientFailed(ctx, h.rl, h.rlCfg, ipKey); err != nil {
 		return nil, err
 	}
 	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
-		if countErr := countFailedRead(ctx, h.rl, err, ipKey, idKey); countErr != nil {
-			return nil, storeError(countErr)
-		}
-		return nil, storeError(err)
+		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
 	// A response with files is answered here, like a text-only PUT (§10).
 	h.emit(ctx, audit.EventRequestAnswered, audit.OutcomeSuccess)

@@ -1457,7 +1457,8 @@ func TestFailedReadsCountOnlyFailures(t *testing.T) {
 
 // The per-id ceiling still trips when many clients guess, so a distributed
 // guesser is bounded even though one client alone cannot lock the recipient
-// out (§9).
+// out (§9). It bounds guesses only: the recipient with the right token reads
+// on with the ceiling full (review item M2).
 func TestFailedReadsPerIDCeiling(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{FailedReadsPerMinute: 2, FailedReadsPerIDPerMinute: 3})
@@ -1466,17 +1467,24 @@ func TestFailedReadsPerIDCeiling(t *testing.T) {
 	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
 	path := "/api/secrets/" + encode(sec.id) + "/read"
 
-	// Three clients, one wrong guess each: no single IP fills its own bucket,
-	// but the id-wide ceiling trips on the fourth.
-	for i := range 3 {
+	// Two clients, one wrong guess each: no single IP fills its own bucket,
+	// and the id-wide ceiling still holds.
+	for i := range 2 {
 		ip := "198.51.100." + strconv.Itoa(10+i)
 		if rec := doFrom(h, ip, http.MethodPost, path, "", bad); rec.Code != http.StatusNotFound {
 			t.Fatalf("wrong read from %s: %d", ip, rec.Code)
 		}
 	}
+	// The failure that fills the id-wide ceiling, and every guess after it, is
+	// answered the uniform 429: the counter is checked once the failure is
+	// counted.
+	assert429(t, doFrom(h, "198.51.100.12", http.MethodPost, path, "", bad))
 	assert429(t, doFrom(h, "198.51.100.20", http.MethodPost, path, "", bad))
-	// The recipient is now id-locked for the window (distributed guesser).
-	assert429(t, doFrom(h, "198.51.100.5", http.MethodPost, path, "", good))
+	// The ceiling bounds guesses, not readers: the recipient with the right
+	// token still reads from its own address.
+	if rec := doFrom(h, "198.51.100.5", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("recipient read with the per-id ceiling full: %d, want 200; body %s", rec.Code, rec.Body.String())
+	}
 }
 
 // A 429 for an existing id is byte-identical to one for an unknown id, so the

@@ -67,6 +67,26 @@ func TestValkeyLimiter429ByteIdentical(t *testing.T) {
 	}
 }
 
+// TestValkeyLimiterIDCeilingNeverBlocksTheRightToken is the review item M2 case
+// on the production limiter: the per-id counter lives in Valkey, and it is
+// counted with Hit and peeked only after the store answered not found, so the
+// right token still reads while the ceiling is full.
+func TestValkeyLimiterIDCeilingNeverBlocksTheRightToken(t *testing.T) {
+	client := newQuotaValkey(t)
+	clk := quotaClock()
+	h := testServerWithLimiter(t, clk, valkeylimit.New(client, clk), ceilingLimits)
+	sec := setupReady(t, clk, h, 2)
+	good := map[string]string{"Authorization": "Sealbox " + encode(sec.readToken)}
+	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
+	path := "/api/secrets/" + encode(sec.id) + "/read"
+
+	fillIDCeiling(t, h, http.MethodPost, path, bad)
+	assert429(t, doFrom(h, "198.51.100.64", http.MethodPost, path, "", bad))
+	if rec := doFrom(h, "198.51.100.65", http.MethodPost, path, "", good); rec.Code != http.StatusOK {
+		t.Fatalf("recipient read with the per-id ceiling full: %d, want 200; body %s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestValkeyLimiterFaultIs503 closes the client, so every limit check fails
 // the way a down Valkey does: the request answers the same 503 as a store
 // fault, never a 429 and never a pass.

@@ -126,7 +126,9 @@ func TestFailedReadCountFaultIs503(t *testing.T) {
 
 // TestFailedReadCountedAfterClientLeaves checks that a wrong guess is counted
 // even when the client disconnects while the store answers, so leaving early
-// is not a way to guess without filling the counter (§9).
+// is not a way to guess without filling the counter (§9). The per-id ceiling is
+// peeked after that count on the same detached context, so the answer is still
+// the uniform 404 and never the "client gone" 400 a cancelled request maps to.
 func TestFailedReadCountedAfterClientLeaves(t *testing.T) {
 	clk := quotaClock()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -134,7 +136,7 @@ func TestFailedReadCountedAfterClientLeaves(t *testing.T) {
 		&disconnectStore{Store: store.NewMemory(clk), cancel: cancel},
 		nil,
 		&ctxLimiter{MemLimiter: ratelimit.NewMemLimiter(clk, 0)},
-		RateLimitConfig{FailedReadsPerMinute: 1},
+		RateLimitConfig{FailedReadsPerMinute: 1, FailedReadsPerIDPerMinute: 10},
 	)
 	path := "/api/secrets/" + encode(randomID()) + "/read"
 	auth := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
