@@ -1899,7 +1899,8 @@ func TestUploadChunkedEncodingRejected(t *testing.T) {
 }
 
 // TestUploadAfterReady: uploading after the secret is complete (ready) must
-// return 404 (§3.1: MarkFileUploaded only works while pending).
+// return 404 (§3.1: DeclaredFilePaddedSize only answers while pending) and must
+// not touch the blob the ready record committed.
 func TestUploadAfterReady(t *testing.T) {
 	s := setupFileTest(t, &fakeClock{now: time.Now()})
 	blobBytes := generateBlob(t, s.secretID, s.fileID)
@@ -1917,6 +1918,19 @@ func TestUploadAfterReady(t *testing.T) {
 	rec = putBlob(t, s, blobBytes, s.creatorToken)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("upload after ready: status %d, want 404", rec.Code)
+	}
+
+	// The rejection happened before the blob store: the committed blob is
+	// intact and the reader still gets its bytes.
+	grant := getGrant(t, s)
+	rec = do(s.r, http.MethodGet, s.uploadPath, nil, map[string]string{
+		"Authorization": "Sealbox " + encode(grant),
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download after the rejected upload: status %d, want 200", rec.Code)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), blobBytes) {
+		t.Fatalf("downloaded %d bytes, want %d", rec.Body.Len(), len(blobBytes))
 	}
 }
 
