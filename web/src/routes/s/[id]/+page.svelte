@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CopyButton } from '@crstian/aurora-ui'
+import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
@@ -49,6 +49,10 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let srv = $state<Uint8Array | null>(null)
 let rootKey = $state<Uint8Array | null>(null)
+// The elements that hold the revealed text, one per view, for the copy
+// fallback below.
+let secretBox = $state<HTMLElement>()
+let codeBox = $state<HTMLElement>()
 
 // Code view: the revealed text monospaced, with its whitespace kept and a
 // number per line. The text is only ever rendered as text (Svelte escapes it),
@@ -200,10 +204,11 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
- * the clipboard API is absent, select the pre so the user can copy by
- * hand, like the original fallback did. */
+ * the clipboard API is absent, select the revealed text so the user can copy
+ * by hand, like the original fallback did. The scramble layer cannot be
+ * selected, so the selection is the real text whether it is drawn or not. */
 function onCopySecret() {
-	const el = document.getElementById('secret-text')
+	const el = codeView ? codeBox : secretBox
 	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
 }
 </script>
@@ -297,10 +302,25 @@ function onCopySecret() {
 			{#if codeView}
 				<div class="code" role="group" aria-label={t('codeViewLabel')}>
 					<pre class="gutter mono" aria-hidden="true">{lineNumbers.join('\n')}</pre>
-					<pre id="secret-text" class="code-text mono">{secret}</pre>
+					<div class="code-box" bind:this={codeBox}>
+						<ScrambleText
+							as="pre"
+							text={secret}
+							on={['mount', 'change']}
+							charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
+							nowrap
+						/>
+					</div>
 				</div>
 			{:else}
-				<pre id="secret-text" class="secret mono unveil">{secret}</pre>
+				<div class="secret-box mono" bind:this={secretBox}>
+					<ScrambleText
+						as="pre"
+						text={secret}
+						on={['mount', 'change']}
+						charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
+					/>
+				</div>
 			{/if}
 			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} oncopy={onCopySecret} />
 		{/if}
@@ -347,27 +367,23 @@ function onCopySecret() {
 	.danger {
 		color: var(--danger);
 	}
-	/* The secret wipes in from the left once, then is plain selectable text. */
-	.unveil {
-		animation: unveil 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-	}
-	@keyframes unveil {
-		from {
-			clip-path: inset(0 100% 0 0);
-			filter: blur(3px);
-		}
-	}
-	.secret {
-		margin: 0;
-		padding: 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
+	/* The box the revealed text lives in: the scramble element sits inside it and
+	 * draws the text from the first frame, so nothing moves when its layer goes.
+	 * The monospace face and size are this box's, inherited by the layer. Minimal
+	 * on purpose: no border, no shadow, a faint brand tint on the card, and the
+	 * text is the hero. The padding stays on this wrapper (the scramble layer
+	 * aligns with the text through it), so the wave never drifts. Selection is
+	 * the browser's own, over the real text: a drag or a double click takes the
+	 * part under the pointer, and the scramble layer cannot be selected, so a
+	 * copy never picks up a glyph. */
+	.secret-box {
+		position: relative;
+		padding: 24px;
+		border-radius: var(--radius);
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
+		font-size: 18px;
 		max-height: 50vh;
 		overflow: auto;
-		user-select: all;
 	}
 	.view-row {
 		display: flex;
@@ -395,38 +411,59 @@ function onCopySecret() {
 		--input-color: var(--brand-contrast);
 	}
 	/* The code block scrolls inside itself: the page keeps its width however
-	 * long a line is. The gutter sticks to the left while the text moves. */
+	 * long a line is. The gutter sticks to the left while the text moves. Same
+	 * minimal treatment as the plain view: one faint tint, no border, no divider. */
 	.code {
 		display: grid;
 		grid-template-columns: auto auto;
 		max-height: 50vh;
 		overflow: auto;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
-	}
-	.code pre {
-		margin: 0;
-		padding-top: 14px;
-		padding-bottom: 14px;
+		border-radius: var(--radius);
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
+		font-size: 18px;
+		line-height: 1.6;
 	}
 	.gutter {
 		position: sticky;
 		left: 0;
 		z-index: 1;
-		padding-left: 14px;
-		padding-right: 12px;
+		margin: 0;
+		padding: 20px 14px 20px 20px;
+		/* Pinned, not inherited: the gutter carries the global .mono class, which
+		 * would otherwise drop it to 14px and misalign the numbers. */
+		font-size: 18px;
+		line-height: 1.6;
 		text-align: right;
 		color: var(--text-faint);
-		border-right: 1px solid var(--line);
-		background: var(--surface-sunken);
+		/* Opaque, the same tint as the block: text scrolls under it unseen. */
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
 		user-select: none;
 	}
-	.code-text {
-		padding-left: 14px;
-		padding-right: 18px;
-		white-space: pre;
+	/* The code text and its scramble layer share this cell. The lines never wrap
+	 * (the element is told so) and the block scrolls; the tab stops are the
+	 * cell's, inherited by both the text and the layer. */
+	.code-box {
+		position: relative;
+		padding: 20px 24px 20px 20px;
+		line-height: 1.6;
 		tab-size: 4;
+	}
+	/* Phones: 16px and less padding, as the plain view. */
+	@media (max-width: 639px) {
+		.secret-box {
+			padding: 20px;
+			font-size: 16px;
+		}
+		.code {
+			font-size: 16px;
+		}
+		.gutter {
+			padding: 16px 12px 16px 16px;
+			font-size: 16px;
+		}
+		.code-box {
+			padding: 16px 20px 16px 16px;
+		}
 	}
 	.files-title {
 		font-size: 16px;

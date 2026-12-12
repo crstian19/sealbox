@@ -62,7 +62,7 @@ test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	).toBeVisible()
 	await checkWidths(page, 'reveal')
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
-	await expect(page.locator('#secret-text')).toBeVisible()
+	await expect(page.locator('.secret-box .real')).toBeVisible()
 	await checkWidths(page, 'revealed')
 
 	await page.goto(link)
@@ -113,7 +113,7 @@ test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	).toBeVisible()
 	await checkWidths(page, 'open answer')
 	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
-	await expect(page.locator('#answer-text')).toBeVisible()
+	await expect(page.locator('.answer-box .real')).toBeVisible()
 	await checkWidths(page, 'answer revealed')
 
 	await page.goto('/')

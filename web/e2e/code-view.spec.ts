@@ -26,14 +26,14 @@ test('code view keeps the text as it was, with line numbers', async ({
 
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
-	const shown = page.locator('#secret-text')
+	const shown = page.locator('.secret-box .real')
 	await expect(shown).toBeVisible()
 	// Plain view first: no line numbers.
 	await expect(page.locator('.code')).toHaveCount(0)
 
 	await touchTap(page.getByRole('checkbox', { name: 'Code view' }))
 	await expect(page.locator('.code')).toBeVisible()
-	expect(await page.locator('#secret-text').textContent()).toBe(secret)
+	expect(await page.locator('.code-box .real').textContent()).toBe(secret)
 	expect(await page.locator('.code .gutter').textContent()).toBe(
 		'1\n2\n3\n4\n5',
 	)
@@ -56,5 +56,17 @@ test('code view keeps the text as it was, with line numbers', async ({
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('.code')).toBeVisible()
-	expect(await page.locator('#secret-text').textContent()).toBe(secret)
+
+	// The wave covers the code text too, and only the code text: the gutter
+	// stays out from under it.
+	const layer = page.locator('.code-box .layer')
+	await expect(layer).toHaveCount(1)
+	const layerBox = await layer.boundingBox()
+	const gutterBox = await page.locator('.code .gutter').boundingBox()
+	expect(layerBox?.x ?? 0).toBeGreaterThanOrEqual(
+		(gutterBox?.x ?? 0) + (gutterBox?.width ?? 0) - 1,
+	)
+	await expect(layer).toHaveCount(0)
+
+	expect(await page.locator('.code-box .real').textContent()).toBe(secret)
 })

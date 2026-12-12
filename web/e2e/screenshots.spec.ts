@@ -94,7 +94,7 @@ test('daisyUI page screenshots', async ({ browser, csp }) => {
 			).toBeVisible()
 			await shot(page, 'reveal-before', device.name, scheme)
 			await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
-			await expect(page.locator('#secret-text')).toBeVisible()
+			await expect(page.locator('.secret-box .real')).toBeVisible()
 			await shot(page, 'reveal-after', device.name, scheme)
 
 			// Manage page with the confirm sheet open: the sheet slid in and

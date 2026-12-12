@@ -177,7 +177,7 @@ test('the dot field raises no console error', async ({ page }) => {
 	const link = await page.locator('#link').inputValue()
 	await page.goto(link)
 	await page.getByRole('button', { name: 'Reveal secret' }).click()
-	await expect(page.locator('#secret-text')).toBeVisible()
+	await expect(page.locator('.secret-box .real')).toBeVisible()
 	await page.goto('/request')
 	await expect(
 		page.getByRole('heading', { name: 'Request a secret' }),

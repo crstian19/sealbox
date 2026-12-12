@@ -1,5 +1,11 @@
 import * as fs from 'node:fs'
 import { expect, type Page, test } from './fixtures.ts'
+import {
+	clearSelection,
+	doubleClickText,
+	dragText,
+	selectedText,
+} from './selection.ts'
 import { touchTap } from './touch.ts'
 
 // Request-a-secret e2e (spec §4): against the auth-off server on port 18091.
@@ -96,7 +102,27 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 		opener.getByRole('button', { name: 'Reveal answer' }),
 	).toBeVisible()
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
-	await expect(opener.locator('#answer-text')).toHaveText('the answer is 42')
+	await expect(opener.locator('.answer-box .real')).toHaveText(
+		'the answer is 42',
+	)
+	// The wave over the answer is decoration: it ends and leaves the text.
+	await expect(opener.locator('.answer-box .layer')).toHaveCount(0)
+	await expect(opener.locator('.answer-box .real')).toHaveText(
+		'the answer is 42',
+	)
+	// Part of the answer can be taken on its own: a word by double click, a
+	// run of characters by dragging over them.
+	const answer = 'the answer is 42'
+	await doubleClickText(
+		opener,
+		'.answer-box .real',
+		answer.indexOf('answer'),
+		'answer'.length,
+	)
+	expect(await selectedText(opener)).toBe('answer')
+	await clearSelection(opener)
+	await dragText(opener, '.answer-box .real', answer.indexOf('is 42'), 5)
+	expect(await selectedText(opener)).toBe('is 42')
 	// One view: revealing again shows the answer is gone.
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
@@ -227,7 +253,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
-	await expect(opener.locator('#answer-text')).toHaveText(
+	await expect(opener.locator('.answer-box .real')).toHaveText(
 		'the files you asked for',
 	)
 	await expect(
@@ -288,7 +314,7 @@ test('file-only response works (no text)', async ({ page, browser, csp }) => {
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	// The {#if answer} guard hides the text block; the file list remains.
-	await expect(opener.locator('#answer-text')).not.toBeVisible()
+	await expect(opener.locator('.answer-box .real')).not.toBeVisible()
 	await expect(opener.locator('.fname', { hasText: 'only.txt' })).toBeVisible()
 
 	const download = opener.waitForEvent('download')

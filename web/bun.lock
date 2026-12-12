@@ -5,7 +5,7 @@
     "": {
       "name": "sealbox",
       "dependencies": {
-        "@crstian/aurora-ui": "0.0.4",
+        "@crstian/aurora-ui": "0.0.5",
         "@hpke/core": "1.10.1",
         "@hpke/hybridkem-x-wing": "0.7.1",
         "@material/material-color-utilities": "0.4.0",
@@ -55,7 +55,7 @@
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.6.10", "", { "os": "win32", "cpu": "x64" }, "sha512-JxmB7xWbMJxYhuEh/3E3GuVyp0aU1Yzw2RZDF6IstobKAlpXvh3FjBx1F6g66sETvqPuBzE6l2CNGWdptIILPA=="],
 
-    "@crstian/aurora-ui": ["@crstian/aurora-ui@0.0.4", "", { "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-lzvBZw/7RLAkWEOV7oVH5Gk8JJ9t6+2OczmBbTGQv5r3XN+wKxbqCS74CBtI1pCRkNhA9iKiIjIbONdhOtHRvw=="],
+    "@crstian/aurora-ui": ["@crstian/aurora-ui@0.0.5", "", { "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-vCqs5hFeGiPgNJbC6rC4DCTP9bQlNil7JEa2LAoZy5U0jZ5z2kNiQGm4UDuHGl4I58QKG73YzVmpZM4kDxzEEA=="],
 
     "@hpke/common": ["@hpke/common@1.13.0", "", {}, "sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA=="],
 

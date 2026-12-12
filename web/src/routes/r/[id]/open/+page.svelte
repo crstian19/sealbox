@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CopyButton } from '@crstian/aurora-ui'
+import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
@@ -53,6 +53,8 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let rootKey = $state<Uint8Array | null>(null)
 let requestIdBytes: Uint8Array | null = null
+// The element that holds the revealed answer, for the copy fallback below.
+let answerBox = $state<HTMLElement>()
 
 // Refuse before spending the single view (§3.6, §4.3): above the in-memory
 // budget and without the File System Access API, read is never called.
@@ -193,10 +195,11 @@ async function runReveal(): Promise<boolean> {
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard.
  * When the clipboard API is absent, select the answer so the user can
- * copy by hand, like the original fallback did. */
+ * copy by hand, like the original fallback did. The scramble layer cannot be
+ * selected, so the selection is the real text whether it is drawn or not. */
 function onCopyAnswer() {
-	const el = document.getElementById('answer-text')
-	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
+	if (!navigator.clipboard && answerBox)
+		window.getSelection()?.selectAllChildren(answerBox)
 }
 </script>
 
@@ -245,7 +248,14 @@ function onCopyAnswer() {
 	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
 		{#if answer}
-			<pre id="answer-text" class="answer mono unveil">{answer}</pre>
+			<div class="answer-box mono" bind:this={answerBox}>
+				<ScrambleText
+					as="pre"
+					text={answer}
+					on={['mount', 'change']}
+					charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
+				/>
+			</div>
 			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} oncopy={onCopyAnswer} />
 		{/if}
 		{#if revealedFiles.length > 0}
@@ -293,14 +303,29 @@ function onCopyAnswer() {
 		gap: 10px;
 		color: var(--text-muted);
 	}
-	/* The answer wipes in from the left once, then is plain selectable text. */
-	.unveil {
-		animation: unveil 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+	/* The box the answer lives in: the scramble element sits inside it and draws
+	 * the answer from the first frame, so nothing moves when its layer goes. The
+	 * monospace face and size are this box's, inherited by the layer. Minimal on
+	 * purpose: no border, no shadow, a faint brand tint on the card, and the text
+	 * is the hero. The padding stays on this wrapper (the scramble layer aligns
+	 * with the text through it), so the wave never drifts. Selection is the
+	 * browser's own, over the real text: a drag or a double click takes the part
+	 * under the pointer, and the scramble layer cannot be selected, so a copy
+	 * never picks up a glyph. */
+	.answer-box {
+		position: relative;
+		padding: 24px;
+		border-radius: var(--radius);
+		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
+		font-size: 18px;
+		max-height: 50vh;
+		overflow: auto;
 	}
-	@keyframes unveil {
-		from {
-			clip-path: inset(0 100% 0 0);
-			filter: blur(3px);
+	/* Phones: 16px and less padding, matching the reveal page's box. */
+	@media (max-width: 639px) {
+		.answer-box {
+			padding: 20px;
+			font-size: 16px;
 		}
 	}
 	.files-title {
@@ -337,17 +362,5 @@ function onCopyAnswer() {
 		color: var(--text-faint);
 		font-size: 13px;
 		flex: none;
-	}
-	.answer {
-		margin: 0;
-		padding: 16px;
-		border: 1px solid var(--line);
-		border-radius: var(--radius-sm);
-		background: var(--surface-sunken);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		max-height: 50vh;
-		overflow: auto;
-		user-select: all;
 	}
 </style>
