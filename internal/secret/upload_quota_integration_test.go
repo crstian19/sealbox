@@ -20,6 +20,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 // newQuotaValkey starts a Valkey container for the quota test. It skips the
@@ -28,9 +29,13 @@ import (
 func newQuotaValkey(t *testing.T) valkey.Client {
 	t.Helper()
 	ctx := t.Context()
+
+	const image = "valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508"
+	testctr.Pull(ctx, t, image)
+
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508",
+			Image:        image,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForLog("Ready to accept connections"),
 		},

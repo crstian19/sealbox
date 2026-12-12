@@ -16,6 +16,7 @@ import (
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/blobtest"
 	"github.com/crstian19/sealbox/internal/blob/s3blob"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 // TestS3Conformance runs the shared blob conformance suite against a real
@@ -181,7 +182,12 @@ func startMinIO(t *testing.T) (endpoint, bucket string, cleanup func()) {
 		}
 	}
 
-	ctr, err := tcminio.Run(ctx, "cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e")
+	// The image is pinned by digest, so nothing can stand in for it: pull it
+	// first and let a failed pull report itself instead of a missing image.
+	const image = "cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e"
+	testctr.Pull(ctx, t, image)
+
+	ctr, err := tcminio.Run(ctx, image)
 	if err != nil {
 		if os.Getenv("CI") == "true" {
 			t.Fatalf("start MinIO in CI: %v", err)
