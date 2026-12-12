@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CopyButton } from '@crstian/aurora-ui'
+import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
@@ -19,7 +19,6 @@ import {
 	type ResponseMeta,
 	readResponse,
 } from '#lib/requests.ts'
-import ScrambleText from '#lib/ScrambleText.svelte'
 import {
 	NotFound,
 	RateLimited,
@@ -54,6 +53,8 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let rootKey = $state<Uint8Array | null>(null)
 let requestIdBytes: Uint8Array | null = null
+// The element that holds the revealed answer, for the copy fallback below.
+let answerBox = $state<HTMLElement>()
 
 // Refuse before spending the single view (§3.6, §4.3): above the in-memory
 // budget and without the File System Access API, read is never called.
@@ -194,10 +195,11 @@ async function runReveal(): Promise<boolean> {
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard.
  * When the clipboard API is absent, select the answer so the user can
- * copy by hand, like the original fallback did. */
+ * copy by hand, like the original fallback did. The scramble layer cannot be
+ * selected, so the selection is the real text whether it is drawn or not. */
 function onCopyAnswer() {
-	const el = document.getElementById('answer-text')
-	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
+	if (!navigator.clipboard && answerBox)
+		window.getSelection()?.selectAllChildren(answerBox)
 }
 </script>
 
@@ -246,9 +248,13 @@ function onCopyAnswer() {
 	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title">{t('answerTitle')}</h1>
 		{#if answer}
-			<div class="answer-box">
-				<pre id="answer-text" class="mono">{answer}</pre>
-				<ScrambleText text={answer} />
+			<div class="answer-box mono" bind:this={answerBox}>
+				<ScrambleText
+					as="pre"
+					text={answer}
+					on={['mount', 'change']}
+					charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
+				/>
 			</div>
 			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} oncopy={onCopyAnswer} />
 		{/if}
@@ -297,24 +303,18 @@ function onCopyAnswer() {
 		gap: 10px;
 		color: var(--text-muted);
 	}
-	/* The box the answer lives in. The plain text sets it from the first frame
-	 * and the scramble layer draws over exactly this box, so nothing moves when
-	 * the wave ends. */
+	/* The box the answer lives in: the scramble element sits inside it and draws
+	 * the answer from the first frame, so nothing moves when its layer goes. The
+	 * monospace face and size are this box's, inherited by the layer. */
 	.answer-box {
 		position: relative;
 		padding: 16px;
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
-	}
-	.answer-box pre {
-		margin: 0;
-		white-space: inherit;
 	}
 	.files-title {
 		font-size: 16px;

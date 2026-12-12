@@ -60,7 +60,7 @@ test('a secret shared by the CLI reveals in the browser', async ({ page }) => {
 
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
-	await expect(page.locator('#secret-text')).toHaveText(secret)
+	await expect(page.locator('.secret-box .real')).toHaveText(secret)
 })
 
 test('a secret shared in the browser opens with the CLI', async ({ page }) => {
@@ -92,7 +92,7 @@ test('a request from the browser is answered by the CLI', async ({ page }) => {
 
 	await page.goto(privateLink)
 	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
-	await expect(page.locator('#answer-text')).toHaveText(answer)
+	await expect(page.locator('.answer-box .real')).toHaveText(answer)
 })
 
 test('a request from the CLI is answered in the browser and read by the CLI', async ({

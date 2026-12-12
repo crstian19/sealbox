@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CopyButton } from '@crstian/aurora-ui'
+import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import type { FileEntry } from '#lib/crypto/index.ts'
@@ -12,7 +12,6 @@ import {
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
-import ScrambleText from '#lib/ScrambleText.svelte'
 import {
 	downloadFile,
 	fetchMeta,
@@ -50,6 +49,10 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let srv = $state<Uint8Array | null>(null)
 let rootKey = $state<Uint8Array | null>(null)
+// The elements that hold the revealed text, one per view, for the copy
+// fallback below.
+let secretBox = $state<HTMLElement>()
+let codeBox = $state<HTMLElement>()
 
 // Code view: the revealed text monospaced, with its whitespace kept and a
 // number per line. The text is only ever rendered as text (Svelte escapes it),
@@ -201,10 +204,11 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
- * the clipboard API is absent, select the pre so the user can copy by
- * hand, like the original fallback did. */
+ * the clipboard API is absent, select the revealed text so the user can copy
+ * by hand, like the original fallback did. The scramble layer cannot be
+ * selected, so the selection is the real text whether it is drawn or not. */
 function onCopySecret() {
-	const el = document.getElementById('secret-text')
+	const el = codeView ? codeBox : secretBox
 	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
 }
 </script>
@@ -298,15 +302,24 @@ function onCopySecret() {
 			{#if codeView}
 				<div class="code" role="group" aria-label={t('codeViewLabel')}>
 					<pre class="gutter mono" aria-hidden="true">{lineNumbers.join('\n')}</pre>
-					<div class="code-box">
-						<pre id="secret-text" class="mono">{secret}</pre>
-						<ScrambleText text={secret} />
+					<div class="code-box" bind:this={codeBox}>
+						<ScrambleText
+							as="pre"
+							text={secret}
+							on={['mount', 'change']}
+							charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
+							nowrap
+						/>
 					</div>
 				</div>
 			{:else}
-				<div class="secret-box">
-					<pre id="secret-text" class="mono">{secret}</pre>
-					<ScrambleText text={secret} />
+				<div class="secret-box mono" bind:this={secretBox}>
+					<ScrambleText
+						as="pre"
+						text={secret}
+						on={['mount', 'change']}
+						charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
+					/>
 				</div>
 			{/if}
 			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} oncopy={onCopySecret} />
@@ -354,24 +367,18 @@ function onCopySecret() {
 	.danger {
 		color: var(--danger);
 	}
-	/* The box the revealed text lives in. The plain text sets it from the first
-	 * frame and the scramble layer draws over exactly this box, so nothing moves
-	 * when the wave ends. */
+	/* The box the revealed text lives in: the scramble element sits inside it and
+	 * draws the text from the first frame, so nothing moves when its layer goes.
+	 * The monospace face and size are this box's, inherited by the layer. */
 	.secret-box {
 		position: relative;
 		padding: 16px;
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
 		max-height: 50vh;
 		overflow: auto;
 		user-select: all;
-	}
-	.secret-box pre {
-		margin: 0;
-		white-space: inherit;
 	}
 	.view-row {
 		display: flex;
@@ -421,20 +428,16 @@ function onCopySecret() {
 		background: var(--surface-sunken);
 		user-select: none;
 	}
-	/* The code text and its scramble layer share this cell: the padding, the
-	 * unbroken lines and the tab stops are the cell's, so both layers start and
-	 * run alike. */
+	/* The code text and its scramble layer share this cell. The lines never wrap
+	 * (the element is told so) and the block scrolls; the tab stops are the
+	 * cell's, inherited by both the text and the layer. */
 	.code-box {
 		position: relative;
 		padding: 14px 18px 14px 14px;
 		background: var(--surface-sunken);
-		white-space: pre;
+		font-size: 14px;
+		line-height: 1.6;
 		tab-size: 4;
-	}
-	.code-box pre {
-		margin: 0;
-		white-space: inherit;
-		tab-size: inherit;
 	}
 	.files-title {
 		font-size: 16px;

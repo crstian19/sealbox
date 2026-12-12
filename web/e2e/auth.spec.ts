@@ -54,7 +54,7 @@ test('create and reveal a secret while signed in', async ({ page }) => {
 	await page.goto(link)
 	await expect(page).not.toHaveURL(/#/)
 	await page.getByRole('button', { name: 'Reveal secret' }).click()
-	await expect(page.locator('#secret-text')).toHaveText(secret)
+	await expect(page.locator('.secret-box .real')).toHaveText(secret)
 })
 
 test('reveal in a fresh context without login works', async ({
@@ -81,7 +81,9 @@ test('reveal in a fresh context without login works', async ({
 		anon.getByRole('button', { name: 'Reveal secret' }),
 	).toBeVisible()
 	await anon.getByRole('button', { name: 'Reveal secret' }).click()
-	await expect(anon.locator('#secret-text')).toHaveText('fresh-context secret')
+	await expect(anon.locator('.secret-box .real')).toHaveText(
+		'fresh-context secret',
+	)
 	await fresh.close()
 })
 

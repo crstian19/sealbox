@@ -55,7 +55,7 @@ test('file attachments: create, reveal, download', async ({
 	await touchTap(page2.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page2.locator('.fname', { hasText: 'note1.txt' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note2.txt' })).toBeVisible()
-	await expect(page2.locator('#secret-text')).toHaveText(message)
+	await expect(page2.locator('.secret-box .real')).toHaveText(message)
 	await expect(page2.getByRole('heading', { name: 'Your files' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note1.txt' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'note2.txt' })).toBeVisible()
@@ -123,7 +123,7 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 	await touchTap(page2.getByRole('button', { name: 'Reveal secret' }))
 
 	// No text secret shown (the {#if secret} guard hides the <pre>).
-	await expect(page2.locator('#secret-text')).not.toBeVisible()
+	await expect(page2.locator('.secret-box .real')).not.toBeVisible()
 	// Files are shown.
 	await expect(page2.getByRole('heading', { name: 'Your files' })).toBeVisible()
 	await expect(page2.locator('.fname', { hasText: 'only.txt' })).toBeVisible()

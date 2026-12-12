@@ -96,10 +96,14 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 		opener.getByRole('button', { name: 'Reveal answer' }),
 	).toBeVisible()
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
-	await expect(opener.locator('#answer-text')).toHaveText('the answer is 42')
+	await expect(opener.locator('.answer-box .real')).toHaveText(
+		'the answer is 42',
+	)
 	// The wave over the answer is decoration: it ends and leaves the text.
-	await expect(opener.getByTestId('scramble')).toHaveCount(0)
-	await expect(opener.locator('#answer-text')).toHaveText('the answer is 42')
+	await expect(opener.locator('.answer-box .layer')).toHaveCount(0)
+	await expect(opener.locator('.answer-box .real')).toHaveText(
+		'the answer is 42',
+	)
 	// One view: revealing again shows the answer is gone.
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
@@ -230,7 +234,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
-	await expect(opener.locator('#answer-text')).toHaveText(
+	await expect(opener.locator('.answer-box .real')).toHaveText(
 		'the files you asked for',
 	)
 	await expect(
@@ -291,7 +295,7 @@ test('file-only response works (no text)', async ({ page, browser, csp }) => {
 	await opener.goto(privateLink)
 	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
 	// The {#if answer} guard hides the text block; the file list remains.
-	await expect(opener.locator('#answer-text')).not.toBeVisible()
+	await expect(opener.locator('.answer-box .real')).not.toBeVisible()
 	await expect(opener.locator('.fname', { hasText: 'only.txt' })).toBeVisible()
 
 	const download = opener.waitForEvent('download')

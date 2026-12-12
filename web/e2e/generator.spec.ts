@@ -62,7 +62,7 @@ async function roundTrip(page: Page, text: string): Promise<string> {
 	const link = await page.locator('#link').inputValue()
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
-	const shown = page.locator('#secret-text')
+	const shown = page.locator('.secret-box .real')
 	await expect(shown).toBeVisible()
 	return (await shown.textContent()) ?? ''
 }
