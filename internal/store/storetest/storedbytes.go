@@ -146,6 +146,32 @@ func RunStoredBytes(t *testing.T, newStores NewStores) {
 		}
 	})
 
+	t.Run("a text secret counts no bytes", func(t *testing.T) {
+		// The account holds declared padded file sizes only; the envelope is
+		// bounded by the text limits and is not part of it (§9). A secret with
+		// no files therefore completes and stays ready under any cap, even a
+		// zero one.
+		st, _, _ := setup(t, 1)
+		res, err := st.Reserve(t.Context(), store.Reservation{Views: 1, Expiry: 24 * time.Hour})
+		if err != nil {
+			t.Fatalf("reserve a text secret: %v", err)
+		}
+		if err := st.Complete(t.Context(), res.ID, res.CreatorToken, store.Completion{
+			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
+			ReadHash:   hashOf(bytes.Repeat([]byte{0x77}, store.TokenSize)),
+			Envelope:   []byte{0x01, 0x01, 0x03},
+		}); err != nil {
+			t.Fatalf("complete a text secret: %v", err)
+		}
+		status, err := st.Status(t.Context(), res.ID, res.ManageToken)
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if status.State != store.StateReady {
+			t.Fatalf("state = %v, want ready", status.State)
+		}
+	})
+
 	t.Run("the next reservation reclaims the due record", func(t *testing.T) {
 		st, _, clk := setup(t, 1)
 		if _, err := reserveSecret(st, unit, 30*time.Second); err != nil {
