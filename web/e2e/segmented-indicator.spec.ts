@@ -74,9 +74,9 @@ test('the theme picker has no glow line under the selected appearance', async ({
 // the pill against the tray at 3:1 (1.4.11 non-text contrast) and every label
 // at 4.5:1 against what sits behind it.
 
-/** SHOTS_DIR is where the reference screenshots land; a machine without the
- * directory simply skips them. */
-const SHOTS_DIR = '/tmp/sealbox/screens/segmented'
+/** SHOTS_DIR is where the reference screenshots land, from
+ * SEALBOX_SHOTS_DIR; unset (CI) skips them. */
+const SHOTS_DIR = process.env.SEALBOX_SHOTS_DIR ?? ''
 
 /** CONTRAST_PAIRS are the three ratios each control must clear. */
 const MIN_PILL_TRAY = 3
@@ -263,9 +263,10 @@ async function applyTheme(
 	}
 }
 
-/** shot writes one reference screenshot, skipping silently on a machine
- * without the screenshots directory (CI). */
+/** shot writes one reference screenshot, skipping silently when
+ * SEALBOX_SHOTS_DIR is unset (CI). */
 function shot(locator: Locator, file: string): Promise<Buffer | null> {
+	if (!SHOTS_DIR) return Promise.resolve(null)
 	try {
 		mkdirSync(SHOTS_DIR, { recursive: true })
 	} catch {

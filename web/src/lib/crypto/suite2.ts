@@ -4,7 +4,7 @@
  * HKDF-SHA256 and AES-256-GCM run through WebCrypto, exactly like suite 1.
  * HPKE (RFC 9180) base mode with X-Wing (MLKEM768-X25519 from
  * draft-ietf-hpke-pq) cannot be done with WebCrypto, so this is the one
- * place an npm dependency is allowed: @hpke/core plus
+ * place an npm dependency is allowed (WebCrypto first): @hpke/core plus
  * @hpke/hybridkem-x-wing.
  *
  * internal/suite2 in Go is the reference: same labels, same byte layouts.
