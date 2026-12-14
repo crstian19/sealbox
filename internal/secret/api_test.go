@@ -1335,14 +1335,12 @@ func doFromCtx(ctx context.Context, h http.Handler, ip, method, path string, bod
 		rd = strings.NewReader(body)
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, rd)
+	req.Header.Set("Content-Type", "application/json")
 	// IPv6 peers need the brackets of a dial address.
 	if strings.Contains(ip, ":") {
 		ip = "[" + ip + "]"
 	}
 	req.RemoteAddr = ip + ":40000"
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -2588,5 +2586,70 @@ func TestMetaTextOnlySecretHasEmptyFiles(t *testing.T) {
 	}
 	if len(*body.Files) != 0 {
 		t.Errorf("meta files = %d, want 0", len(*body.Files))
+	}
+}
+
+// TestFileLimitWithoutDeclaredSizeIsAServerFault pins that a file limit whose
+// declared padded size does not exist is answered as the server fault it is,
+// never as a client error. suite1.BlobSize fails for a length whose Padmé
+// bucket passes the padding bound, and the handler used to keep the zero it
+// returned, so every declaration was refused with "padded_size out of range:
+// 288 to 0" while the configuration was the broken part. The config rejects
+// that value at startup; this guards the handler of a configuration the
+// startup check does not see.
+func TestFileLimitWithoutDeclaredSizeIsAServerFault(t *testing.T) {
+	cfg := fileConfig()
+	cfg.MaxFileBytes = 1 << 30 // BlobSize cannot turn this into a declared size
+
+	h := fileTestServer(t, store.NewMemory(&fakeClock{now: time.Now()}), fsblob.New(t.TempDir()), cfg)
+
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{
+			{"file_id": encode(fileID), "padded_size": 16 + 256 + 16},
+		},
+	})
+	rec := do(h, http.MethodPost, "/api/secrets", bytes.NewReader(body), nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d: a broken file limit is a server fault. body %s",
+			rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "padded_size") {
+		t.Errorf("the 503 blames the client's input: %s", rec.Body.String())
+	}
+}
+
+// TestReserveRequiresJSONMediaType pins that the create route is reached only
+// with a JSON body. An empty cross-site HTML form needs no preflight and no
+// session on an instance with auth off: the defaults made it a valid body, so
+// a stranger's page could create a pending record against the visitor's
+// address and spend their creation and pending quota. A form cannot set
+// application/json, and a cross-origin fetch that does faces a preflight the
+// server never allows, so the media type is the guard.
+func TestReserveRequiresJSONMediaType(t *testing.T) {
+	_, h := testServer(t, &fakeClock{now: time.Now()}, defaultTestConfig)
+
+	for _, ct := range []string{"", "application/x-www-form-urlencoded", "text/plain", "multipart/form-data"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", strings.NewReader(""))
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("Content-Type %q: status %d, want %d. body %s",
+				ct, rec.Code, http.StatusUnsupportedMediaType, rec.Body.String())
+		}
+	}
+
+	// The web app and the CLI always send the header, a charset included.
+	for _, ct := range []string{"application/json", "application/json; charset=utf-8"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", strings.NewReader(""))
+		req.Header.Set("Content-Type", ct)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("Content-Type %q: status %d, want %d. body %s", ct, rec.Code, http.StatusOK, rec.Body.String())
+		}
 	}
 }

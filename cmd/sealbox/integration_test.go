@@ -133,6 +133,7 @@ func reserveSecret(t *testing.T, baseURL string, client *http.Client) (string, s
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("reserve: %v", err)

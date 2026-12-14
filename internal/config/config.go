@@ -525,6 +525,14 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
 	return nil
 }
 
+// maxFileBytes is the hard max of SEALBOX_MAX_FILE_BYTES: the largest plaintext
+// file length whose declared padded size suite1.BlobSize accepts. One byte
+// more rounds the Padmé bucket to 1107296256, past the padding bound, so
+// BlobSize answers an error and the API can never validate a file declaration:
+// the server would start fine and refuse every file with an upper bound of
+// zero. TestMaxFileBytesHardMaxIsDeclarable keeps the two in step.
+const maxFileBytes int64 = 1<<30 - 1
+
 // loadSecretLimits reads the §9 secret-limit env vars and validates each one
 // to [1, hard max] (0 is allowed for MaxFailedAttempts, which means "off").
 func loadSecretLimits(getenv func(string) string, sc *secret.Config) error {
@@ -593,7 +601,7 @@ func loadSecretLimits(getenv func(string) string, sc *secret.Config) error {
 		max  int64
 		dst  *int64
 	}{
-		{"SEALBOX_MAX_FILE_BYTES", 1, 1 << 30, &sc.MaxFileBytes},
+		{"SEALBOX_MAX_FILE_BYTES", 1, maxFileBytes, &sc.MaxFileBytes},
 		{"SEALBOX_MAX_UPLOAD_BYTES", 1, 2 << 30, &sc.MaxUploadBytes},
 	}
 	for _, l := range int64Limits {

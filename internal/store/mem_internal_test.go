@@ -380,3 +380,59 @@ func TestCapsBytes(t *testing.T) {
 		}
 	})
 }
+
+// TestReadyRecordExpiresWithoutTouch pins that a record which became ready
+// and was never touched again is collected by the expiry heap alone: the
+// janitor's reclaim must return its bytes and free its slot, or a
+// long-running instance fills up and answers ErrFull forever (a ready
+// record has no pending deadline left: its own expiresAt entry is the only
+// one that fires).
+func TestReadyRecordExpiresWithoutTouch(t *testing.T) {
+	t.Parallel()
+
+	clk := &fakeClockSweep{now: time.Unix(0, 0)}
+	ms := NewMemory(clk)
+	ms.maxRecords = 1
+	ms.maxBytes = 512
+	ctx := context.Background()
+
+	fileID := []byte("file")
+	fileID = append(fileID, make([]byte, IDSize-len(fileID))...)
+	res, err := ms.Reserve(ctx, Reservation{
+		Views:  1,
+		Expiry: time.Hour,
+		Files:  []DeclaredFile{{FileID: fileID, PaddedSize: 256}},
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if err := ms.Complete(ctx, res.ID, res.CreatorToken, Completion{
+		LookupHash: sha256Byte([]byte("lookup")),
+		ReadHash:   sha256Byte([]byte("read")),
+		Envelope:   []byte{0x01},
+	}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if err := ms.MarkFileUploaded(ctx, res.ID, res.CreatorToken, fileID); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+
+	// Nothing ever touches the ready record again.
+	clk.advance(2 * time.Hour)
+	if err := ms.ReclaimExpired(ctx); err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+
+	// The record, its bytes and its receipt are all gone: the receipt starts
+	// when the secret becomes ready and dies at the expiry (§3.7), which the
+	// sweep just collected.
+	ms.check(t, "after-sweep", 0, 0, 0, 0)
+	if got := ms.bytesInUse; got != 0 {
+		t.Errorf("bytesInUse after the reclaim = %d, want 0", got)
+	}
+	// The slot and the bytes are back: a fresh reservation succeeds even
+	// though nothing ever read the expired record.
+	if _, err := ms.Reserve(ctx, Reservation{Views: 1, Expiry: time.Hour}); err != nil {
+		t.Fatalf("reserve after the ready record expired: %v, want success", err)
+	}
+}

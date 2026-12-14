@@ -83,7 +83,7 @@ a blob whose record is already gone does not count again.
 | `SEALBOX_DEFAULT_EXPIRY` | `24h` | Lifetime of a new secret when the client asks for none. | Go duration, `1s` to `720h`, never above `SEALBOX_MAX_EXPIRY`. |
 | `SEALBOX_MAX_EXPIRY` | `168h` | Longest lifetime a new secret may ask for. | Go duration, `1s` to `720h`, never below `SEALBOX_DEFAULT_EXPIRY`. |
 | `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Failed reads allowed before the secret burns. | `0` (off) to `20`. |
-| `SEALBOX_MAX_FILE_BYTES` | `104857600` (100 MiB) | Largest plaintext size of one file, in bytes. | `1` to `1073741824` (1 GiB). |
+| `SEALBOX_MAX_FILE_BYTES` | `104857600` (100 MiB) | Largest plaintext size of one file, in bytes. | `1` to `1073741823`: the largest length whose declared padded size exists (its padding still fits the suite bound; 1 GiB does not). |
 | `SEALBOX_MAX_UPLOAD_BYTES` | `134217728` (128 MiB) | Largest total declared padded size per secret, in bytes. | `1` to `2147483648` (2 GiB). |
 | `SEALBOX_MAX_FILES` | `10` | Largest declared file count per secret. | `1` to `50`. |
 
