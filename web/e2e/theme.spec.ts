@@ -3,7 +3,7 @@ import { expect, type Page, test } from './fixtures.ts'
 // The Material You picker: one seed colour generates the palette. These tests
 // drive the real picker on the default instance (chromium and mobile) and
 // check the tokens the browser actually painted. The appearance switch is
-// aurora's SegmentedControl, so its options are tabs.
+// aurora's SegmentedControl, so its options are radios.
 
 /** token reads one custom property the palette set on <html>. */
 async function token(page: Page, name: string): Promise<string> {
@@ -92,7 +92,7 @@ test('switches between light, dark and the system', async ({ page }) => {
 	await applied(page)
 	await page.getByTestId('theme-picker').click()
 
-	await page.getByRole('tab', { name: 'Dark' }).click()
+	await page.getByRole('radio', { name: 'Dark' }).click()
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -102,7 +102,7 @@ test('switches between light, dark and the system', async ({ page }) => {
 		.toBe('dark')
 	const dark = await token(page, '--color-base-100')
 
-	await page.getByRole('tab', { name: 'Light' }).click()
+	await page.getByRole('radio', { name: 'Light' }).click()
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -116,7 +116,7 @@ test('switches between light, dark and the system', async ({ page }) => {
 	// The mode survives a reload, and System follows the emulated OS.
 	expect(await storedChoice(page)).toContain('"mode":"light"')
 	await page.emulateMedia({ colorScheme: 'dark' })
-	await page.getByRole('tab', { name: 'System' }).click()
+	await page.getByRole('radio', { name: 'System' }).click()
 	await expect
 		.poll(() =>
 			page.evaluate(

@@ -123,6 +123,7 @@ test('typography is rem-based, no visible text drops below 14 px and controls us
 				.querySelector('meta[name="text-scale"]')
 				?.getAttribute('content'),
 			label: fontSize('.field-label'),
+			createKey: fontSize('[data-testid="create-submit"] button'),
 			hint: fontSize('.hint'),
 			shortcut: fontSize('.shortcut'),
 			footer: fontSize('footer'),
@@ -148,6 +149,10 @@ test('typography is rem-based, no visible text drops below 14 px and controls us
 	for (const value of [result.input, result.textarea, result.select]) {
 		expect(Number.parseFloat(value ?? '0')).toBeGreaterThanOrEqual(16)
 	}
+	expect(
+		Number.parseFloat(result.createKey ?? '0'),
+		'aurora key text is 16 px',
+	).toBe(16)
 	expect(result.cardWidth ?? 0).toBeLessThanOrEqual(1080)
 })
 
@@ -172,8 +177,8 @@ test('control borders, the theme trigger and swatches clear 3:1 and 44 px', asyn
 				const panel = page.getByTestId('theme-panel')
 				await expect(panel).toBeVisible()
 				await panel
-					.getByRole('tablist', { name: 'Style' })
-					.getByRole('tab', { name: 'Material', exact: true })
+					.getByRole('radiogroup', { name: 'Style' })
+					.getByRole('radio', { name: 'Material', exact: true })
 					.click()
 				await page.keyboard.press('Escape')
 				await expect(panel).toBeHidden()

@@ -104,7 +104,6 @@ async function generate(): Promise<boolean> {
 				the open list stays inside the card on a narrow phone. -->
 			<Select
 				label={t('genKind')}
-				ariaLabel={`${t('genKind')}: ${kindLabel}`}
 				options={kindOptions}
 				value={kindLabel}
 				onchange={chooseKind}
@@ -149,7 +148,6 @@ async function generate(): Promise<boolean> {
 			<div class="pick">
 				<Select
 					label={t('genSeparator')}
-					ariaLabel={`${t('genSeparator')}: ${separatorLabel}`}
 					options={separatorOptions}
 					value={separatorLabel}
 					onchange={chooseSeparator}
@@ -159,7 +157,6 @@ async function generate(): Promise<boolean> {
 			<div class="pick">
 				<Select
 					label={t('genFormat')}
-					ariaLabel={`${t('genFormat')}: ${formatLabel}`}
 					options={formatOptions}
 					value={formatLabel}
 					onchange={chooseFormat}
@@ -200,6 +197,22 @@ async function generate(): Promise<boolean> {
 		position: relative;
 		z-index: 1;
 		min-width: 0;
+	}
+	/* aurora measures its Select in pixels. On a phone a long translated
+	 * label and value can be wider than the card, so the control and its tray
+	 * are clamped to the row and the open tray aligns with the trigger. */
+	@media (max-width: 639px) {
+		.pick {
+			max-width: 100%;
+		}
+		.pick :global(.px),
+		.pick :global(.tray) {
+			max-width: 100%;
+		}
+		.pick :global(.tray) {
+			/* biome-ignore lint/complexity/noImportantStyles: the library sets the tray offset inline, so the clamped phone layout overrides it */
+			left: 0 !important;
+		}
 	}
 	.field {
 		display: flex;

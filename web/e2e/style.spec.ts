@@ -35,10 +35,10 @@ async function openPanel(page: Page) {
 /** chooseStyle picks Neutral or Material in the Style segmented control. */
 async function chooseStyle(page: Page, style: 'Neutral' | 'Material') {
 	const panel = await openPanel(page)
-	const control = panel.getByRole('tablist', { name: 'Style' })
+	const control = panel.getByRole('radiogroup', { name: 'Style' })
 	await expect(control).toBeVisible()
-	const tab = control.getByRole('tab', { name: style, exact: true })
-	await tab.click()
+	const radio = control.getByRole('radio', { name: style, exact: true })
+	await radio.click()
 }
 
 /** paintedColours returns the resolved accent, the primary key fill and the
@@ -110,7 +110,7 @@ test('defaults to Neutral with white surfaces in light and near-black in dark', 
 
 	// Dark: near-black surfaces, near-white text, the same lime accent.
 	await openPanel(page)
-	await page.getByRole('tab', { name: 'Dark', exact: true }).click()
+	await page.getByRole('radio', { name: 'Dark', exact: true }).click()
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -157,10 +157,10 @@ test('switching to Material tints the surface and survives a reload', async ({
 
 	// The Style control shows the stored choice.
 	const panel = await openPanel(page)
-	const control = panel.getByRole('tablist', { name: 'Style' })
+	const control = panel.getByRole('radiogroup', { name: 'Style' })
 	await expect(
-		control.getByRole('tab', { name: 'Material', exact: true }),
-	).toHaveAttribute('aria-selected', 'true')
+		control.getByRole('radio', { name: 'Material', exact: true }),
+	).toHaveAttribute('aria-checked', 'true')
 })
 
 test('presets and custom colours work in both styles', async ({ page }) => {
@@ -172,9 +172,9 @@ test('presets and custom colours work in both styles', async ({ page }) => {
 	await openPanel(page)
 	await expect(
 		page
-			.getByRole('tablist', { name: 'Style' })
-			.getByRole('tab', { name: 'Neutral', exact: true }),
-	).toHaveAttribute('aria-selected', 'true')
+			.getByRole('radiogroup', { name: 'Style' })
+			.getByRole('radio', { name: 'Neutral', exact: true }),
+	).toHaveAttribute('aria-checked', 'true')
 
 	// In Neutral a preset changes the accent and leaves the neutrals alone.
 	await page.getByTestId('theme-preset-lacre').click()

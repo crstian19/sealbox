@@ -159,6 +159,8 @@
 	--aurora-toast-bg: var(--surface);
 	--aurora-font: var(--font-sans);
 	--aurora-mono: var(--font-mono);
+	/* Buttons and controls at the body size (16 px), not aurora's 14 px default. */
+	--aurora-font-size: 1rem;
 }
 
 @media (prefers-color-scheme: dark) {
