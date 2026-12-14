@@ -193,6 +193,45 @@ test('the create shortcut is exposed to assistive technology', async ({
 	const hint = page.locator('.shortcut')
 	await expect(hint).toContainText('or press')
 	await expect(hint).not.toHaveAttribute('aria-hidden', 'true')
+	// The hint is real text at the caption size (14 px floor), not a
+	// decorative fragment (WCAG 1.4.3 is measured in the visual spec).
+	const size = await hint.evaluate((el) =>
+		Number.parseFloat(getComputedStyle(el).fontSize),
+	)
+	expect(size).toBeGreaterThanOrEqual(14)
+	// The submit key names the hint as its description, so focusing the key
+	// announces the shortcut (WCAG 3.3.1, 4.1.2).
+	const key = page.locator('[data-testid="create-submit"] button')
+	await expect(key).toHaveAttribute('aria-describedby', 'create-shortcut')
+	await expect(hint).toHaveAttribute('id', 'create-shortcut')
+})
+
+test('the respond shortcut is exposed to assistive technology', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'the hint is hidden on touch devices, where the shortcut does not exist',
+	)
+	// Reach the respond page through the request flow: create a request and
+	// open its public link, the way a recipient would.
+	await page.goto('/request')
+	await touchTap(page.getByRole('button', { name: 'Create request' }))
+	await touchTap(page.getByRole('button', { name: 'Create the links' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your request links are ready' }),
+	).toBeVisible()
+	const publicLink = await page.locator('#req-public').inputValue()
+	await page.goto(publicLink)
+	await expect(
+		page.getByRole('heading', { name: 'Someone asked you for a secret' }),
+	).toBeVisible()
+	const hint = page.locator('.shortcut')
+	await expect(hint).toContainText('or press')
+	await expect(hint).not.toHaveAttribute('aria-hidden', 'true')
+	const key = page.locator('[data-testid="send-submit"] button')
+	await expect(key).toHaveAttribute('aria-describedby', 'respond-shortcut')
+	await expect(hint).toHaveAttribute('id', 'respond-shortcut')
 })
 
 test('the selects name themselves with their visible value', async ({

@@ -253,6 +253,35 @@ describe('generateTheme', () => {
 		}
 	})
 
+	it('keeps the focus ring at 3:1 against every surface in every preset', () => {
+		// The focus outline of the fields and keys is --brand (app.css
+		// :focus-visible, CopyField.svelte): a focus indicator is a control
+		// boundary (WCAG 2.4.13, 1.4.11), so it clears the same 3:1 bar as
+		// the borders, on every surface, in light and dark, in both styles.
+		const RING_MIN = 3
+		for (const preset of Object.values(BRAND_PRESET_SEEDS)) {
+			for (const { dark } of MODES) {
+				for (const [scheme, style] of [
+					...SCHEMES.map((scheme) => [scheme, 'material'] as const),
+					['tonal', 'neutral'] as const,
+				]) {
+					const tokens = generateTheme(preset, dark, scheme, style)
+					const mode = `${preset} ${dark ? 'dark' : 'light'} ${scheme} ${style}`
+					for (const surface of ['--surface', '--bg', '--surface-sunken']) {
+						const ring = contrastRatio(
+							tokens['--brand'] ?? '',
+							tokens[surface] ?? '',
+						)
+						expect(
+							Number(ring.toFixed(2)),
+							`${mode} focus ring on ${surface} = ${ring.toFixed(2)}:1`,
+						).toBeGreaterThanOrEqual(RING_MIN)
+					}
+				}
+			}
+		}
+	})
+
 	it('clears WCAG AA for any seed (property)', () => {
 		fc.assert(
 			fc.property(

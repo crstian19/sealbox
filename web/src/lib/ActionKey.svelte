@@ -8,6 +8,7 @@ import { ActionButton } from '@crstian/aurora-ui'
 let {
 	label,
 	ariaLabel,
+	ariaDescribedBy,
 	savingLabel,
 	savedLabel,
 	failedLabel,
@@ -23,6 +24,10 @@ let {
 	 * names itself with the visible label and takes no aria-label prop yet,
 	 * so the name is set on the rendered key once it is in the DOM. */
 	ariaLabel?: string
+	/** id of an element describing the key (a keyboard-shortcut hint, a
+	 * context note), set as aria-describedby on the rendered key the same
+	 * way: aurora's ActionButton takes no description prop yet. */
+	ariaDescribedBy?: string
 	savingLabel?: string
 	savedLabel?: string
 	failedLabel?: string
@@ -38,14 +43,17 @@ let {
 
 let root = $state<HTMLElement>()
 
-// biome-ignore lint/style/noRestrictedGlobals: aurora's ActionButton names itself with the visible label; the contextual name is set on the rendered key once the DOM has it.
+// biome-ignore lint/style/noRestrictedGlobals: aurora's ActionButton names itself with the visible label and takes no aria props; the contextual name and description are set on the rendered key once the DOM has it.
 $effect(() => {
-	if (!ariaLabel) return
-	root?.querySelector('button')?.setAttribute('aria-label', ariaLabel)
+	if (!ariaLabel && !ariaDescribedBy) return
+	const button = root?.querySelector('button')
+	if (!button) return
+	if (ariaLabel) button.setAttribute('aria-label', ariaLabel)
+	if (ariaDescribedBy) button.setAttribute('aria-describedby', ariaDescribedBy)
 })
 </script>
 
-{#if ariaLabel}
+{#if ariaLabel || ariaDescribedBy}
 	<!-- display:contents keeps the key a direct flex/grid item exactly as the
 	     unwrapped key is. -->
 	<span bind:this={root} style="display: contents">

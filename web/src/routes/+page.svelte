@@ -473,9 +473,12 @@ const fmtWhen = (d: Date) =>
 						onrun={submit}
 						variant="primary"
 						disabled={!canSubmit}
+						ariaDescribedBy="create-shortcut"
 					/>
 				</div>
-				<p class="shortcut">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
+				<p class="shortcut" id="create-shortcut">
+					{t('shortcut', { keys: SHORTCUT_KEYS })}
+				</p>
 			{/if}
 			<a class="instead" href="/request">{t('requestInstead')}</a>
 		</div>

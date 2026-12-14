@@ -321,9 +321,12 @@ async function retry() {
 				onrun={runSend}
 				variant="primary"
 				disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
+				ariaDescribedBy="respond-shortcut"
 			/>
 		</div>
-		<p class="shortcut">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
+		<p class="shortcut" id="respond-shortcut">
+			{t('shortcut', { keys: SHORTCUT_KEYS })}
+		</p>
 	</form>
 {:else if phase === 'retry'}
 	<section class="card flow appear" aria-labelledby="respond-rl-title">
