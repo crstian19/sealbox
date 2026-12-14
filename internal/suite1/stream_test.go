@@ -804,8 +804,11 @@ func FuzzFileDecryptor(f *testing.F) {
 	wrongFileID := bytes.Repeat([]byte{0xcc}, IDSize)
 
 	// Seeds: an empty input (every field at its default, which already builds a
-	// multi-chunk blob), one per mutation kind, and two where the declared
-	// length disagrees with the blob.
+	// multi-chunk blob), one per mutation kind, two where the declared length
+	// disagrees with the blob, and two boundary shapes (§3.4, §3.6): a file one
+	// byte over the chunk size, whose first chunk is exactly full and whose
+	// marker and padding open the second one, and one where the 0x80 marker is
+	// the last byte of its chunk and the padding zeros cross the next boundary.
 	f.Add([]byte{})
 	f.Add([]byte{0, 40, 0, 1})
 	f.Add([]byte{1, 90, 0, 7})
@@ -820,6 +823,12 @@ func FuzzFileDecryptor(f *testing.F) {
 	f.Add([]byte{4, 250, 5, 12, 33, 1, 2, 3})
 	f.Add([]byte{0, 40, 0, 1, 0, 0, 1, 5})
 	f.Add([]byte{0, 40, 0, 1, 0, 0, 2, 3})
+	// 256-byte chunks with a 257-byte file: one full chunk plus a second one
+	// that opens with the last plaintext byte, the marker and the zeros.
+	f.Add([]byte{4, 1, 0, 0, 0, 0, 0})
+	// 96-byte chunks with a 95-byte file: the marker closes chunk 0 and the
+	// padding zeros fill chunks 1 and 2.
+	f.Add([]byte{1, 95, 0, 0, 0, 0, 0})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		defer func() {

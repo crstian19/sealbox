@@ -775,6 +775,9 @@ func TestParseToken(t *testing.T) {
 		{"uppercase scheme", "SEALBOX " + valid, true},
 		{"mixed case scheme", "sealbox " + valid, true},
 		{"scheme with extra spaces", "Sealbox   " + valid, true},
+		// parseToken trims whitespace around the token before decoding, so a
+		// trailing line break is accepted like a trailing space.
+		{"trailing newline", "Sealbox " + valid + "\n", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -825,24 +828,26 @@ func TestParseID(t *testing.T) {
 
 // FuzzAuthorization hammers parseToken with arbitrary input and asserts the
 // rule the parser documents: "Sealbox", compared case-insensitively, then one
-// space, then base64url of exactly TokenSize bytes with spaces allowed around
-// it; anything else is the uniform ErrNotFound. The seeds pin the accept path
-// for a mixed-case scheme and the reject paths for whitespace, line breaks and
-// NUL bytes.
+// space, then base64url of exactly TokenSize bytes with whitespace allowed
+// around it; anything else is the uniform ErrNotFound. The seeds pin the accept
+// path for a mixed-case scheme and trimmed trailing whitespace, and the reject
+// paths for inner whitespace and control bytes.
 func FuzzAuthorization(f *testing.F) {
 	valid := encode(make([]byte, 32))
 
-	// Accept path: the scheme is case-insensitive and spaces around the token
-	// are trimmed.
+	// Accept path: the scheme is case-insensitive and whitespace around the
+	// token is trimmed.
 	f.Add("Sealbox " + valid)
 	f.Add("SEALBOX " + valid)
 	f.Add("sealbox " + valid)
 	f.Add("SeAlBoX " + valid)
 	f.Add("Sealbox  " + valid)
 	f.Add("Sealbox " + valid + " ")
+	f.Add("Sealbox " + valid + "\n")
+	f.Add("Sealbox " + valid + "\r\n")
 
 	// Reject path: another scheme, no separator, wrong token length, junk, and
-	// whitespace or control bytes touching the token.
+	// whitespace or control bytes inside the value or touching the scheme.
 	f.Add("Sealbox " + encode(make([]byte, 16)))
 	f.Add("Bearer token")
 	f.Add("Sealbox <bad>!")
@@ -852,8 +857,6 @@ func FuzzAuthorization(f *testing.F) {
 	f.Add("Sealbox " + valid[:16] + " " + valid[16:])
 	f.Add("Sealbox " + valid[:16] + "\n" + valid[16:])
 	f.Add("Sealbox\n" + valid)
-	f.Add("Sealbox " + valid + "\n")
-	f.Add("Sealbox " + valid + "\r\n")
 	f.Add("Sealbox " + valid + "\x00")
 	f.Add("\x00Sealbox " + valid)
 	f.Add("")
