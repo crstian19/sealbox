@@ -84,5 +84,5 @@ const target = path.resolve(
 	import.meta.dirname ?? __dirname,
 	'../../testdata/vectors/v1/request_from_browser.json',
 )
-fs.writeFileSync(target, JSON.stringify(out, null, 2) + '\n', 'utf-8')
+fs.writeFileSync(target, `${JSON.stringify(out, null, 2)}\n`, 'utf-8')
 console.log(`wrote ${target} (${out.map((c) => c.name).join(', ')})`)

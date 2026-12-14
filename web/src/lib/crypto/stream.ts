@@ -624,15 +624,17 @@ class StreamAccumulator {
 	/** fill pulls one value from the reader, carrying over any leftover. */
 	private async fill(): Promise<void> {
 		const { done, value } = await this.reader.read()
-		if (done) {
+		// The spec guarantees a value whenever done is false; the undefined
+		// branch only exists to keep the strict index type honest.
+		if (done || value === undefined) {
 			this.end = true
 			return
 		}
 		// Carry over any leftover bytes from the previous fill.
 		const leftover = this.buf.slice(this.pos)
-		this.buf = new Uint8Array(leftover.length + value!.length)
+		this.buf = new Uint8Array(leftover.length + value.length)
 		this.buf.set(leftover, 0)
-		this.buf.set(value!, leftover.length)
+		this.buf.set(value, leftover.length)
 		this.pos = 0
 	}
 
