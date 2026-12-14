@@ -204,7 +204,8 @@ const fmt = (iso: string) =>
 		display: flex;
 		flex-wrap: wrap;
 		gap: 2px 12px;
-		font-size: 13px;
+		font-size: var(--text-caption);
+		line-height: 1.45;
 		color: var(--text-muted);
 		font-variant-numeric: tabular-nums;
 	}

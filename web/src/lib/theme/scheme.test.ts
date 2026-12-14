@@ -2,7 +2,7 @@ import { Hct } from '@material/material-color-utilities'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { contrastRatio, MIN_CONTRAST_AA } from './contrast'
-import { DEFAULT_SEED, PRESETS } from './presets'
+import { BRAND_PRESET_SEEDS, DEFAULT_SEED, PRESETS } from './presets'
 import { CONTENT_PAIRS, generateTheme, type ThemeScheme } from './scheme'
 
 /** SCHEMES is every scheme the app can build: the tonal one for a colour the
@@ -168,6 +168,7 @@ describe('generateTheme', () => {
 			'--surface-sunken',
 			'--line',
 			'--line-strong',
+			'--control-border',
 			'--text',
 			'--text-muted',
 			'--text-faint',
@@ -202,6 +203,37 @@ describe('generateTheme', () => {
 		for (const seed of SEEDS) {
 			for (const { dark } of MODES) {
 				for (const scheme of SCHEMES) checkContrast(seed, dark, scheme)
+			}
+		}
+	})
+
+	it('keeps control boundaries at 3:1 and faint text at 6:1 in every preset', () => {
+		const CONTROL_MIN = 3
+		const FAINT_MIN = 6
+		for (const preset of Object.values(BRAND_PRESET_SEEDS)) {
+			for (const { dark } of MODES) {
+				for (const scheme of SCHEMES) {
+					const tokens = generateTheme(preset, dark, scheme)
+					const mode = `${preset} ${dark ? 'dark' : 'light'} ${scheme}`
+					for (const surface of ['--surface', '--bg', '--surface-sunken']) {
+						const border = contrastRatio(
+							tokens['--control-border'] ?? '',
+							tokens[surface] ?? '',
+						)
+						expect(
+							Number(border.toFixed(2)),
+							`${mode} control border on ${surface} = ${border.toFixed(2)}:1`,
+						).toBeGreaterThanOrEqual(CONTROL_MIN)
+						const faint = contrastRatio(
+							tokens['--text-faint'] ?? '',
+							tokens[surface] ?? '',
+						)
+						expect(
+							Number(faint.toFixed(2)),
+							`${mode} faint text on ${surface} = ${faint.toFixed(2)}:1`,
+						).toBeGreaterThanOrEqual(FAINT_MIN)
+					}
+				}
 			}
 		}
 	})

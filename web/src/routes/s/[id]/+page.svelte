@@ -422,7 +422,7 @@ function onCopySecret() {
 		padding: 24px;
 		border-radius: var(--radius);
 		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
-		font-size: 18px;
+		font-size: var(--text-lead);
 		max-height: 50vh;
 		overflow: auto;
 	}
@@ -434,9 +434,10 @@ function onCopySecret() {
 	.code-toggle {
 		display: inline-flex;
 		align-items: center;
-		gap: 10px;
-		min-height: 44px;
-		font-size: 13px;
+		gap: var(--space-2);
+		min-height: 2.75rem;
+		font-size: var(--text-label);
+		line-height: 1.4;
 		font-weight: 500;
 		color: var(--text-muted);
 		cursor: pointer;
@@ -461,7 +462,7 @@ function onCopySecret() {
 		overflow: auto;
 		border-radius: var(--radius);
 		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
-		font-size: 18px;
+		font-size: var(--text-lead);
 		line-height: 1.6;
 	}
 	.gutter {
@@ -472,7 +473,7 @@ function onCopySecret() {
 		padding: 20px 14px 20px 20px;
 		/* Pinned, not inherited: the gutter carries the global .mono class, which
 		 * would otherwise drop it to 14px and misalign the numbers. */
-		font-size: 18px;
+		font-size: var(--text-lead);
 		line-height: 1.6;
 		text-align: right;
 		color: var(--text-faint);
@@ -493,21 +494,22 @@ function onCopySecret() {
 	@media (max-width: 639px) {
 		.secret-box {
 			padding: 20px;
-			font-size: 16px;
+			font-size: var(--text-body);
 		}
 		.code {
-			font-size: 16px;
+			font-size: var(--text-body);
 		}
 		.gutter {
 			padding: 16px 12px 16px 16px;
-			font-size: 16px;
+			font-size: var(--text-body);
 		}
 		.code-box {
 			padding: 16px 20px 16px 16px;
 		}
 	}
 	.files-title {
-		font-size: 16px;
+		font-size: var(--text-title);
+		line-height: 1.3;
 		font-weight: 600;
 		margin-bottom: 10px;
 	}
@@ -527,7 +529,7 @@ function onCopySecret() {
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
-		font-size: 14px;
+		font-size: var(--text-caption);
 	}
 	.fname {
 		flex: 1;
@@ -538,7 +540,7 @@ function onCopySecret() {
 	}
 	.fsize {
 		color: var(--text-faint);
-		font-size: 13px;
+		font-size: var(--text-caption);
 		flex: none;
 	}
 </style>

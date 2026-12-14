@@ -40,6 +40,23 @@ describe('brand presets', () => {
 		expect(PRESETS.find((preset) => preset.id === 'brand')?.seed).toBeNull()
 	})
 
+	it('drops the generic swatches that repeat the brand presets', () => {
+		expect(PRESETS.map((preset) => preset.id)).toEqual([
+			'terminal',
+			'lacre',
+			'ciruela',
+			'brand',
+			'blue',
+			'teal',
+			'amber',
+			'violet',
+		])
+		const seeds = PRESETS.flatMap((preset) =>
+			preset.seed ? [preset.seed] : [],
+		)
+		expect(new Set(seeds).size).toBe(seeds.length)
+	})
+
 	it('validates and defaults env/branding values strictly', () => {
 		for (const preset of BRAND_PRESETS) {
 			expect(isBrandPreset(preset)).toBe(true)

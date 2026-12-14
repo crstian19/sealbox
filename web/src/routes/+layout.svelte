@@ -121,18 +121,18 @@ let auth = $derived.by(() => getMe())
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
-		min-height: 66px;
-		padding: 12px clamp(16px, 3vw, 32px) 10px;
+		gap: var(--space-4);
+		min-height: 4.5rem;
+		padding: var(--space-3) clamp(1rem, 3vw, 2rem);
 	}
 	.brand {
 		display: inline-flex;
 		align-items: center;
-		gap: 10px;
+		gap: var(--space-3);
 		min-width: 0;
-		min-height: 44px;
+		min-height: 2.75rem;
 		font-weight: 650;
-		font-size: 16px;
+		font-size: var(--text-body);
 		letter-spacing: -0.01em;
 		color: var(--text);
 		text-decoration: none;
@@ -165,11 +165,11 @@ let auth = $derived.by(() => getMe())
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
-		gap: 8px;
+		gap: var(--space-2);
 		min-width: 0;
 	}
 	.email {
-		font-size: 13px;
+		font-size: var(--text-caption);
 		color: var(--text-muted);
 		max-width: 200px;
 		overflow: hidden;
@@ -177,21 +177,26 @@ let auth = $derived.by(() => getMe())
 		white-space: nowrap;
 	}
 	.sign-in-link {
-		font-size: 13px;
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		padding: 0 var(--space-1);
+		font-size: var(--text-body);
 		color: var(--text-muted);
 		text-decoration: none;
 		font-weight: 500;
 	}
-	/* The way back to the manage links kept in this browser. The label goes at
-	 * narrow widths so the brand keeps its room; the anchor keeps the name for
-	 * a screen reader either way. */
+	/* The way back to the manage links kept in this browser: a 44 px target on
+	 * every width, with room for the label even on the smallest phone. */
 	.recent {
 		display: inline-flex;
 		align-items: center;
-		gap: 6px;
-		min-height: 44px;
-		padding: 0 6px;
-		font-size: 13px;
+		justify-content: center;
+		gap: var(--space-2);
+		min-height: 2.75rem;
+		min-width: 2.75rem;
+		padding: 0 var(--space-2);
+		font-size: var(--text-body);
 		font-weight: 500;
 		color: var(--text-muted);
 		text-decoration: none;
@@ -207,25 +212,11 @@ let auth = $derived.by(() => getMe())
 		outline-offset: 2px;
 		border-radius: 6px;
 	}
-	@media (max-width: 519px) {
-		.recent-label {
-			display: none;
-		}
-		/* The header has to hold the brand, this link, the theme picker and the
-		 * language on one row at 320 px: every gap counts. */
-		.recent {
-			/* 16 px icon plus 4 px a side: the 24 px minimum target size. */
-			padding: 0 4px;
-			gap: 4px;
-		}
-		.controls {
-			gap: 4px;
-		}
-	}
 	.lang-select {
 		width: auto;
-		min-width: 112px;
-		font-size: 13px;
+		min-width: 7rem;
+		min-height: 2.75rem;
+		font-size: var(--text-body);
 		color: var(--text-muted);
 	}
 	main {
@@ -233,22 +224,30 @@ let auth = $derived.by(() => getMe())
 		justify-content: center;
 		align-items: flex-start;
 		min-width: 0;
-		padding: 12px clamp(16px, 3vw, 32px);
+		padding: var(--space-4) clamp(1rem, 3vw, 2rem);
 	}
 	footer {
 		display: flex;
 		justify-content: center;
 		align-items: center;
-		gap: 8px 16px;
+		gap: var(--space-2) var(--space-5);
 		flex-wrap: wrap;
-		padding: 10px 16px 12px;
-		font-size: 13px;
+		padding: var(--space-4) var(--space-4) var(--space-5);
+		font-size: var(--text-caption);
+		line-height: 1.45;
 		color: var(--text-faint);
+	}
+	footer a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		padding: 0 var(--space-1);
 	}
 	.sig {
 		display: inline-flex;
 		align-items: center;
-		gap: 5px;
+		gap: var(--space-1);
+		min-height: 2.75rem;
 		color: var(--text-muted);
 		text-decoration: none;
 		font-weight: 500;
@@ -294,8 +293,8 @@ let auth = $derived.by(() => getMe())
 
 	@media (max-width: 639px) {
 		header {
-			min-height: 62px;
-			padding: 10px 16px 8px;
+			min-height: 0;
+			padding: var(--space-3) var(--space-4);
 		}
 		.lockup :global(svg) {
 			height: 36px;
@@ -307,26 +306,30 @@ let auth = $derived.by(() => getMe())
 			height: 30px;
 		}
 		main {
-			padding: 0 0 20px;
+			padding: 0 0 var(--space-5);
 		}
 		.email {
 			display: none;
 		}
 		footer {
-			padding: 10px 16px 14px;
+			padding: var(--space-3) var(--space-4) var(--space-4);
 		}
 	}
 
-	@media (max-width: 359px) {
-		.brand {
-			/* The 36 px lockup is about 125 px wide: keep the wordmark whole
-			 * and still leave room for the three controls at 320 px. */
-			max-width: 126px;
+	/* Phones have two header rows: the brand above, the controls in a full
+	 * row below, each a 44 px target with room to breathe. */
+	@media (max-width: 519px) {
+		header {
+			flex-wrap: wrap;
+			row-gap: var(--space-1);
 		}
-		/* Room for the theme picker and the link to this device in the header at
-		 * 320px; the select still shows the language code and its own arrow. */
+		.controls {
+			flex: 1 1 100%;
+			flex-wrap: wrap;
+			justify-content: flex-start;
+		}
 		.lang-select {
-			min-width: 78px;
+			min-width: 6.5rem;
 		}
 	}
 </style>

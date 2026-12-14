@@ -148,6 +148,12 @@ export function activeSeed(): string {
 	return theme.seed ?? brand.seed ?? DEFAULT_SEED
 }
 
+/** brandSeedForSwatch is the instance brand colour the brand swatch paints:
+ * the seed CSS reads once the brand stylesheet answers, else the default. */
+export function brandSeedForSwatch(): string {
+	return brand.seed ?? DEFAULT_SEED
+}
+
 /** schemeForSeed picks the Material scheme: the brand presets and the
  * instance brand keep their own colour (fidelity); a picked mood and the
  * generic swatches go through the tonal scheme. */
