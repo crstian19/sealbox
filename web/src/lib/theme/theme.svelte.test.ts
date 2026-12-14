@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SEED, PRESETS } from './presets'
 import {
 	activeSeed,
 	MODES,
+	painted,
 	parseThemeChoice,
 	resolvesDark,
 	serializeThemeChoice,
@@ -82,5 +83,28 @@ describe('theme choice', () => {
 		expect(resolvesDark('dark')).toBe(true)
 		expect(resolvesDark('light')).toBe(false)
 		expect(resolvesDark('system')).toBe(false)
+	})
+
+	it('reports the polarity it painted, for the artwork that follows it', () => {
+		setThemeMode('dark')
+		expect(painted.dark).toBe(true)
+		setThemeMode('light')
+		expect(painted.dark).toBe(false)
+	})
+
+	it('follows the system scheme in system mode', () => {
+		// The mark picks its artwork from this flag, so a scheme the palette
+		// follows without touching the stored mode has to reach it too.
+		vi.stubGlobal('window', {
+			matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+		})
+		try {
+			setThemeMode('system')
+			expect(painted.dark).toBe(true)
+		} finally {
+			vi.unstubAllGlobals()
+		}
+		setThemeMode('system')
+		expect(painted.dark).toBe(false)
 	})
 })

@@ -14,10 +14,15 @@ export interface BrandConfig {
 	themePicker: boolean
 }
 
+/** DEFAULT_BRAND_NAME is the name an instance has with no branding
+ * configured. The header shows the sealbox lockup for it, because the artwork
+ * already carries the wordmark. */
+export const DEFAULT_BRAND_NAME = 'sealbox'
+
 // Exported directly: $state allows mutating properties but not reassigning
 // the whole object when exported. The layout reads from this object.
 export const brandingData = $state<BrandConfig>({
-	name: 'sealbox',
+	name: DEFAULT_BRAND_NAME,
 	defaultLang: 'en',
 	hasLogo: false,
 	hasFavicon: false,

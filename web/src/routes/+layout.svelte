@@ -2,11 +2,15 @@
 import '../app.css'
 import ActionKey from '#lib/ActionKey.svelte'
 import { getMe, logout, me } from '#lib/auth.svelte.ts'
-import { brandingData, loadBranding } from '#lib/branding.svelte.ts'
+import {
+	brandingData,
+	DEFAULT_BRAND_NAME,
+	loadBranding,
+} from '#lib/branding.svelte.ts'
 import DotField from '#lib/DotField.svelte'
 import Icon from '#lib/Icon.svelte'
 import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
-import Mark from '#lib/Mark.svelte'
+import Logo from '#lib/Logo.svelte'
 import ThemePicker from '#lib/ThemePicker.svelte'
 import { initTheme } from '#lib/theme/theme.svelte.ts'
 
@@ -51,10 +55,16 @@ let auth = $derived.by(() => getMe())
 		<a class="brand" href="/" aria-label={brandingData.name}>
 			{#if brandingData.hasLogo}
 				<img src="/brand/logo" alt={brandingData.name} width="22" height="22" />
+				<span>{brandingData.name}</span>
+			{:else if brandingData.name === DEFAULT_BRAND_NAME}
+				<!-- The sealbox instance: the lockup already says the name. -->
+				<span class="lockup"><Logo variant="lockup" height={30} /></span>
 			{:else}
-				<span class="mark"><Mark /></span>
+				<!-- A branded name with no logo: the sealbox mark stays, the
+				     name is theirs. -->
+				<span class="mark"><Logo height={22} /></span>
+				<span>{brandingData.name}</span>
 			{/if}
-			<span>{brandingData.name}</span>
 		</a>
 		<div class="controls">
 			<a
@@ -97,7 +107,7 @@ let auth = $derived.by(() => getMe())
 			<a href={link.url} rel="noopener noreferrer">{link.label}</a>
 		{/each}
 		<span>{t('footer')}</span>
-		<a class="sig" href="https://sealbox.fyi" rel="noopener noreferrer"><Mark size={14} />sealbox</a>
+		<a class="sig" href="https://sealbox.fyi" rel="noopener noreferrer"><Logo variant="tile" height={16} />sealbox</a>
 	</footer>
 </div>
 
@@ -132,8 +142,12 @@ let auth = $derived.by(() => getMe())
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	/* The mark files keep their own colours, so neither box may tint or
+	 * shrink them: the artwork is the approved one, never redrawn here. */
+	.lockup,
 	.mark {
-		color: var(--brand);
+		display: inline-flex;
+		flex: none;
 	}
 	.controls {
 		display: flex;
@@ -231,9 +245,6 @@ let auth = $derived.by(() => getMe())
 		.sig:hover {
 			color: var(--text);
 		}
-	}
-	.mark {
-		display: inline-flex;
 	}
 	/* Keep aurora's motion, but put its controls on the same flat surface
 	 * and control geometry as daisyUI. */

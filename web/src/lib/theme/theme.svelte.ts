@@ -26,6 +26,13 @@ export const MODES: readonly ThemeMode[] = ['light', 'dark', 'system'] as const
 /** theme is the live choice; components read it, the setters write it. */
 export const theme = $state<ThemeChoice>({ seed: null, mode: 'system' })
 
+/**
+ * painted is the polarity of the palette on the page right now. The tokens
+ * live in the CSSOM, so no media query can say which one won: the brand mark
+ * reads this object to pick the light or the dark artwork.
+ */
+export const painted = $state<{ dark: boolean }>({ dark: false })
+
 /** BRAND_LINK is the stylesheet the layout mounts for instance branding. */
 const BRAND_LINK = 'link[href="/brand.css"]'
 
@@ -69,6 +76,9 @@ export function initTheme(): void {
 	const choice = parseThemeChoice(stored())
 	theme.seed = choice.seed
 	theme.mode = choice.mode
+	// Settle the polarity before the first paint: the palette itself waits for
+	// the brand stylesheet, but the mark does not have to.
+	painted.dark = resolvesDark(choice.mode)
 	watchSystemScheme()
 	void firstPaint()
 }
@@ -117,8 +127,9 @@ async function firstPaint(): Promise<void> {
  * company after the palette is generated.
  */
 function apply(): void {
-	if (typeof document === 'undefined') return
 	const dark = resolvesDark(theme.mode)
+	painted.dark = dark
+	if (typeof document === 'undefined') return
 	const scheme = theme.seed === null ? 'fidelity' : 'tonal'
 	applyTokens(generateTheme(activeSeed(), dark, scheme), dark)
 }

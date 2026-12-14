@@ -55,6 +55,14 @@
 					}
 				}
 			}
+		},
+		{
+			// The artwork the brand kit ships, copied verbatim and never edited
+			// here: an <img> or the tab icon loads it and the element around it
+			// carries the accessible name, so the rules for inline SVG do not
+			// apply.
+			"includes": ["static/**/*.svg"],
+			"linter": { "rules": { "a11y": { "noSvgWithoutTitle": "off" } } }
 		}
 	]
 }
