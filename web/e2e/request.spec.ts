@@ -133,6 +133,48 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await openerContext.close()
 })
 
+test('a failed key retry marks the respond key as failed, then recovers', async ({
+	page,
+}) => {
+	const { publicLink } = await createRequest(page)
+
+	let calls = 0
+	await page.route('**/api/requests/*', async (route) => {
+		if (route.request().method() !== 'GET') {
+			await route.continue()
+			return
+		}
+		calls++
+		if (calls <= 2) {
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({ status: 503, title: 'Service Unavailable' }),
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto(publicLink)
+	await expect(page.getByRole('alert')).toContainText('could not answer')
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	// The second failure puts the key in its failure state, not "saved".
+	const failed = page.locator('button.key.err')
+	await expect(failed).toBeVisible()
+	await expect(failed).toHaveAttribute(
+		'aria-label',
+		'The response could not be sent. Try again in a moment.',
+	)
+
+	// The same key can retry again and now reaches the respond form.
+	await touchTap(failed)
+	await expect(
+		page.getByRole('button', { name: 'Send response' }),
+	).toBeVisible()
+	await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
 test('a tampered public link shows the mismatch error and sends nothing', async ({
 	page,
 }) => {

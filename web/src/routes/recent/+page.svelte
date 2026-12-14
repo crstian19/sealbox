@@ -146,10 +146,10 @@ const fmt = (iso: string) =>
 					</div>
 					<div class="actions">
 						<a
-						class="cta"
-						href={entry.manage_link}
-						aria-label={t('recentManageRow', { date: fmt(entry.created_at) })}
-					>{t('recentManage')}</a>
+							class="cta"
+							href={entry.manage_link}
+							aria-label={t('recentManageRow', { date: fmt(entry.created_at) })}
+						>{t('recentManage')}</a>
 						<ActionKey
 							label={t('recentRemove')}
 							ariaLabel={t('recentRemoveRow', { date: fmt(entry.created_at) })}

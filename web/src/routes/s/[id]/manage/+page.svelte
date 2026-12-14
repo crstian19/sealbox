@@ -6,6 +6,7 @@ import { deleteFailure } from '#lib/errors.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
+	Backend,
 	burn,
 	fetchStatus,
 	openedViewsLabel,
@@ -22,6 +23,7 @@ const id = page.params.id ?? ''
 let token: Uint8Array | null = null
 let status = $state<Status | null>(null)
 let loading = $state(true)
+let attempted = false
 let gone = $state(false)
 let error = $state('')
 let burning = $state(false)
@@ -47,16 +49,23 @@ $effect(() => {
 	setTitle(gone ? t('goneTitle') : t('manageHeading'))
 })
 
-async function load() {
-	if (!token) return
-	loading = true
+/** load fetches the status; false keeps the retry key in its failure state
+ * and the inline error explains why. A retry after the first attempt keeps the
+ * card mounted so the key can show its own progress. */
+async function load(): Promise<boolean> {
+	if (!token) return false
+	if (!attempted) loading = true
 	error = ''
 	try {
 		status = await fetchStatus(id, token)
+		return true
 	} catch (err) {
 		if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+		else if (err instanceof Backend) error = t('backendDown')
 		else gone = true
+		return false
 	} finally {
+		attempted = true
 		loading = false
 	}
 }
@@ -64,8 +73,7 @@ async function load() {
 /** refresh re-loads the status: false marks the failure so the button can
  * offer the reason; the inline error keeps the detail. */
 async function refresh(): Promise<boolean> {
-	await load()
-	return !gone && error === ''
+	return load()
 }
 
 /** doBurn deletes the secret; it runs only after the ConfirmSheet hold
@@ -172,6 +180,22 @@ let canBurn = $derived(
 					{#snippet icon()}<Icon name="trash" />{/snippet}
 				</ConfirmSheet>
 			{/if}
+		</div>
+	</section>
+{:else}
+	<section class="card flow appear" aria-labelledby="manage-retry-title">
+		<div class="head">
+			<h1 id="manage-retry-title">{t('manageHeading')}</h1>
+		</div>
+		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
+		<div class="actions">
+			<ActionKey
+				label={t('tryAgain')}
+				savingLabel={t('checking')}
+				failedLabel={t('refreshFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={refresh}
+			/>
 		</div>
 	</section>
 {/if}
