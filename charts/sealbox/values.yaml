@@ -188,7 +188,7 @@ brand:
   # -- Instance name shown in the UI (1 to 40 characters). Empty keeps
   # "sealbox".
   name: ""
-  # -- Default UI language: en or es.
+  # -- Default UI language: en, es, fr, de or pt.
   defaultLang: en
   # -- Show the theme picker in the header: a person picks one seed colour and
   # the whole palette (surfaces, text, buttons, light and dark) is generated

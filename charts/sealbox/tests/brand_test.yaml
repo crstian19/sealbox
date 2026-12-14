@@ -3,6 +3,21 @@ templates:
   - configmap.yaml
   - deployment.yaml
 tests:
+  - it: accepts every language the server ships
+    set:
+      brand.defaultLang: pt
+    asserts:
+      - equal:
+          path: data.SEALBOX_DEFAULT_LANG
+          value: pt
+        template: configmap.yaml
+
+  - it: rejects a language the server does not ship
+    set:
+      brand.defaultLang: it
+    asserts:
+      - failedTemplate: {}
+
   - it: leaves the default branding alone
     asserts:
       - equal:
