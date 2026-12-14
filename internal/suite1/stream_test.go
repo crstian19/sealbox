@@ -646,12 +646,180 @@ func TestFileDecryptorCorruptSecondChunk(t *testing.T) {
 	}
 }
 
+// fuzzChunkSizes are the chunk sizes the file-decryptor target picks from.
+// The chunk size is a package hook, so a small one puts the multi-chunk rules
+// of §3.6 in reach of every exec — the chunk arithmetic, the short last chunk,
+// padding that crosses a chunk boundary — while keeping one exec cheap. It is
+// the same code at every size, and TestFileDecryptorCorruptSecondChunk pins
+// the production 1 MiB layout.
+var fuzzChunkSizes = [...]int64{64, 96, 128, 192, 256}
+
+// fuzzMutationNames names the mutation of each kind, for failure messages.
+var fuzzMutationNames = [...]string{"none", "bit flip", "cut", "reorder", "extend", "overwrite"}
+
+// fuzzPick returns data[i%len(data)], or 0 for an empty input: every field the
+// target reads has a default, so a short corpus entry cannot panic it.
+func fuzzPick(data []byte, i int) byte {
+	if len(data) == 0 {
+		return 0
+	}
+	return data[i%len(data)]
+}
+
+// fuzzFileLen derives the declared plaintext length from the input. It starts
+// at the marker offset the input picks and walks forward until the padded
+// length spans at least two chunks and does not end on a chunk boundary, so
+// nearly every exec carries several full chunks plus a short last one (§3.6).
+// When the walk stops at once, because the 256-byte Padmé floor already leaves
+// a short last chunk, the 0x80 marker sits inside the stream and the zeros
+// after it cross chunk boundaries, which is the other half of §3.4.
+func fuzzFileLen(seed byte, size int64) int64 {
+	fileLen := int64(seed) % size
+	for range 8 {
+		padded, err := PaddedLen(int(fileLen))
+		if err != nil {
+			return fileLen
+		}
+		chunks, err := chunkCount(fileLen, size)
+		if err != nil {
+			return fileLen
+		}
+		if chunks >= 2 && int64(padded)%size != 0 {
+			return fileLen
+		}
+		if chunks < 2 {
+			fileLen += size
+			continue
+		}
+		// The padded length is a whole number of chunks: jump to the end of the
+		// bucket, which is the next one, so the walk leaves the boundary instead
+		// of landing on the next multiple.
+		fileLen = int64(padded)
+	}
+	return fileLen
+}
+
+// fuzzPlaintext is the plaintext the target declares and encrypts. It depends
+// only on the input, so a failing entry reproduces byte for byte.
+func fuzzPlaintext(fileLen int64, seed byte) []byte {
+	plaintext := make([]byte, fileLen)
+	b := seed
+	for i := range plaintext {
+		plaintext[i] = b
+		b = b*33 + 7
+	}
+	return plaintext
+}
+
+// fuzzMutate applies one structural mutation to a valid blob. The kind and its
+// position come from the input, so the fuzzer walks the flip, cut, reorder,
+// extend and overwrite shapes of §3.6.
+func fuzzMutate(kind byte, data, blob []byte, size int64, chunks int) []byte {
+	out := append([]byte(nil), blob...)
+	switch int(kind) % len(fuzzMutationNames) {
+	case 0:
+		return out
+	case 1: // flip one bit, header and tags included
+		pos := int(fuzzPick(data, 3)) % len(out)
+		out[pos] ^= 1 << (fuzzPick(data, 4) % 8)
+	case 2: // cut, from the empty blob to the whole one
+		out = out[:int(fuzzPick(data, 3))%(len(out)+1)]
+	case 3: // reorder: move one chunk body to another chunk position
+		return fuzzReorder(data, blob, size, chunks)
+	case 4: // extend with trailing bytes
+		for i := 0; i < 1+int(fuzzPick(data, 3))%int(size); i++ {
+			out = append(out, fuzzPick(data, 5+i))
+		}
+	case 5: // overwrite a run with input bytes
+		pos := int(fuzzPick(data, 3)) % len(out)
+		for i := 0; i < int(fuzzPick(data, 4)) && pos+i < len(out); i++ {
+			out[pos+i] = fuzzPick(data, 5+i)
+		}
+	}
+	return out
+}
+
+// fuzzDeclared derives the length the decryptor is told the file has. The
+// declared length comes from the manifest and not from the blob, so a stream
+// can be authentic and still be opened with a length that does not match it
+// (§3.4). The input leaves it alone about a third of the time.
+func fuzzDeclared(data []byte, fileLen int64) int64 {
+	delta := int64(fuzzPick(data, 7))
+	switch int(fuzzPick(data, 6)) % 3 {
+	case 1:
+		return fileLen + delta
+	case 2:
+		return max(fileLen-delta, 0)
+	}
+	return fileLen
+}
+
+// fuzzReorder rebuilds the blob with one chunk body moved to another chunk
+// position. The 16-byte file nonce stays first and the length is unchanged, so
+// the stream still parses as chunks and has to fail on the chunk counter and
+// tag rather than on the length checks.
+func fuzzReorder(data, blob []byte, size int64, chunks int) []byte {
+	if chunks < 2 {
+		return blob
+	}
+	from := int(fuzzPick(data, 3)) % chunks
+	to := int(fuzzPick(data, 4)) % chunks
+	offsets := make([]int, chunks+1)
+	offsets[0] = fileNonceSize
+	for j := 1; j < chunks; j++ {
+		offsets[j] = offsets[j-1] + int(size) + TagSize
+	}
+	offsets[chunks] = len(blob)
+	if offsets[chunks-1] > len(blob) {
+		return blob
+	}
+
+	order := make([]int, 0, chunks)
+	for j := range chunks {
+		if j != from {
+			order = append(order, j)
+		}
+	}
+	at := min(to, len(order))
+	order = append(order[:at], append([]int{from}, order[at:]...)...)
+
+	out := append(make([]byte, 0, len(blob)), blob[:fileNonceSize]...)
+	for _, j := range order {
+		out = append(out, blob[offsets[j]:offsets[j+1]]...)
+	}
+	return out
+}
+
+// FuzzFileDecryptor hammers the STREAM decryptor with blobs it builds from the
+// input: the chunk size, the declared length and one structural mutation all
+// come from the fuzz data, so every exec carries several full chunks plus a
+// short last one (§3.6). Decryption must return the exact plaintext or fail —
+// never a wrong plaintext, never a byte of a chunk that did not authenticate,
+// never a panic — and a wrong key must never release a byte.
 func FuzzFileDecryptor(f *testing.F) {
 	root, srv, secretID, fileID := testKeys()
-	fileLen := int64(100)
-	plaintext := bytes.Repeat([]byte("f"), int(fileLen))
-	validBlob := encryptBlob(f, root, srv, secretID, fileID, plaintext, fileLen)
-	f.Add(validBlob)
+	wrongRoot := bytes.Repeat([]byte{0xff}, KeySize)
+	wrongSrv := bytes.Repeat([]byte{0xee}, KeySize)
+	wrongSecretID := bytes.Repeat([]byte{0xdd}, IDSize)
+	wrongFileID := bytes.Repeat([]byte{0xcc}, IDSize)
+
+	// Seeds: an empty input (every field at its default, which already builds a
+	// multi-chunk blob), one per mutation kind, and two where the declared
+	// length disagrees with the blob.
+	f.Add([]byte{})
+	f.Add([]byte{0, 40, 0, 1})
+	f.Add([]byte{1, 90, 0, 7})
+	f.Add([]byte{2, 11, 0, 3})
+	f.Add([]byte{4, 250, 0, 5})
+	f.Add([]byte{0, 40, 1, 12})
+	f.Add([]byte{0, 40, 2, 30})
+	f.Add([]byte{1, 90, 2, 100})
+	f.Add([]byte{2, 11, 3, 4, 9})
+	f.Add([]byte{3, 150, 3, 1, 0})
+	f.Add([]byte{0, 40, 4, 6, 2, 200})
+	f.Add([]byte{4, 250, 5, 12, 33, 1, 2, 3})
+	f.Add([]byte{0, 40, 0, 1, 0, 0, 1, 5})
+	f.Add([]byte{0, 40, 0, 1, 0, 0, 2, 3})
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		defer func() {
@@ -660,31 +828,93 @@ func FuzzFileDecryptor(f *testing.F) {
 			}
 		}()
 
-		// Use non-zero keys to guarantee auth failure on a valid blob.
-		wrongRoot := make([]byte, KeySize)
-		for i := range wrongRoot {
-			wrongRoot[i] = 0xff
+		size := fuzzChunkSizes[int(fuzzPick(data, 0))%len(fuzzChunkSizes)]
+		restore := setChunkSize(size)
+		defer restore()
+
+		fileLen := fuzzFileLen(fuzzPick(data, 1), size)
+		chunks, err := chunkCount(fileLen, size)
+		if err != nil {
+			t.Fatalf("chunkCount(%d, %d): %v", fileLen, size, err)
 		}
-		wrongSrv := make([]byte, KeySize)
-		for i := range wrongSrv {
-			wrongSrv[i] = 0xee
+		plaintext := fuzzPlaintext(fileLen, fuzzPick(data, 1))
+
+		// A deterministic file nonce keeps a failing entry reproducible.
+		nonce := make([]byte, fileNonceSize)
+		for i := range nonce {
+			nonce[i] = fuzzPick(data, i+3) ^ byte(i)
 		}
-		wrongSecretID := make([]byte, IDSize)
-		for i := range wrongSecretID {
-			wrongSecretID[i] = 0xdd
+		var buf bytes.Buffer
+		enc := encryptWithNonce(t, root, srv, secretID, fileID, nonce, &buf, fileLen)
+		if _, err := enc.Write(plaintext); err != nil {
+			t.Fatalf("Write: %v", err)
 		}
-		wrongFileID := make([]byte, IDSize)
-		for i := range wrongFileID {
-			wrongFileID[i] = 0xcc
+		if err := enc.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
 		}
 
-		dec, err := NewFileDecryptor(wrongRoot, wrongSrv, wrongSecretID, wrongFileID, 100, bytes.NewReader(data))
+		kind := int(fuzzPick(data, 2)) % len(fuzzMutationNames)
+		mutated := fuzzMutate(fuzzPick(data, 2), data, buf.Bytes(), size, int(chunks))
+
+		// The declared length is the manifest's claim, so it is checked on the
+		// blob the encryptor produced: a length that does not match the padding
+		// must be rejected, and a length that does must return exactly that many
+		// authentic bytes (§3.4, §3.6).
+		declared := fuzzDeclared(data, fileLen)
+		if declared != fileLen {
+			paddedStream, err := Pad(plaintext)
+			if err != nil {
+				t.Fatalf("Pad: %v", err)
+			}
+			dec, err := NewFileDecryptor(root, srv, secretID, fileID, declared, bytes.NewReader(buf.Bytes()))
+			if err != nil {
+				t.Fatalf("NewFileDecryptor with declared length %d: %v", declared, err)
+			}
+			got, err := io.ReadAll(dec)
+			if err == nil {
+				if int64(len(got)) != declared || !bytes.HasPrefix(plaintext, got) {
+					t.Fatalf("declared length %d for a %d-byte file was accepted with %d bytes",
+						declared, fileLen, len(got))
+				}
+			} else if !bytes.HasPrefix(paddedStream, got) {
+				t.Fatalf("declared length %d: released %d bytes outside the padded stream", declared, len(got))
+			}
+		}
+
+		// Wrong key material must fail authentication on the first chunk and
+		// release nothing, whatever the mutation did (§3.6).
+		wrong, err := NewFileDecryptor(wrongRoot, wrongSrv, wrongSecretID, wrongFileID, fileLen, bytes.NewReader(mutated))
+		if err != nil {
+			t.Fatalf("NewFileDecryptor with wrong keys: %v", err)
+		}
+		leaked, readErr := io.ReadAll(wrong)
+		if readErr == nil || len(leaked) != 0 {
+			t.Fatalf("decryption with the wrong key returned %d bytes and %v", len(leaked), readErr)
+		}
+
+		dec, err := NewFileDecryptor(root, srv, secretID, fileID, fileLen, bytes.NewReader(mutated))
 		if err != nil {
 			t.Fatalf("NewFileDecryptor: %v", err)
 		}
-		_, err = io.ReadAll(dec)
+		got, err := io.ReadAll(dec)
 		if err == nil {
-			t.Fatalf("FuzzFileDecryptor succeeded with wrong key on arbitrary data")
+			if !bytes.Equal(got, plaintext) {
+				t.Fatalf("%s: decryption succeeded with %d bytes, want the %d plaintext bytes",
+					fuzzMutationNames[kind], len(got), len(plaintext))
+			}
+			return
+		}
+		// An unmutated blob is the target's own ciphertext: rejecting it would
+		// mean the multi-chunk path never works, which no mutated blob can show.
+		if kind == 0 {
+			t.Fatalf("the unmutated %d-chunk blob was rejected: %v", chunks, err)
+		}
+		// A rejection is always allowed, but the bytes handed out before it must
+		// be authentic: §3.6 releases a chunk only once it verifies, so a failed
+		// stream can only ever have released a prefix of the plaintext.
+		if !bytes.HasPrefix(plaintext, got) {
+			t.Fatalf("%s: decryption failed after releasing %d bytes that are not a prefix of the plaintext",
+				fuzzMutationNames[kind], len(got))
 		}
 	})
 }

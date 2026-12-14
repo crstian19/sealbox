@@ -823,24 +823,69 @@ func TestParseID(t *testing.T) {
 	}
 }
 
-// FuzzAuthorization hammers parseToken with arbitrary input.
+// FuzzAuthorization hammers parseToken with arbitrary input and asserts the
+// rule the parser documents: "Sealbox", compared case-insensitively, then one
+// space, then base64url of exactly TokenSize bytes with spaces allowed around
+// it; anything else is the uniform ErrNotFound. The seeds pin the accept path
+// for a mixed-case scheme and the reject paths for whitespace, line breaks and
+// NUL bytes.
 func FuzzAuthorization(f *testing.F) {
-	f.Add("Sealbox " + encode(make([]byte, 32)))
+	valid := encode(make([]byte, 32))
+
+	// Accept path: the scheme is case-insensitive and spaces around the token
+	// are trimmed.
+	f.Add("Sealbox " + valid)
+	f.Add("SEALBOX " + valid)
+	f.Add("sealbox " + valid)
+	f.Add("SeAlBoX " + valid)
+	f.Add("Sealbox  " + valid)
+	f.Add("Sealbox " + valid + " ")
+
+	// Reject path: another scheme, no separator, wrong token length, junk, and
+	// whitespace or control bytes touching the token.
 	f.Add("Sealbox " + encode(make([]byte, 16)))
-	f.Add("Sealbox <bad>!")
 	f.Add("Bearer token")
+	f.Add("Sealbox <bad>!")
+	f.Add("Sealbox" + valid)
+	f.Add(" Sealbox " + valid)
+	f.Add("Sealbox\t" + valid)
+	f.Add("Sealbox " + valid[:16] + " " + valid[16:])
+	f.Add("Sealbox " + valid[:16] + "\n" + valid[16:])
+	f.Add("Sealbox\n" + valid)
+	f.Add("Sealbox " + valid + "\n")
+	f.Add("Sealbox " + valid + "\r\n")
+	f.Add("Sealbox " + valid + "\x00")
+	f.Add("\x00Sealbox " + valid)
 	f.Add("")
 
 	f.Fuzz(func(t *testing.T, input string) {
 		tok, err := parseToken(input)
-		if err == nil {
-			if len(tok) != 32 {
-				t.Fatalf("valid input returned len=%d, want 32", len(tok))
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("invalid input returned %v, want ErrNotFound", err)
 			}
 			return
 		}
-		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("invalid input returned %v, want ErrNotFound", err)
+		// Accept path: one 32-byte token, taken from the input, behind the
+		// scheme and exactly one space, with nothing but spaces either side of
+		// the encoded token.
+		if len(tok) != store.TokenSize {
+			t.Fatalf("valid input returned len=%d, want %d", len(tok), store.TokenSize)
+		}
+		if len(input) < len(authHeader) || !strings.EqualFold(input[:len(authHeader)], authHeader) {
+			t.Fatalf("accepted %q without the scheme", input)
+		}
+		encoded := b64uEnc(tok)
+		if len(input) <= len(authHeader) || input[len(authHeader)] != ' ' {
+			t.Fatalf("accepted %q with no space after the scheme", input)
+		}
+		if strings.TrimSpace(input[len(authHeader)+1:]) != encoded {
+			t.Fatalf("accepted %q but the token part is not %q", input, encoded)
+		}
+		// The accepted value must be equivalent to the canonical form the
+		// client sends, so the scheme's case is the only freedom there.
+		if again, err := parseToken(authHeader + " " + encoded); err != nil || !bytes.Equal(again, tok) {
+			t.Fatalf("canonical form of an accepted token is rejected: %v", err)
 		}
 	})
 }
