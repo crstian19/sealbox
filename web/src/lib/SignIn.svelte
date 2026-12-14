@@ -4,14 +4,15 @@ import { ActionButton } from '@crstian/aurora-ui'
 import { signIn } from '#lib/auth.svelte.ts'
 import { t } from '#lib/i18n.svelte.ts'
 
-let { authMode }: { authMode: string } = $props()
+let { authMode, returnTo = '/' }: { authMode: string; returnTo?: string } =
+	$props()
 
 let label = $derived(
 	authMode === 'github' ? t('signInGitHub') : t('signInButton'),
 )
 
 function onClick(): void {
-	signIn('/')
+	signIn(returnTo)
 }
 </script>
 

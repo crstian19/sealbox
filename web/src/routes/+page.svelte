@@ -12,7 +12,7 @@ import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { deleteFailure, failure } from '#lib/errors.ts'
-import { checkLimits, type PickedFile, readFileBytes } from '#lib/files.ts'
+import { checkLimits, type PickedFile } from '#lib/files.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
@@ -46,8 +46,6 @@ const expiryOptions = $derived(expiries.map(duration))
 const viewOptions = $derived(
 	viewChoices.map((n) => (n === 1 ? t('once') : t('times', { n }))),
 )
-// Values the handlers read: seconds for the expiry Select (its choice is
-// the index inside expiries) and the view count for the segmented row.
 
 let text = $state('')
 // The two choice controls keep only the index of their choice; the values
@@ -77,8 +75,13 @@ let remembered = $state(false)
 let files = $state<PickedFile[]>([])
 let fileError = $state('')
 let limits = $state<Limits | null>(null)
+// True when the last /api/limits call failed: the form says so and offers
+// the retry instead of a Create key that could never submit.
+let limitsFailed = $state(false)
 let uploadProgress = $state<{ done: number; total: number } | null>(null)
 let cancelController = $state<AbortController | null>(null)
+// True when the visitor cancelled a running upload: a hint, not a failure.
+let cancelled = $state(false)
 // True when a create attempt got a 401: the session expired while the user
 // was drafting. The draft stays in memory; the card offers Sign in.
 let sessionExpired = $state(false)
@@ -91,13 +94,21 @@ let tooLong = $derived(bytes > maxText)
 // Show what is left only near the limit, so the field stays quiet otherwise.
 let nearLimit = $derived(bytes > maxText * 0.8)
 
-onMount(async () => {
+onMount(() => {
+	void loadLimits()
+})
+
+/** loadLimits fetches the §9 limits; a failure sets limitsFailed so the
+ * form can offer the retry (the Attach control stays hidden until they load). */
+async function loadLimits() {
+	limitsFailed = false
 	try {
 		limits = await fetchLimits()
 	} catch {
-		// Limits unavailable: the Attach component shows nothing until they load.
+		limits = null
+		limitsFailed = true
 	}
-})
+}
 
 /** setRemembered keeps (or drops) this secret's manage link in this browser.
  * The share link and the key never reach storage. */
@@ -126,7 +137,8 @@ let mailto = $derived(
 // Text stays optional when at least one file is attached.
 let fileViolation = $derived(limits ? checkLimits(files, limits) : null)
 let canSubmit = $derived(
-	(text.trim().length > 0 || files.length > 0) &&
+	limits !== null &&
+		(text.trim().length > 0 || files.length > 0) &&
 		!tooLong &&
 		!busy &&
 		fileViolation === null &&
@@ -146,23 +158,22 @@ async function submit(): Promise<boolean> {
 	busy = true
 	error = ''
 	fileError = ''
+	cancelled = false
 	cancelController = new AbortController()
 	uploadProgress = files.length > 0 ? { done: 0, total: files.length } : null
 	sessionExpired = false
 	try {
-		// Read every file into memory first: the encryptor needs the exact
-		// bytes to declare the padded size (spec §3.6).
-		const inputs: FileInput[] = []
-		for (const f of files) {
-			inputs.push({
-				fileId: f.fileId,
-				name: f.file.name,
-				type: f.file.type,
-				size: f.file.size,
-				paddedSize: f.paddedSize,
-				data: await readFileBytes(f.file),
-			})
-		}
+		// The file bytes stay on disk until each upload: createSecret reads,
+		// encrypts and uploads one file at a time, so only one plaintext and
+		// one encrypted blob are in memory together (spec §3.6).
+		const inputs: FileInput[] = files.map((f) => ({
+			fileId: f.fileId,
+			name: f.file.name,
+			type: f.file.type,
+			size: f.file.size,
+			paddedSize: f.paddedSize,
+			file: f.file,
+		}))
 		created = await createSecret(
 			text,
 			views,
@@ -180,6 +191,11 @@ async function submit(): Promise<boolean> {
 		password = ''
 		files = []
 	} catch (err) {
+		// The visitor pressed Cancel: a hint, not "could not create".
+		if (err instanceof DOMException && err.name === 'AbortError') {
+			cancelled = true
+			return false
+		}
 		// Session expired mid-draft: the card keeps the text and offers Sign in.
 		const f = failure(err, 'createFailed')
 		sessionExpired = f.sessionExpired
@@ -222,6 +238,7 @@ function reset() {
 	created = null
 	deleted = false
 	error = ''
+	cancelled = false
 	remembered = false
 	usePassword = false
 	files = []
@@ -311,7 +328,7 @@ const fmtWhen = (d: Date) =>
 		</div>
 	</section>
 {:else if authMode && !sessionExpired && !meState?.authenticated}
-	<SignIn authMode={authMode} />
+	<SignIn authMode={authMode} returnTo="/" />
 {:else}
 	<form class="card flow appear" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
 		<div class="head">
@@ -404,10 +421,17 @@ const fmtWhen = (d: Date) =>
 		{#if error}
 			<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>
 		{/if}
+		{#if cancelled}
+			<p class="hint" role="status">{t('createCancelled')}</p>
+		{/if}
 
 		{#if uploadProgress}
 			<div class="upload-progress" role="status" aria-live="polite">
-				<progress value={uploadProgress.done} max={uploadProgress.total}></progress>
+				<progress
+					value={uploadProgress.done}
+					max={uploadProgress.total}
+					aria-label={t('uploadProgress')}
+			></progress>
 				<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
 				<ActionKey label={t('cancel')} onrun={cancelUpload} />
 			</div>
@@ -416,6 +440,11 @@ const fmtWhen = (d: Date) =>
 			<a class="cta" href="/auth/login?return_to=/">
 				<Icon name="shield" />{t('signInButton')}
 			</a>
+		{:else if limitsFailed}
+			<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{t('limitsFailed')}</p>
+			<div class="key-wrap">
+				<ActionKey label={t('tryAgain')} onrun={loadLimits} />
+			</div>
 		{:else}
 			<div class="key-wrap" data-testid="create-submit">
 				<ActionKey

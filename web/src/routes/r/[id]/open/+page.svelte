@@ -20,6 +20,7 @@ import {
 	readResponse,
 } from '#lib/requests.ts'
 import {
+	Backend,
 	NotFound,
 	RateLimited,
 	reloadOnFragmentChange,
@@ -30,7 +31,7 @@ import { page } from '$app/state'
 type Phase =
 	| 'checking'
 	| 'ready'
-	| 'ratelimited'
+	| 'retry'
 	| 'revealing'
 	| 'revealed'
 	| 'gone'
@@ -108,7 +109,14 @@ async function attemptReveal() {
 		} catch (err) {
 			if (err instanceof RateLimited) {
 				error = t('tooMany', { s: err.retryAfter })
-				phase = 'ratelimited'
+				phase = 'retry'
+				return
+			}
+			// A temporary backend fault is not a verdict:
+			// offer the retry instead of the broken card.
+			if (err instanceof Backend) {
+				error = t('backendDown')
+				phase = 'retry'
 				return
 			}
 			// Unknown id, not answered yet, already opened or expired all
@@ -134,7 +142,12 @@ async function attemptReveal() {
 		} catch (err) {
 			if (err instanceof RateLimited) {
 				error = t('tooMany', { s: err.retryAfter })
-				phase = 'ratelimited'
+				phase = 'retry'
+				return
+			}
+			if (err instanceof Backend) {
+				error = t('backendDown')
+				phase = 'retry'
 				return
 			}
 			if (err instanceof NotFound) {
@@ -231,7 +244,7 @@ function onCopyAnswer() {
 			/>
 		</div>
 	</form>
-{:else if phase === 'ratelimited'}
+{:else if phase === 'retry'}
 	<section class="card flow appear" aria-labelledby="open-rl-title">
 		<div>
 			<h1 id="open-rl-title">{t('openTitle')}</h1>

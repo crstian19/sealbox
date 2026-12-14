@@ -115,8 +115,8 @@ test('request-a-secret: /request is gated, answering is not', async ({
 	await expect(page.getByLabel('Secret', { exact: true })).not.toBeVisible()
 
 	await page.getByRole('button', { name: 'Sign in' }).click()
-	await expect(page).toHaveURL(/\/$/)
-	await page.goto('/request')
+	// Signing in from /request returns to /request, the page it came from.
+	await expect(page).toHaveURL(/\/request$/)
 	await page.getByRole('button', { name: 'Create request' }).click()
 	await page.getByRole('button', { name: 'Create the links' }).click()
 	await expect(

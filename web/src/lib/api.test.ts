@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
 	api,
+	Backend,
 	CreateRestricted,
 	NotFound,
 	RateLimited,
@@ -52,6 +53,23 @@ describe('api error mapping', () => {
 				throw e
 			}),
 		).rejects.toBeInstanceOf(RateLimited)
+	})
+
+	it('maps 5xx to Backend, a retryable fault and never a verdict', async () => {
+		// The uniform 503 is a temporary backend fault: the pages
+		// must offer a retry, not the terminal gone state.
+		stubFetch(503)
+		await expect(api('GET', '/secrets/x/meta')).rejects.toBeInstanceOf(Backend)
+
+		stubFetch(500)
+		await expect(api('POST', '/secrets/x/read', {})).rejects.toBeInstanceOf(
+			Backend,
+		)
+
+		stubFetch(502)
+		const err = await api('GET', '/limits').catch((e: unknown) => e)
+		expect(err).toBeInstanceOf(Backend)
+		expect(err).not.toBeInstanceOf(NotFound)
 	})
 
 	it('still returns the body of a successful call', async () => {

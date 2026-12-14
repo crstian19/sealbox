@@ -20,6 +20,8 @@ import {
 	tokenHash,
 	unmarshal,
 } from './crypto'
+import { readFileBytes } from './files'
+import { t } from './i18n.svelte'
 
 const enc = new TextEncoder()
 
@@ -38,6 +40,13 @@ export class RateLimited extends Error {
 		super('rate limited')
 	}
 }
+
+/**
+ * The backend could not answer (any 5xx, including the uniform 503 that a
+ * store or limiter fault produces): a temporary failure the caller
+ * must show as retryable, never as a verdict on the secret or the request.
+ */
+export class Backend extends Error {}
 
 /** The §9 limits the pages read; GET /api/limits carries more, unread here. */
 export interface Limits {
@@ -82,6 +91,7 @@ export async function api<T>(
 	if (res.status === 404) throw new NotFound()
 	if (res.status === 429)
 		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))
+	if (res.status >= 500) throw new Backend()
 	if (!res.ok) throw new Error(`api ${method} ${res.status}`)
 	if (res.status === 204) return undefined as T
 	return (await res.json()) as T
@@ -158,6 +168,9 @@ export async function createSecret(
 
 	// Upload every file blob first (spec §3.1 step 4), then complete (step 5).
 	// The record becomes ready only when the envelope and every blob are in.
+	// One file at a time: uploadFile reads its plaintext, encrypts it and
+	// releases both before the next file starts, so the peak is one plaintext
+	// plus one encrypted blob, not the whole set twice over.
 	let done = 0
 	for (const f of files) {
 		opts.signal?.throwIfAborted()
@@ -204,8 +217,12 @@ export interface FileInput {
 	type: string
 	size: number
 	paddedSize: number
-	/** The plaintext bytes, read from the File. */
-	data: Uint8Array
+	/**
+	 * The plaintext File. createSecret reads, encrypts and uploads the files
+	 * one at a time, so only one plaintext and one encrypted blob are ever
+	 * in memory together.
+	 */
+	file: File
 }
 
 /**
@@ -227,10 +244,12 @@ async function uploadFile(
 ): Promise<void> {
 	// The server requires an exact Content-Length (§9): a streamed body uses
 	// chunked transfer encoding, which it rejects. Buffer the encrypted blob
-	// so fetch sends a fixed-length body. Files are at most max_file_bytes
-	// (100 MiB default), well within the in-memory budget.
+	// so fetch sends a fixed-length body. One file is in flight at a time, so
+	// the peak stays one plaintext plus one encrypted blob even at the §9
+	// per-file maximum.
+	const data = await readFileBytes(f.file)
 	const blob = new Blob([
-		(await encryptFile(root, srv, id, decode(f.fileId), f.data)) as BlobPart,
+		(await encryptFile(root, srv, id, decode(f.fileId), data)) as BlobPart,
 	])
 	const res = await fetch(`/api/secrets/${encode(id)}/files/${f.fileId}`, {
 		method: 'PUT',
@@ -386,6 +405,24 @@ function date(s: string | undefined): Date | null {
 	if (!s) return null
 	const d = new Date(s)
 	return Number.isNaN(d.getTime()) || d.getFullYear() < 2000 ? null : d
+}
+
+/**
+ * openedViewsLabel returns the shared "Opened · N views left" label for a
+ * status that was opened but still has views, or null when the plain state
+ * label applies. The manage page and the recent list show the same words.
+ */
+export function openedViewsLabel(status: Status): string | null {
+	if (
+		status.state === 'ready' &&
+		status.firstReadAt !== null &&
+		status.viewsLeft > 0
+	) {
+		return status.viewsLeft === 1
+			? t('stateOpenedView')
+			: t('stateOpenedViews', { n: status.viewsLeft })
+	}
+	return null
 }
 
 export async function fetchStatus(

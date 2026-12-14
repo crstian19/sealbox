@@ -8,6 +8,7 @@ import { t } from '#lib/i18n.svelte.ts'
 import {
 	burn,
 	fetchStatus,
+	openedViewsLabel,
 	parseKey,
 	RateLimited,
 	reloadOnFragmentChange,
@@ -79,15 +80,8 @@ async function doBurn() {
  * of 'Not opened yet'. */
 const stateBadge = (): string => {
 	if (!status) return ''
-	if (
-		status.state === 'ready' &&
-		status.firstReadAt !== null &&
-		status.viewsLeft > 0
-	) {
-		return status.viewsLeft === 1
-			? t('stateOpenedView')
-			: t('stateOpenedViews', { n: status.viewsLeft })
-	}
+	const opened = openedViewsLabel(status)
+	if (opened) return opened
 	if (consumed) return t('stateReadGone')
 	const labels: Record<Status['state'], () => string> = {
 		pending: () => t('statePending'),

@@ -5,11 +5,35 @@
  */
 
 import { describe, expect, it } from 'vitest'
-
-import { canReveal, IN_MEMORY_BUDGET, pickSink } from './downloads'
+import { blobSize } from './crypto/stream'
+import {
+	canReveal,
+	IN_MEMORY_BUDGET,
+	pickSink,
+	saveDecrypted,
+} from './downloads'
 
 const BUDGET = IN_MEMORY_BUDGET // 64 MiB
 const MiB = 1024 * 1024
+
+describe('saveDecrypted', () => {
+	it('picks the sink from the padded size, not the plaintext (W8)', async () => {
+		// Just under the budget in plaintext: its padded blob is over it, so
+		// a browser without the File System Access API must refuse before the
+		// decrypt runs instead of building an over-budget Blob.
+		const plain = BUDGET - 1000
+		expect(blobSize(plain)).toBeGreaterThan(BUDGET)
+		let decrypted = false
+		// The fake decrypt stream is never read: the sink refuses first.
+		const fake = async (): Promise<AsyncIterable<Uint8Array>> => {
+			decrypted = true
+			return [new Uint8Array(4)] as unknown as AsyncIterable<Uint8Array>
+		}
+		const ok = await saveDecrypted('big.bin', plain, fake)
+		expect(ok).toBe(false)
+		expect(decrypted).toBe(false)
+	})
+})
 
 describe('pickSink', () => {
 	it('picks a Blob at or below the in-memory budget', () => {

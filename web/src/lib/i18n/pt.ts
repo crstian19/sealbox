@@ -45,6 +45,9 @@ export const pt: Record<keyof typeof en, string> = {
 	tooLong: 'Este segredo é demasiado longo. O limite é de {n} caracteres.',
 	createFailed:
 		'Não foi possível criar o segredo. Tente novamente daqui a pouco.',
+	createCancelled: 'Envio cancelado. Nada foi partilhado.',
+	backendDown:
+		'O serviço não conseguiu responder agora. Tente novamente daqui a pouco.',
 	createRestricted:
 		'Nesta instância, só é possível criar segredos a partir da rede da empresa.',
 	tooMany: 'Demasiados pedidos. Tente novamente em {s} segundos.',
@@ -57,6 +60,7 @@ export const pt: Record<keyof typeof en, string> = {
 	fileTooMany: 'Demasiados ficheiros. O limite é {count}.',
 	totalTooBig: 'O tamanho total ultrapassa o limite. Remova alguns ficheiros.',
 	fileDone: '{name}: {done} de {total}',
+	uploadProgress: 'Progresso do envio',
 	uploadingFile: 'A carregar {name}…',
 	filesRevealed: 'Os seus ficheiros',
 	downloadFile: 'Transferir {name}',
@@ -114,6 +118,7 @@ export const pt: Record<keyof typeof en, string> = {
 		'Qualquer pessoa que use este navegador vê estas ligações e pode abrir a respetiva página de gestão: mostra se um segredo foi lido e permite eliminá-lo. Nunca abre o segredo.',
 	recentEmpty: 'Ainda não há ligações guardadas neste dispositivo.',
 	recentManage: 'Gerir',
+	recentManageRow: 'Gerir este segredo, criado em {date}',
 	recentRemove: 'Remover',
 	recentClearAll: 'Esvaziar a lista',
 	recentStatusFailed: 'Estado indisponível',
@@ -197,6 +202,8 @@ export const pt: Record<keyof typeof en, string> = {
 	requestTtlButton: 'Criar as ligações',
 	requestFailed:
 		'Não foi possível criar o pedido. Tente novamente daqui a pouco.',
+	limitsFailed:
+		'Não foi possível carregar os limites. Verifique a ligação e tente novamente.',
 	requestReadyTitle: 'As suas ligações de pedido estão prontas',
 	requestReadyLead:
 		'Duas ligações: a pública para enviar, a privada para guardar.',

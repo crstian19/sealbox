@@ -11,7 +11,12 @@ import {
 	manageTarget,
 	type RecentEntry,
 } from '#lib/recent.ts'
-import { fetchStatus, RateLimited, type Status } from '#lib/sealbox.ts'
+import {
+	fetchStatus,
+	openedViewsLabel,
+	RateLimited,
+	type Status,
+} from '#lib/sealbox.ts'
 
 // The list lives in this browser only: it is read on mount, never rendered on
 // the server, and it holds manage links, which the page says out loud.
@@ -84,15 +89,8 @@ function stateText(entry: RecentEntry): string {
 	if (!status) {
 		return failed[entry.manage_link] ? t('recentStatusFailed') : t('checking')
 	}
-	if (
-		status.state === 'ready' &&
-		status.firstReadAt !== null &&
-		status.viewsLeft > 0
-	) {
-		return status.viewsLeft === 1
-			? t('stateOpenedView')
-			: t('stateOpenedViews', { n: status.viewsLeft })
-	}
+	const opened = openedViewsLabel(status)
+	if (opened) return opened
 	const labels: Record<Status['state'], () => string> = {
 		pending: () => t('statePending'),
 		ready: () => t('stateReady'),
@@ -140,7 +138,11 @@ const fmt = (iso: string) =>
 						</p>
 					</div>
 					<div class="actions">
-						<a class="cta" href={entry.manage_link}>{t('recentManage')}</a>
+						<a
+						class="cta"
+						href={entry.manage_link}
+						aria-label={t('recentManageRow', { date: fmt(entry.created_at) })}
+					>{t('recentManage')}</a>
 						<ActionKey
 							label={t('recentRemove')}
 							onrun={() => remove(entry.manage_link)}

@@ -37,6 +37,10 @@ function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 
 let input: HTMLInputElement | undefined = $state()
 let dragOver = $state(false)
+// A picked file over the per-file limit is refused here, before the planner
+// runs: blobSize cannot hold sizes above the crypto ceiling, and a throw in
+// this handler would drop the file with no message.
+let sizeError = $state('')
 
 function onPick(e: Event) {
 	const input = e.currentTarget as HTMLInputElement
@@ -49,8 +53,14 @@ function onPick(e: Event) {
 
 function addFiles(picked: File[]) {
 	if (picked.length === 0) return
-	const planned = planFiles(picked)
-	files = [...files, ...planned]
+	const oversized = picked.filter((f) => f.size > limits.max_file_bytes)
+	const ok = picked.filter((f) => f.size <= limits.max_file_bytes)
+	sizeError =
+		oversized.length > 0
+			? t('fileTooBig', { size: formatBytes(limits.max_file_bytes) })
+			: ''
+	if (ok.length === 0) return
+	files = [...files, ...planFiles(ok)]
 }
 
 function onDrop(e: DragEvent) {
@@ -119,6 +129,9 @@ function remove(index: number) {
 
 	{#if violation}
 		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
+	{/if}
+	{#if sizeError}
+		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{sizeError}</p>
 	{/if}
 </div>
 

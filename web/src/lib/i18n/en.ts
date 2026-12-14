@@ -39,6 +39,8 @@ export const en = {
 	creating: 'Encrypting…',
 	tooLong: 'This secret is too long. The limit is {n} characters.',
 	createFailed: 'The secret could not be created. Try again in a moment.',
+	createCancelled: 'Upload cancelled. Nothing was shared.',
+	backendDown: 'The service could not answer right now. Try again in a moment.',
 	createRestricted:
 		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',
@@ -52,6 +54,7 @@ export const en = {
 	totalTooBig: 'The total size is over the limit. Remove some files.',
 	fileDone: '{name}: {done} of {total}',
 	uploadingFile: 'Uploading {name}…',
+	uploadProgress: 'Upload progress',
 	filesRevealed: 'Your files',
 	downloadFile: 'Download {name}',
 	downloading: 'Downloading…',
@@ -107,6 +110,7 @@ export const en = {
 		'Anyone who uses this browser can see these links and open their manage page: it shows whether a secret was read and can delete it. It never opens the secret.',
 	recentEmpty: 'No links saved on this device yet.',
 	recentManage: 'Manage',
+	recentManageRow: 'Manage this secret, created {date}',
 	recentRemove: 'Remove',
 	recentClearAll: 'Clear the list',
 	recentStatusFailed: 'Status unavailable',
@@ -189,6 +193,8 @@ export const en = {
 	requestTtlLead: 'After this time nobody can answer anymore.',
 	requestTtlButton: 'Create the links',
 	requestFailed: 'The request could not be created. Try again in a moment.',
+	limitsFailed:
+		'The limits could not be loaded. Check the connection and try again.',
 	requestReadyTitle: 'Your request links are ready',
 	requestReadyLead:
 		'Two links: the public one to send, the private one to keep.',
