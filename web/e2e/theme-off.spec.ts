@@ -39,6 +39,8 @@ test('a configured logo and favicon replace the sealbox ones', async ({
 	await expect(brand.locator('img')).toHaveAttribute('src', '/brand/logo')
 	await expect(brand.locator('img[src^="/logo/"]')).toHaveCount(0)
 	await expect(brand.locator('img')).toHaveJSProperty('complete', true)
+	// The inline sealbox mark is not rendered next to the company logo.
+	await expect(brand.locator('svg[data-logo]')).toHaveCount(0)
 
 	// The tab icon is theirs too: the shell links /brand/favicon and the
 	// default set is not also linked.

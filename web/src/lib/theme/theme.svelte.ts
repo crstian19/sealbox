@@ -5,8 +5,16 @@
 
 import { applyTokens } from './apply'
 import { parseCssHex } from './css-color'
-import { DEFAULT_SEED } from './presets'
-import { generateTheme } from './scheme'
+import {
+	type BrandPreset,
+	brandPresetForSeed,
+	brandPresetSeed,
+	DEFAULT_BRAND_PRESET,
+	DEFAULT_SEED,
+	defaultSeedFor,
+	parseBrandPreset,
+} from './presets'
+import { generateTheme, type ThemeScheme } from './scheme'
 
 /** ThemeMode is what the person asked for; "system" follows the OS. */
 export type ThemeMode = 'light' | 'dark' | 'system'
@@ -29,7 +37,7 @@ export const theme = $state<ThemeChoice>({ seed: null, mode: 'system' })
 /**
  * painted is the polarity of the palette on the page right now. The tokens
  * live in the CSSOM, so no media query can say which one won: the brand mark
- * reads this object to pick the light or the dark artwork.
+ * reads this object to pick the neutral body colour of the mark.
  */
 export const painted = $state<{ dark: boolean }>({ dark: false })
 
@@ -39,7 +47,16 @@ const BRAND_LINK = 'link[href="/brand.css"]'
 /** brand holds the instance colour, read once before the first apply. It is
  * reactive so the picker shows the brand colour once it is known. */
 const brand = $state<{ seed: string | null }>({ seed: null })
+
+/** instance holds the server defaults the app falls back to when nobody has
+ * chosen a colour yet, or when the operator locked the picker off. */
+const instance = $state<{
+	preset: BrandPreset
+	hasBrandCSS: boolean
+	themePicker: boolean
+}>({ preset: DEFAULT_BRAND_PRESET, hasBrandCSS: false, themePicker: true })
 let started = false
+let hasStoredChoice = false
 
 /** parseThemeChoice reads a stored value, ignoring anything malformed. */
 export function parseThemeChoice(raw: string | null): ThemeChoice {
@@ -73,9 +90,13 @@ export function serializeThemeChoice(choice: ThemeChoice): string {
 export function initTheme(): void {
 	if (started || typeof window === 'undefined') return
 	started = true
-	const choice = parseThemeChoice(stored())
-	theme.seed = choice.seed
+	const raw = stored()
+	hasStoredChoice = raw !== null
+	const choice = parseThemeChoice(raw)
 	theme.mode = choice.mode
+	// No stored choice: the instance preset (or brand stylesheet if one is
+	// configured) is the default. A stored null seed is the brand swatch.
+	theme.seed = hasStoredChoice ? choice.seed : defaultSeed()
 	// Settle the polarity before the first paint: the palette itself waits for
 	// the brand stylesheet, but the mark does not have to.
 	painted.dark = resolvesDark(choice.mode)
@@ -83,11 +104,35 @@ export function initTheme(): void {
 	void firstPaint()
 }
 
+/** applyInstanceBranding applies the server branding defaults once
+ * /branding.json arrives. It never overrides a stored choice unless the
+ * operator locked the picker off. */
+export function applyInstanceBranding(next: {
+	preset?: unknown
+	hasBrandCSS?: boolean
+	themePicker?: boolean
+}): void {
+	instance.preset = parseBrandPreset(next.preset ?? instance.preset)
+	instance.hasBrandCSS = Boolean(next.hasBrandCSS)
+	instance.themePicker = next.themePicker !== false
+	if (!started) return
+	if (!instance.themePicker || !hasStoredChoice) {
+		theme.seed = defaultSeed()
+		apply()
+	}
+}
+
 /** setThemeSeed switches the palette to a seed, or null for the brand one. */
 export function setThemeSeed(seed: string | null): void {
 	theme.seed = seed === null ? null : parseCssHex(seed)
+	hasStoredChoice = true
 	persist()
 	apply()
+}
+
+/** setThemePreset switches to one of the approved sealbox brand presets. */
+export function setThemePreset(preset: BrandPreset): void {
+	setThemeSeed(brandPresetSeed(preset))
 }
 
 /** setThemeMode switches between light, dark and the OS preference. */
@@ -103,6 +148,14 @@ export function activeSeed(): string {
 	return theme.seed ?? brand.seed ?? DEFAULT_SEED
 }
 
+/** schemeForSeed picks the Material scheme: the brand presets and the
+ * instance brand keep their own colour (fidelity); a picked mood and the
+ * generic swatches go through the tonal scheme. */
+export function schemeForSeed(seed: string | null): ThemeScheme {
+	if (seed === null) return 'fidelity'
+	return brandPresetForSeed(seed) ? 'fidelity' : 'tonal'
+}
+
 /** resolvesDark turns the mode into the palette to paint. */
 export function resolvesDark(mode: ThemeMode): boolean {
 	if (mode === 'dark') return true
@@ -112,26 +165,35 @@ export function resolvesDark(mode: ThemeMode): boolean {
 	return window.matchMedia('(prefers-color-scheme: dark)').matches
 }
 
+/** defaultSeed is what an untouched browser paints: the configured brand
+ * stylesheet when the operator mounted one, else the instance preset. */
+function defaultSeed(): string | null {
+	return defaultSeedFor(instance.preset, instance.hasBrandCSS)
+}
+
 /** firstPaint reads the brand colour and applies the palette once. */
 async function firstPaint(): Promise<void> {
 	brand.seed = (await brandColour()) ?? DEFAULT_SEED
+	if (!hasStoredChoice) theme.seed = defaultSeed()
 	apply()
 }
 
 /**
  * apply repaints the palette for the current choice.
  *
- * A colour the person picked is a mood, so it goes through the tonal scheme.
- * The instance brand is a promise: it keeps the brand's own colour as the
- * primary role (fidelity), so a branded instance still looks like the
- * company after the palette is generated.
+ * The brand presets and the instance brand are promises: they keep their own
+ * colour as the primary role (fidelity), so the chosen kit looks like the kit
+ * after the palette is generated. A colour the person picked is a mood, so it
+ * goes through the tonal scheme.
  */
 function apply(): void {
 	const dark = resolvesDark(theme.mode)
 	painted.dark = dark
 	if (typeof document === 'undefined') return
-	const scheme = theme.seed === null ? 'fidelity' : 'tonal'
-	applyTokens(generateTheme(activeSeed(), dark, scheme), dark)
+	applyTokens(
+		generateTheme(activeSeed(), dark, schemeForSeed(theme.seed)),
+		dark,
+	)
 }
 
 /**

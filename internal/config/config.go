@@ -203,6 +203,10 @@ type Config struct {
 // dictionary in web/src/lib/i18n. SEALBOX_DEFAULT_LANG accepts these codes.
 var brandLangs = []string{"en", "es", "fr", "de", "pt"}
 
+// brandPresets lists the approved sealbox colour presets. SEALBOX_BRAND_PRESET
+// accepts these names; terminal is the default.
+var brandPresets = []string{"terminal", "lacre", "ciruela"}
+
 // BrandConfig holds the instance branding.
 // A company brands its sealbox by configuration only; the sealbox mark in the
 // footer stays visible always.
@@ -231,6 +235,10 @@ type BrandConfig struct {
 	// the web UI ships (en, es, fr, de, pt; default "en"), from
 	// SEALBOX_DEFAULT_LANG.
 	DefaultLang string
+	// BrandPreset is the instance default sealbox colour preset: terminal,
+	// lacre or ciruela (default "terminal"), from SEALBOX_BRAND_PRESET. It
+	// sets the seed before any stored choice and the favicon/app icon kit.
+	BrandPreset string
 	// ThemePicker shows the theme picker in the header (default true), from
 	// SEALBOX_THEME_PICKER. False hides it and fixes the palette to the brand
 	// seed, for an instance that wants its colour and nobody else's.
@@ -343,7 +351,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	// Brand defaults are always present; a set but invalid value fails the
 	// startup, like every other setting.
-	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", ThemePicker: true}
+	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", BrandPreset: "terminal", ThemePicker: true}
 	if err := loadBrand(getenv, &cfg.Brand, cfg.Dev); err != nil {
 		return Config{}, err
 	}
@@ -948,6 +956,13 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 			return fmt.Errorf("SEALBOX_DEFAULT_LANG %q: want one of %s", v, strings.Join(brandLangs, ", "))
 		}
 		b.DefaultLang = v
+	}
+
+	if v := getenv("SEALBOX_BRAND_PRESET"); v != "" {
+		if !slices.Contains(brandPresets, v) {
+			return fmt.Errorf("SEALBOX_BRAND_PRESET %q: want one of %s", v, strings.Join(brandPresets, ", "))
+		}
+		b.BrandPreset = v
 	}
 
 	if err := boolEnv(getenv, "SEALBOX_THEME_PICKER", &b.ThemePicker); err != nil {

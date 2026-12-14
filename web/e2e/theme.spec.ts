@@ -164,6 +164,84 @@ test('generates a palette from a custom colour', async ({ page }) => {
 	await expect.poll(() => token(page, '--color-primary')).toBe(chosen)
 })
 
+test('brand presets and swatches recolour the primary and the flipper', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await applied(page)
+
+	/** markFills returns the flipper and the resolved primary token. */
+	const markFills = () =>
+		page.evaluate(() => {
+			const flipper = document.querySelector(
+				'header a.brand svg [data-part="flipper"]',
+			)
+			const probe = document.createElement('span')
+			probe.style.color = 'var(--color-primary)'
+			document.body.append(probe)
+			const primary = getComputedStyle(probe).color
+			probe.remove()
+			return {
+				flipper: getComputedStyle(flipper as Element).fill,
+				primary,
+			}
+		})
+
+	const expected = [
+		['terminal', '#b4f23a'],
+		['lacre', '#e0412f'],
+		['ciruela', '#ff7a9a'],
+	] as const
+	const panel = page.getByTestId('theme-panel')
+	if (!(await panel.isVisible())) await page.getByTestId('theme-picker').click()
+	await expect(panel).toBeVisible()
+	const fillsSeen = new Set<string>()
+	for (const [id, seed] of expected) {
+		await expect(page.getByTestId(`theme-preset-${id}`)).toBeAttached()
+		await page.getByTestId(`theme-preset-${id}`).click()
+		await expect.poll(() => token(page, '--theme-seed')).toBe(seed)
+		await expect
+			.poll(async () => {
+				const value = await markFills()
+				return value.flipper === value.primary
+			})
+			.toBe(true)
+		await expect(page.getByTestId(`theme-preset-${id}`)).toHaveAttribute(
+			'aria-pressed',
+			'true',
+		)
+		fillsSeen.add((await markFills()).flipper)
+		// The flipper follows the primary, not a hard-coded preset colour.
+		expect((await markFills()).flipper).not.toBe('none')
+	}
+	expect(fillsSeen.size, 'each preset paints a different flipper').toBe(3)
+
+	// A generic swatch changes the flipper too, and survives a reload.
+	await page.getByTestId('theme-preset-blue').click()
+	await expect.poll(() => token(page, '--theme-seed')).toBe('#0b57d0')
+	await expect
+		.poll(async () => {
+			const { flipper, primary } = await markFills()
+			return flipper === primary
+		})
+		.toBe(true)
+	const chosen = await token(page, '--color-primary')
+	const flipper = await page
+		.locator('header a.brand svg [data-part="flipper"]')
+		.evaluate((el) => getComputedStyle(el).fill)
+	expect(flipper).not.toBe('none')
+	await page.reload()
+	await applied(page)
+	await expect.poll(() => token(page, '--color-primary')).toBe(chosen)
+	await expect
+		.poll(() =>
+			page
+				.locator('header a.brand svg [data-part="flipper"]')
+				.evaluate((el) => getComputedStyle(el).fill),
+		)
+		.toBe(flipper)
+})
+
 test('returns to the brand colour', async ({ page }) => {
 	await page.goto('/')
 	await applied(page)

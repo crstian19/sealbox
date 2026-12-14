@@ -20,6 +20,9 @@ const themeOffPort = port + 5
 /** logoPort is an instance with no branding, so the sealbox lockup is the
  * header: the mark tests need both polarities of the default artwork. */
 const logoPort = port + 6
+/** lockedPort fixes the picker off and the instance preset to lacre, so the
+ * lock test can prove a stored choice cannot override the env default. */
+const lockedPort = port + 7
 /** Metrics ride their own ports, one per instance. */
 const metricsAddr = (servicePort: number) => `127.0.0.1:${servicePort + 1000}`
 
@@ -39,12 +42,12 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
-			testIgnore: /\b(auth|github|logo|theme-off)\.spec\.ts$/,
+			testIgnore: /\b(auth|github|logo|preset-lock|theme-off)\.spec\.ts$/,
 		},
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] },
-			testIgnore: /\b(auth|github|logo|theme-off)\.spec\.ts$/,
+			testIgnore: /\b(auth|github|logo|preset-lock|theme-off)\.spec\.ts$/,
 		},
 		{
 			name: 'auth',
@@ -87,6 +90,15 @@ export default defineConfig({
 				baseURL: `http://127.0.0.1:${themeOffPort}`,
 			},
 			testMatch: 'theme-off.spec.ts',
+		},
+		{
+			// The picker is off and the env fixes the instance preset.
+			name: 'preset-lock',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${lockedPort}`,
+			},
+			testMatch: 'preset-lock.spec.ts',
 		},
 	],
 	// webServer accepts an array: the fake OIDC provider, the fake GitHub
@@ -161,6 +173,24 @@ export default defineConfig({
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
+			},
+		},
+		{
+			// The preset lock instance: picker off, env preset lacre, no brand CSS.
+			command: '../bin/sealbox',
+			url: `http://127.0.0.1:${lockedPort}/healthz`,
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: `127.0.0.1:${lockedPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(lockedPort),
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_BRAND_PRESET: 'lacre',
+				SEALBOX_THEME_PICKER: 'false',
 			},
 		},
 		{
