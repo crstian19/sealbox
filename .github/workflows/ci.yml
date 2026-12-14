@@ -185,7 +185,30 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.12.6
-      - run: helm plugin install https://github.com/helm-unittest/helm-unittest.git --version v1.3.0 --verify=false
+      # helm-unittest comes from the v1.3.0 release tarball, checked against
+      # the sha256 pinned here: the release tag is mutable, this hash is not,
+      # and this runner also runs PR code. The tarball content goes straight
+      # into the plugin directory: helm plugin install would verify a
+      # signature the release does not ship and its install hook downloads
+      # from the mutable tag.
+      - name: Install helm-unittest from the verified release tarball
+        run: |
+          set -euo pipefail
+          # The runner is linux/amd64; a different arch must fail here, not
+          # install the wrong binary.
+          [ "$(uname -m)" = "x86_64" ] || { echo "unexpected arch: $(uname -m)" >&2; exit 1; }
+          url=https://github.com/helm-unittest/helm-unittest/releases/download/v1.3.0/helm-unittest-linux-amd64-1.3.0.tgz
+          expected=086174ce86e866266a70d1144764a8eac7dc04b9825141df09df0900773b040a
+          dir=$(mktemp -d)
+          curl -sSfL -o "$dir/helm-unittest.tgz" "$url"
+          actual=$(sha256sum "$dir/helm-unittest.tgz" | cut -d' ' -f1)
+          if [ "$actual" != "$expected" ]; then
+            echo "helm-unittest tarball checksum mismatch: $actual" >&2
+            exit 1
+          fi
+          plugins=$(helm env HELM_PLUGINS)
+          mkdir -p "$plugins/unittest"
+          tar xzf "$dir/helm-unittest.tgz" -C "$plugins/unittest"
       - run: just chart
 
   secrets:
