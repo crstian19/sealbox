@@ -490,13 +490,13 @@ const fmtWhen = (d: Date) =>
 		min-width: 0;
 	}
 	.head .lead {
-		margin-top: 6px;
+		margin-top: var(--space-2);
 	}
 	/* One column, one order at every width. */
 	.body {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-		gap: 14px;
+		gap: var(--space-4);
 		min-width: 0;
 	}
 	.secret-block {
@@ -504,10 +504,10 @@ const fmtWhen = (d: Date) =>
 	}
 	.secret {
 		resize: vertical;
-		min-height: 140px;
+		min-height: 8.75rem;
 	}
 	.generator {
-		margin-top: 10px;
+		margin-top: var(--space-3);
 	}
 	.wide {
 		max-width: 100%;
@@ -518,19 +518,24 @@ const fmtWhen = (d: Date) =>
 		display: none;
 	}
 	.deleted-title {
-		margin-top: 10px;
+		margin-top: var(--space-3);
 	}
 	.danger {
 		color: var(--danger);
 	}
 	/* The three options keep their order and wrap to the next line when the
-	 * row runs out of room. */
+	 * row runs out of room; on a wide card they spread across the row. */
 	.options {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: flex-end;
-		gap: 14px 24px;
+		gap: var(--space-4) var(--space-6);
 		min-width: 0;
+	}
+	@media (min-width: 900px) {
+		.options {
+			justify-content: space-between;
+		}
 	}
 	.option {
 		min-width: 0;
@@ -538,9 +543,10 @@ const fmtWhen = (d: Date) =>
 	.password-toggle {
 		display: inline-flex;
 		align-items: center;
-		gap: 12px;
-		min-height: 44px;
-		font-size: 14px;
+		gap: var(--space-3);
+		min-height: 2.75rem;
+		font-size: var(--text-label);
+		line-height: 1.4;
 		font-weight: 500;
 		cursor: pointer;
 	}
@@ -559,21 +565,21 @@ const fmtWhen = (d: Date) =>
 		color: var(--text-faint);
 	}
 	.pw {
-		margin-top: -8px;
+		margin-top: calc(-1 * var(--space-2));
 	}
 	.more {
 		border-top: 1px solid var(--line);
-		margin: 0 -28px;
-		padding: 0 28px;
+		margin: 0 calc(-1 * var(--space-6));
+		padding: 0 var(--space-6);
 	}
 	@media (max-width: 639px) {
 		.more {
-			margin: 0 -16px;
-			padding: 0 16px;
+			margin: 0 calc(-1 * var(--space-4));
+			padding: 0 var(--space-4);
 		}
 	}
 	.manage .hint {
-		margin-top: 8px;
+		margin-top: var(--space-2);
 	}
 	/* The two ways to hand the link to someone else: the code for a phone, the
 	 * mailto for the person's inbox. */
@@ -591,10 +597,11 @@ const fmtWhen = (d: Date) =>
 	.remember {
 		display: inline-flex;
 		align-items: center;
-		gap: 12px;
-		min-height: 44px;
-		margin-top: 6px;
-		font-size: 14px;
+		gap: var(--space-3);
+		min-height: 2.75rem;
+		margin-top: var(--space-2);
+		font-size: var(--text-label);
+		line-height: 1.4;
 		font-weight: 500;
 		cursor: pointer;
 	}
@@ -607,9 +614,10 @@ const fmtWhen = (d: Date) =>
 		--input-color: var(--brand-contrast);
 	}
 	.shortcut {
-		margin-top: -6px;
+		margin-top: calc(-1 * var(--space-1));
 		text-align: center;
-		font-size: 12px;
+		font-size: var(--text-caption);
+		line-height: 1.45;
 		color: var(--text-faint);
 	}
 	@media (min-width: 640px) {
@@ -625,9 +633,10 @@ const fmtWhen = (d: Date) =>
 	.more summary {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		padding: 14px 0;
-		font-size: 14px;
+		gap: var(--space-3);
+		min-height: 2.75rem;
+		padding: var(--space-3) 0;
+		font-size: var(--text-body);
 		font-weight: 500;
 		cursor: pointer;
 		list-style: none;
@@ -660,7 +669,7 @@ const fmtWhen = (d: Date) =>
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
+		gap: var(--space-3);
 		flex-wrap: wrap;
 	}
 
@@ -677,16 +686,23 @@ const fmtWhen = (d: Date) =>
 		accent-color: var(--brand);
 	}
 	.progress-text {
-		font-size: 13px;
+		font-size: var(--text-caption);
 		color: var(--text-muted);
 	}
 	.instead {
 		display: block;
-		margin-top: -8px;
+		margin-top: calc(-1 * var(--space-2));
 		text-align: center;
-		font-size: 13px;
+		font-size: var(--text-body);
 		color: var(--text-faint);
 		text-decoration: none;
+	}
+	@media (pointer: coarse), (max-width: 639px) {
+		.instead {
+			display: inline-flex;
+			align-items: center;
+			min-height: 2.75rem;
+		}
 	}
 	@media (min-width: 640px) {
 		.instead {

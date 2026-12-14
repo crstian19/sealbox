@@ -192,7 +192,7 @@ let canBurn = $derived(
 	}
 	/* daisyUI draws the badge; only the per-state colour is ours. */
 	.badge {
-		font-size: 13px;
+		font-size: var(--text-caption);
 		font-weight: 500;
 	}
 	.badge[data-state='ready'] {
@@ -227,7 +227,8 @@ let canBurn = $derived(
 		border-bottom: 0;
 	}
 	dt {
-		font-size: 13px;
+		font-size: var(--text-caption);
+		line-height: 1.45;
 		color: var(--text-muted);
 	}
 	dd {
@@ -247,7 +248,7 @@ let canBurn = $derived(
 	}
 	.actions {
 		display: flex;
-		gap: 12px;
+		gap: var(--space-3);
 		flex-wrap: wrap;
 		align-items: center;
 	}

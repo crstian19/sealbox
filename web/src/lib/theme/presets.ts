@@ -84,7 +84,8 @@ export interface PresetSeed {
 }
 
 /** PRESETS is the picker order. The three brand presets open the row, then
- * the instance brand colour and the hues that walk the circle. */
+ * the instance brand colour and the remaining hues. Colours that repeated the
+ * brand presets (green, orange and rose) are left out on purpose. */
 export const PRESETS: readonly PresetSeed[] = [
 	...BRAND_PRESETS.map((preset) => ({
 		id: preset,
@@ -94,9 +95,6 @@ export const PRESETS: readonly PresetSeed[] = [
 	{ id: 'brand', seed: null, label: 'themeBrand' },
 	{ id: 'blue', seed: '#0b57d0', label: 'themeBlue' },
 	{ id: 'teal', seed: '#00796b', label: 'themeTeal' },
-	{ id: 'green', seed: '#2e7d32', label: 'themeGreen' },
 	{ id: 'amber', seed: '#b26a00', label: 'themeAmber' },
-	{ id: 'orange', seed: '#bf360c', label: 'themeOrange' },
-	{ id: 'rose', seed: '#c2185b', label: 'themeRose' },
 	{ id: 'violet', seed: '#6750a4', label: 'themeViolet' },
 ] as const

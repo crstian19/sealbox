@@ -350,7 +350,7 @@ function onCopyAnswer() {
 		padding: 24px;
 		border-radius: var(--radius);
 		background: color-mix(in oklch, var(--brand) 7%, var(--surface));
-		font-size: 18px;
+		font-size: var(--text-lead);
 		max-height: 50vh;
 		overflow: auto;
 	}
@@ -358,11 +358,12 @@ function onCopyAnswer() {
 	@media (max-width: 639px) {
 		.answer-box {
 			padding: 20px;
-			font-size: 16px;
+			font-size: var(--text-body);
 		}
 	}
 	.files-title {
-		font-size: 16px;
+		font-size: var(--text-title);
+		line-height: 1.3;
 		font-weight: 600;
 		margin-bottom: 10px;
 	}
@@ -382,7 +383,7 @@ function onCopyAnswer() {
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
-		font-size: 14px;
+		font-size: var(--text-caption);
 	}
 	.fname {
 		flex: 1;
@@ -393,7 +394,7 @@ function onCopyAnswer() {
 	}
 	.fsize {
 		color: var(--text-faint);
-		font-size: 13px;
+		font-size: var(--text-caption);
 		flex: none;
 	}
 </style>

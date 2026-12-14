@@ -11,6 +11,7 @@ import { t } from '#lib/i18n.svelte.ts'
 import { PRESETS } from '#lib/theme/presets.ts'
 import {
 	activeSeed,
+	brandSeedForSwatch,
 	MODES,
 	setThemeMode,
 	setThemeSeed,
@@ -19,10 +20,6 @@ import {
 } from '#lib/theme/theme.svelte.ts'
 
 const PANEL_ID = 'theme-panel'
-
-/** BRAND_SWATCH paints the instance colour the way the trigger dot does: the
- * seed CSS reads back when it is set, else the brand colour. */
-const BRAND_SWATCH = 'var(--theme-seed, var(--brand))'
 
 const MODE_LABELS: Record<ThemeMode, Key> = {
 	light: 'themeLight',
@@ -108,7 +105,7 @@ function onToggle(event: ToggleEvent): void {
 						<button
 							type="button"
 							class="swatch"
-							style:background={preset.seed ?? BRAND_SWATCH}
+							style:background={preset.seed ?? brandSeedForSwatch()}
 							aria-label={t(preset.label)}
 							title={t(preset.label)}
 							aria-pressed={preset.seed === theme.seed}
@@ -156,12 +153,12 @@ function onToggle(event: ToggleEvent): void {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		min-width: 36px;
-		min-height: 44px;
-		padding: 0 8px;
-		border: 0;
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+		padding: 0;
+		border: 1px solid var(--control-border);
 		border-radius: var(--radius-sm);
-		background: transparent;
+		background: var(--surface);
 		cursor: pointer;
 	}
 	@media (hover: hover) {
@@ -174,24 +171,22 @@ function onToggle(event: ToggleEvent): void {
 		outline-offset: 2px;
 	}
 	.dot {
-		width: 18px;
-		height: 18px;
+		width: 1.125rem;
+		height: 1.125rem;
 		border-radius: 50%;
 		background: var(--theme-seed, var(--brand));
-		box-shadow:
-			inset 0 0 0 1px oklch(0 0 0 / 0.18),
-			0 0 0 3px var(--brand-soft);
+		box-shadow: inset 0 0 0 1px var(--control-border);
 	}
 	/* Top layer: the browser anchors it to nothing, so the panel sits under
 	 * the header corner the trigger lives in, clear of the card below. */
 	.panel {
 		position: fixed;
 		inset: auto;
-		top: 70px;
-		right: clamp(16px, 3vw, 32px);
+		top: 76px;
+		right: clamp(1rem, 3vw, 2rem);
 		margin: 0;
-		width: min(300px, calc(100vw - 32px));
-		padding: 14px;
+		width: min(340px, calc(100vw - 2rem));
+		padding: var(--space-4);
 		border: 1px solid var(--line);
 		border-radius: var(--radius);
 		background: var(--surface);
@@ -208,29 +203,31 @@ function onToggle(event: ToggleEvent): void {
 		padding: 0;
 	}
 	.group-label {
-		margin: 0 0 8px;
-		font-size: 12px;
+		margin: 0 0 var(--space-2);
+		font-size: var(--text-caption);
+		line-height: 1.4;
 		font-weight: 600;
 		letter-spacing: 0.02em;
 		text-transform: uppercase;
-		color: var(--text-faint);
+		color: var(--text-muted);
 	}
 	.swatches {
 		display: grid;
-		grid-template-columns: repeat(6, 1fr);
-		gap: 6px;
+		grid-template-columns: repeat(auto-fit, minmax(2.75rem, 1fr));
+		gap: var(--space-2);
 	}
 	.swatch {
 		width: 100%;
+		min-width: 2.75rem;
 		aspect-ratio: 1;
 		border: 0;
 		border-radius: 50%;
 		cursor: pointer;
-		box-shadow: inset 0 0 0 1px oklch(0 0 0 / 0.16);
+		box-shadow: inset 0 0 0 1px var(--control-border);
 	}
 	.swatch[aria-pressed='true'] {
 		box-shadow:
-			inset 0 0 0 1px oklch(0 0 0 / 0.16),
+			inset 0 0 0 1px var(--control-border),
 			0 0 0 2px var(--surface),
 			0 0 0 3px var(--text);
 	}
@@ -238,33 +235,31 @@ function onToggle(event: ToggleEvent): void {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 10px;
-		margin-top: 14px;
+		gap: var(--space-3);
+		margin-top: var(--space-4);
 	}
 	.custom .group-label {
 		margin: 0;
 	}
 	.colour {
-		width: 48px;
-		height: 32px;
+		width: 3.5rem;
+		min-height: 2.75rem;
+		height: 2.75rem;
 		padding: 2px;
-		border: 1px solid var(--line);
+		border: 1px solid var(--control-border);
 		border-radius: 8px;
 		background: var(--surface);
 		cursor: pointer;
 	}
 	@media (max-width: 639px) {
 		.panel {
-			top: 66px;
-			right: 16px;
+			top: 76px;
+			right: 1rem;
 		}
 	}
-	/* The header has no room to spare on a 320px phone: the trigger gives
-	 * back the pixels the language select needs. */
-	@media (max-width: 359px) {
-		.trigger {
-			min-width: 32px;
-			padding: 0 6px;
+	@media (max-width: 519px) {
+		.panel {
+			top: 124px;
 		}
 	}
 </style>

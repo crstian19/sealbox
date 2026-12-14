@@ -37,10 +37,11 @@ async function oncopy() {
 <style>
 	.field {
 		display: grid;
-		gap: 6px;
+		gap: var(--space-2);
 	}
 	label {
-		font-size: 13px;
+		font-size: var(--text-label);
+		line-height: 1.4;
 		font-weight: 500;
 		color: var(--text-muted);
 	}
@@ -52,25 +53,25 @@ async function oncopy() {
 	input {
 		flex: 1;
 		min-width: 0;
-		min-height: 54px;
-		border: 1px solid var(--line);
+		min-height: 3.25rem;
+		border: 1px solid var(--control-border);
 		border-radius: var(--radius-sm);
 		background: var(--surface);
-		padding: 10px 12px;
+		padding: var(--space-3);
 		font-family: var(--font-mono);
-		font-size: 13px;
+		font-size: var(--text-body);
 		color: var(--text);
 		text-overflow: ellipsis;
 	}
 	@media (hover: hover) {
 		input:hover:not(:focus-visible) {
-			border-color: var(--line-strong);
+			border-color: var(--text-muted);
 		}
 	}
 	input:focus-visible {
-		outline: none;
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
 		border-color: var(--brand);
-		box-shadow: 0 0 0 3px var(--brand-soft);
 	}
 	.primary {
 		--aurora-fill: var(--brand);
