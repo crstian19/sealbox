@@ -15,8 +15,9 @@ spec:
         {{- include "sealbox.selectorLabels" . | nindent 8 }}
       annotations:
         # Every section that feeds the ConfigMap is hashed here, so changing
-        # any of them rolls the pods.
-        checksum/config: {{ toYaml (dict "auth" .Values.auth "audit" .Values.audit "blob" .Values.blob "brand" .Values.brand "config" .Values.config "metrics" .Values.metrics "service" .Values.service) | sha256sum }}
+        # any of them rolls the pods. `scripts/chart-pod-checksum.sh` asserts
+        # that section by section.
+        checksum/config: {{ toYaml (dict "auth" .Values.auth "audit" .Values.audit "blob" .Values.blob "brand" .Values.brand "config" .Values.config "metrics" .Values.metrics "service" .Values.service "valkey" .Values.valkey) | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

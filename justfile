@@ -76,8 +76,9 @@ dev:
     cd web && bun run dev
 
 
-# Validate the Helm chart: lint, unittest, kubeconform
+# Validate the Helm chart: lint, unittest, kubeconform, pod checksum
 chart:
     helm lint --strict charts/sealbox
     helm unittest charts/sealbox
     ./scripts/kubeconform-chart.sh
+    ./scripts/chart-pod-checksum.sh
