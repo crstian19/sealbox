@@ -58,7 +58,7 @@ let auth = $derived.by(() => getMe())
 				<span>{brandingData.name}</span>
 			{:else if brandingData.name === DEFAULT_BRAND_NAME}
 				<!-- The sealbox instance: the lockup already says the name. -->
-				<span class="lockup"><Logo variant="lockup" height={30} /></span>
+				<span class="lockup"><Logo variant="lockup" height={44} /></span>
 			{:else}
 				<!-- A branded name with no logo: the sealbox mark stays, the
 				     name is theirs. -->
@@ -122,8 +122,8 @@ let auth = $derived.by(() => getMe())
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		min-height: 72px;
-		padding: 12px clamp(16px, 4vw, 40px);
+		min-height: 56px;
+		padding: 6px clamp(16px, 3vw, 32px);
 	}
 	.brand {
 		display: inline-flex;
@@ -148,6 +148,18 @@ let auth = $derived.by(() => getMe())
 	.mark {
 		display: inline-flex;
 		flex: none;
+	}
+	.lockup :global(svg) {
+		height: 44px;
+		width: auto;
+	}
+	.mark :global(svg) {
+		height: 32px;
+		width: auto;
+	}
+	.brand img {
+		height: 36px;
+		width: auto;
 	}
 	.controls {
 		display: flex;
@@ -221,7 +233,7 @@ let auth = $derived.by(() => getMe())
 		justify-content: center;
 		align-items: flex-start;
 		min-width: 0;
-		padding: clamp(24px, 5vh, 48px) 24px 40px;
+		padding: 16px clamp(16px, 3vw, 32px) 14px;
 	}
 	footer {
 		display: flex;
@@ -229,7 +241,7 @@ let auth = $derived.by(() => getMe())
 		align-items: center;
 		gap: 8px 16px;
 		flex-wrap: wrap;
-		padding: 20px 16px 28px;
+		padding: 10px 16px 12px;
 		font-size: 13px;
 		color: var(--text-faint);
 	}
@@ -271,20 +283,34 @@ let auth = $derived.by(() => getMe())
 
 	@media (max-width: 639px) {
 		header {
-			min-height: 64px;
-			padding: 8px 16px;
+			min-height: 56px;
+			padding: 6px 16px;
+		}
+		.lockup :global(svg) {
+			height: 36px;
+		}
+		.mark :global(svg) {
+			height: 28px;
+		}
+		.brand img {
+			height: 30px;
 		}
 		main {
-			padding: 0 0 32px;
+			padding: 0 0 20px;
 		}
 		.email {
 			display: none;
+		}
+		footer {
+			padding: 10px 16px 14px;
 		}
 	}
 
 	@media (max-width: 359px) {
 		.brand {
-			max-width: 110px;
+			/* The 36 px lockup is about 125 px wide: keep the wordmark whole
+			 * and still leave room for the three controls at 320 px. */
+			max-width: 126px;
 		}
 		/* Room for the theme picker and the link to this device in the header at
 		 * 320px; the select still shows the language code and its own arrow. */

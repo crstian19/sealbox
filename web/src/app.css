@@ -199,6 +199,13 @@ a {
 	display: flex;
 	justify-content: center;
 }
+/* On a wide card a lone key sits under the text it belongs to, not floating in
+ * the middle of an empty row. */
+@media (min-width: 640px) {
+	.key-wrap {
+		justify-content: flex-start;
+	}
+}
 /* A row with a file name and its key: a long name must not push the key past
  * the card (the key measures its own width). */
 .file .px,
@@ -246,15 +253,17 @@ textarea {
 	}
 }
 
-/* The page shell: one card per state, a vertical flow, the app's own tokens. */
+/* The page shell: one card per state, a vertical flow, the app's own tokens.
+ * The container is shared by every page: fluid below 1200 px, with comfortable
+ * side padding from the layout's main. */
 .card {
 	width: 100%;
-	max-width: 720px;
+	max-width: 1200px;
 	border-radius: var(--radius-box);
 	background: var(--surface);
 	border: 1px solid var(--line);
 	box-shadow: var(--shadow-card);
-	padding: 32px;
+	padding: 20px 28px;
 }
 .card h1 {
 	font-size: 24px;
@@ -264,7 +273,7 @@ textarea {
 	text-wrap: balance;
 }
 .card .lead {
-	margin-top: 8px;
+	margin-top: 6px;
 	color: var(--text-muted);
 	max-width: 65ch;
 	text-wrap: pretty;
@@ -272,13 +281,13 @@ textarea {
 .flow {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 24px;
+	gap: 18px;
 }
 .field-label {
 	display: flex;
 	align-items: baseline;
 	gap: 6px;
-	margin-bottom: 6px;
+	margin-bottom: 4px;
 	font-size: 13px;
 	font-weight: 500;
 	color: var(--text-muted);
@@ -417,7 +426,7 @@ textarea {
 @media (max-width: 639px) {
 	.card {
 		max-width: none;
-		padding: 24px 20px;
+		padding: 20px 16px;
 		border-inline: 0;
 		border-radius: 0;
 		box-shadow: none;

@@ -34,6 +34,41 @@ async function checkWidths(page: Page, pageName: string): Promise<void> {
 	await settle(page)
 }
 
+test('the create form fits a laptop and a phone without scrolling or overflow', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport check covers both sizes',
+	)
+
+	// A laptop viewport: the primary action must be on screen without scrolling.
+	await page.setViewportSize({ width: 1280, height: 720 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	const create = page.getByRole('button', { name: 'Create link' })
+	await expect(create).toBeVisible()
+	const box = await create.boundingBox()
+	expect(box, 'the create key has a box').not.toBeNull()
+	expect(
+		(box?.y ?? 0) + (box?.height ?? 0),
+		'the create key is inside the 720 px viewport',
+	).toBeLessThanOrEqual(720)
+
+	// A phone viewport: the card alone is the page, with no sideways scroll.
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	const overflow = await page.evaluate(
+		() => (document.scrollingElement?.scrollWidth ?? 0) - window.innerWidth,
+	)
+	expect(overflow, 'no horizontal overflow at 390 px').toBeLessThanOrEqual(0)
+})
+
 test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	test.setTimeout(120_000)
 	test.skip(
