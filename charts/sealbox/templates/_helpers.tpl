@@ -133,14 +133,27 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
-{{/* Valkey password (plaintext).  Uses lookup so the password is stable
-across upgrades – on first install randAlphaNum generates a new one, on
-subsequent renders the existing Secret is read back. */}}
+{{/* Valkey password (plaintext). An explicit valkey.bundled.password wins.
+Otherwise lookup reads the existing Secret back so the password is stable across
+upgrades, and randAlphaNum generates one on first install. */}}
 {{- define "sealbox.valkey.password" -}}
+{{- if .Values.valkey.bundled.password -}}
+{{- .Values.valkey.bundled.password -}}
+{{- else -}}
 {{- $s := lookup "v1" "Secret" .Release.Namespace (include "sealbox.valkey.name" .) -}}
-{{- if $s }}
-{{- $s.data.password | b64dec }}
-{{- else }}
-{{- randAlphaNum 32 }}
+{{- if and $s $s.data $s.data.password -}}
+{{- $s.data.password | b64dec -}}
+{{- else -}}
+{{- randAlphaNum 32 -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
+
+{{/* ServiceAccount name for sealbox pods. */}}
+{{- define "sealbox.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "sealbox.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
 {{- end }}

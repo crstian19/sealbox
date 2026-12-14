@@ -93,10 +93,10 @@ The following table lists the configurable parameters.
 | brand.cssKey | string | `""` | Key in that ConfigMap with the stylesheet. |
 | valkey.bundled.enabled | bool | `true` | Bundled Valkey StatefulSet. |
 | valkey.bundled.image.repository | string | `valkey/valkey` | Valkey image repository. |
-| valkey.bundled.image.tag | string | `9.1` | Valkey image tag. |
-| valkey.bundled.image.digest | string | `sha256:27dd9c...` | Valkey image digest. |
+| valkey.bundled.image.tag | string | `9.2` | Valkey image tag. |
+| valkey.bundled.image.digest | string | `sha256:1789cb...` | Valkey image digest. |
 | valkey.bundled.replicas | int | `1` | Valkey replicas (single expected). |
-| valkey.bundled.password | string | `""` | Valkey password (generated if empty). |
+| valkey.bundled.password | string | `""` | Valkey password (generated on first install if empty). |
 | valkey.bundled.persistence.enabled | bool | `false` | Persist Valkey data on a PVC. |
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
@@ -158,7 +158,7 @@ The following table lists the configurable parameters.
 
 By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled=false` and provide an existing Secret with `valkey.existingSecret` to use an external Valkey instance.
 
-The password for the bundled Valkey is generated on first install and kept stable across upgrades using the `lookup` Helm function.
+Set `valkey.bundled.password` to choose the bundled Valkey password; when empty, it is generated on first install and kept stable across upgrades using the `lookup` Helm function. The server requires that password and its probes authenticate with it. Changing the password on an existing release updates the Secret; restart the Valkey pod so it reloads the new value.
 
 The bundled Valkey runs with `--maxmemory-policy noeviction` and no `maxmemory`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
 

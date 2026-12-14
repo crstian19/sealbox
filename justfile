@@ -82,3 +82,4 @@ chart:
     helm unittest charts/sealbox
     ./scripts/kubeconform-chart.sh
     ./scripts/chart-pod-checksum.sh
+    ./scripts/chart-valkey-password.sh

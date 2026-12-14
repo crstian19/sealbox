@@ -234,13 +234,14 @@ valkey:
       repository: valkey/valkey
       # -- Valkey image tag.
       tag: "9.2"
-      # -- Valkey image digest, pinned like the test suite.
-      digest: sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508
+      # -- Valkey image digest, the same 9.2 build compose.yaml uses.
+      digest: sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
     # -- Number of Valkey replicas (single replica expected).
     replicas: 1
-    # -- Password for the bundled Valkey, generated into a Secret on first
-    # install and kept stable across upgrades via the lookup strategy.
-    # Only used when bundled is enabled.
+    # -- Password for the bundled Valkey. An explicit value is used as is;
+    # when empty, one is generated into a Secret on first install and kept
+    # stable across upgrades via the lookup strategy. Only used when bundled
+    # is enabled.
     password: ""
     # -- Persist Valkey data on a PVC. When false Valkey runs with
     # --save "" --appendonly no (cache mode, data lost on restart).

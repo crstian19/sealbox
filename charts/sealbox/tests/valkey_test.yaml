@@ -1,6 +1,9 @@
 suite: valkey bundled
 templates:
   - valkey-statefulset.yaml
+release:
+  name: test
+  namespace: test
 tests:
   - it: should render valkey statefulset and service when bundled enabled
     set:
@@ -18,10 +21,60 @@ tests:
           path: spec.template.spec.containers[0].args
           value:
             - valkey-server
+            - "--requirepass"
+            - "$(VALKEY_PASSWORD)"
             - "--maxmemory-policy"
             - noeviction
             - "--save"
             - ""
             - "--appendonly"
             - "no"
+        documentIndex: 0
+
+  - it: should make the server and probes authenticate with the secret password
+    set:
+      valkey.bundled.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--requirepass"
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "$(VALKEY_PASSWORD)"
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: test-sealbox-valkey
+                  key: password
+            - name: VALKEYCLI_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: test-sealbox-valkey
+                  key: password
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.exec.command
+          value:
+            - valkey-cli
+            - ping
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value:
+            - valkey-cli
+            - ping
+        documentIndex: 0
+
+  - it: should pin the Valkey image tag and digest to the compose build
+    set:
+      valkey.bundled.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: valkey/valkey:9.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
         documentIndex: 0
