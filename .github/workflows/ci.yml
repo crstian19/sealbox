@@ -108,6 +108,15 @@ jobs:
           # tests fail at random.
           TESTCONTAINERS_RYUK_DISABLED: "true"
           SEALBOX_TEST_IMAGE_MIRROR: ${{ env.TEST_IMAGE_MIRROR }}
+      # A pull can fail for a reason the test only gets to report as a retry
+      # (see internal/testctr): the daemon's own view of what reached it
+      # belongs next to the failing test, not only in the log store.
+      - name: Dump the docker daemon state
+        if: failure()
+        run: |
+          # A daemon that will not answer must not hide the second dump.
+          docker info || true
+          docker images || true
 
   web:
     runs-on: self-hosted-sealbox

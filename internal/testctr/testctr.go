@@ -4,35 +4,45 @@ package testctr
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
 
 const (
 	// attempts is how many times Pull tries before it gives up.
-	attempts = 3
-	// wait is the pause before the second attempt; it grows with each retry.
-	wait = time.Second
+	attempts = 6
+	// wait is the pause before the second attempt; it doubles with each retry.
+	wait = 5 * time.Second
 )
 
 // Pull makes sure the daemon holds image before the test starts a container on
 // it. An image already in the store is left alone; one that is missing is
 // pulled, retried and checked, and a pull that cannot happen fails the test.
 //
-// It is needed because testcontainers-go decides on its own whether to pull:
-// one image inspect, and a pull only when the inspect says the image is
-// missing. That pull drains the response without reading it, but the daemon
+// It is needed because testcontainers-go decides on its own whether to pull,
+// and the pull it then does drains the response without reading it. The daemon
 // reports a failure that happens after the first progress message inside a 200
-// body, not as an HTTP error. The failure therefore looks like a success, and
-// the container start then fails with "No such image", which says nothing
-// about the registry, the network or the reason. A reference pinned by digest
-// has no tag to fall back to, so it never recovers on its own.
+// body, not as an HTTP error, so that failure looks like a success and the
+// container start then fails with "No such image", which says nothing about the
+// registry, the network or the reason. A reference pinned by digest has no tag
+// to fall back to, so it never recovers on its own.
 //
-// Pulling here, then checking that the image really reached the store, turns
-// that into a retry and, if the attempts run out, into the error of the pull.
+// Pulling here reads the stream (see pullError), then checks that the image
+// really reached the store. That turns the silent failure into a retry and, if
+// the attempts run out, into the reason the daemon gave.
+//
+// The waits between attempts are bounded on purpose: six attempts with the
+// pause doubling from 5s spend about 2.5 minutes waiting. That rides out a
+// registry that refuses for a short while (a rate limit or a brief outage ends
+// on its own, in minutes) without stalling a job that cannot succeed until its
+// timeout.
 //
 // A pull that cannot happen fails the test when CI is set, since the
 // integration suite must not pass without its containers, and skips it
@@ -80,12 +90,57 @@ type dockerRepo struct {
 }
 
 func (r dockerRepo) pull(ctx context.Context, image string) error {
-	return r.provider.PullImage(ctx, image)
+	stream, err := r.provider.Client().ImagePull(ctx, image, client.ImagePullOptions{})
+	if err != nil {
+		// The request failed before any progress: no daemon, no auth, a 5xx.
+		return err
+	}
+	defer func() {
+		_ = stream.Close()
+	}()
+
+	return pullError(stream)
 }
 
 func (r dockerRepo) has(ctx context.Context, image string) error {
 	_, err := r.provider.Client().ImageInspect(ctx, image)
 	return err
+}
+
+// pullMessage is the part of a daemon pull message that reports a failure. The
+// daemon sends the reason as an error string next to the progress lines, and
+// repeats it in an errorDetail object, then ends the stream as if all had gone
+// well: a reader that only copies the body to its end sees no error at all.
+type pullMessage struct {
+	Error       string `json:"error"`
+	ErrorDetail struct {
+		Message string `json:"message"`
+	} `json:"errorDetail"`
+}
+
+// pullError reads a pull stream to its end and returns the failure the daemon
+// reported in it, if any. A stream that ends cleanly with no error message
+// means the pull worked; a stream that breaks is a pull that did not finish.
+func pullError(stream io.Reader) error {
+	dec := json.NewDecoder(stream)
+
+	for {
+		var msg pullMessage
+
+		err := dec.Decode(&msg)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if msg.Error != "" {
+			return errors.New(msg.Error)
+		}
+		if msg.ErrorDetail.Message != "" {
+			return errors.New(msg.ErrorDetail.Message)
+		}
+	}
 }
 
 // pull pulls image until the store has it, or the attempts run out. An image
@@ -104,7 +159,7 @@ func pull(ctx context.Context, image string, images repo, pause time.Duration, l
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(pause * time.Duration(attempt-1)):
+			case <-time.After(pause << (attempt - 2)):
 			}
 		}
 
