@@ -3,6 +3,7 @@ package testctr
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -133,6 +134,76 @@ func TestPull(t *testing.T) {
 				t.Errorf("logged failures: %d, want %d", len(logged), s.wantLogs)
 			}
 		})
+	}
+}
+
+func TestPullError(t *testing.T) {
+	const rateLimited = "toomanyrequests: You have reached your pull rate limit"
+
+	scenarios := []struct {
+		name string
+		// stream is what the daemon sends inside the 200 body.
+		stream string
+		// wantErr is the failure pull should report, empty when the stream
+		// reports none.
+		wantErr string
+	}{
+		{
+			name:   "a clean stream is a pull that worked",
+			stream: `{"status":"Pulling from chainguard/minio"}` + `{"status":"Digest: sha256:3afa"}` + `{"status":"Status: Downloaded newer image"}`,
+		},
+		{
+			name:   "an empty stream is a pull that worked",
+			stream: "",
+		},
+		{
+			// The daemon reports the failure mid-stream and ends the body as if
+			// nothing had happened: this is the message that was lost.
+			name:    "an error between progress lines is returned",
+			stream:  `{"status":"Pulling from chainguard/minio"}{"errorDetail":{"message":"` + rateLimited + `"},"error":"` + rateLimited + `"}{"status":"Status: Image is up to date"}`,
+			wantErr: rateLimited,
+		},
+		{
+			name:    "an errorDetail without the error string is returned",
+			stream:  `{"status":"Pulling from chainguard/minio"}{"errorDetail":{"message":"manifest unknown"}}`,
+			wantErr: "manifest unknown",
+		},
+		{
+			name:    "the stream error is not hidden by a later progress line",
+			stream:  `{"error":"manifest unknown"}{"status":"Downloading"}`,
+			wantErr: "manifest unknown",
+		},
+	}
+
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			err := pullError(strings.NewReader(s.stream))
+
+			if s.wantErr == "" {
+				if err != nil {
+					t.Fatalf("pullError: %v, want nil", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("pullError: nil, want %v", s.wantErr)
+			}
+			if !strings.Contains(err.Error(), s.wantErr) {
+				t.Fatalf("pullError: %v, want %v", err, s.wantErr)
+			}
+		})
+	}
+}
+
+func TestPullErrorReportsATruncatedStream(t *testing.T) {
+	// A body that stops mid-message is a pull that did not finish either, and
+	// the decoding error is the only thing left to report.
+	err := pullError(strings.NewReader(`{"status":"Pulling"}{"errorDetail":{"mess`))
+	if err == nil {
+		t.Fatal("pullError: nil, want a decoding error")
+	}
+	if errors.Is(err, io.EOF) {
+		t.Fatalf("pullError: %v, want anything but a clean end of stream", err)
 	}
 }
 

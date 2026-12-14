@@ -57,6 +57,15 @@ jobs:
           # (Ryuk) has nothing to clean, and its start-up races made container
           # tests fail at random.
           TESTCONTAINERS_RYUK_DISABLED: "true"
+      # A pull can fail for a reason the test only gets to report as a retry
+      # (see internal/testctr): the daemon's own view of what reached it
+      # belongs next to the failing test, not only in the log store.
+      - name: Dump the docker daemon state
+        if: failure()
+        run: |
+          # A daemon that will not answer must not hide the second dump.
+          docker info || true
+          docker images || true
 
   web:
     runs-on: self-hosted-sealbox
