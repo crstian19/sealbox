@@ -9,12 +9,14 @@ import { brandingData } from '#lib/branding.svelte.ts'
 import type { Key } from '#lib/i18n/en.ts'
 import { t } from '#lib/i18n.svelte.ts'
 import { PRESETS } from '#lib/theme/presets.ts'
+import { THEME_STYLES, type ThemeStyle } from '#lib/theme/styles.ts'
 import {
 	activeSeed,
 	brandSeedForSwatch,
 	MODES,
 	setThemeMode,
 	setThemeSeed,
+	setThemeStyle,
 	type ThemeMode,
 	theme,
 } from '#lib/theme/theme.svelte.ts'
@@ -25,6 +27,11 @@ const MODE_LABELS: Record<ThemeMode, Key> = {
 	light: 'themeLight',
 	dark: 'themeDark',
 	system: 'themeSystem',
+}
+
+const STYLE_LABELS: Record<ThemeStyle, Key> = {
+	neutral: 'themeNeutral',
+	material: 'themeMaterial',
 }
 
 /** seedValue is the colour input value: the chosen seed or the brand one. */
@@ -40,6 +47,17 @@ const modeIndex = $derived(MODES.indexOf(theme.mode))
 function chooseMode(index: number): void {
 	const mode = MODES[index]
 	if (mode) setThemeMode(mode)
+}
+
+/** styleOptions and styleIndex drive the style SegmentedControl. */
+const styleOptions = $derived(
+	THEME_STYLES.map((style) => t(STYLE_LABELS[style])),
+)
+const styleIndex = $derived(THEME_STYLES.indexOf(theme.style))
+/** chooseStyle maps the style row back to the stored style. */
+function chooseStyle(index: number): void {
+	const style = THEME_STYLES[index]
+	if (style) setThemeStyle(style)
 }
 
 // The trigger and the panel elements, for the aria-expanded state and the
@@ -137,6 +155,17 @@ function onToggle(event: ToggleEvent): void {
 					indicator="plain"
 				/>
 			</div>
+
+			<div class="group style-group">
+				<p class="group-label">{t('themeStyle')}</p>
+				<SegmentedControl
+					options={styleOptions}
+					selected={styleIndex}
+					label={t('themeStyle')}
+					onchange={chooseStyle}
+					indicator="plain"
+				/>
+			</div>
 			{/if}
 		</div>
 	</div>
@@ -229,7 +258,10 @@ function onToggle(event: ToggleEvent): void {
 		box-shadow:
 			inset 0 0 0 1px var(--control-border),
 			0 0 0 2px var(--surface),
-			0 0 0 3px var(--text);
+			0 0 0 3px var(--selection-ring, var(--text));
+	}
+	.style-group {
+		margin-top: var(--space-4);
 	}
 	.custom {
 		display: flex;

@@ -153,6 +153,7 @@
         "defaultLang": { "type": "string", "enum": ["en", "es", "fr", "de", "pt"] },
         "preset": { "type": "string", "enum": ["terminal", "lacre", "ciruela"] },
         "themePicker": { "type": "boolean" },
+        "themeStyle": { "type": "string", "enum": ["neutral", "material"] },
         "footerLinks": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[^|]+\\|https://.+" } },
         "existingConfigMap": { "type": "string" },
         "logoKey": { "type": "string" },

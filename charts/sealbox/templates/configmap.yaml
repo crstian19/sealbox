@@ -94,6 +94,7 @@ data:
   SEALBOX_DEFAULT_LANG: {{ .Values.brand.defaultLang | quote }}
   SEALBOX_BRAND_PRESET: {{ .Values.brand.preset | quote }}
   SEALBOX_THEME_PICKER: {{ .Values.brand.themePicker | quote }}
+  SEALBOX_THEME_STYLE: {{ .Values.brand.themeStyle | quote }}
   {{- with .Values.brand.name }}
   SEALBOX_BRAND_NAME: {{ . | quote }}
   {{- end }}

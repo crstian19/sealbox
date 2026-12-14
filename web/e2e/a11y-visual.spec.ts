@@ -159,113 +159,128 @@ test('control borders, the theme trigger and swatches clear 3:1 and 44 px', asyn
 		'one viewport walk covers both projects',
 	)
 
-	for (const scheme of ['light', 'dark'] as const) {
-		await page.emulateMedia({ colorScheme: scheme })
-		await page.goto('/')
-		await expect(
-			page.getByRole('heading', { name: 'Share a secret' }),
-		).toBeVisible()
-		await applied(page)
-		await settle(page)
-
-		const input = await page.evaluate(() => {
-			const field = document.querySelector('.textarea')
-			if (!field) throw new Error('no textarea')
-			const style = getComputedStyle(field)
-			const card = getComputedStyle(document.querySelector('.card') as Element)
-			const root = getComputedStyle(document.documentElement)
-			return {
-				border: style.borderTopColor,
-				background: card.backgroundColor,
-				height: field.getBoundingClientRect().height,
-				seed: root.getPropertyValue('--theme-seed').trim(),
-				token: root.getPropertyValue('--control-border').trim(),
+	for (const style of ['Neutral', 'Material'] as const) {
+		for (const scheme of ['light', 'dark'] as const) {
+			await page.emulateMedia({ colorScheme: scheme })
+			await page.goto('/')
+			await expect(
+				page.getByRole('heading', { name: 'Share a secret' }),
+			).toBeVisible()
+			await applied(page)
+			if (style === 'Material') {
+				await page.getByTestId('theme-picker').click()
+				const panel = page.getByTestId('theme-panel')
+				await expect(panel).toBeVisible()
+				await panel
+					.getByRole('tablist', { name: 'Style' })
+					.getByRole('tab', { name: 'Material', exact: true })
+					.click()
+				await page.keyboard.press('Escape')
+				await expect(panel).toBeHidden()
 			}
-		})
-		expect(input.height).toBeGreaterThanOrEqual(44)
-		const inputContrast = await computedContrast(
-			page,
-			input.border,
-			input.background,
-		)
-		expect(
-			inputContrast,
-			`${scheme} control border ${input.border} on ${input.background} (${inputContrast.toFixed(2)}:1) seed=${input.seed} token=${input.token}`,
-		).toBeGreaterThanOrEqual(3)
+			await settle(page)
 
-		const trigger = page.getByTestId('theme-picker')
-		const triggerBox = await trigger.boundingBox()
-		expect(triggerBox?.width).toBeGreaterThanOrEqual(44)
-		expect(triggerBox?.height).toBeGreaterThanOrEqual(44)
-		const triggerColors = await trigger.evaluate((el) => {
-			const style = getComputedStyle(el)
-			const page = getComputedStyle(document.documentElement)
-			return {
-				border: style.borderTopColor,
-				background: page.backgroundColor,
-			}
-		})
-		expect(
-			await computedContrast(
-				page,
-				triggerColors.border,
-				triggerColors.background,
-			),
-			`${scheme} theme trigger boundary against the page`,
-		).toBeGreaterThanOrEqual(3)
-
-		await trigger.click()
-		const panel = page.getByTestId('theme-panel')
-		await expect(panel).toBeVisible()
-		await expect(page.getByTestId('theme-preset-blue')).toBeAttached()
-
-		const swatches = await page.evaluate(() => {
-			const panel = document.querySelector('[data-testid="theme-panel"]')
-			if (!panel) throw new Error('no theme panel')
-			const panelBackground = getComputedStyle(panel).backgroundColor
-			return [...document.querySelectorAll('.swatch')].map((swatch) => {
-				const rect = swatch.getBoundingClientRect()
-				const style = getComputedStyle(swatch)
-				const ring = style.boxShadow.match(/rgba?\([^)]*\)/)?.[0] ?? ''
+			const input = await page.evaluate(() => {
+				const field = document.querySelector('.textarea')
+				if (!field) throw new Error('no textarea')
+				const style = getComputedStyle(field)
+				const card = getComputedStyle(
+					document.querySelector('.card') as Element,
+				)
+				const root = getComputedStyle(document.documentElement)
 				return {
-					id: swatch.getAttribute('data-testid'),
-					width: rect.width,
-					height: rect.height,
-					background: style.backgroundColor,
-					ring,
-					panelBackground,
+					border: style.borderTopColor,
+					background: card.backgroundColor,
+					height: field.getBoundingClientRect().height,
+					seed: root.getPropertyValue('--theme-seed').trim(),
+					token: root.getPropertyValue('--control-border').trim(),
 				}
 			})
-		})
-		expect(swatches.map((swatch) => swatch.id)).toEqual([
-			'theme-preset-terminal',
-			'theme-preset-lacre',
-			'theme-preset-ciruela',
-			'theme-preset-brand',
-			'theme-preset-blue',
-			'theme-preset-teal',
-			'theme-preset-amber',
-			'theme-preset-violet',
-		])
-		const backgrounds = swatches.map((swatch) => swatch.background)
-		expect(
-			new Set(backgrounds).size,
-			'every swatch paints a distinct colour',
-		).toBe(backgrounds.length)
-		for (const swatch of swatches) {
-			expect(swatch.width, `${swatch.id} width`).toBeGreaterThanOrEqual(44)
-			expect(swatch.height, `${swatch.id} height`).toBeGreaterThanOrEqual(44)
-			expect(swatch.ring, `${swatch.id} has a boundary ring`).not.toBe('')
+			expect(input.height).toBeGreaterThanOrEqual(44)
+			const inputContrast = await computedContrast(
+				page,
+				input.border,
+				input.background,
+			)
 			expect(
-				await computedContrast(page, swatch.ring, swatch.panelBackground),
-				`${scheme} ${swatch.id} boundary against the panel`,
+				inputContrast,
+				`${scheme} control border ${input.border} on ${input.background} (${inputContrast.toFixed(2)}:1) seed=${input.seed} token=${input.token}`,
 			).toBeGreaterThanOrEqual(3)
-		}
-		const colour = await page.getByTestId('theme-custom').boundingBox()
-		expect(colour?.height).toBeGreaterThanOrEqual(44)
 
-		await page.keyboard.press('Escape')
-		await expect(panel).toBeHidden()
+			const trigger = page.getByTestId('theme-picker')
+			const triggerBox = await trigger.boundingBox()
+			expect(triggerBox?.width).toBeGreaterThanOrEqual(44)
+			expect(triggerBox?.height).toBeGreaterThanOrEqual(44)
+			const triggerColors = await trigger.evaluate((el) => {
+				const style = getComputedStyle(el)
+				const page = getComputedStyle(document.documentElement)
+				return {
+					border: style.borderTopColor,
+					background: page.backgroundColor,
+				}
+			})
+			expect(
+				await computedContrast(
+					page,
+					triggerColors.border,
+					triggerColors.background,
+				),
+				`${scheme} theme trigger boundary against the page`,
+			).toBeGreaterThanOrEqual(3)
+
+			await trigger.click()
+			const panel = page.getByTestId('theme-panel')
+			await expect(panel).toBeVisible()
+			await expect(page.getByTestId('theme-preset-blue')).toBeAttached()
+
+			const swatches = await page.evaluate(() => {
+				const panel = document.querySelector('[data-testid="theme-panel"]')
+				if (!panel) throw new Error('no theme panel')
+				const panelBackground = getComputedStyle(panel).backgroundColor
+				return [...document.querySelectorAll('.swatch')].map((swatch) => {
+					const rect = swatch.getBoundingClientRect()
+					const style = getComputedStyle(swatch)
+					const ring = style.boxShadow.match(/rgba?\([^)]*\)/)?.[0] ?? ''
+					return {
+						id: swatch.getAttribute('data-testid'),
+						width: rect.width,
+						height: rect.height,
+						background: style.backgroundColor,
+						ring,
+						panelBackground,
+					}
+				})
+			})
+			expect(swatches.map((swatch) => swatch.id)).toEqual([
+				'theme-preset-terminal',
+				'theme-preset-lacre',
+				'theme-preset-ciruela',
+				'theme-preset-brand',
+				'theme-preset-blue',
+				'theme-preset-teal',
+				'theme-preset-amber',
+				'theme-preset-violet',
+			])
+			const backgrounds = swatches.map((swatch) => swatch.background)
+			expect(
+				new Set(backgrounds).size,
+				'every swatch paints a distinct colour',
+			).toBe(backgrounds.length)
+			for (const swatch of swatches) {
+				expect(swatch.width, `${swatch.id} width`).toBeGreaterThanOrEqual(44)
+				expect(swatch.height, `${swatch.id} height`).toBeGreaterThanOrEqual(44)
+				expect(swatch.ring, `${swatch.id} has a boundary ring`).not.toBe('')
+				expect(
+					await computedContrast(page, swatch.ring, swatch.panelBackground),
+					`${scheme} ${swatch.id} boundary against the panel`,
+				).toBeGreaterThanOrEqual(3)
+			}
+			const colour = await page.getByTestId('theme-custom').boundingBox()
+			expect(colour?.height).toBeGreaterThanOrEqual(44)
+
+			await page.keyboard.press('Escape')
+			await expect(panel).toBeHidden()
+		}
 	}
 
 	// Phone layout: the two-row header still keeps every control a 44 px target

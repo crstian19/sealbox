@@ -85,6 +85,7 @@ The following table lists the configurable parameters.
 | brand.defaultLang | string | `en` | Default UI language: `en`, `es`, `fr`, `de` or `pt`. |
 | brand.preset | string | `terminal` | Instance default sealbox colour preset: `terminal`, `lacre` or `ciruela`. Sets the default theme seed (and the seal's flipper colour) plus the static favicon and app icons. |
 | brand.themePicker | bool | `true` | Show the theme picker: the palette is generated from the colour a person picks, the brand preset by default. `false` hides it and locks the palette to the instance default. |
+| brand.themeStyle | string | `neutral` | Instance default theme style: `neutral` (plain surfaces, the brand colour only as the accent) or `material` (the whole interface tinted from the seed). Locked when `brand.themePicker` is `false`. |
 | brand.footerLinks | list | `[]` | Footer links as `Label\|https://url` (at most 5). |
 | brand.existingConfigMap | string | `""` | ConfigMap with the brand files, mounted read-only. |
 | brand.logoKey | string | `""` | Key in that ConfigMap with the logo (png, webp or svg). |

@@ -3,6 +3,7 @@
 
 import { applyDefaultLang, isLang } from './i18n.svelte'
 import { type BrandPreset, parseBrandPreset } from './theme/presets'
+import { parseThemeStyle, type ThemeStyle } from './theme/styles'
 import { applyInstanceBranding } from './theme/theme.svelte'
 
 export interface BrandConfig {
@@ -20,6 +21,9 @@ export interface BrandConfig {
 	/** themePicker is false when the operator fixed the palette to the brand
 	 * colour (SEALBOX_THEME_PICKER=false): the header shows no picker. */
 	themePicker: boolean
+	/** themeStyle is the instance default style (SEALBOX_THEME_STYLE):
+	 * neutral or material. It is the default until a person picks another. */
+	themeStyle: ThemeStyle
 }
 
 /** DEFAULT_BRAND_NAME is the name an instance has with no branding
@@ -38,6 +42,7 @@ export const brandingData = $state<BrandConfig>({
 	brandPreset: 'terminal',
 	hasBrandCSS: false,
 	themePicker: true,
+	themeStyle: 'neutral',
 })
 
 /** Fetch /branding.json and update brandingData. Fire-and-forget. */
@@ -60,10 +65,12 @@ export async function loadBranding(): Promise<void> {
 		brandingData.brandPreset = parseBrandPreset(data.brandPreset)
 		brandingData.hasBrandCSS = Boolean(data.hasBrandCSS)
 		brandingData.themePicker = data.themePicker !== false
+		brandingData.themeStyle = parseThemeStyle(data.themeStyle)
 		applyInstanceBranding({
 			preset: brandingData.brandPreset,
 			hasBrandCSS: brandingData.hasBrandCSS,
 			themePicker: brandingData.themePicker,
+			themeStyle: brandingData.themeStyle,
 		})
 	} catch {
 		// Network error — keep defaults; the SPA still renders fine.

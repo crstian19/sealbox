@@ -12,6 +12,10 @@ import { parseCssColor } from './css-color'
  */
 export const MIN_CONTRAST_AA = 4.5
 
+/** MIN_CONTROL_CONTRAST is the WCAG 2.2 non-text bar for control boundaries
+ * and selected controls (1.4.11). */
+export const MIN_CONTROL_CONTRAST = 3
+
 /** contrastRatio is (lighter + 0.05) / (darker + 0.05) for two colours. */
 export function contrastRatio(a: string, b: string): number {
 	const first = luminance(a)
