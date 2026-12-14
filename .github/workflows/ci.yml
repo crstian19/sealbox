@@ -5,6 +5,15 @@ on:
   push:
     branches: [main]
 
+# The mirror registry CI pulls the integration test images from. The tests
+# rewrite the upstream reference to this registry when the variable is set
+# (testctr.Mirror in internal/testctr/mirror.go). Private packages under the
+# repo path: the GITHUB_TOKEN of the job below, with packages: write, is the
+# credential that copies and pulls them; a package outside the repo path is
+# not in that token's scope.
+env:
+  TEST_IMAGE_MIRROR: ghcr.io/crstian19/sealbox/test-images
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -41,6 +50,12 @@ jobs:
   integration:
     runs-on: self-hosted-sealbox
     timeout-minutes: 15
+    permissions:
+      contents: read
+      # Not least privilege for its own sake: ghcr.io package write is what
+      # lets the runner push a test image into the mirror below. Read is not
+      # enough to copy.
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,12 +66,48 @@ jobs:
       # The self-hosted runner image has no C compiler, and `go test -race`
       # needs cgo. Install gcc only where it is missing.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
+      # Mirror the integration test images: copy each pinned reference into
+      # the mirror by digest, only when the mirror does not hold it yet. The
+      # references are read from the test files, the one source of truth, and
+      # the name under the mirror is the last path element, the name
+      # testctr.Mirror rewrites to.
+      - name: Mirror test images
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          refs=$(git ls-files '*_test.go' | xargs grep -hoE '"[a-z0-9.-]+/[a-z0-9._/-]*(@sha256:[0-9a-f]{64}|:[a-z0-9._-]+@sha256:[0-9a-f]{64})"' | tr -d '"' | sort -u)
+          if [ -z "$refs" ]; then
+            echo "no digest-pinned test image found" >&2
+            exit 1
+          fi
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for ref in $refs; do
+            # The mirror name is the last path element of the upstream path,
+            # without its tag or digest, the name testctr.Mirror rewrites to.
+            name="${ref##*/}"; name="${name%%@*}"; name="${name%%:*}"
+            dst="$TEST_IMAGE_MIRROR/$name@${ref##*@}"
+            if docker buildx imagetools inspect "$dst" >/dev/null 2>&1; then
+              echo "mirror already has $dst"
+              continue
+            fi
+            # A failed copy is fine when the mirror already holds the digest
+            # (an upstream registry can refuse pulls, like on 2026-12-13).
+            docker buildx imagetools create -t "$dst" "$ref" || {
+              docker buildx imagetools inspect "$dst" >/dev/null 2>&1 || exit 1
+            }
+          done
+      - name: Log the daemon in to the mirror
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       - run: just test-integration
         env:
           # The runner is thrown away after the job, so testcontainers' reaper
           # (Ryuk) has nothing to clean, and its start-up races made container
           # tests fail at random.
           TESTCONTAINERS_RYUK_DISABLED: "true"
+          SEALBOX_TEST_IMAGE_MIRROR: ${{ env.TEST_IMAGE_MIRROR }}
 
   web:
     runs-on: self-hosted-sealbox
