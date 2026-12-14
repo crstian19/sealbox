@@ -6,7 +6,8 @@ import { expect, test } from './fixtures.ts'
 
 test('brand name replaces the instance title', async ({ page }) => {
 	await page.goto('/')
-	await expect(page).toHaveTitle('Acme Corp')
+	// The document title names the page and the instance (WCAG 2.4.2).
+	await expect(page).toHaveTitle('Share a secret · Acme Corp')
 	await expect(page.getByRole('link', { name: 'Acme Corp' })).toBeVisible()
 })
 

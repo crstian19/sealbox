@@ -24,7 +24,7 @@ async function createRequest(page: Page, ttl?: string) {
 	if (ttl) {
 		// The TTL choice is an aurora Select: a trigger that opens a
 		// listbox of the same options a classic select offered.
-		await touchTap(page.getByRole('button', { name: 'Expires after' }))
+		await touchTap(page.getByRole('button', { name: /^Expires after/ }))
 		await touchTap(page.getByRole('option', { name: ttl }))
 	}
 	await touchTap(page.getByRole('button', { name: 'Create the links' }))
@@ -213,7 +213,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	const sender = await senderContext.newPage()
 	await sender.goto(publicLink)
 	// The file limits arrive from the server before the attach control.
-	await expect(sender.getByLabel('Attach files')).toBeVisible({
+	await expect(sender.getByRole('button', { name: 'Add files' })).toBeVisible({
 		timeout: 5000,
 	})
 	await sender.locator('#attach-input').setInputFiles([
@@ -290,7 +290,7 @@ test('file-only response works (no text)', async ({ page, browser, csp }) => {
 	const senderContext = await csp.context(browser)
 	const sender = await senderContext.newPage()
 	await sender.goto(publicLink)
-	await expect(sender.getByLabel('Attach files')).toBeVisible({
+	await expect(sender.getByRole('button', { name: 'Add files' })).toBeVisible({
 		timeout: 5000,
 	})
 	await sender.locator('#attach-input').setInputFiles([
@@ -343,7 +343,7 @@ test('a multi-chunk response file opens byte for byte', async ({
 	const senderContext = await csp.context(browser)
 	const sender = await senderContext.newPage()
 	await sender.goto(publicLink)
-	await expect(sender.getByLabel('Attach files')).toBeVisible({
+	await expect(sender.getByRole('button', { name: 'Add files' })).toBeVisible({
 		timeout: 5000,
 	})
 	await sender.locator('#attach-input').setInputFiles([

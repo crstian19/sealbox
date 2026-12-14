@@ -11,7 +11,9 @@ test('file attachments: create, reveal, download', async ({
 	await page.goto('/')
 
 	// Wait for limits to load.
-	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
 
 	// Create two small files with known content.
 	const file1Content = 'hello from sealbox file one'
@@ -80,7 +82,9 @@ test('file attachments: create, reveal, download', async ({
 
 test('over-limit file shows an error before uploading', async ({ page }) => {
 	await page.goto('/')
-	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
 
 	// The default max_files is 10. Create 11 files to exceed it.
 	const files = Array.from({ length: 11 }, (_, i) => ({
@@ -100,7 +104,9 @@ test('over-limit file shows an error before uploading', async ({ page }) => {
 
 test('file-only secret works (no text)', async ({ page, context }) => {
 	await page.goto('/')
-	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
 
 	const content = 'file-only secret content'
 	await page.locator('#attach-input').setInputFiles([
@@ -140,7 +146,7 @@ test('file-only secret works (no text)', async ({ page, context }) => {
 /** The attach control asks for files with a paperclip key. */
 test('the attach control shows a paperclip', async ({ page }) => {
 	await page.goto('/')
-	await expect(page.getByLabel('Attach files')).toBeVisible()
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
 	const drop = page.getByRole('button', { name: 'Add files' })
 	await expect(drop.locator('svg[data-icon="paperclip"]')).toBeVisible()
 })
@@ -157,7 +163,9 @@ test('a multi-chunk file downloads byte for byte', async ({
 	// 2.75 MiB: three chunks at the 1 MiB chunk size, with the last one short.
 	test.slow()
 	await page.goto('/')
-	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
 
 	const content = crypto.randomBytes(Math.round(2.75 * 1024 * 1024))
 	await page.locator('#attach-input').setInputFiles([
@@ -200,7 +208,9 @@ test('a file named like markup renders as text', async ({ page, context }) => {
 		})
 
 	await page.goto('/')
-	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
 	watch(page)
 	await page.locator('#attach-input').setInputFiles([
 		{

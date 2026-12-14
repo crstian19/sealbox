@@ -14,7 +14,9 @@ test('large files are refused before the view on browsers without file system ac
 }) => {
 	// Create a real secret with one small file; only the meta sizes are faked.
 	await page.goto('/')
-	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
 	await page.locator('#attach-input').setInputFiles([
 		{
 			name: 'small.txt',

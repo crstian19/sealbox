@@ -81,7 +81,7 @@ test('the create form keeps the same order at every width', async ({
 		'#create-title',
 		'#secret',
 		'.generator',
-		'label[for="attach-input"]',
+		'#attach-label',
 		'.options',
 		'[data-testid="create-submit"]',
 		'.instead',
@@ -97,7 +97,7 @@ test('the create form keeps the same order at every width', async ({
 		await expect(
 			page.getByRole('heading', { name: 'Share a secret' }),
 		).toBeVisible()
-		await expect(page.getByLabel('Attach files')).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
 
 		const result = await page.evaluate((selectors) => {
 			const top = (sel: string) => {
