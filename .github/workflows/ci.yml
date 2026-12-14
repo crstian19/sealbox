@@ -56,14 +56,6 @@ jobs:
       # lets the runner push a test image into the mirror below. Read is not
       # enough to copy.
       packages: write
-    env:
-      # Both docker logins of this job write their credential here instead of
-      # ~/.docker/config.json, where the next job on the persistent runner
-      # (or the PR code this job runs) could read the packages: write token.
-      # The docker CLI and testcontainers both honour DOCKER_CONFIG, so the
-      # mirror push and the authenticated test pulls keep working; the config
-      # is removed in the last step of the job.
-      DOCKER_CONFIG: ${{ runner.temp }}/docker-config
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,6 +76,15 @@ jobs:
       # basenames of the pinned images unique.
       - name: Mirror test images
         env:
+          # The login below writes here instead of ~/.docker/config.json,
+          # where the next job on the persistent runner (or the PR code this
+          # job runs) could read the packages: write token. The docker CLI
+          # and testcontainers both honour DOCKER_CONFIG, so the mirror push
+          # and the authenticated test pulls keep working; the config is
+          # removed in the last step of the job. The runner context is not
+          # available in a job-level env, so every step that touches the
+          # config names the path.
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -123,6 +124,7 @@ jobs:
           done
       - name: Log the daemon in to the mirror
         env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
         # The daemon never reads the config for a pull: the tests send the
@@ -131,6 +133,9 @@ jobs:
         # DOCKER_CONFIG is what makes that lookup find it.
       - run: just test-integration
         env:
+          # The credential the login step wrote, which testctr and
+          # testcontainers read for the mirror pulls.
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           # The runner is thrown away after the job, so testcontainers' reaper
           # (Ryuk) has nothing to clean, and its start-up races made container
           # tests fail at random.
@@ -149,6 +154,8 @@ jobs:
       # remove the one file the logins wrote, whatever the job did.
       - name: Remove the job docker config
         if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         run: rm -f "$DOCKER_CONFIG/config.json"
 
   web:
