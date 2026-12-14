@@ -392,7 +392,7 @@ const fmtWhen = (d: Date) =>
 					<span class="field-label">{t('expiresLabel')}</span>
 					<Select
 						label=""
-						ariaLabel={`${t('expiresLabel')}: ${expiryOptions[expiryIndex] ?? ''}`}
+						ariaLabel={t('expiresLabel')}
 						options={expiryOptions}
 						value={expiryOptions[expiryIndex]}
 						onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
@@ -415,7 +415,7 @@ const fmtWhen = (d: Date) =>
 					{:else}
 						<Select
 							label=""
-							ariaLabel={`${t('viewsLabel')}: ${viewOptions[viewsIndex] ?? ''}`}
+							ariaLabel={t('viewsLabel')}
 							options={viewOptions}
 							value={viewOptions[viewsIndex] ?? ''}
 							onchange={(v) => (viewsIndex = Math.max(0, viewOptions.indexOf(v)))}
@@ -432,7 +432,17 @@ const fmtWhen = (d: Date) =>
 
 			{#if usePassword}
 			<div class="pw">
-				<PasswordField label={t('passwordLabel')} closedLabel={t('passwordLabel')} bind:value={password} autocomplete="new-password" strength={false} width={280} />
+				<PasswordField
+					label={t('passwordLabel')}
+					closedLabel={t('passwordLabel')}
+					showLabel={t('passwordShow')}
+					hideLabel={t('passwordHide')}
+					strengthWords={[t('strengthWeak'), t('strengthFair'), t('strengthGood'), t('strengthStrong')]}
+					bind:value={password}
+					autocomplete="new-password"
+					strength={false}
+					width={280}
+				/>
 				<p class="hint">{t('passwordHint')}</p>
 			</div>
 			{/if}

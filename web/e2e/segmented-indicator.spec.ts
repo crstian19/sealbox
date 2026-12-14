@@ -43,14 +43,14 @@ test('the views control has no glow line under the selected option', async ({
 	page,
 }) => {
 	await page.goto('/')
-	const tabs = page.getByRole('tablist', { name: 'Can be opened' })
-	if ((await tabs.count()) === 0) {
+	const views = page.getByRole('radiogroup', { name: 'Can be opened' })
+	if ((await views.count()) === 0) {
 		// A phone-width card swaps the segmented control for a Select;
 		// there is no indicator to check there.
 		test.skip()
 	}
-	await expect(tabs).toBeVisible()
-	await expectNoGlowLine(tabs.locator('.ind'))
+	await expect(views).toBeVisible()
+	await expectNoGlowLine(views.locator('.ind'))
 })
 
 test('the theme picker has no glow line under the selected appearance', async ({
@@ -62,7 +62,7 @@ test('the theme picker has no glow line under the selected appearance', async ({
 	await trigger.click()
 	const panel = page.getByTestId('theme-panel')
 	await expect(panel).toBeVisible()
-	const control = panel.getByRole('tablist', { name: 'Appearance' })
+	const control = panel.getByRole('radiogroup', { name: 'Appearance' })
 	await expect(control).toBeVisible()
 	await expectNoGlowLine(control.locator('.ind'))
 })
@@ -106,7 +106,7 @@ type Colors = {
 }
 
 /** sampleControl reads the tray, the selected pill and both label colours
- * from a live SegmentedControl (its tablist element). */
+ * from a live SegmentedControl (its radiogroup element). */
 async function sampleControl(control: Locator): Promise<Colors> {
 	await expect(control).toBeVisible()
 	return control.evaluate((tray) => {
@@ -232,7 +232,7 @@ async function applyTheme(
 			),
 		)
 		.toEqual(preset.seed)
-	await panel.getByRole('tab', { name: mode, exact: true }).click()
+	await panel.getByRole('radio', { name: mode, exact: true }).click()
 	await expect
 		.poll(() =>
 			page.evaluate(
@@ -242,8 +242,8 @@ async function applyTheme(
 		.toEqual(mode.toLowerCase())
 	if (style === 'Material') {
 		await panel
-			.getByRole('tablist', { name: 'Style' })
-			.getByRole('tab', { name: 'Material', exact: true })
+			.getByRole('radiogroup', { name: 'Style' })
+			.getByRole('radio', { name: 'Material', exact: true })
 			.click()
 		await expect
 			.poll(() =>
@@ -257,9 +257,9 @@ async function applyTheme(
 	} else {
 		await expect(
 			panel
-				.getByRole('tablist', { name: 'Style' })
-				.getByRole('tab', { name: 'Neutral', exact: true }),
-		).toHaveAttribute('aria-selected', 'true')
+				.getByRole('radiogroup', { name: 'Style' })
+				.getByRole('radio', { name: 'Neutral', exact: true }),
+		).toHaveAttribute('aria-checked', 'true')
 	}
 }
 
@@ -287,7 +287,7 @@ for (const preset of PRESETS) {
 				await applyTheme(page, preset, mode, style)
 
 				// The views control on the create card.
-				const views = page.getByRole('tablist', { name: 'Can be opened' })
+				const views = page.getByRole('radiogroup', { name: 'Can be opened' })
 				const viewsColors = await sampleControl(views)
 				checkContrast(`${preset.id}/${mode}/${style} views`, viewsColors)
 				await shot(
@@ -297,7 +297,7 @@ for (const preset of PRESETS) {
 
 				// The appearance switch inside the theme panel.
 				const panel = page.getByTestId('theme-panel')
-				const appearance = panel.getByRole('tablist', {
+				const appearance = panel.getByRole('radiogroup', {
 					name: 'Appearance',
 				})
 				const appearanceColors = await sampleControl(appearance)

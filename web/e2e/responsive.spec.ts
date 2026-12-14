@@ -69,6 +69,29 @@ test('the create form fits a desktop viewport and a phone without overflow', asy
 	expect(overflow, 'no horizontal overflow at 390 px').toBeLessThanOrEqual(0)
 })
 
+test('the create form with the password field and generator open fits 320 px', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport check covers both sizes',
+	)
+	await page.setViewportSize({ width: 320, height: 800 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await touchTap(page.locator('.password-toggle input'))
+	await page.getByLabel('Password', { exact: true }).fill('Abcdef123!')
+	await expect(page.locator('.pw')).toBeVisible()
+	await touchTap(page.getByRole('button', { name: /^Value type/ }))
+	await expect(page.getByRole('listbox')).toBeVisible()
+	const overflow = await page.evaluate(
+		() => (document.scrollingElement?.scrollWidth ?? 0) - window.innerWidth,
+	)
+	expect(overflow, 'no horizontal overflow at 320 px').toBeLessThanOrEqual(0)
+})
+
 test('the create form keeps the same order at every width', async ({
 	page,
 }) => {

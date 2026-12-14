@@ -470,6 +470,9 @@ test.describe('interface languages', () => {
 			heading: 'Comparte un secreto',
 			expires: 'Caduca en',
 			viewsLabel: 'Se puede abrir',
+			passwordLabel: 'Contraseña',
+			passwordShow: 'Mostrar contraseña',
+			passwordHide: 'Ocultar contraseña',
 			expiries: ['1 hora', '4 horas', '1 día', '3 días', '1 semana'],
 			views: ['1 vez', '2 veces', '3 veces', '5 veces', '10 veces'],
 		},
@@ -478,6 +481,9 @@ test.describe('interface languages', () => {
 			heading: 'Partagez un secret',
 			expires: 'Expire après',
 			viewsLabel: 'Peut être ouvert',
+			passwordLabel: 'Mot de passe',
+			passwordShow: 'Afficher le mot de passe',
+			passwordHide: 'Masquer le mot de passe',
 			expiries: ['1 heure', '4 heures', '1 jour', '3 jours', '1 semaine'],
 			views: ['1 fois', '2 fois', '3 fois', '5 fois', '10 fois'],
 		},
@@ -486,6 +492,9 @@ test.describe('interface languages', () => {
 			heading: 'Geheimnis teilen',
 			expires: 'Läuft ab nach',
 			viewsLabel: 'Kann geöffnet werden',
+			passwordLabel: 'Passwort',
+			passwordShow: 'Passwort anzeigen',
+			passwordHide: 'Passwort ausblenden',
 			expiries: ['1 Stunde', '4 Stunden', '1 Tag', '3 Tage', '1 Woche'],
 			views: ['1 Mal', '2 Mal', '3 Mal', '5 Mal', '10 Mal'],
 		},
@@ -494,6 +503,9 @@ test.describe('interface languages', () => {
 			heading: 'Partilhar um segredo',
 			expires: 'Expira após',
 			viewsLabel: 'Pode ser aberto',
+			passwordLabel: 'Palavra-passe',
+			passwordShow: 'Mostrar palavra-passe',
+			passwordHide: 'Ocultar palavra-passe',
 			expiries: ['1 hora', '4 horas', '1 dia', '3 dias', '1 semana'],
 			views: ['1 vez', '2 vezes', '3 vezes', '5 vezes', '10 vezes'],
 		},
@@ -515,6 +527,9 @@ test.describe('interface languages', () => {
 		heading,
 		expires,
 		viewsLabel,
+		passwordLabel,
+		passwordShow,
+		passwordHide,
 		expiries,
 		views,
 	} of languages) {
@@ -530,19 +545,32 @@ test.describe('interface languages', () => {
 			await touchTap(page.getByRole('option', { name: expiries[2] ?? '' }))
 			await expect(page.getByRole('listbox')).toHaveCount(0)
 
-			// The views row is a tab row with room for it and an aurora Select on
-			// a phone; both carry the plural forms.
-			const tabs = page.getByRole('tab')
+			// The views row is a radio group with room for it and an aurora Select
+			// on a phone; both carry the plural forms.
+			const radios = page.getByRole('radio')
 			const select = page.getByRole('button', { name: viewsLabel })
-			await expect(tabs.or(select).first()).toBeVisible()
-			if (await tabs.count()) {
+			await expect(radios.or(select).first()).toBeVisible()
+			if (await radios.count()) {
 				expect(
-					(await tabs.allInnerTexts()).map((label) => label.trim()),
+					(await radios.allInnerTexts()).map((label) => label.trim()),
 				).toEqual(views)
 			} else {
 				await touchTap(select)
 				expect(await optionLabels(page)).toEqual(views)
+				await page.keyboard.press('Escape')
+				await expect(page.getByRole('listbox')).toHaveCount(0)
 			}
+
+			// The password field eye key speaks the chosen language.
+			await touchTap(page.locator('.password-toggle input'))
+			await page.getByLabel(passwordLabel, { exact: true }).fill('Abcdef123!')
+			await expect(
+				page.getByRole('button', { name: passwordShow }),
+			).toBeVisible()
+			await touchTap(page.getByRole('button', { name: passwordShow }))
+			await expect(
+				page.getByRole('button', { name: passwordHide }),
+			).toBeVisible()
 		})
 	}
 })

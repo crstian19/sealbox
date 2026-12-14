@@ -28,13 +28,13 @@ test('the env default starts the browser in Material', async ({ page }) => {
 	expect(await token(page, '--color-primary')).toBe('#486800')
 
 	await page.getByTestId('theme-picker').click()
-	const control = page.getByRole('tablist', { name: 'Style' })
+	const control = page.getByRole('radiogroup', { name: 'Style' })
 	await expect(
-		control.getByRole('tab', { name: 'Material', exact: true }),
-	).toHaveAttribute('aria-selected', 'true')
+		control.getByRole('radio', { name: 'Material', exact: true }),
+	).toHaveAttribute('aria-checked', 'true')
 
 	// A person can still switch back to Neutral; that choice survives reload.
-	await control.getByRole('tab', { name: 'Neutral', exact: true }).click()
+	await control.getByRole('radio', { name: 'Neutral', exact: true }).click()
 	await expect.poll(() => token(page, '--bg')).toBe('#f7f7f7')
 	await page.reload()
 	await applied(page)

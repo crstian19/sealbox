@@ -58,9 +58,9 @@ async function chooseTheme(page: Page, mode: 'Light' | 'Dark'): Promise<void> {
 		await expect(panel).toBeVisible()
 	}
 	// The panel fills its content on the toggle event, after it is visible.
-	const tab = page.getByRole('tab', { name: mode, exact: true })
-	await expect(tab).toBeAttached()
-	await tab.click()
+	const radio = page.getByRole('radio', { name: mode, exact: true })
+	await expect(radio).toBeAttached()
+	await radio.click()
 	await expect
 		.poll(() =>
 			page.evaluate(

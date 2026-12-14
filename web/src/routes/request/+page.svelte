@@ -180,7 +180,7 @@ async function finish(): Promise<boolean> {
 			<span class="field-label">{t('expiresLabel')}</span>
 			<Select
 				label=""
-				ariaLabel={`${t('expiresLabel')}: ${ttlOptions[ttlIndex] ?? ''}`}
+				ariaLabel={t('expiresLabel')}
 				options={ttlOptions}
 				value={ttlOptions[ttlIndex]}
 				onchange={(v) => (ttlIndex = Math.max(0, ttlOptions.indexOf(v)))}
