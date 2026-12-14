@@ -36,6 +36,11 @@ spec:
                 - ALL
           args:
             - valkey-server
+            # Require the password from the Secret. Kubernetes expands
+            # $(VALKEY_PASSWORD) from the env below, so the password is not
+            # baked into the rendered manifest.
+            - "--requirepass"
+            - "$(VALKEY_PASSWORD)"
             # Never evict a key: an evicted secret vanishes silently, and an
             # evicted burn marker makes a burned id readable again (§6.1).
             - "--maxmemory-policy"
@@ -52,6 +57,14 @@ spec:
               protocol: TCP
           env:
             - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sealbox.valkey.name" . }}
+                  key: password
+            # The probes run valkey-cli, which reads its password from
+            # VALKEYCLI_AUTH, so they authenticate without the password
+            # appearing in the command line.
+            - name: VALKEYCLI_AUTH
               valueFrom:
                 secretKeyRef:
                   name: {{ include "sealbox.valkey.name" . }}
