@@ -388,6 +388,7 @@ const fmtWhen = (d: Date) =>
 								label={t('viewsLabel')}
 								options={viewOptions}
 								bind:selected={viewsIndex}
+								indicator="plain"
 							/>
 						</div>
 					{:else}

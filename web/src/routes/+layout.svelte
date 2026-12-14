@@ -273,9 +273,16 @@ let auth = $derived.by(() => getMe())
 	}
 	.shell :global(.px) :global(.ind) {
 		background: var(--surface);
+	}
+	/* The glow line under the selected segment ('line' indicator); a 'plain'
+	 * indicator keeps the pill and the drop shadow without it. */
+	.shell :global(.px) :global(.ind:not(.plain)) {
 		box-shadow:
 			inset 0 -2px 0 var(--aurora-accent),
 			0 1px 2px oklch(0 0 0 / 0.06);
+	}
+	.shell :global(.px) :global(.ind.plain) {
+		box-shadow: 0 1px 2px oklch(0 0 0 / 0.06);
 	}
 	.shell :global(.sheet) {
 		box-shadow: var(--shadow-card);

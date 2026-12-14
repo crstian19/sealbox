@@ -106,6 +106,7 @@ function chooseMode(index: number): void {
 					selected={modeIndex}
 					label={t('themeAppearance')}
 					onchange={chooseMode}
+					indicator="plain"
 				/>
 			</div>
 			{/if}
