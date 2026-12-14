@@ -17,6 +17,9 @@ const authPort = port + 2
 const githubPort = port + 3
 const githubAuthPort = port + 4
 const themeOffPort = port + 5
+/** logoPort is an instance with no branding, so the sealbox lockup is the
+ * header: the mark tests need both polarities of the default artwork. */
+const logoPort = port + 6
 /** Metrics ride their own ports, one per instance. */
 const metricsAddr = (servicePort: number) => `127.0.0.1:${servicePort + 1000}`
 
@@ -36,12 +39,12 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
-			testIgnore: /\b(auth|github|theme-off)\.spec\.ts$/,
+			testIgnore: /\b(auth|github|logo|theme-off)\.spec\.ts$/,
 		},
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] },
-			testIgnore: /\b(auth|github|theme-off)\.spec\.ts$/,
+			testIgnore: /\b(auth|github|logo|theme-off)\.spec\.ts$/,
 		},
 		{
 			name: 'auth',
@@ -58,6 +61,23 @@ export default defineConfig({
 				baseURL: `http://127.0.0.1:${githubAuthPort}`,
 			},
 			testMatch: 'github.spec.ts',
+		},
+		{
+			// An instance with no branding at all: the header is the sealbox
+			// lockup in both themes.
+			name: 'logo',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${logoPort}`,
+			},
+			testMatch: 'logo.spec.ts',
+		},
+		{
+			// The same mark on a phone viewport: the header has room for the
+			// lockup at 412 px and must not overflow.
+			name: 'logo-mobile',
+			use: { ...devices['Pixel 7'], baseURL: `http://127.0.0.1:${logoPort}` },
+			testMatch: 'logo.spec.ts',
 		},
 		{
 			// An instance whose colour is fixed: no theme picker.
@@ -107,7 +127,8 @@ export default defineConfig({
 		{
 			// The third sealbox instance turns the theme picker off and mounts
 			// the green brand stylesheet, so the palette can only come from the
-			// brand colour.
+			// brand colour. It also brings the company logo and favicon, so the
+			// default sealbox artwork is never served on this instance.
 			command: '../bin/sealbox',
 			url: `http://127.0.0.1:${themeOffPort}/healthz`,
 			reuseExistingServer: !process.env.CI,
@@ -121,7 +142,25 @@ export default defineConfig({
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
 				SEALBOX_BRAND_CSS: '../testdata/brand.css',
+				SEALBOX_BRAND_LOGO: '../testdata/brand-logo.svg',
+				SEALBOX_BRAND_FAVICON: '../testdata/brand-favicon.svg',
 				SEALBOX_THEME_PICKER: 'false',
+			},
+		},
+		{
+			// The unbranded instance the mark tests run against.
+			command: '../bin/sealbox',
+			url: `http://127.0.0.1:${logoPort}/healthz`,
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: `127.0.0.1:${logoPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(logoPort),
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_META_PER_MINUTE: '10000',
 			},
 		},
 		{

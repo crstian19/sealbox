@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/lockup-horizontal-on-dark.svg">
+    <img src="assets/lockup-horizontal-color.svg" alt="sealbox" width="300">
+  </picture>
+</p>
+
 # sealbox
 
 Self-hosted, open-source one-time secret sharing. Text and files are encrypted in your browser; the

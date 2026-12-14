@@ -1,8 +1,9 @@
 import { expect, type Page, test } from './fixtures.ts'
 
 // The instance that fixes its colour (SEALBOX_THEME_PICKER=false, green brand
-// stylesheet): the user gets no picker and the palette still comes from the
-// brand colour, so a company keeps its identity.
+// stylesheet) and brings its own logo and favicon: the user gets no picker, the
+// palette still comes from the brand colour, and the company artwork replaces
+// the sealbox one, so a company keeps its identity.
 
 /** token reads one custom property the palette set on <html>. */
 async function token(page: Page, name: string): Promise<string> {
@@ -24,6 +25,26 @@ test('hides the picker', async ({ page }) => {
 	).toHaveCount(0)
 	// The language switch is still there: only the picker is gone.
 	await expect(page.getByRole('combobox')).toHaveCount(1)
+})
+
+test('a configured logo and favicon replace the sealbox ones', async ({
+	page,
+}) => {
+	await page.goto('/')
+
+	// The header keeps the instance name as the accessible name and shows the
+	// company logo, never the default sealbox artwork next to it.
+	const brand = page.locator('header a.brand')
+	await expect(brand).toHaveAccessibleName('sealbox')
+	await expect(brand.locator('img')).toHaveAttribute('src', '/brand/logo')
+	await expect(brand.locator('img[src^="/logo/"]')).toHaveCount(0)
+	await expect(brand.locator('img')).toHaveJSProperty('complete', true)
+
+	// The tab icon is theirs too: the shell links /brand/favicon and the
+	// default set is not also linked.
+	await expect(
+		page.locator('head link[rel="icon"][href="/brand/favicon"]'),
+	).toHaveCount(1)
 })
 
 test('applies the brand colour with no picker', async ({ page }) => {
