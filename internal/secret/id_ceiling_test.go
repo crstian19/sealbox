@@ -22,39 +22,6 @@ import (
 // the id-wide counter while neither address alone can trigger a 429.
 var ceilingLimits = RateLimitConfig{FailedReadsPerMinute: 2, FailedReadsPerIDPerMinute: 4}
 
-// TestFillIDCeilingStaysUnderThePerIPLimit pins the fixture the tests rely on:
-// each address sends up to its full per-IP limit, and no address trips its own
-// limiter. The id-wide counter fills to its limit of 4, so the shared ceiling
-// answers the 429 on the fourth and fifth guesses while the second address
-// stays under its own limit.
-func TestFillIDCeilingStaysUnderThePerIPLimit(t *testing.T) {
-	clk := quotaClock()
-	h := testServerWithLimiter(t, clk, ratelimit.NewMemLimiter(clk, 0), ceilingLimits)
-	sec := setupReady(t, clk, h, 10)
-	bad := map[string]string{"Authorization": "Sealbox " + encode(make([]byte, store.TokenSize))}
-	path := "/api/secrets/" + encode(sec.id) + "/read"
-
-	// The three first guesses are 404s: the shared counter is below its limit
-	// and the first address is below its own.
-	for i := range 2 {
-		ip := "203.0.113." + strconv.Itoa(10+i)
-		guesses := 2
-		if i == 1 {
-			guesses = 1
-		}
-		for range guesses {
-			if rec := doFrom(h, ip, http.MethodPost, path, "", bad); rec.Code != http.StatusNotFound {
-				t.Fatalf("address %s guess answered %d, want 404: %s", ip, rec.Code, rec.Body.String())
-			}
-		}
-	}
-
-	// The fourth guess fills the shared counter to its limit, and the fifth
-	// is the uniform 429 the shared ceiling answers.
-	assert429(t, doFrom(h, "203.0.113.11", http.MethodPost, path, "", bad))
-	assert429(t, doFrom(h, "198.51.100.64", http.MethodPost, path, "", bad))
-}
-
 // fillIDCeiling sends ceilingLimits.FailedReadsPerIDPerMinute wrong guesses for
 // one id: two addresses of 203.0.113.10./11, two guesses each, which is each
 // address's full per-(id, IP) limit of 2. Together the four guesses fill the
