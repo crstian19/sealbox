@@ -17,6 +17,7 @@ import {
 	RateLimited,
 	type Status,
 } from '#lib/sealbox.ts'
+import { setTitle } from '#lib/title.svelte.ts'
 
 // The list lives in this browser only: it is read on mount, never rendered on
 // the server, and it holds manage links, which the page says out loud.
@@ -28,6 +29,12 @@ let busy = $state(true)
 onMount(() => {
 	entries = listRecent()
 	void loadStatuses()
+})
+
+// The document title names the page (WCAG 2.4.2), in the current language.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(t('recentTitle'))
 })
 
 /** loadStatuses asks the live status of every row with its manage token
@@ -145,6 +152,7 @@ const fmt = (iso: string) =>
 					>{t('recentManage')}</a>
 						<ActionKey
 							label={t('recentRemove')}
+							ariaLabel={t('recentRemoveRow', { date: fmt(entry.created_at) })}
 							onrun={() => remove(entry.manage_link)}
 						/>
 					</div>

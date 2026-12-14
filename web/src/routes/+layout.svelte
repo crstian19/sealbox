@@ -13,6 +13,7 @@ import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Logo from '#lib/Logo.svelte'
 import ThemePicker from '#lib/ThemePicker.svelte'
 import { initTheme } from '#lib/theme/theme.svelte.ts'
+import { docTitle } from '#lib/title.svelte.ts'
 
 let { children } = $props()
 
@@ -42,7 +43,9 @@ let auth = $derived.by(() => getMe())
 </script>
 
 <svelte:head>
-	<title>{brandingData.name}</title>
+	<title>
+		{docTitle.title ? `${docTitle.title} · ${brandingData.name}` : brandingData.name}
+	</title>
 	<meta name="referrer" content="no-referrer" />
 	{#if brandingData.hasFavicon}
 		<link rel="icon" href="/brand/favicon" />
@@ -51,6 +54,7 @@ let auth = $derived.by(() => getMe())
 </svelte:head>
 <DotField />
 <div class="shell">
+	<a class="skip-link" href="#main">{t('skipToContent')}</a>
 	<header class="navbar">
 		<a class="brand" href="/" aria-label={brandingData.name}>
 			{#if brandingData.hasLogo}
@@ -66,7 +70,7 @@ let auth = $derived.by(() => getMe())
 				<span>{brandingData.name}</span>
 			{/if}
 		</a>
-		<div class="controls">
+		<nav class="controls" aria-label={t('headerNav')}>
 			<a
 				class="recent"
 				href="/recent"
@@ -95,10 +99,10 @@ let auth = $derived.by(() => getMe())
 					{/each}
 				</select>
 			</label>
-		</div>
+		</nav>
 	</header>
 
-	<main>
+	<main id="main" tabindex="-1">
 		{@render children()}
 	</main>
 
@@ -234,6 +238,28 @@ let auth = $derived.by(() => getMe())
 		align-items: flex-start;
 		min-width: 0;
 		padding: 12px clamp(16px, 3vw, 32px);
+	}
+	/* The bypass block link: off-screen until it takes focus, then a real
+	 * control at the top-left corner over the header (WCAG 2.4.1). */
+	.skip-link {
+		position: absolute;
+		left: -9999px;
+		top: 0;
+		z-index: 10;
+		padding: 10px 16px;
+		border-radius: var(--radius-sm);
+		background: var(--surface);
+		color: var(--text);
+		font-size: 14px;
+		font-weight: 600;
+		text-decoration: none;
+		box-shadow: var(--shadow-card);
+	}
+	.skip-link:focus-visible {
+		left: 8px;
+		top: 8px;
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
 	}
 	footer {
 		display: flex;

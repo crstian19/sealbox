@@ -10,6 +10,7 @@ import {
 	saveDecrypted,
 } from '#lib/downloads.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
@@ -24,6 +25,7 @@ import {
 	reloadOnFragmentChange,
 	takeFragment,
 } from '#lib/sealbox.ts'
+import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
 type Phase =
@@ -51,6 +53,13 @@ let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
 let srv = $state<Uint8Array | null>(null)
 let rootKey = $state<Uint8Array | null>(null)
+// The headings of the states that replace the key form: focus lands on them
+// after each transition so the change is announced (WCAG 2.4.3, 4.1.3).
+let revealHeading = $state<HTMLHeadingElement>()
+let secretHeading = $state<HTMLHeadingElement>()
+let goneHeading = $state<HTMLHeadingElement>()
+// The key field: an invalid key keeps focus here, next to the error.
+let keyField = $state<HTMLInputElement>()
 // The elements that hold the revealed text, one per view, for the copy
 // fallback below.
 let secretBox = $state<HTMLElement>()
@@ -110,6 +119,20 @@ onMount(() => {
 	return stop
 })
 
+// The document title follows the reveal state (WCAG 2.4.2), in the current
+// language: the key form and the ready card say what they are, the revealed
+// and gone cards name themselves.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(
+		phase === 'revealed'
+			? t('secretRevealed')
+			: phase === 'gone'
+				? t('goneTitle')
+				: t('revealTitle'),
+	)
+})
+
 async function useKey(raw: string) {
 	key = parseKey(raw)
 	if (!key) {
@@ -130,6 +153,7 @@ async function loadMeta(): Promise<boolean> {
 	try {
 		meta = await fetchMeta(id, key)
 		phase = 'ready'
+		void focusAfterRender(() => revealHeading)
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
@@ -142,6 +166,7 @@ async function loadMeta(): Promise<boolean> {
 			phase = 'retry'
 		} else {
 			phase = 'gone'
+			void focusAfterRender(() => goneHeading)
 		}
 		return false
 	}
@@ -160,14 +185,18 @@ function onKeyForm(e: SubmitEvent) {
 	submitKey()
 }
 
-function submitKey() {
+/** submitKey checks the typed key: false puts the aurora key in its failure
+ * state and keeps focus on the invalid field (the error carries the reason). */
+async function submitKey(): Promise<boolean> {
 	fragmentWasGiven = false
 	keyError = false
 	if (!parseKey(keyInput)) {
 		keyError = true
-		return
+		await focusAfterRender(() => keyField)
+		return false
 	}
 	void useKey(keyInput)
+	return true
 }
 
 /** onRevealForm keeps Enter in the password field working. */
@@ -199,6 +228,7 @@ async function reveal(): Promise<boolean> {
 		rootKey = r.root
 		password = ''
 		phase = 'revealed'
+		void focusAfterRender(() => secretHeading)
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
@@ -217,6 +247,7 @@ async function reveal(): Promise<boolean> {
 			phase = 'ready'
 		} else {
 			phase = 'gone'
+			void focusAfterRender(() => goneHeading)
 		}
 		return false
 	}
@@ -261,6 +292,7 @@ function onCopySecret() {
 			<input
 				id="key"
 				class="input mono"
+				bind:this={keyField}
 				bind:value={keyInput}
 				placeholder={t('keyPlaceholder')}
 				autocomplete="off"
@@ -268,16 +300,21 @@ function onCopySecret() {
 				aria-invalid={keyError}
 				aria-describedby={keyError ? 'key-error' : undefined}
 			/>
-			{#if keyError}<p id="key-error" class="hint danger">{t('keyInvalid')}</p>{/if}
+			{#if keyError}<p id="key-error" class="hint danger" role="alert">{t('keyInvalid')}</p>{/if}
 		</div>
 		<div class="key-wrap" data-testid="key-submit">
-			<ActionKey label={t('keyContinue')} onrun={submitKey} disabled={!keyInput.trim()} />
+			<ActionKey
+				label={t('keyContinue')}
+				failedLabel={t('tryAgain')}
+				onrun={submitKey}
+				disabled={!keyInput.trim()}
+			/>
 		</div>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
 	<form class="card flow appear" onsubmit={onRevealForm} aria-labelledby="reveal-title">
 		<div class="head">
-			<h1 id="reveal-title">{t('revealTitle')}</h1>
+			<h1 id="reveal-title" tabindex="-1" bind:this={revealHeading}>{t('revealTitle')}</h1>
 			{#if meta}
 				<p class="lead">
 					{t('revealLead', { views: meta.viewsLeft === 1 ? t('revealOnceLeft') : t('revealTimesLeft', { n: meta.viewsLeft }) })}
@@ -327,7 +364,7 @@ function onCopySecret() {
 	</section>
 {:else if phase === 'revealed'}
 	<section class="card flow appear" aria-labelledby="secret-title">
-		<h1 id="secret-title">{t('secretRevealed')}</h1>
+		<h1 id="secret-title" tabindex="-1" bind:this={secretHeading}>{t('secretRevealed')}</h1>
 		{#if secret}
 			<div class="view-row">
 				<label class="code-toggle">
@@ -391,7 +428,7 @@ function onCopySecret() {
 {:else}
 	<section class="card flow appear" aria-labelledby="gone-title">
 		<div>
-			<h1 id="gone-title">{t('goneTitle')}</h1>
+			<h1 id="gone-title" tabindex="-1" bind:this={goneHeading}>{t('goneTitle')}</h1>
 			<p class="lead">{t('goneLead')}</p>
 		</div>
 		<a class="cta" href="/">{t('createTitle')}</a>

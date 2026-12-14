@@ -4,6 +4,7 @@ import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { decode, marshal } from '#lib/crypto/index.ts'
 import { type PickedFile, readFileBytes } from '#lib/files.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
@@ -24,6 +25,7 @@ import {
 	takeFragment,
 } from '#lib/sealbox.ts'
 import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
+import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
 type Phase = 'checking' | 'ready' | 'retry' | 'sent' | 'mismatch' | 'gone'
@@ -41,6 +43,9 @@ let respondToken: Uint8Array | null = null
 let text = $state('')
 let busy = $state(false)
 let error = $state('')
+// The sent card's heading: the send transition lands focus here so the new
+// screen is announced (WCAG 2.4.3).
+let sentHeading = $state<HTMLHeadingElement>()
 // Files attached to the response (§4.3): declared first, uploaded with the
 // response upload token, then the envelope completes the response.
 let pickedFiles = $state<PickedFile[]>([])
@@ -62,6 +67,20 @@ onMount(() => {
 	void readLink()
 	void loadLimits()
 	return stop
+})
+
+// The document title follows the phase (WCAG 2.4.2), in the current language.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(
+		phase === 'sent'
+			? t('sentTitle')
+			: phase === 'mismatch'
+				? t('keyMismatchTitle')
+				: phase === 'gone'
+					? t('goneTitle')
+					: t('respondTitle'),
+	)
 })
 
 /** loadLimits fetches the §9 file limits. A failure only disables the
@@ -211,6 +230,7 @@ async function attemptSend() {
 		pickedFiles = []
 		progress = ''
 		phase = 'sent'
+		void focusAfterRender(() => sentHeading)
 	} catch (err) {
 		progress = ''
 		if (err instanceof NotFound) {
@@ -303,7 +323,7 @@ async function retry() {
 				disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
 			/>
 		</div>
-		<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
+		<p class="shortcut">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
 	</form>
 {:else if phase === 'retry'}
 	<section class="card flow appear" aria-labelledby="respond-rl-title">
@@ -321,7 +341,7 @@ async function retry() {
 {:else if phase === 'sent'}
 	<section class="card flow appear" aria-labelledby="sent-title">
 		<div>
-			<h1 id="sent-title">{t('sentTitle')}</h1>
+			<h1 id="sent-title" tabindex="-1" bind:this={sentHeading}>{t('sentTitle')}</h1>
 			<p class="lead">{t('sentLead')}</p>
 		</div>
 	</section>

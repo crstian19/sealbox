@@ -4,6 +4,8 @@
 export const en = {
 	footer: 'Encrypted in your browser',
 	language: 'Language',
+	skipToContent: 'Skip to main content',
+	headerNav: 'Site',
 
 	createTitle: 'Share a secret',
 	createLead:
@@ -112,6 +114,7 @@ export const en = {
 	recentManage: 'Manage',
 	recentManageRow: 'Manage this secret, created {date}',
 	recentRemove: 'Remove',
+	recentRemoveRow: 'Remove this secret, created {date}',
 	recentClearAll: 'Clear the list',
 	recentStatusFailed: 'Status unavailable',
 
@@ -174,6 +177,7 @@ export const en = {
 	holdToDelete: 'Hold to delete permanently',
 	holdHint: 'Press and hold Space or Enter.',
 	deleted: 'The secret has been deleted.',
+	titleDeleted: 'Secret deleted',
 	deletedLead:
 		'The secret is gone from the server, so neither link works anymore. You can share another secret now.',
 	manageGone: 'This manage link is not valid anymore, or it is incomplete.',

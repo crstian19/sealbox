@@ -5,6 +5,8 @@ import type { en } from './en'
 export const de: Record<keyof typeof en, string> = {
 	footer: 'In Ihrem Browser verschlüsselt',
 	language: 'Sprache',
+	skipToContent: 'Zum Hauptinhalt springen',
+	headerNav: 'Site',
 
 	createTitle: 'Geheimnis teilen',
 	createLead:
@@ -120,6 +122,7 @@ export const de: Record<keyof typeof en, string> = {
 	recentManage: 'Verwalten',
 	recentManageRow: 'Dieses Geheimnis verwalten, erstellt am {date}',
 	recentRemove: 'Entfernen',
+	recentRemoveRow: 'Dieses Geheimnis entfernen, erstellt am {date}',
 	recentClearAll: 'Liste leeren',
 	recentStatusFailed: 'Status nicht verfügbar',
 
@@ -186,6 +189,7 @@ export const de: Record<keyof typeof en, string> = {
 	holdToDelete: 'Zum endgültigen Löschen gedrückt halten',
 	holdHint: 'Leertaste oder Eingabe gedrückt halten.',
 	deleted: 'Das Geheimnis wurde gelöscht.',
+	titleDeleted: 'Geheimnis gelöscht',
 	deletedLead:
 		'Das Geheimnis ist vom Server entfernt, deshalb funktioniert keiner der beiden Links mehr. Sie können jetzt ein weiteres Geheimnis teilen.',
 	manageGone:
