@@ -20,8 +20,18 @@ import { DEFAULT_THEME_STYLE, parseThemeStyle, type ThemeStyle } from './styles'
 /** ThemeMode is what the person asked for; "system" follows the OS. */
 export type ThemeMode = 'light' | 'dark' | 'system'
 
-/** ThemeChoice is the stored state: seed null means the instance brand. */
+/** ThemeChoice is the stored state. A seed is a colour the person picked,
+ * null is the explicit instance brand swatch, and a missing seed means no
+ * colour was chosen yet: the instance preset or brand stylesheet applies. */
 export interface ThemeChoice {
+	seed?: string | null
+	mode: ThemeMode
+	style: ThemeStyle
+}
+
+/** ThemeState is the live choice: seed is the colour painted right now, null
+ * meaning the instance brand stylesheet. */
+export interface ThemeState {
 	seed: string | null
 	mode: ThemeMode
 	style: ThemeStyle
@@ -34,7 +44,7 @@ export const THEME_STORAGE_KEY = 'sealbox.theme'
 export const MODES: readonly ThemeMode[] = ['light', 'dark', 'system'] as const
 
 /** theme is the live choice; components read it, the setters write it. */
-export const theme = $state<ThemeChoice>({
+export const theme = $state<ThemeState>({
 	seed: null,
 	mode: 'system',
 	style: DEFAULT_THEME_STYLE,
@@ -69,11 +79,11 @@ const instance = $state<{
 })
 let started = false
 let hasStoredChoice = false
+let hasSeedChoice = false
 
 /** parseThemeChoice reads a stored value, ignoring anything malformed. */
 export function parseThemeChoice(raw: string | null): ThemeChoice {
 	const fallback: ThemeChoice = {
-		seed: null,
 		mode: 'system',
 		style: DEFAULT_THEME_STYLE,
 	}
@@ -90,17 +100,25 @@ export function parseThemeChoice(raw: string | null): ThemeChoice {
 		mode?: unknown
 		style?: unknown
 	}
-	return {
-		seed: typeof seed === 'string' ? parseCssHex(seed) : null,
+	const choice: ThemeChoice = {
 		mode: mode === 'light' || mode === 'dark' ? mode : 'system',
 		style: parseThemeStyle(style),
 	}
+	if (Object.hasOwn(data, 'seed')) {
+		if (seed === null) choice.seed = null
+		else if (typeof seed === 'string') {
+			const parsed = parseCssHex(seed)
+			if (parsed !== null) choice.seed = parsed
+		}
+	}
+	return choice
 }
 
-/** serializeThemeChoice is the inverse of parseThemeChoice. */
+/** serializeThemeChoice is the inverse of parseThemeChoice: a missing seed
+ * stays omitted, so no colour chosen yet never freezes the instance default. */
 export function serializeThemeChoice(choice: ThemeChoice): string {
 	return JSON.stringify({
-		seed: choice.seed,
+		...(choice.seed !== undefined ? { seed: choice.seed } : {}),
 		mode: choice.mode,
 		style: choice.style,
 	})
@@ -120,13 +138,20 @@ export function initTheme(): void {
 	const choice = parseThemeChoice(raw)
 	theme.mode = choice.mode
 	// No stored choice: the instance preset (or brand stylesheet if one is
-	// configured) and style are the defaults. A stored null seed is the brand
-	// swatch.
-	theme.seed = hasStoredChoice ? choice.seed : defaultSeed()
+	// configured) and style are the defaults. A stored choice carries a seed
+	// only when the person picked a colour (null is the brand swatch); a
+	// mode-only or style-only choice keeps following the instance default.
 	theme.style = hasStoredChoice ? choice.style : instance.style
+	if (hasStoredChoice && choice.seed !== undefined) {
+		hasSeedChoice = true
+		theme.seed = choice.seed
+	} else {
+		hasSeedChoice = false
+		theme.seed = defaultSeed()
+	}
 	// Settle the polarity before the first paint: the palette itself waits for
 	// the brand stylesheet, but the mark does not have to.
-	painted.dark = resolvesDark(choice.mode)
+	painted.dark = resolvesDark(theme.mode)
 	watchSystemScheme()
 	void firstPaint()
 }
@@ -145,9 +170,15 @@ export function applyInstanceBranding(next: {
 	instance.themePicker = next.themePicker !== false
 	instance.style = parseThemeStyle(next.themeStyle ?? instance.style)
 	if (!started) return
-	if (!instance.themePicker || !hasStoredChoice) {
+	if (!instance.themePicker) {
 		theme.seed = defaultSeed()
 		theme.style = instance.style
+		apply()
+		return
+	}
+	if (!hasSeedChoice || !hasStoredChoice) {
+		if (!hasSeedChoice) theme.seed = defaultSeed()
+		if (!hasStoredChoice) theme.style = instance.style
 		apply()
 	}
 }
@@ -156,6 +187,7 @@ export function applyInstanceBranding(next: {
 export function setThemeSeed(seed: string | null): void {
 	theme.seed = seed === null ? null : parseCssHex(seed)
 	hasStoredChoice = true
+	hasSeedChoice = true
 	persist()
 	apply()
 }
@@ -165,9 +197,11 @@ export function setThemePreset(preset: BrandPreset): void {
 	setThemeSeed(brandPresetSeed(preset))
 }
 
-/** setThemeMode switches between light, dark and the OS preference. */
+/** setThemeMode switches between light, dark and the OS preference. It
+ * persists the mode without freezing a colour the person did not pick. */
 export function setThemeMode(mode: ThemeMode): void {
 	theme.mode = mode
+	hasStoredChoice = true
 	persist()
 	apply()
 }
@@ -218,10 +252,8 @@ function defaultSeed(): string | null {
 /** firstPaint reads the brand colour and applies the palette once. */
 async function firstPaint(): Promise<void> {
 	brand.seed = (await brandColour()) ?? DEFAULT_SEED
-	if (!hasStoredChoice) {
-		theme.seed = defaultSeed()
-		theme.style = instance.style
-	}
+	if (!hasSeedChoice) theme.seed = defaultSeed()
+	if (!hasStoredChoice) theme.style = instance.style
 	apply()
 }
 
@@ -325,7 +357,7 @@ function persist(): void {
 		localStorage.setItem(
 			THEME_STORAGE_KEY,
 			serializeThemeChoice({
-				seed: theme.seed,
+				seed: hasSeedChoice ? theme.seed : undefined,
 				mode: theme.mode,
 				style: theme.style,
 			}),

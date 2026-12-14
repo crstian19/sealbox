@@ -21,7 +21,9 @@ async function create(page: import('@playwright/test').Page, text: string) {
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible({ timeout: 20000 })
-	return page.locator('#link').inputValue()
+	const link = await page.locator('#link').inputValue()
+	const manage = await page.locator('#manage').inputValue()
+	return { link, manage }
 }
 
 /** readCount counts the requests to the read route on this page. */
@@ -73,7 +75,7 @@ test('double Enter in the password field spends one view', async ({ page }) => {
 })
 
 test('a 503 on meta shows a retry that recovers', async ({ page }) => {
-	const link = await create(page, 'meta fault probe')
+	const { link } = await create(page, 'meta fault probe')
 
 	let first = true
 	await page.route('**/api/secrets/*/meta', async (route) => {
@@ -108,7 +110,7 @@ test('a 503 on meta shows a retry that recovers', async ({ page }) => {
 test('a 503 on read keeps the page retryable and spends no view', async ({
 	page,
 }) => {
-	const link = await create(page, 'read fault probe')
+	const { link } = await create(page, 'read fault probe')
 	const countReads = readCount(page)
 
 	let first = true
@@ -148,7 +150,7 @@ test('a 503 on read keeps the page retryable and spends no view', async ({
 })
 
 test('a 429 on meta leaves a retry the visitor can press', async ({ page }) => {
-	const link = await create(page, 'meta rate limit probe')
+	const { link } = await create(page, 'meta rate limit probe')
 
 	let first = true
 	await page.route('**/api/secrets/*/meta', async (route) => {
@@ -176,4 +178,159 @@ test('a 429 on meta leaves a retry the visitor can press', async ({ page }) => {
 	await expect(
 		page.getByRole('heading', { name: 'Here is your secret' }),
 	).toBeVisible({ timeout: 20000 })
+})
+
+test('a failed meta retry marks the key as failed, then recovers', async ({
+	page,
+}) => {
+	const { link } = await create(page, 'retry outcome probe')
+
+	let calls = 0
+	await page.route('**/api/secrets/*/meta', async (route) => {
+		calls++
+		if (calls <= 2) {
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({ status: 503, title: 'Service Unavailable' }),
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto(link)
+	await expect(page.getByRole('alert')).toContainText('could not answer')
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	// The second failure puts the key in its failure state, not "saved".
+	await expect(page.locator('button.key.err')).toBeVisible()
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toHaveCount(0)
+
+	// The same key can retry again and now succeeds.
+	await touchTap(page.locator('button.key.err'))
+	await expect(
+		page.getByRole('button', { name: 'Reveal secret' }),
+	).toBeVisible()
+	await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a 503 on a first manage load offers a retry that recovers', async ({
+	page,
+}) => {
+	const { manage } = await create(page, 'manage load fault')
+
+	let first = true
+	await page.route('**/api/secrets/*/status', async (route) => {
+		if (first) {
+			first = false
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({ status: 503, title: 'Service Unavailable' }),
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto(manage)
+	await expect(page.getByRole('alert')).toContainText('could not answer')
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toHaveCount(0)
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+	await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a 503 on manage Refresh keeps the status card and offers a retry', async ({
+	page,
+}) => {
+	const { manage } = await create(page, 'manage refresh fault')
+	await page.goto(manage)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+
+	let first = true
+	await page.route('**/api/secrets/*/status', async (route) => {
+		if (first) {
+			first = false
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({ status: 503, title: 'Service Unavailable' }),
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await touchTap(page.getByRole('button', { name: 'Refresh' }))
+	await expect(page.getByRole('alert')).toContainText('could not answer')
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toHaveCount(0)
+
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+})
+
+test('a 429 on a first manage load leaves a retry the visitor can press', async ({
+	page,
+}) => {
+	const { manage } = await create(page, 'manage load rate limit')
+
+	let first = true
+	await page.route('**/api/secrets/*/status', async (route) => {
+		if (first) {
+			first = false
+			await route.fulfill({
+				status: 429,
+				headers: { 'Retry-After': '30' },
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto(manage)
+	await expect(page.getByRole('alert')).toContainText('Too many requests')
+	await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+})
+
+test('a 429 on manage Refresh keeps the status card and offers a retry', async ({
+	page,
+}) => {
+	const { manage } = await create(page, 'manage refresh rate limit')
+	await page.goto(manage)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+
+	let first = true
+	await page.route('**/api/secrets/*/status', async (route) => {
+		if (first) {
+			first = false
+			await route.fulfill({
+				status: 429,
+				headers: { 'Retry-After': '30' },
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await touchTap(page.getByRole('button', { name: 'Refresh' }))
+	await expect(page.getByRole('alert')).toContainText('Too many requests')
+	await expect(page.getByText('Not opened yet')).toBeVisible()
+	await expect(
+		page.getByRole('heading', { name: 'This secret is not available' }),
+	).toHaveCount(0)
+
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.getByText('Not opened yet')).toBeVisible()
 })

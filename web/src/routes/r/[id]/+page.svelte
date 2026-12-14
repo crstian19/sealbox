@@ -120,7 +120,9 @@ async function readLink() {
  * Safe to repeat after a rate limit: the parsed link stays in memory. */
 async function fetchKey() {
 	if (!r || !hpk) return
-	phase = 'checking'
+	// A retry keeps the retry card mounted so the key can show its own
+	// progress and failure state.
+	if (phase !== 'retry') phase = 'checking'
 	error = ''
 	pk = null
 	respondToken = null
@@ -264,13 +266,15 @@ async function runSend(): Promise<boolean> {
 	return error === ''
 }
 
-/** retry repeats the step that was rate limited: the key fetch or the send. */
-async function retry() {
+/** retry repeats the step that was rate limited: the key fetch or the send.
+ * False marks the failure so the aurora key shows its retry state. */
+async function retry(): Promise<boolean> {
 	if (pk && r && respondToken) {
 		await attemptSend()
 	} else {
 		await fetchKey()
 	}
+	return error === ''
 }
 </script>
 
