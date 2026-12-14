@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/secret"
+	"github.com/crstian19/sealbox/internal/suite1"
 )
 
 func env(pairs map[string]string) func(string) string {
@@ -1571,5 +1573,40 @@ func TestLoadValkeyAllowEviction(t *testing.T) {
 				t.Errorf("ValkeyAllowEviction = %v, want %v", cfg.ValkeyAllowEviction, tt.want)
 			}
 		})
+	}
+}
+
+// TestMaxFileBytesHardMaxIsDeclarable pins the hard max of
+// SEALBOX_MAX_FILE_BYTES to the largest file length whose declared padded
+// size suite1.BlobSize accepts. One byte more rounds the Padmé bucket past
+// the padding bound: BlobSize answers an error, the API ends up with an upper
+// bound of zero and every file declaration is refused, while the server
+// started fine. A max the server accepts but cannot use is the failure this
+// test prevents.
+func TestMaxFileBytesHardMaxIsDeclarable(t *testing.T) {
+	maxLen := int64(1<<30 - 1)
+	if _, err := suite1.BlobSize(maxLen); err != nil {
+		t.Fatalf("BlobSize(%d) fails: %v", maxLen, err)
+	}
+	if _, err := suite1.BlobSize(maxLen + 1); err == nil {
+		t.Fatalf("BlobSize(%d) succeeds: the hard max can go one byte higher than %d", maxLen+1, maxLen)
+	}
+
+	cfg, err := Load(env(map[string]string{
+		"SEALBOX_DEV":            "true",
+		"SEALBOX_MAX_FILE_BYTES": strconv.FormatInt(maxLen, 10),
+	}))
+	if err != nil {
+		t.Fatalf("the hard max %d is rejected: %v", maxLen, err)
+	}
+	if cfg.Secret.MaxFileBytes != maxLen {
+		t.Errorf("MaxFileBytes = %d, want %d", cfg.Secret.MaxFileBytes, maxLen)
+	}
+
+	if _, err := Load(env(map[string]string{
+		"SEALBOX_DEV":            "true",
+		"SEALBOX_MAX_FILE_BYTES": strconv.FormatInt(maxLen+1, 10),
+	})); err == nil {
+		t.Errorf("%d is accepted, but BlobSize cannot turn it into a declared size", maxLen+1)
 	}
 }

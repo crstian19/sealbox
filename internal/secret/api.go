@@ -252,8 +252,15 @@ func validateDeclaredFiles(in []declaredFile, maxFiles int, maxFileBytes, maxUpl
 		return nil, 0, huma.Error400BadRequest(fmt.Sprintf("too many files: max %d", maxFiles))
 	}
 	// A declared padded size must be the suite1.BlobSize of some file length
-	// within the limit, so any size in the range it spans is accepted.
-	maxBlob, _ := suite1.BlobSize(maxFileBytes) // maxFileBytes is bounded by config
+	// within the limit, so any size in the range it spans is accepted. The
+	// config bounds maxFileBytes below the length whose declared size stops
+	// existing, so this cannot fail on a legal configuration: one that does is
+	// a server fault, never a client error with zero as the upper bound.
+	maxBlob, err := suite1.BlobSize(maxFileBytes)
+	if err != nil {
+		slog.Error("config: the file limit has no declared size", "error_type", fmt.Sprintf("%T", err))
+		return nil, 0, huma.Error503ServiceUnavailable("Service Unavailable")
+	}
 	minBlob, _ := suite1.BlobSize(0)
 
 	files := make([]store.DeclaredFile, len(in))

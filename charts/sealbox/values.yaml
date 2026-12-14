@@ -44,7 +44,8 @@ config:
   # Failed read attempts before burn; 0 disables (0 to 20).
   maxFailedAttempts: 0
   # Maximum plaintext size of one file in bytes (default 100 MiB, hard max
-  # 1 GiB). Bounds a request response too.
+  # 1073741823, one byte less than 1 GiB: the largest length whose declared
+  # padded size exists). Bounds a request response too.
   maxFileBytes: 104857600
   # Maximum total declared padded size per secret in bytes (default 128 MiB,
   # hard max 2 GiB). Bounds a request response too.

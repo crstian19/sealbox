@@ -2590,3 +2590,33 @@ func TestMetaTextOnlySecretHasEmptyFiles(t *testing.T) {
 		t.Errorf("meta files = %d, want 0", len(*body.Files))
 	}
 }
+
+// TestFileLimitWithoutDeclaredSizeIsAServerFault pins that a file limit whose
+// declared padded size does not exist is answered as the server fault it is,
+// never as a client error. suite1.BlobSize fails for a length whose Padmé
+// bucket passes the padding bound, and the handler used to keep the zero it
+// returned, so every declaration was refused with "padded_size out of range:
+// 288 to 0" while the configuration was the broken part. The config rejects
+// that value at startup; this guards the handler of a configuration the
+// startup check does not see.
+func TestFileLimitWithoutDeclaredSizeIsAServerFault(t *testing.T) {
+	cfg := fileConfig()
+	cfg.MaxFileBytes = 1 << 30 // BlobSize cannot turn this into a declared size
+
+	h := fileTestServer(t, store.NewMemory(&fakeClock{now: time.Now()}), fsblob.New(t.TempDir()), cfg)
+
+	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
+	body, _ := json.Marshal(map[string]any{
+		"files": []map[string]any{
+			{"file_id": encode(fileID), "padded_size": 16 + 256 + 16},
+		},
+	})
+	rec := do(h, http.MethodPost, "/api/secrets", bytes.NewReader(body), nil)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d: a broken file limit is a server fault. body %s",
+			rec.Code, http.StatusServiceUnavailable, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "padded_size") {
+		t.Errorf("the 503 blames the client's input: %s", rec.Body.String())
+	}
+}
