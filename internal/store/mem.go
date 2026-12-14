@@ -716,13 +716,19 @@ func (s *MemStore) expireDue(now time.Time) {
 		switch e.kind {
 		case expRecord:
 			if rec := s.ids[e.key]; rec != nil {
-				if rec.state != StatePending {
-					// The record completed and became ready (or was
-					// burned): its pending TTL entry is stale. The
-					// record's own expiresAt entry handles its expiry.
-					continue
+				switch {
+				case rec.state == StatePending && !now.Before(rec.pendingUntil):
+					s.expirePending(rec)
+				case !now.Before(rec.expiresAt):
+					// The record became ready and never moved on: its own
+					// expiry collects it, the bytes included, without any
+					// other call on it.
+					s.expireRecord(rec)
+				default:
+					// The pending entry of a record the completion made
+					// ready (its expiresAt entry owns the expiry now), or of
+					// a burned one, which is already out of ids.
 				}
-				s.expirePending(rec)
 			}
 		case expReceipt:
 			if r := s.receipts[e.key]; r != nil && !r.expiresAt.After(now) {
@@ -787,6 +793,10 @@ func (s *MemStore) makeReady(rec *memRecord) {
 		burnedAt:    rec.burnedAt,
 	}
 	heap.Push(s.expHeap, expEntry{deadline: rec.expiresAt, kind: expReceipt, key: rec.id})
+	// The record now lives until its expiry: push the deadline that
+	// collects it (and its bytes) even when nothing ever touches it again,
+	// like the pending entry did for a reservation that never completed.
+	heap.Push(s.expHeap, expEntry{deadline: rec.expiresAt, kind: expRecord, key: rec.id})
 	s.updateReceiptState(rec)
 }
 

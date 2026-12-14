@@ -280,8 +280,13 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		for _, srv := range servers {
 			errs = append(errs, srv.Shutdown(shutdownCtx))
 		}
-		// Close the Valkey client only after the HTTP servers are stopped:
-		// a pending request may still reach the store while they serve.
+		// Stop the janitor before the client closes: a sweep in flight would
+		// otherwise fail every store and blob call against a closed client,
+		// and it would keep the pod terminating until its own timeout.
+		jan.Stop()
+		// Close the Valkey client only after the HTTP servers and the janitor
+		// stopped: a pending request may still reach the store while they
+		// serve.
 		if vkClient != nil {
 			vkClient.Close()
 		}

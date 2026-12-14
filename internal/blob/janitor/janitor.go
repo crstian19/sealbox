@@ -51,6 +51,15 @@ type Janitor struct {
 	logger    *slog.Logger
 	quit      chan struct{}
 	wg        sync.WaitGroup
+	// stopOnce makes Stop safe to call twice: the shutdown path stops the
+	// janitor before it closes the store client, and a deferred Stop covers
+	// the paths that return early.
+	stopOnce sync.Once
+	// ctx is the parent of every sweep. Stop cancels it, so a sweep in
+	// flight ends with the process instead of running to its own timeout
+	// against a closed client.
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 // New creates a Janitor that sweeps every interval. Both flows share the blob
@@ -59,6 +68,7 @@ type Janitor struct {
 // would be deleted as orphans. Interval 0 disables the sweep: Start returns
 // without a goroutine and Stop is a no-op.
 func New(blobStore blob.Store, store store.Store, requests RequestChecker, interval time.Duration, logger *slog.Logger) *Janitor {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &Janitor{
 		blobStore: blobStore,
 		store:     store,
@@ -66,6 +76,8 @@ func New(blobStore blob.Store, store store.Store, requests RequestChecker, inter
 		interval:  interval,
 		logger:    logger,
 		quit:      make(chan struct{}),
+		ctx:       ctx,
+		cancel:    cancel,
 	}
 }
 
@@ -79,12 +91,15 @@ func (j *Janitor) Start() {
 	go j.run()
 }
 
-// Stop signals the sweeper to stop. If Start was a no-op it returns immediately.
+// Stop cancels a sweep in flight, signals the sweeper to stop and waits for
+// the goroutine. It is idempotent: the shutdown path stops the janitor before
+// it closes the store client, and a deferred Stop covers the paths that
+// return early. If Start was a no-op it returns immediately.
 func (j *Janitor) Stop() {
-	if j.interval == 0 {
-		return
-	}
-	close(j.quit)
+	j.stopOnce.Do(func() {
+		j.cancel()
+		close(j.quit)
+	})
 	j.wg.Wait()
 }
 
@@ -102,11 +117,27 @@ func (j *Janitor) run() {
 	}
 }
 
-// sweep runs one sweep with the timeout the periodic runner uses.
+// sweep runs one sweep under the janitor's own context, so Stop cancels it,
+// bounded by the timeout the periodic runner uses.
 func (j *Janitor) sweep() {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(j.ctx, sweepTimeout)
 	defer cancel()
 	j.Sweep(ctx)
+}
+
+// sweepTimeout bounds one sweep, so a slow blob store cannot hold the loop
+// past the termination grace period.
+const sweepTimeout = 3 * time.Minute
+
+// interrupted reports whether the sweep's context ended, which happens when
+// the janitor stops mid-sweep. It logs that once, so a shutdown does not read
+// as a store fault.
+func (j *Janitor) interrupted(ctx context.Context) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	j.logger.Info("blob janitor: sweep interrupted")
+	return true
 }
 
 // Sweep lists all blob keys under the "sb/" prefix once and deletes the ones
@@ -124,6 +155,9 @@ func (j *Janitor) Sweep(ctx context.Context) {
 		keys = append(keys, key)
 		return nil
 	}); err != nil {
+		if j.interrupted(ctx) {
+			return
+		}
 		j.logger.Error("blob janitor: list failed", "error_type", fmt.Sprintf("%T", err))
 		return
 	}
@@ -131,8 +165,14 @@ func (j *Janitor) Sweep(ctx context.Context) {
 	deleted := 0
 	kept := 0
 	for _, key := range keys {
+		if j.interrupted(ctx) {
+			return
+		}
 		if j.shouldDelete(ctx, key) {
 			if err := j.blobStore.Delete(ctx, key); err != nil {
+				if j.interrupted(ctx) {
+					return
+				}
 				j.logger.Error("blob janitor: delete failed", "error_type", fmt.Sprintf("%T", err))
 			} else {
 				deleted++

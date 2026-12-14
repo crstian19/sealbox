@@ -681,3 +681,31 @@ func TestValidRequestPK(t *testing.T) {
 		t.Fatal("broken ML-KEM part accepted")
 	}
 }
+
+// TestReserveRequestRequiresJSONMediaType pins the same guard on the request
+// flow: an empty form POST to /api/requests would otherwise reserve a pending
+// request for a visitor who never asked for one.
+func TestReserveRequestRequiresJSONMediaType(t *testing.T) {
+	h := testRequestServer(t, &fakeClock{now: time.Now()}, defaultRequestTestConfig, nil, RateLimitConfig{})
+
+	for _, ct := range []string{"", "application/x-www-form-urlencoded", "text/plain"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/requests", strings.NewReader(""))
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("Content-Type %q: status %d, want %d. body %s",
+				ct, rec.Code, http.StatusUnsupportedMediaType, rec.Body.String())
+		}
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/requests", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, want %d. body %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+}

@@ -33,7 +33,7 @@
         "maxExpiry": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
         "requestMaxTTL": { "type": "string", "pattern": "^([0-9]+(ns|us|µs|ms|s|m|h))+$" },
         "maxFailedAttempts": { "type": "integer", "minimum": 0, "maximum": 20 },
-        "maxFileBytes": { "type": "integer", "minimum": 1, "maximum": 1073741824 },
+        "maxFileBytes": { "type": "integer", "minimum": 1, "maximum": 1073741823 },
         "maxUploadBytes": { "type": "integer", "minimum": 1, "maximum": 2147483648 },
         "maxStoredBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 },
         "maxFiles": { "type": "integer", "minimum": 1, "maximum": 50 },
@@ -150,7 +150,7 @@
       "additionalProperties": false,
       "properties": {
         "name": { "type": "string", "maxLength": 40, "pattern": "^(\\S|\\S.*\\S)?$" },
-        "defaultLang": { "type": "string", "enum": ["en", "es"] },
+        "defaultLang": { "type": "string", "enum": ["en", "es", "fr", "de", "pt"] },
         "themePicker": { "type": "boolean" },
         "footerLinks": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[^|]+\\|https://.+" } },
         "existingConfigMap": { "type": "string" },
