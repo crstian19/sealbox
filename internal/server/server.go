@@ -432,11 +432,17 @@ func serveBrandImage(w http.ResponseWriter, _ *http.Request, content []byte, con
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("ETag", etag)
-	// SVG files can carry scripts; the sandbox CSP prevents that.
+	setSVGHeaders(w, contentType)
+	_, _ = w.Write(content)
+}
+
+// setSVGHeaders adds the sandbox CSP to an SVG response. SVG files can carry
+// scripts; the CSP prevents one from running when the file is served from the
+// app origin and navigated to directly.
+func setSVGHeaders(w http.ResponseWriter, contentType string) {
 	if contentType == "image/svg+xml" {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'none'; sandbox")
 	}
-	_, _ = w.Write(content)
 }
 
 // serveBrandCSS serves /brand.css. When the CSS content is empty, returns
