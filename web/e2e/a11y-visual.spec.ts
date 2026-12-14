@@ -368,6 +368,7 @@ test('CopyField keeps a visible focus outline and its value is 16 px', async ({
 			fontSize: computed.fontSize,
 			outlineStyle: computed.outlineStyle,
 			outlineWidth: computed.outlineWidth,
+			outlineColor: computed.outlineColor,
 			labelSize: getComputedStyle(
 				document.querySelector('label[for="link"]') as Element,
 			).fontSize,
@@ -380,6 +381,12 @@ test('CopyField keeps a visible focus outline and its value is 16 px', async ({
 	expect(Number.parseFloat(style.labelSize)).toBeGreaterThanOrEqual(14)
 	expect(style.outlineStyle).not.toBe('none')
 	expect(Number.parseFloat(style.outlineWidth)).toBeGreaterThanOrEqual(2)
+	// The ring is a control boundary: it clears 3:1 against the surface it
+	// sits on, the same bar as the field border (WCAG 2.4.13, 1.4.11).
+	expect(
+		await computedContrast(page, style.outlineColor, style.background),
+		'focus ring against the card surface',
+	).toBeGreaterThanOrEqual(3)
 	expect(
 		await computedContrast(page, style.border, style.background),
 	).toBeGreaterThanOrEqual(3)
