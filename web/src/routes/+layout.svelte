@@ -122,8 +122,8 @@ let auth = $derived.by(() => getMe())
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
-		min-height: 56px;
-		padding: 6px clamp(16px, 3vw, 32px);
+		min-height: 66px;
+		padding: 12px clamp(16px, 3vw, 32px) 10px;
 	}
 	.brand {
 		display: inline-flex;
@@ -233,7 +233,7 @@ let auth = $derived.by(() => getMe())
 		justify-content: center;
 		align-items: flex-start;
 		min-width: 0;
-		padding: 16px clamp(16px, 3vw, 32px) 14px;
+		padding: 12px clamp(16px, 3vw, 32px);
 	}
 	footer {
 		display: flex;
@@ -283,8 +283,8 @@ let auth = $derived.by(() => getMe())
 
 	@media (max-width: 639px) {
 		header {
-			min-height: 56px;
-			padding: 6px 16px;
+			min-height: 62px;
+			padding: 10px 16px 8px;
 		}
 		.lockup :global(svg) {
 			height: 36px;

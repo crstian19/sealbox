@@ -254,11 +254,11 @@ textarea {
 }
 
 /* The page shell: one card per state, a vertical flow, the app's own tokens.
- * The container is shared by every page: fluid below 1200 px, with comfortable
+ * The container is shared by every page: fluid below 1080 px, with comfortable
  * side padding from the layout's main. */
 .card {
 	width: 100%;
-	max-width: 1200px;
+	max-width: 1080px;
 	border-radius: var(--radius-box);
 	background: var(--surface);
 	border: 1px solid var(--line);
@@ -281,7 +281,7 @@ textarea {
 .flow {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 18px;
+	gap: 14px;
 }
 .field-label {
 	display: flex;
