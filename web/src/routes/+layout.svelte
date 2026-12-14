@@ -271,18 +271,22 @@ let auth = $derived.by(() => getMe())
 	.shell :global(.px) :global(.key) {
 		border-radius: 9px;
 	}
-	.shell :global(.px) :global(.ind) {
-		background: var(--surface);
-	}
-	/* The glow line under the selected segment ('line' indicator); a 'plain'
-	 * indicator keeps the pill and the drop shadow without it. */
 	.shell :global(.px) :global(.ind:not(.plain)) {
+		background: var(--surface);
 		box-shadow:
 			inset 0 -2px 0 var(--aurora-accent),
 			0 1px 2px oklch(0 0 0 / 0.06);
 	}
+	/* A plain indicator has no glow line to mark the selection, so the pill
+	 * itself carries it: the theme primary fill with the on-primary label
+	 * colour (the .seg.on rule below), both roles the scheme guarantees as a
+	 * pair in every theme and polarity. */
 	.shell :global(.px) :global(.ind.plain) {
+		background: var(--aurora-accent);
 		box-shadow: 0 1px 2px oklch(0 0 0 / 0.06);
+	}
+	.shell :global(.px) :global(.seg.on .st) {
+		color: var(--aurora-on-accent);
 	}
 	.shell :global(.sheet) {
 		box-shadow: var(--shadow-card);
