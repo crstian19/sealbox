@@ -25,6 +25,12 @@ const mirrorEnv = "SEALBOX_TEST_IMAGE_MIRROR"
 // <mirror>/valkey). Only references that carry a digest are rewritten: the
 // digest is the only part that pins the content, and the tag is dropped
 // because the digest alone identifies the same content.
+//
+// The mirror name is a bare basename, so two upstream paths that end in the
+// same basename collide on one mirror name: team-a/x and team-b/x both map
+// to <mirror>/x. The pinned test images must keep unique basenames; the CI
+// mirror step (the "Mirror test images" job in .github/workflows/ci.yml)
+// derives the same names with the same last-path-element rule.
 func Mirror(image string) string {
 	mirror := strings.TrimSpace(os.Getenv(mirrorEnv))
 	if mirror == "" {
@@ -40,11 +46,17 @@ func Mirror(image string) string {
 	return mirror + "/" + name + "@" + digest
 }
 
-// splitRef splits a reference into the mirror path the reference maps to and
-// its digest. The mirror path is the last path element of the upstream path,
-// so every upstream path maps to a unique mirror name (cgr.dev/chainguard/
-// minio -> minio, registry.example.org/team/x -> x). A reference must carry a
-// digest: without one the mirror has nothing to copy by.
+// splitRef splits a reference into the mirror name the reference maps to and
+// its digest. The name is the last path element of the upstream path
+// (cgr.dev/chainguard/minio -> minio, registry.example.org/team/x -> x): it
+// is a bare basename, so paths that share a basename collide and the pinned
+// images keep unique basenames. A reference must carry a digest: without one
+// the mirror has nothing to copy by.
+//
+// The grammar it accepts is the one the CI mirror step greps the test files
+// for: a registry host with an optional port, at least one path element, an
+// optional tag, then a digest. A reference outside the grammar is not
+// rewritten, and the mirror step does not copy it either.
 func splitRef(image string) (name, digest string, ok bool) {
 	at := strings.LastIndex(image, "@")
 	if at < 0 {

@@ -68,15 +68,28 @@ jobs:
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
       # Mirror the integration test images: copy each pinned reference into
       # the mirror by digest, only when the mirror does not hold it yet. The
-      # references are read from the test files, the one source of truth, and
-      # the name under the mirror is the last path element, the name
-      # testctr.Mirror rewrites to.
+      # references are read from the test files that rewrite them through
+      # testctr.Mirror, the one source of truth, and the name under the
+      # mirror is the last path element, the name testctr.Mirror rewrites
+      # to. That name is a bare basename, so two upstream paths ending in
+      # the same basename would collide on one mirror name: keep the
+      # basenames of the pinned images unique.
       - name: Mirror test images
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          refs=$(git ls-files '*_test.go' | xargs grep -hoE '"[a-z0-9.-]+/[a-z0-9._/-]*(@sha256:[0-9a-f]{64}|:[a-z0-9._-]+@sha256:[0-9a-f]{64})"' | tr -d '"' | sort -u)
+          # Only the files that rewrite their pins through testctr.Mirror:
+          # its table test carries fixture references that exist in no
+          # registry.
+          files=$(git ls-files '*_test.go' | xargs grep -l 'testctr.Mirror(')
+          # The pattern is the grammar testctr.Mirror accepts: a registry
+          # host with an optional port, at least one path element, an
+          # optional tag, then a digest. The tag class is the one Docker
+          # allows; splitRef itself drops whatever follows the last colon.
+          # A reference outside the grammar is not rewritten by Mirror, so
+          # it is not mirrored here either; it stays upstream.
+          refs=$(printf '%s\n' "$files" | xargs grep -hoE '"[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9.-]+)+(:[A-Za-z0-9._-]+)?@[A-Za-z0-9=_-]+:[A-Za-z0-9=_-]+"' | tr -d '"' | sort -u)
           if [ -z "$refs" ]; then
             echo "no digest-pinned test image found" >&2
             exit 1
