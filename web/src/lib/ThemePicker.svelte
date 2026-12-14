@@ -155,8 +155,8 @@ function chooseMode(index: number): void {
 	.panel {
 		position: fixed;
 		inset: auto;
-		top: 72px;
-		right: clamp(16px, 4vw, 40px);
+		top: 70px;
+		right: clamp(16px, 3vw, 32px);
 		margin: 0;
 		width: min(300px, calc(100vw - 32px));
 		padding: 14px;
@@ -223,7 +223,8 @@ function chooseMode(index: number): void {
 	}
 	@media (max-width: 639px) {
 		.panel {
-			top: 60px;
+			top: 66px;
+			right: 16px;
 		}
 	}
 	/* The header has no room to spare on a 320px phone: the trigger gives

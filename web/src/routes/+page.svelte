@@ -337,170 +337,155 @@ const fmtWhen = (d: Date) =>
 		</div>
 
 		<div class="body">
-		<div class="secret-block">
-			<div class="secret-head">
+			<div class="secret-block">
 				<label class="field-label" for="secret">{t('secretLabel')}</label>
-				<!-- The value generator sits by the field it fills: it draws
-					the value in this page and writes it into the textarea. -->
-				<Generator bind:value={text} />
+				<textarea
+					id="secret"
+					class="textarea mono secret"
+					bind:value={text}
+					placeholder={t('secretPlaceholder')}
+					rows="5"
+					spellcheck="false"
+					autocomplete="off"
+					aria-invalid={tooLong}
+					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
+					onkeydown={submitOnShortcut}
+					required
+				></textarea>
+				{#if tooLong}
+					<p id="secret-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
+				{:else if nearLimit}
+					<p id="secret-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
+				{/if}
+				<!-- The value generator sits right under the field it fills: it draws
+					 the value in this page and writes it into the textarea. -->
+				<div class="generator"><Generator bind:value={text} /></div>
 			</div>
-			<textarea
-				id="secret"
-				class="textarea mono secret"
-				bind:value={text}
-				placeholder={t('secretPlaceholder')}
-				rows="7"
-				spellcheck="false"
-				autocomplete="off"
-				aria-invalid={tooLong}
-				aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
-				onkeydown={submitOnShortcut}
-				required
-			></textarea>
-			{#if tooLong}
-				<p id="secret-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
-			{:else if nearLimit}
-				<p id="secret-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
+
+			{#if limits}
+				<Attach bind:files {limits} />
 			{/if}
-		</div>
 
-		<div class="options-row">
-		{#if limits}
-			<Attach bind:files {limits} />
-		{/if}
-
-		<div class="options">
-			<div>
-				<span class="field-label">{t('expiresLabel')}</span>
-				<Select
-					label=""
-					ariaLabel={t('expiresLabel')}
-					options={expiryOptions}
-					value={expiryOptions[expiryIndex]}
-					onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
-				/>
-			</div>
-			<div>
-				<span class="field-label">{t('viewsLabel')}</span>
-				{#if roomy.current}
-					<!-- aurora measures the tray in pixels. The wrapper keeps a resize
-						from the wide layout to a narrow one from widening the page
-						before the phone control mounts. -->
-					<div class="wide">
-						<SegmentedControl
-							label={t('viewsLabel')}
-							options={viewOptions}
-							bind:selected={viewsIndex}
-						/>
-					</div>
-				{:else}
+			<div class="options">
+				<div class="option">
+					<span class="field-label">{t('expiresLabel')}</span>
 					<Select
 						label=""
-						ariaLabel={t('viewsLabel')}
-						options={viewOptions}
-						value={viewOptions[viewsIndex] ?? ''}
-						onchange={(v) => (viewsIndex = Math.max(0, viewOptions.indexOf(v)))}
+						ariaLabel={t('expiresLabel')}
+						options={expiryOptions}
+						value={expiryOptions[expiryIndex]}
+						onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
 					/>
-				{/if}
+				</div>
+				<div class="option">
+					<span class="field-label">{t('viewsLabel')}</span>
+					{#if roomy.current}
+						<!-- aurora measures the tray in pixels. The wrapper keeps a resize
+							from the wide layout to a narrow one from widening the page
+							before the phone control mounts. -->
+						<div class="wide">
+							<SegmentedControl
+								label={t('viewsLabel')}
+								options={viewOptions}
+								bind:selected={viewsIndex}
+							/>
+						</div>
+					{:else}
+						<Select
+							label=""
+							ariaLabel={t('viewsLabel')}
+							options={viewOptions}
+							value={viewOptions[viewsIndex] ?? ''}
+							onchange={(v) => (viewsIndex = Math.max(0, viewOptions.indexOf(v)))}
+						/>
+					{/if}
+				</div>
+				<div class="toggle-wrap">
+					<label class="password-toggle">
+						<input class="toggle toggle-primary toggle-lg" type="checkbox" bind:checked={usePassword} />
+						<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
+					</label>
+				</div>
 			</div>
-		</div>
 
-		<div class="toggle-wrap">
-			<label class="password-toggle">
-				<input class="toggle toggle-primary toggle-lg" type="checkbox" bind:checked={usePassword} />
-				<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
-			</label>
 			{#if usePassword}
 			<div class="pw">
 				<PasswordField label={t('passwordLabel')} closedLabel={t('passwordLabel')} bind:value={password} autocomplete="new-password" strength={false} width={280} />
 				<p class="hint">{t('passwordHint')}</p>
 			</div>
 			{/if}
-		</div>
 
-		{#if error}
-			<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>
-		{/if}
-		{#if cancelled}
-			<p class="hint" role="status">{t('createCancelled')}</p>
-		{/if}
+			{#if error}
+				<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>
+			{/if}
+			{#if cancelled}
+				<p class="hint" role="status">{t('createCancelled')}</p>
+			{/if}
 
-		{#if uploadProgress}
-			<div class="upload-progress" role="status" aria-live="polite">
-				<progress
-					value={uploadProgress.done}
-					max={uploadProgress.total}
-					aria-label={t('uploadProgress')}
-			></progress>
-				<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
-				<ActionKey label={t('cancel')} onrun={cancelUpload} />
-			</div>
-		{/if}
-		{#if sessionExpired}
-			<a class="cta" href="/auth/login?return_to=/">
-				<Icon name="shield" />{t('signInButton')}
-			</a>
-		{:else if limitsFailed}
-			<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{t('limitsFailed')}</p>
-			<div class="key-wrap">
-				<ActionKey label={t('tryAgain')} onrun={loadLimits} />
-			</div>
-		{:else}
-			<div class="key-wrap" data-testid="create-submit">
-				<ActionKey
-					label={t('createButton')}
-					savingLabel={t('creating')}
-					failedLabel={t('createFailed')}
-					onrun={submit}
-					variant="primary"
-					disabled={!canSubmit}
-				/>
-			</div>
-			<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
-		{/if}
-		<a class="instead" href="/request">{t('requestInstead')}</a>
-		</div>
+			{#if uploadProgress}
+				<div class="upload-progress" role="status" aria-live="polite">
+					<progress
+						value={uploadProgress.done}
+						max={uploadProgress.total}
+						aria-label={t('uploadProgress')}
+					></progress>
+					<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
+					<ActionKey label={t('cancel')} onrun={cancelUpload} />
+				</div>
+			{/if}
+			{#if sessionExpired}
+				<a class="cta" href="/auth/login?return_to=/">
+					<Icon name="shield" />{t('signInButton')}
+				</a>
+			{:else if limitsFailed}
+				<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{t('limitsFailed')}</p>
+				<div class="key-wrap">
+					<ActionKey label={t('tryAgain')} onrun={loadLimits} />
+				</div>
+			{:else}
+				<div class="key-wrap" data-testid="create-submit">
+					<ActionKey
+						label={t('createButton')}
+						savingLabel={t('creating')}
+						failedLabel={t('createFailed')}
+						onrun={submit}
+						variant="primary"
+						disabled={!canSubmit}
+					/>
+				</div>
+				<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
+			{/if}
+			<a class="instead" href="/request">{t('requestInstead')}</a>
 		</div>
 	</form>
 {/if}
 
 <style>
 	/* The card's own rhythm: what the page says, then the form itself. */
-	.head,
-	.body {
+	.head {
 		display: grid;
-		gap: 24px;
+		gap: 0;
 		min-width: 0;
 	}
-	.options-row {
+	.head .lead {
+		margin-top: 6px;
+	}
+	/* One column, one order at every width. */
+	.body {
 		display: grid;
-		gap: 24px;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 14px;
 		min-width: 0;
 	}
 	.secret-block {
 		min-width: 0;
 	}
-	.secret-head {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 8px 16px;
-		margin-bottom: 6px;
-	}
-	.secret-head .field-label {
-		margin-bottom: 0;
-	}
-	/* Beside the generator the label sits against its first row instead of the
-	 * middle of the two. */
-	@media (min-width: 640px) {
-		.secret-head .field-label {
-			margin-top: 14px;
-		}
-	}
 	.secret {
 		resize: vertical;
 		min-height: 140px;
+	}
+	.generator {
+		margin-top: 10px;
 	}
 	.wide {
 		max-width: 100%;
@@ -516,10 +501,17 @@ const fmtWhen = (d: Date) =>
 	.danger {
 		color: var(--danger);
 	}
+	/* The three options keep their order and wrap to the next line when the
+	 * row runs out of room. */
 	.options {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr);
-		gap: 16px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: 14px 24px;
+		min-width: 0;
+	}
+	.option {
+		min-width: 0;
 	}
 	.password-toggle {
 		display: inline-flex;
@@ -540,22 +532,23 @@ const fmtWhen = (d: Date) =>
 		border-color: var(--brand);
 		--input-color: var(--brand-contrast);
 	}
-	@media (min-width: 900px) {
-		.options {
-			grid-template-columns: 160px minmax(0, 1fr);
-		}
-	}
 	.opt {
 		font-weight: 400;
 		color: var(--text-faint);
 	}
 	.pw {
-		margin-top: 12px;
+		margin-top: -8px;
 	}
 	.more {
 		border-top: 1px solid var(--line);
-		margin: 0 calc(-1 * clamp(20px, 4vw, 32px));
-		padding: 0 clamp(20px, 4vw, 32px);
+		margin: 0 -28px;
+		padding: 0 28px;
+	}
+	@media (max-width: 639px) {
+		.more {
+			margin: 0 -16px;
+			padding: 0 16px;
+		}
 	}
 	.manage .hint {
 		margin-top: 8px;
@@ -592,10 +585,15 @@ const fmtWhen = (d: Date) =>
 		--input-color: var(--brand-contrast);
 	}
 	.shortcut {
-		margin-top: -10px;
+		margin-top: -6px;
 		text-align: center;
 		font-size: 12px;
 		color: var(--text-faint);
+	}
+	@media (min-width: 640px) {
+		.shortcut {
+			text-align: left;
+		}
 	}
 	@media (hover: none) {
 		.shortcut {
@@ -662,11 +660,16 @@ const fmtWhen = (d: Date) =>
 	}
 	.instead {
 		display: block;
-		margin-top: 10px;
+		margin-top: -8px;
 		text-align: center;
 		font-size: 13px;
 		color: var(--text-faint);
 		text-decoration: none;
+	}
+	@media (min-width: 640px) {
+		.instead {
+			text-align: left;
+		}
 	}
 	@media (hover: hover) {
 		.instead:hover {

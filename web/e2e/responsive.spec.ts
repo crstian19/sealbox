@@ -34,6 +34,115 @@ async function checkWidths(page: Page, pageName: string): Promise<void> {
 	await settle(page)
 }
 
+test('the create form fits a desktop viewport and a phone without overflow', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport check covers both sizes',
+	)
+
+	// A desktop viewport: the primary action must be on screen without scrolling.
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	const create = page.getByRole('button', { name: 'Create link' })
+	await expect(create).toBeVisible()
+	const box = await create.boundingBox()
+	expect(box, 'the create key has a box').not.toBeNull()
+	expect(
+		(box?.y ?? 0) + (box?.height ?? 0),
+		'the create key is inside the 900 px viewport',
+	).toBeLessThanOrEqual(900)
+
+	// A phone viewport: the card alone is the page, with no sideways scroll.
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	const overflow = await page.evaluate(
+		() => (document.scrollingElement?.scrollWidth ?? 0) - window.innerWidth,
+	)
+	expect(overflow, 'no horizontal overflow at 390 px').toBeLessThanOrEqual(0)
+})
+
+test('the create form keeps the same order at every width', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one order check covers every width',
+	)
+
+	const sections = [
+		'#create-title',
+		'#secret',
+		'.generator',
+		'label[for="attach-input"]',
+		'.options',
+		'[data-testid="create-submit"]',
+		'.instead',
+	]
+
+	for (const viewport of [
+		{ width: 1440, height: 900 },
+		{ width: 768, height: 1024 },
+		{ width: 390, height: 844 },
+	]) {
+		await page.setViewportSize(viewport)
+		await page.goto('/')
+		await expect(
+			page.getByRole('heading', { name: 'Share a secret' }),
+		).toBeVisible()
+		await expect(page.getByLabel('Attach files')).toBeVisible()
+
+		const result = await page.evaluate((selectors) => {
+			const top = (sel: string) => {
+				const el = document.querySelector(sel)
+				if (!el) return null
+				return el.getBoundingClientRect()
+			}
+			const sections = selectors.map((sel) => {
+				const box = top(sel)
+				return box ? { sel, top: box.top } : { sel, top: -1 }
+			})
+			const optionRects = [...document.querySelectorAll('.options > *')].map(
+				(el) => {
+					const box = el.getBoundingClientRect()
+					return {
+						// Bottom first: flex-end lines share a bottom, then reading
+						// left to right tells the wrapped rows apart.
+						key: Math.round(box.bottom) * 10_000 + Math.round(box.left),
+					}
+				},
+			)
+			return { sections, optionKeys: optionRects.map((o) => o.key) }
+		}, sections)
+
+		for (let i = 0; i < result.sections.length; i++) {
+			const current = result.sections[i]
+			expect(current?.top, `${current?.sel} has a box`).toBeGreaterThanOrEqual(
+				0,
+			)
+			if (i > 0) {
+				const previous = result.sections[i - 1]
+				expect(
+					current?.top ?? 0,
+					`${current?.sel} stays after ${previous?.sel} at ${viewport.width}px`,
+				).toBeGreaterThanOrEqual(previous?.top ?? 0)
+			}
+		}
+		const sorted = [...result.optionKeys].sort((a, b) => a - b)
+		expect(
+			result.optionKeys,
+			`the options keep expiry, views, password order at ${viewport.width}px`,
+		).toEqual(sorted)
+	}
+})
+
 test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	test.setTimeout(120_000)
 	test.skip(

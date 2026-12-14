@@ -83,10 +83,13 @@ test('the header shows the inline lockup under its accessible name', async ({
 	await expect(brand.locator('img')).toHaveCount(0)
 	await expect(mark.locator('path')).toHaveCount(3)
 
-	// Sized like a header logo, not stretched: about 28 to 32 px high.
+	// Sized like a header logo, not stretched: 44 px on desktop, 36 px on a
+	// phone, where the same lockup has to share the row with the controls.
+	const width = page.viewportSize()?.width ?? 1280
+	const expected = width <= 639 ? 36 : 44
 	const box = await mark.boundingBox()
-	expect(box?.height, 'the lockup height').toBeGreaterThanOrEqual(28)
-	expect(box?.height, 'the lockup height').toBeLessThanOrEqual(32)
+	expect(box?.height, 'the lockup height').toBeGreaterThanOrEqual(expected - 1)
+	expect(box?.height, 'the lockup height').toBeLessThanOrEqual(expected + 1)
 	// The wordmark lives in the artwork, so the name is not printed twice.
 	expect((await brand.textContent())?.trim()).toBe('')
 })
