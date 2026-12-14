@@ -77,7 +77,10 @@ function remove(index: number) {
 </script>
 
 <div class="attach">
-	<label class="field-label" for="attach-input">{t('attachLabel')}</label>
+	<!-- The group label is plain text: the file input is not a control of its
+	     own (it is hidden and never focused), so a <label for> would announce
+	     a second, focusable "Attach files" button (WCAG 2.4.7, 4.1.2). -->
+	<span class="field-label" id="attach-label">{t('attachLabel')}</span>
 
 	<!-- Drop zone: also a button, so keyboard users can open the picker. -->
 	<div
@@ -85,6 +88,7 @@ function remove(index: number) {
 		role="button"
 		tabindex="0"
 		aria-label={t('attachButton')}
+		aria-describedby="attach-hint"
 		ondragover={(e) => { e.preventDefault(); dragOver = true }}
 		ondragleave={() => { dragOver = false }}
 		ondrop={onDrop}
@@ -95,16 +99,18 @@ function remove(index: number) {
 		<span>{dragOver ? t('attachDrop') : t('attachButton')}</span>
 	</div>
 
+	<!-- The picker input is hidden outright: it opens through the drop zone's
+	     click() and stays out of the tab order and the accessibility tree. -->
 	<input
 		bind:this={input}
 		id="attach-input"
 		type="file"
 		multiple
-		class="sr-only"
+		hidden
 		onchange={onPick}
 	/>
 
-	<p class="hint">{t('attachHint', { count: limits.max_files, maxSize: formatBytes(limits.max_file_bytes), maxTotal: formatBytes(limits.max_upload_bytes) })}</p>
+	<p class="hint" id="attach-hint">{t('attachHint', { count: limits.max_files, maxSize: formatBytes(limits.max_file_bytes), maxTotal: formatBytes(limits.max_upload_bytes) })}</p>
 
 	{#if files.length > 0}
 		<ul class="filelist">
