@@ -82,6 +82,7 @@ var brandDefaults = BrandConfig{
 	DefaultLang: "en",
 	BrandPreset: "terminal",
 	ThemePicker: true,
+	ThemeStyle:  "neutral",
 }
 
 func TestLoadRateLimits(t *testing.T) {
@@ -371,7 +372,7 @@ func TestLoadBrand(t *testing.T) {
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
 			check: func(t *testing.T, b BrandConfig) {
-				if b.Name != "sealbox" || b.DefaultLang != "en" || b.BrandPreset != "terminal" || !b.ThemePicker || len(b.Logo) != 0 || len(b.Favicon) != 0 || len(b.CSS) != 0 || len(b.FooterLinks) != 0 {
+				if b.Name != "sealbox" || b.DefaultLang != "en" || b.BrandPreset != "terminal" || !b.ThemePicker || b.ThemeStyle != "neutral" || len(b.Logo) != 0 || len(b.Favicon) != 0 || len(b.CSS) != 0 || len(b.FooterLinks) != 0 {
 					t.Errorf("defaults wrong: %+v", b)
 				}
 			},
@@ -507,6 +508,36 @@ func TestLoadBrand(t *testing.T) {
 			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_PICKER": "maybe"},
 			wantErr: true,
 			errText: "SEALBOX_THEME_PICKER",
+		},
+		{
+			name: "theme style material",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_STYLE": "material"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.ThemeStyle != "material" {
+					t.Errorf("ThemeStyle = %q, want material", b.ThemeStyle)
+				}
+			},
+		},
+		{
+			name: "theme style neutral",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_STYLE": "neutral"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.ThemeStyle != "neutral" {
+					t.Errorf("ThemeStyle = %q, want neutral", b.ThemeStyle)
+				}
+			},
+		},
+		{
+			name:    "theme style unknown is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_STYLE": "glass"},
+			wantErr: true,
+			errText: "SEALBOX_THEME_STYLE",
+		},
+		{
+			name:    "theme style wrong case is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_STYLE": "Neutral"},
+			wantErr: true,
+			errText: "SEALBOX_THEME_STYLE",
 		},
 		{
 			name: "default lang pt",

@@ -203,6 +203,10 @@ type Config struct {
 // dictionary in web/src/lib/i18n. SEALBOX_DEFAULT_LANG accepts these codes.
 var brandLangs = []string{"en", "es", "fr", "de", "pt"}
 
+// brandStyles lists the two theme styles. SEALBOX_THEME_STYLE
+// picks the instance default; neutral is the default.
+var brandStyles = []string{"neutral", "material"}
+
 // brandPresets lists the approved sealbox colour presets. SEALBOX_BRAND_PRESET
 // accepts these names; terminal is the default.
 var brandPresets = []string{"terminal", "lacre", "ciruela"}
@@ -243,6 +247,11 @@ type BrandConfig struct {
 	// SEALBOX_THEME_PICKER. False hides it and fixes the palette to the brand
 	// seed, for an instance that wants its colour and nobody else's.
 	ThemePicker bool
+	// ThemeStyle is the instance default theme style: neutral or material
+	// (default "neutral"), from SEALBOX_THEME_STYLE. Neutral keeps the
+	// surfaces plain and uses the brand colour only as the accent; material
+	// tints the whole interface from the seed.
+	ThemeStyle string
 	// FooterLinks are the instance footer links (at most 5, https only;
 	// http is allowed only with Dev), from SEALBOX_FOOTER_LINKS.
 	FooterLinks []FooterLink
@@ -351,7 +360,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	// Brand defaults are always present; a set but invalid value fails the
 	// startup, like every other setting.
-	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", BrandPreset: "terminal", ThemePicker: true}
+	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", BrandPreset: "terminal", ThemePicker: true, ThemeStyle: "neutral"}
 	if err := loadBrand(getenv, &cfg.Brand, cfg.Dev); err != nil {
 		return Config{}, err
 	}
@@ -967,6 +976,13 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 
 	if err := boolEnv(getenv, "SEALBOX_THEME_PICKER", &b.ThemePicker); err != nil {
 		return err
+	}
+
+	if v := getenv("SEALBOX_THEME_STYLE"); v != "" {
+		if !slices.Contains(brandStyles, v) {
+			return fmt.Errorf("SEALBOX_THEME_STYLE %q: want one of %s", v, strings.Join(brandStyles, ", "))
+		}
+		b.ThemeStyle = v
 	}
 
 	if v := getenv("SEALBOX_BRAND_LOGO"); v != "" {

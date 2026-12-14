@@ -368,7 +368,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &bmap); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["brandPreset"] != "terminal" || bmap["hasBrandCSS"] != false || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true {
+	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["brandPreset"] != "terminal" || bmap["hasBrandCSS"] != false || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true || bmap["themeStyle"] != "neutral" {
 		t.Errorf("branding.json body = %v", bmap)
 	}
 
@@ -405,6 +405,7 @@ func TestBrandRoutes(t *testing.T) {
 			FaviconType: "image/svg+xml",
 			CSS:         cssData,
 			ThemePicker: true,
+			ThemeStyle:  "material",
 			FooterLinks: []config.FooterLink{
 				{Label: "Acme", URL: "https://acme.example"},
 			},
@@ -420,7 +421,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &brandOut); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || brandOut.BrandPreset != "terminal" || !brandOut.HasBrandCSS || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
+	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || brandOut.BrandPreset != "terminal" || brandOut.ThemeStyle != "material" || !brandOut.HasBrandCSS || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
 		t.Errorf("branding.json = %+v", brandOut)
 	}
 
@@ -442,6 +443,9 @@ func TestBrandRoutes(t *testing.T) {
 	}
 	if fixedOut.ThemePicker {
 		t.Error("branding.json themePicker = true, want false with SEALBOX_THEME_PICKER=false")
+	}
+	if fixedOut.ThemeStyle != "neutral" {
+		t.Errorf("branding.json themeStyle = %q, want neutral by default", fixedOut.ThemeStyle)
 	}
 
 	// The instance preset travels in branding.json, and the static favicon

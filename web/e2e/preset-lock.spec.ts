@@ -23,12 +23,15 @@ test('picker disabled locks the palette to the env preset', async ({
 	await page.addInitScript(() => {
 		localStorage.setItem(
 			'sealbox.theme',
-			JSON.stringify({ seed: '#0b57d0', mode: 'system' }),
+			JSON.stringify({ seed: '#0b57d0', mode: 'system', style: 'neutral' }),
 		)
 	})
 	await page.goto('/')
 	await expect(page.getByTestId('theme-picker')).toHaveCount(0)
 	await expect.poll(() => token(page, '--theme-seed')).toBe('#e0412f')
+	// The env also locks the style to Material: the stored neutral style is
+	// ignored and the lacre surface keeps its tint.
+	await expect.poll(() => token(page, '--bg')).toBe('#fff8f6')
 	await expect
 		.poll(() =>
 			page.evaluate(() => {

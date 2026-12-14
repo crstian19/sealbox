@@ -23,6 +23,9 @@ const logoPort = port + 6
 /** lockedPort fixes the picker off and the instance preset to lacre, so the
  * lock test can prove a stored choice cannot override the env default. */
 const lockedPort = port + 7
+/** styleEnvPort is an unbranded instance whose env default style is material,
+ * so the style tests can prove the configured default reaches a fresh browser. */
+const styleEnvPort = port + 8
 /** Metrics ride their own ports, one per instance. */
 const metricsAddr = (servicePort: number) => `127.0.0.1:${servicePort + 1000}`
 
@@ -42,12 +45,14 @@ export default defineConfig({
 		{
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
-			testIgnore: /\b(auth|github|logo|preset-lock|theme-off)\.spec\.ts$/,
+			testIgnore:
+				/\b(auth|github|logo|preset-lock|theme-off|style|style-env)\.spec\.ts$/,
 		},
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] },
-			testIgnore: /\b(auth|github|logo|preset-lock|theme-off)\.spec\.ts$/,
+			testIgnore:
+				/\b(auth|github|logo|preset-lock|theme-off|style|style-env)\.spec\.ts$/,
 		},
 		{
 			name: 'auth',
@@ -99,6 +104,24 @@ export default defineConfig({
 				baseURL: `http://127.0.0.1:${lockedPort}`,
 			},
 			testMatch: 'preset-lock.spec.ts',
+		},
+		{
+			// The unbranded default instance: neutral style by default.
+			name: 'styles',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${logoPort}`,
+			},
+			testMatch: 'style.spec.ts',
+		},
+		{
+			// The instance whose env default style is material.
+			name: 'style-env',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${styleEnvPort}`,
+			},
+			testMatch: 'style-env.spec.ts',
 		},
 	],
 	// webServer accepts an array: the fake OIDC provider, the fake GitHub
@@ -191,6 +214,24 @@ export default defineConfig({
 				SEALBOX_META_PER_MINUTE: '10000',
 				SEALBOX_BRAND_PRESET: 'lacre',
 				SEALBOX_THEME_PICKER: 'false',
+				SEALBOX_THEME_STYLE: 'material',
+			},
+		},
+		{
+			// The instance whose env default style is material.
+			command: '../bin/sealbox',
+			url: `http://127.0.0.1:${styleEnvPort}/healthz`,
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: `127.0.0.1:${styleEnvPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(styleEnvPort),
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_THEME_STYLE: 'material',
 			},
 		},
 		{

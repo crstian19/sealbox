@@ -41,6 +41,10 @@ tests:
           path: data.SEALBOX_THEME_PICKER
           value: "true"
         template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_THEME_STYLE
+          value: neutral
+        template: configmap.yaml
       - notContains:
           path: spec.template.spec.volumes
           content:
@@ -91,6 +95,21 @@ tests:
           path: data.SEALBOX_THEME_PICKER
           value: "false"
         template: configmap.yaml
+
+  - it: renders the chosen theme style
+    set:
+      brand.themeStyle: material
+    asserts:
+      - equal:
+          path: data.SEALBOX_THEME_STYLE
+          value: material
+        template: configmap.yaml
+
+  - it: rejects an unknown theme style
+    set:
+      brand.themeStyle: glass
+    asserts:
+      - failedTemplate: {}
 
   - it: points the brand files at the mounted ConfigMap
     set:

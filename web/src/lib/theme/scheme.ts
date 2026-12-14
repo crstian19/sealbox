@@ -16,6 +16,8 @@ import {
 	TonalPalette,
 } from '@material/material-color-utilities'
 import { hexFromRgb, parseCssColor } from './css-color'
+import { generateNeutralTheme } from './neutral'
+import type { ThemeStyle } from './styles'
 
 /** ThemeTokens maps a CSS custom property name to the value to set on <html>. */
 export type ThemeTokens = Record<string, string>
@@ -75,7 +77,9 @@ export function generateTheme(
 	seed: string,
 	dark: boolean,
 	schemeName: ThemeScheme = 'tonal',
+	style: ThemeStyle = 'material',
 ): ThemeTokens {
+	if (style === 'neutral') return generateNeutralTheme(seed, dark)
 	const source = Hct.fromInt(argbFromHex(seed))
 	const scheme = schemeFor(source, dark, schemeName)
 	/** role resolves one Material role through the scheme. */
@@ -155,6 +159,7 @@ export function generateTheme(
 		// A solid blend so the faint text stays at 6:1 or better on every
 		// surface in light and dark, and the contrast test can read it.
 		'--text-faint': mixHex(onSurfaceVariant, card, 0.92),
+		'--selection-ring': onSurface,
 		'--danger': error,
 		'--danger-soft': `color-mix(in oklch, ${error} 12%, transparent)`,
 		'--success': success.fill,

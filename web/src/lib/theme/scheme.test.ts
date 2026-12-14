@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { contrastRatio, MIN_CONTRAST_AA } from './contrast'
 import { BRAND_PRESET_SEEDS, DEFAULT_SEED, PRESETS } from './presets'
 import { CONTENT_PAIRS, generateTheme, type ThemeScheme } from './scheme'
+import type { ThemeStyle } from './styles'
 
 /** SCHEMES is every scheme the app can build: the tonal one for a colour the
  * person picked, fidelity for the instance brand colour. */
@@ -93,9 +94,10 @@ function checkContrast(
 	seed: string,
 	dark: boolean,
 	scheme: ThemeScheme = 'tonal',
+	style: ThemeStyle = 'material',
 ): void {
-	const tokens = generateTheme(seed, dark, scheme)
-	const mode = `${dark ? 'dark' : 'light'} ${scheme}`
+	const tokens = generateTheme(seed, dark, scheme, style)
+	const mode = `${dark ? 'dark' : 'light'} ${scheme} ${style}`
 	for (const [background, text] of CONTENT_PAIRS) {
 		const bg = tokens[background]
 		const fg = tokens[text]
@@ -172,6 +174,7 @@ describe('generateTheme', () => {
 			'--text',
 			'--text-muted',
 			'--text-faint',
+			'--selection-ring',
 			'--danger',
 			'--danger-soft',
 			'--success',
@@ -195,14 +198,23 @@ describe('generateTheme', () => {
 		}
 	})
 
+	it('emits the same token names in both styles so switching leaves nothing stale', () => {
+		for (const { dark } of MODES) {
+			const material = generateTheme(DEFAULT_SEED, dark, 'tonal', 'material')
+			const neutral = generateTheme(DEFAULT_SEED, dark, 'tonal', 'neutral')
+			expect(Object.keys(neutral).sort()).toEqual(Object.keys(material).sort())
+		}
+	})
+
 	it('keeps the seed for the picker, lowercased', () => {
 		expect(generateTheme('#4E56D3', false)['--theme-seed']).toBe('#4e56d3')
 	})
 
-	it('clears WCAG AA for every preset, in light and dark', () => {
+	it('clears WCAG AA for every preset, in light and dark, in both styles', () => {
 		for (const seed of SEEDS) {
 			for (const { dark } of MODES) {
 				for (const scheme of SCHEMES) checkContrast(seed, dark, scheme)
+				checkContrast(seed, dark, 'tonal', 'neutral')
 			}
 		}
 	})
@@ -212,9 +224,12 @@ describe('generateTheme', () => {
 		const FAINT_MIN = 6
 		for (const preset of Object.values(BRAND_PRESET_SEEDS)) {
 			for (const { dark } of MODES) {
-				for (const scheme of SCHEMES) {
-					const tokens = generateTheme(preset, dark, scheme)
-					const mode = `${preset} ${dark ? 'dark' : 'light'} ${scheme}`
+				for (const [scheme, style] of [
+					...SCHEMES.map((scheme) => [scheme, 'material'] as const),
+					['tonal', 'neutral'] as const,
+				]) {
+					const tokens = generateTheme(preset, dark, scheme, style)
+					const mode = `${preset} ${dark ? 'dark' : 'light'} ${scheme} ${style}`
 					for (const surface of ['--surface', '--bg', '--surface-sunken']) {
 						const border = contrastRatio(
 							tokens['--control-border'] ?? '',
@@ -246,6 +261,7 @@ describe('generateTheme', () => {
 				(value, dark) => {
 					const seed = `#${value.toString(16).padStart(6, '0')}`
 					for (const scheme of SCHEMES) checkContrast(seed, dark, scheme)
+					checkContrast(seed, dark, 'tonal', 'neutral')
 				},
 			),
 			{ numRuns: 200 },
@@ -297,16 +313,100 @@ describe('generateTheme', () => {
 				fc.boolean(),
 				(value, dark) => {
 					const seed = `#${value.toString(16).padStart(6, '0')}`
-					const tokens = generateTheme(seed, dark)
-					for (const background of ['--bg', '--surface', '--surface-sunken']) {
-						expect(
-							contrastRatio(tokens[background] ?? '', tokens['--text'] ?? ''),
-							`${seed} ${background}`,
-						).toBeGreaterThanOrEqual(MIN_CONTRAST_AA)
+					for (const style of ['material', 'neutral'] as const) {
+						const tokens = generateTheme(seed, dark, 'tonal', style)
+						for (const background of [
+							'--bg',
+							'--surface',
+							'--surface-sunken',
+						]) {
+							expect(
+								contrastRatio(tokens[background] ?? '', tokens['--text'] ?? ''),
+								`${seed} ${background} ${style}`,
+							).toBeGreaterThanOrEqual(MIN_CONTRAST_AA)
+						}
 					}
 				},
 			),
 			{ numRuns: 100 },
 		)
+	})
+
+	it('keeps neutral surfaces and text independent of the seed', () => {
+		const accentKeys = new Set([
+			'--theme-seed',
+			'--color-primary',
+			'--color-primary-content',
+			'--color-accent',
+			'--color-accent-content',
+			'--color-info',
+			'--color-info-content',
+			'--brand',
+			'--brand-hover',
+			'--brand-contrast',
+			'--brand-soft',
+			'--selection-ring',
+			'--aurora-accent',
+			'--aurora-on-accent',
+			'--aurora-glow',
+		])
+		for (const { dark } of MODES) {
+			const first = generateTheme(DEFAULT_SEED, dark, 'tonal', 'neutral')
+			for (const seed of SEEDS.slice(1)) {
+				const other = generateTheme(seed, dark, 'tonal', 'neutral')
+				for (const [key, value] of Object.entries(first)) {
+					if (accentKeys.has(key)) continue
+					expect(other[key], `${seed} ${dark ? 'dark' : 'light'} ${key}`).toBe(
+						value,
+					)
+				}
+				for (const key of accentKeys) {
+					expect(other[key], `${seed} ${key}`).toBeTruthy()
+				}
+			}
+		}
+	})
+
+	it('follows the seed in the neutral accent and picks its text by contrast', () => {
+		const light = new Set<string>()
+		const dark = new Set<string>()
+		for (const seed of SEEDS) {
+			const lightTokens = generateTheme(seed, false, 'tonal', 'neutral')
+			const darkTokens = generateTheme(seed, true, 'tonal', 'neutral')
+			light.add(lightTokens['--color-primary'] ?? '')
+			dark.add(darkTokens['--color-primary'] ?? '')
+			for (const tokens of [lightTokens, darkTokens]) {
+				const accent = tokens['--color-primary'] ?? ''
+				const content = tokens['--color-primary-content'] ?? ''
+				expect(
+					contrastRatio(accent, content),
+					`${seed} on-accent text`,
+				).toBeGreaterThanOrEqual(MIN_CONTRAST_AA)
+				expect(tokens['--brand'], `${seed} brand is the accent`).toBe(accent)
+				expect(tokens['--aurora-accent'], `${seed} aurora accent`).toBe(accent)
+				expect(tokens['--selection-ring'], `${seed} selection ring`).toBe(
+					accent,
+				)
+			}
+		}
+		expect(light.size, 'light accents differ per seed').toBe(SEEDS.length)
+		expect(dark.size, 'dark accents differ per seed').toBe(SEEDS.length)
+		// The terminal lime carries near-black text in both polarities; a dark
+		// blue accent carries white text in dark mode.
+		expect(
+			generateTheme('#b4f23a', false, 'tonal', 'neutral')[
+				'--color-primary-content'
+			],
+		).toBe('#111111')
+		expect(
+			generateTheme('#b4f23a', true, 'tonal', 'neutral')[
+				'--color-primary-content'
+			],
+		).toBe('#111111')
+		expect(
+			generateTheme('#0b57d0', true, 'tonal', 'neutral')[
+				'--color-primary-content'
+			],
+		).toBe('#ffffff')
 	})
 })

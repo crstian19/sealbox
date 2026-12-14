@@ -208,12 +208,17 @@ async function openPanel(page: import('@playwright/test').Page) {
 	return panel
 }
 
-/** applyTheme picks one preset and one polarity, then waits for the palette
- * to land on <html>: --theme-seed and every token are written in one pass. */
+/** STYLES are the two theme styles the controls must stay readable in. */
+const STYLES = ['Neutral', 'Material'] as const
+
+/** applyTheme picks one preset, one polarity and one style, then waits for
+ * the palette to land on <html>: --theme-seed and every token are written in
+ * one pass. */
 async function applyTheme(
 	page: import('@playwright/test').Page,
 	preset: Preset,
 	mode: (typeof MODES)[number],
+	style: (typeof STYLES)[number],
 ): Promise<void> {
 	await page.goto('/')
 	const panel = await openPanel(page)
@@ -235,6 +240,27 @@ async function applyTheme(
 			),
 		)
 		.toEqual(mode.toLowerCase())
+	if (style === 'Material') {
+		await panel
+			.getByRole('tablist', { name: 'Style' })
+			.getByRole('tab', { name: 'Material', exact: true })
+			.click()
+		await expect
+			.poll(() =>
+				page.evaluate(() =>
+					getComputedStyle(document.documentElement)
+						.getPropertyValue('--bg')
+						.trim(),
+				),
+			)
+			.not.toBe(mode === 'Dark' ? '#0a0a0a' : '#f7f7f7')
+	} else {
+		await expect(
+			panel
+				.getByRole('tablist', { name: 'Style' })
+				.getByRole('tab', { name: 'Neutral', exact: true }),
+		).toHaveAttribute('aria-selected', 'true')
+	}
 }
 
 /** shot writes one reference screenshot, skipping silently on a machine
@@ -250,29 +276,40 @@ function shot(locator: Locator, file: string): Promise<Buffer | null> {
 
 for (const preset of PRESETS) {
 	for (const mode of MODES) {
-		test(`the ${preset.id} ${mode.toLowerCase()} theme keeps both segmented controls readable`, async ({
-			page,
-		}) => {
-			test.skip(
-				test.info().project.name !== 'chromium',
-				'the desktop layout shows both segmented controls',
-			)
-			await applyTheme(page, preset, mode)
+		for (const style of STYLES) {
+			test(`the ${preset.id} ${mode.toLowerCase()} ${style.toLowerCase()} theme keeps both segmented controls readable`, async ({
+				page,
+			}) => {
+				test.skip(
+					test.info().project.name !== 'chromium',
+					'the desktop layout shows both segmented controls',
+				)
+				await applyTheme(page, preset, mode, style)
 
-			// The views control on the create card.
-			const views = page.getByRole('tablist', { name: 'Can be opened' })
-			const viewsColors = await sampleControl(views)
-			checkContrast(`${preset.id}/${mode} views`, viewsColors)
-			await shot(views, `${preset.id}-${mode.toLowerCase()}-views.png`)
+				// The views control on the create card.
+				const views = page.getByRole('tablist', { name: 'Can be opened' })
+				const viewsColors = await sampleControl(views)
+				checkContrast(`${preset.id}/${mode}/${style} views`, viewsColors)
+				await shot(
+					views,
+					`${preset.id}-${mode.toLowerCase()}-${style.toLowerCase()}-views.png`,
+				)
 
-			// The appearance switch inside the theme panel.
-			const panel = page.getByTestId('theme-panel')
-			const appearance = panel.getByRole('tablist', {
-				name: 'Appearance',
+				// The appearance switch inside the theme panel.
+				const panel = page.getByTestId('theme-panel')
+				const appearance = panel.getByRole('tablist', {
+					name: 'Appearance',
+				})
+				const appearanceColors = await sampleControl(appearance)
+				checkContrast(
+					`${preset.id}/${mode}/${style} theme picker`,
+					appearanceColors,
+				)
+				await shot(
+					panel,
+					`${preset.id}-${mode.toLowerCase()}-${style.toLowerCase()}-theme-picker.png`,
+				)
 			})
-			const appearanceColors = await sampleControl(appearance)
-			checkContrast(`${preset.id}/${mode} theme picker`, appearanceColors)
-			await shot(panel, `${preset.id}-${mode.toLowerCase()}-theme-picker.png`)
-		})
+		}
 	}
 }

@@ -16,6 +16,7 @@ import {
 	setThemeMode,
 	setThemePreset,
 	setThemeSeed,
+	setThemeStyle,
 	theme,
 } from './theme.svelte'
 
@@ -23,16 +24,21 @@ describe('theme choice', () => {
 	beforeEach(() => {
 		theme.seed = null
 		theme.mode = 'system'
+		theme.style = 'neutral'
 	})
 
 	it('reads the stored choice', () => {
-		expect(parseThemeChoice('{"seed":"#0B57D0","mode":"dark"}')).toEqual({
+		expect(
+			parseThemeChoice('{"seed":"#0B57D0","mode":"dark","style":"material"}'),
+		).toEqual({
 			seed: '#0b57d0',
 			mode: 'dark',
+			style: 'material',
 		})
 		expect(parseThemeChoice('{"seed":null,"mode":"light"}')).toEqual({
 			seed: null,
 			mode: 'light',
+			style: 'neutral',
 		})
 	})
 
@@ -49,15 +55,16 @@ describe('theme choice', () => {
 			expect(parseThemeChoice(raw), String(raw)).toEqual({
 				seed: null,
 				mode: 'system',
+				style: 'neutral',
 			})
 		}
 	})
 
 	it('round-trips through storage', () => {
 		for (const choice of [
-			{ seed: null, mode: 'system' as const },
-			{ seed: '#0b57d0', mode: 'dark' as const },
-			{ seed: '#b26a00', mode: 'light' as const },
+			{ seed: null, mode: 'system' as const, style: 'neutral' as const },
+			{ seed: '#0b57d0', mode: 'dark' as const, style: 'material' as const },
+			{ seed: '#b26a00', mode: 'light' as const, style: 'neutral' as const },
 		]) {
 			expect(parseThemeChoice(serializeThemeChoice(choice))).toEqual(choice)
 		}
@@ -130,5 +137,15 @@ describe('theme choice', () => {
 		}
 		setThemeMode('system')
 		expect(painted.dark).toBe(false)
+	})
+
+	it('switches the style and ignores an unknown stored style', () => {
+		expect(
+			parseThemeChoice('{"seed":null,"mode":"system","style":"glass"}').style,
+		).toBe('neutral')
+		setThemeStyle('material')
+		expect(theme.style).toBe('material')
+		setThemeStyle('neutral')
+		expect(theme.style).toBe('neutral')
 	})
 })
