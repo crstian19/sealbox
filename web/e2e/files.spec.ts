@@ -184,3 +184,52 @@ test('a multi-chunk file downloads byte for byte', async ({
 	expect(got.length).toBe(content.length)
 	expect(got.equals(content)).toBe(true)
 })
+
+/**
+ * A file name is attacker-chosen text, never markup: the reveal page renders
+ * it through `{sanitiseFileName(file.name)}`, so a name that looks like an
+ * element must stay a text node and an `onerror` must never run.
+ */
+test('a file named like markup renders as text', async ({ page, context }) => {
+	const hostileName = '<img src=x onerror=alert(1)>.txt'
+	let dialogFired = false
+	const watch = (p: typeof page) =>
+		p.on('dialog', (dialog) => {
+			dialogFired = true
+			return dialog.dismiss()
+		})
+
+	await page.goto('/')
+	await expect(page.getByLabel('Attach files')).toBeVisible({ timeout: 5000 })
+	watch(page)
+	await page.locator('#attach-input').setInputFiles([
+		{
+			name: hostileName,
+			mimeType: 'text/plain',
+			buffer: Buffer.from('not markup'),
+		},
+	])
+
+	// The creator page shows the same name: text, with no element inside.
+	await expect(page.locator('.fname')).toHaveText(hostileName)
+	await expect(page.locator('.fname')).toHaveJSProperty('childElementCount', 0)
+
+	await page.getByLabel('Secret', { exact: true }).fill('name check')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible({ timeout: 20000 })
+	const link = await page.locator('#link').inputValue()
+
+	// The recipient sees the name in the same way.
+	const page2 = await context.newPage()
+	watch(page2)
+	await page2.goto(link)
+	await expect(page2).not.toHaveURL(/#/)
+	await touchTap(page2.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page2.locator('.fname')).toHaveText(hostileName)
+	await expect(page2.locator('.fname')).toHaveJSProperty('childElementCount', 0)
+	// No img element in the file list, and no dialog from an onerror handler.
+	await expect(page2.locator('.filelist img')).toHaveCount(0)
+	expect(dialogFired).toBe(false)
+})

@@ -33,6 +33,15 @@ import {
 	TAG_SIZE,
 } from './stream'
 
+/** Returns a copy of `data` with one bit of byte `index` flipped. */
+function flipBit(data: Uint8Array, index: number, bit: number): Uint8Array {
+	const value = data[index]
+	if (value === undefined) throw new RangeError(`no byte at index ${index}`)
+	const copy = new Uint8Array(data)
+	copy[index] = value ^ (1 << bit)
+	return copy
+}
+
 /** Deterministic pseudo-random fill for test data (avoids getRandomValues 64 KiB cap). */
 function fillPseudoRandom(b: Uint8Array): void {
 	let x = 0x9e3779b9
@@ -378,8 +387,7 @@ describe('stream properties', () => {
 		// Flip a bit in a middle chunk (not the header).
 		const chunkOff = chunkOffset(1)
 		for (let bit = 0; bit < 8; bit++) {
-			const tampered = new Uint8Array(blob)
-			tampered[chunkOff + bit]! ^= 1 << bit
+			const tampered = flipBit(blob, chunkOff + bit, bit)
 			const result = await decryptFile(
 				ROOT,
 				SRV,

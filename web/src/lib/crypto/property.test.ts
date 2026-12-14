@@ -41,6 +41,15 @@ import {
 
 // ── Vector loaders ──────────────────────────────────────────────────────────
 
+/** Returns a copy of `data` with one bit of byte `index` flipped. */
+function flipBit(data: Uint8Array, index: number, bit: number): Uint8Array {
+	const value = data[index]
+	if (value === undefined) throw new RangeError(`no byte at index ${index}`)
+	const copy = new Uint8Array(data)
+	copy[index] = value ^ (1 << bit)
+	return copy
+}
+
 const VEC_DIR = path.resolve(
 	import.meta.dirname ?? __dirname,
 	'../../../../testdata/vectors/v1',
@@ -248,8 +257,7 @@ async function runInvalidCase(c: LinkInvalidCase): Promise<void> {
 			switch (c.expect) {
 				case 'auth': {
 					// Flip a bit in the ciphertext.
-					const tampered = new Uint8Array(envelope)
-					tampered[tampered.length - 1]! ^= 0x01
+					const tampered = flipBit(envelope, envelope.length - 1, 0)
 					try {
 						await open(keys.encKey, secretId, desc, tampered)
 					} catch (e) {
@@ -544,8 +552,7 @@ describe('suite 1 (text) crypto', () => {
 		const sealed = await sealWithNonce(encKey, secretId, desc, plaintext, nonce)
 
 		// Flip one bit.
-		const tampered = new Uint8Array(sealed)
-		tampered[tampered.length - 1]! ^= 0x01
+		const tampered = flipBit(sealed, sealed.length - 1, 0)
 
 		await expect(open(encKey, secretId, desc, tampered)).rejects.toThrow(
 			ErrInvalidEnvelope,

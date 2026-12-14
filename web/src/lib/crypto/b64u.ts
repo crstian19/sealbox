@@ -16,31 +16,16 @@ for (let i = 0; i < ALPHABET.length; i++) {
 
 /** Encode bytes to base64url without padding. */
 export function encode(data: Uint8Array): string {
-	const len = data.length
-	let i = 0
-	let out = ''
-	// Three bytes → four characters.
-	for (; i + 2 < len; i += 3) {
-		const a = data[i]!
-		const b = data[i + 1]!
-		const c = data[i + 2]!
-		out +=
-			ALPHABET[(a >> 2) & 63]! +
-			ALPHABET[((a & 3) << 4) | ((b >> 4) & 15)]! +
-			ALPHABET[((b & 15) << 2) | ((c >> 6) & 3)]! +
-			ALPHABET[c & 63]!
-	}
-	// Remainder 1 or 2 bytes.
-	const r = len - i
-	if (r === 2) {
-		out +=
-			ALPHABET[(data[i]! >> 2) & 63]! +
-			ALPHABET[((data[i]! & 3) << 4) | ((data[i + 1]! >> 4) & 15)]! +
-			ALPHABET[(data[i + 1]! & 15) << 2]!
-	} else if (r === 1) {
-		out += ALPHABET[(data[i]! >> 2) & 63] + ALPHABET[(data[i]! & 3) << 4]!
-	}
-	return out
+	// Standard base64 with the URL-safe alphabet and the padding stripped is
+	// byte-identical to unpadded URL-safe encoding (RFC 4648 §5): '=' only
+	// ever appears at the end, and '+' and '/' are the only characters the
+	// alphabet swaps.
+	let binary = ''
+	for (const byte of data) binary += String.fromCharCode(byte)
+	return btoa(binary)
+		.replaceAll('+', '-')
+		.replaceAll('/', '_')
+		.replace(/=+$/, '')
 }
 
 /**
@@ -67,7 +52,9 @@ export function decode(s: string): Uint8Array {
 	let j = 0
 	for (let i = 0; i < len; i++) {
 		const code = s.charCodeAt(i)
-		const v = code < 128 ? DECODE_TABLE[code]! : -1
+		// Every code below 128 indexes inside the 128-entry table; the ?? is
+		// only there to keep the strict index type honest.
+		const v = code < 128 ? (DECODE_TABLE[code] ?? -1) : -1
 		if (v === -1) {
 			const err = new Error('b64u: invalid character')
 			err.name = 'b64uDecodeError'
