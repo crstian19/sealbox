@@ -34,6 +34,10 @@ tests:
           path: data.SEALBOX_BRAND_LOGO
         template: configmap.yaml
       - equal:
+          path: data.SEALBOX_BRAND_PRESET
+          value: terminal
+        template: configmap.yaml
+      - equal:
           path: data.SEALBOX_THEME_PICKER
           value: "true"
         template: configmap.yaml
@@ -63,6 +67,21 @@ tests:
           path: data.SEALBOX_FOOTER_LINKS
           value: Acme|https://acme.example,Docs|https://docs.example
         template: configmap.yaml
+
+  - it: renders the chosen brand preset
+    set:
+      brand.preset: lacre
+    asserts:
+      - equal:
+          path: data.SEALBOX_BRAND_PRESET
+          value: lacre
+        template: configmap.yaml
+
+  - it: rejects an unknown brand preset
+    set:
+      brand.preset: menta
+    asserts:
+      - failedTemplate: {}
 
   - it: hides the theme picker when the operator fixes the palette
     set:

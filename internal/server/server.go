@@ -111,6 +111,9 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	if dep.Brand.DefaultLang == "" {
 		dep.Brand.DefaultLang = "en"
 	}
+	if dep.Brand.BrandPreset == "" {
+		dep.Brand.BrandPreset = "terminal"
+	}
 	logger, spa, st, secCfg, readyFn := dep.Logger, dep.SPA, dep.Store, dep.SecretConfig, dep.Ready
 	rl, rlCfg, bs, brand, authCfg := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand, dep.Auth
 	reqStore, reqCfg := dep.RequestStore, dep.RequestConfig
@@ -250,6 +253,14 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	r.Get("/brand.css", func(w http.ResponseWriter, r *http.Request) {
 		serveBrandCSS(w, r, brand.CSS)
 	})
+	// The tab and app icons stay on the instance default preset's kit: a
+	// static icon cannot follow a per-browser preset choice. The header mark
+	// is inline and does follow the painted theme.
+	for path, route := range brandIconRoutes {
+		r.Get(path, func(w http.ResponseWriter, r *http.Request) {
+			serveBrandIcon(w, r, brand.BrandPreset, route)
+		})
+	}
 
 	if extra != nil {
 		extra(r)
@@ -357,6 +368,13 @@ type brandingJSON struct {
 	DefaultLang string `json:"defaultLang"`
 	HasLogo     bool   `json:"hasLogo"`
 	HasFavicon  bool   `json:"hasFavicon"`
+	// BrandPreset is the instance default sealbox preset: terminal, lacre or
+	// ciruela. The UI uses it until a person chooses another one.
+	BrandPreset string `json:"brandPreset"`
+	// HasBrandCSS reports whether the operator mounted a brand stylesheet, so
+	// the UI knows the stylesheet colour is the default seed instead of the
+	// preset when nobody has chosen yet.
+	HasBrandCSS bool `json:"hasBrandCSS"`
 	// ThemePicker is false when the operator fixed the palette to the brand
 	// seed: the UI then hides the header picker.
 	ThemePicker bool `json:"themePicker"`
@@ -375,6 +393,8 @@ func serveBrandingJSON(w http.ResponseWriter, _ *http.Request, brand config.Bran
 		DefaultLang: brand.DefaultLang,
 		HasLogo:     len(brand.Logo) > 0,
 		HasFavicon:  len(brand.Favicon) > 0,
+		BrandPreset: brand.BrandPreset,
+		HasBrandCSS: len(brand.CSS) > 0,
 		ThemePicker: brand.ThemePicker,
 	}
 	for _, fl := range brand.FooterLinks {

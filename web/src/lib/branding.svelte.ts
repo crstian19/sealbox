@@ -2,6 +2,8 @@
 // Falls back to defaults when the server is unreachable.
 
 import { applyDefaultLang, isLang } from './i18n.svelte'
+import { type BrandPreset, parseBrandPreset } from './theme/presets'
+import { applyInstanceBranding } from './theme/theme.svelte'
 
 export interface BrandConfig {
 	name: string
@@ -9,6 +11,12 @@ export interface BrandConfig {
 	hasLogo: boolean
 	hasFavicon: boolean
 	footerLinks: { label: string; url: string }[]
+	/** brandPreset is the instance default sealbox preset: terminal, lacre or
+	 * ciruela. The picker still offers the other presets unless disabled. */
+	brandPreset: BrandPreset
+	/** hasBrandCSS is true when the operator mounted SEALBOX_BRAND_CSS: the
+	 * stylesheet's --brand is then the default seed instead of the preset. */
+	hasBrandCSS: boolean
 	/** themePicker is false when the operator fixed the palette to the brand
 	 * colour (SEALBOX_THEME_PICKER=false): the header shows no picker. */
 	themePicker: boolean
@@ -27,6 +35,8 @@ export const brandingData = $state<BrandConfig>({
 	hasLogo: false,
 	hasFavicon: false,
 	footerLinks: [],
+	brandPreset: 'terminal',
+	hasBrandCSS: false,
 	themePicker: true,
 })
 
@@ -47,7 +57,14 @@ export async function loadBranding(): Promise<void> {
 		brandingData.hasFavicon = Boolean(data.hasFavicon)
 		if (Array.isArray(data.footerLinks))
 			brandingData.footerLinks = data.footerLinks
+		brandingData.brandPreset = parseBrandPreset(data.brandPreset)
+		brandingData.hasBrandCSS = Boolean(data.hasBrandCSS)
 		brandingData.themePicker = data.themePicker !== false
+		applyInstanceBranding({
+			preset: brandingData.brandPreset,
+			hasBrandCSS: brandingData.hasBrandCSS,
+			themePicker: brandingData.themePicker,
+		})
 	} catch {
 		// Network error — keep defaults; the SPA still renders fine.
 	}

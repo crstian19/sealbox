@@ -1,13 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SEED, PRESETS } from './presets'
+import {
+	BRAND_PRESET_SEEDS,
+	BRAND_PRESETS,
+	DEFAULT_SEED,
+	PRESETS,
+} from './presets'
 import {
 	activeSeed,
 	MODES,
 	painted,
 	parseThemeChoice,
 	resolvesDark,
+	schemeForSeed,
 	serializeThemeChoice,
 	setThemeMode,
+	setThemePreset,
 	setThemeSeed,
 	theme,
 } from './theme.svelte'
@@ -73,10 +80,27 @@ describe('theme choice', () => {
 		}
 	})
 
-	it('uses the brand seed when none is chosen', () => {
+	it('uses the brand seed when the brand swatch is chosen', () => {
 		expect(activeSeed()).toBe(DEFAULT_SEED)
-		setThemeSeed(PRESETS[1]?.seed ?? DEFAULT_SEED)
+		const blue = PRESETS.find((preset) => preset.id === 'blue')
+		setThemeSeed(blue?.seed ?? DEFAULT_SEED)
 		expect(activeSeed()).toBe('#0b57d0')
+		expect(schemeForSeed('#0b57d0')).toBe('tonal')
+	})
+
+	it('sets each brand preset seed with the faithful scheme', () => {
+		for (const preset of BRAND_PRESETS) {
+			setThemePreset(preset)
+			expect(theme.seed).toBe(BRAND_PRESET_SEEDS[preset])
+			expect(activeSeed()).toBe(BRAND_PRESET_SEEDS[preset])
+			expect(schemeForSeed(theme.seed)).toBe('fidelity')
+		}
+		// A custom colour leaves the preset and goes through the tonal scheme.
+		setThemeSeed('#2e7d32')
+		expect(schemeForSeed(theme.seed)).toBe('tonal')
+		// The brand swatch stays faithful.
+		setThemeSeed(null)
+		expect(schemeForSeed(theme.seed)).toBe('fidelity')
 	})
 
 	it('resolves light and dark without a window', () => {

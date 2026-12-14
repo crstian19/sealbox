@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { FILES, logoFile, logoWidth, RATIO, type Variant } from './logo'
+import { BODY_PATH, FLIPPER_PATH, WORDMARK_PATH } from './logo-paths'
 
 /** STATIC is the directory the server embeds and serves, resolved from this
  * file so the test does not depend on the working directory. */
@@ -66,6 +67,20 @@ describe('logo files', () => {
 			const height = Number(viewBox?.[2])
 			expect(RATIO[variant]).toBeCloseTo(width / height, 2)
 		}
+	})
+
+	it('reuses the exact path data of the static artwork inline', () => {
+		const paths = (svg: string): string[] =>
+			[...svg.matchAll(/<path[^>]* d="([^"]+)"/gs)].map((match) =>
+				(match[1] ?? '').replace(/\s+/g, ' ').trim(),
+			)
+		const symbol = paths(readAsset(FILES.symbol.light))
+		expect(symbol[0]).toBe(BODY_PATH)
+		expect(symbol[1]).toBe(FLIPPER_PATH)
+		const lockup = paths(readAsset(FILES.lockup.light))
+		expect(lockup[0]).toBe(BODY_PATH)
+		expect(lockup[1]).toBe(FLIPPER_PATH)
+		expect(lockup[2]).toBe(WORDMARK_PATH)
 	})
 
 	it('rounds the width so the mark stays crisp', () => {

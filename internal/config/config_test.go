@@ -80,6 +80,7 @@ var auditDefaults = audit.Config{
 var brandDefaults = BrandConfig{
 	Name:        "sealbox",
 	DefaultLang: "en",
+	BrandPreset: "terminal",
 	ThemePicker: true,
 }
 
@@ -370,7 +371,7 @@ func TestLoadBrand(t *testing.T) {
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
 			check: func(t *testing.T, b BrandConfig) {
-				if b.Name != "sealbox" || b.DefaultLang != "en" || !b.ThemePicker || len(b.Logo) != 0 || len(b.Favicon) != 0 || len(b.CSS) != 0 || len(b.FooterLinks) != 0 {
+				if b.Name != "sealbox" || b.DefaultLang != "en" || b.BrandPreset != "terminal" || !b.ThemePicker || len(b.Logo) != 0 || len(b.Favicon) != 0 || len(b.CSS) != 0 || len(b.FooterLinks) != 0 {
 					t.Errorf("defaults wrong: %+v", b)
 				}
 			},
@@ -416,6 +417,54 @@ func TestLoadBrand(t *testing.T) {
 					t.Errorf("DefaultLang = %q, want es", b.DefaultLang)
 				}
 			},
+		},
+		{
+			name: "brand preset terminal",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_PRESET": "terminal"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.BrandPreset != "terminal" {
+					t.Errorf("BrandPreset = %q, want terminal", b.BrandPreset)
+				}
+			},
+		},
+		{
+			name: "brand preset lacre",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_PRESET": "lacre"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.BrandPreset != "lacre" {
+					t.Errorf("BrandPreset = %q, want lacre", b.BrandPreset)
+				}
+			},
+		},
+		{
+			name: "brand preset ciruela",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_PRESET": "ciruela"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.BrandPreset != "ciruela" {
+					t.Errorf("BrandPreset = %q, want ciruela", b.BrandPreset)
+				}
+			},
+		},
+		{
+			name: "empty brand preset falls back to terminal",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_PRESET": ""},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.BrandPreset != "terminal" {
+					t.Errorf("BrandPreset = %q, want terminal", b.BrandPreset)
+				}
+			},
+		},
+		{
+			name:    "unknown brand preset is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_PRESET": "menta"},
+			wantErr: true,
+			errText: "SEALBOX_BRAND_PRESET",
+		},
+		{
+			name:    "brand preset with wrong case is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_BRAND_PRESET": "Terminal"},
+			wantErr: true,
+			errText: "SEALBOX_BRAND_PRESET",
 		},
 		{
 			name: "theme picker off",

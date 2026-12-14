@@ -368,7 +368,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &bmap); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true {
+	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["brandPreset"] != "terminal" || bmap["hasBrandCSS"] != false || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true {
 		t.Errorf("branding.json body = %v", bmap)
 	}
 
@@ -420,7 +420,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &brandOut); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
+	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || brandOut.BrandPreset != "terminal" || !brandOut.HasBrandCSS || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
 		t.Errorf("branding.json = %+v", brandOut)
 	}
 
@@ -442,6 +442,41 @@ func TestBrandRoutes(t *testing.T) {
 	}
 	if fixedOut.ThemePicker {
 		t.Error("branding.json themePicker = true, want false with SEALBOX_THEME_PICKER=false")
+	}
+
+	// The instance preset travels in branding.json, and the static favicon
+	// kit follows it: the header mark is inline, the icons stay on the env
+	// preset because an icon file cannot follow a per-browser choice.
+	h4 := New(Deps{
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		SPA:    spaStub,
+		Store:  store.NewMemory(storetestClock{}),
+		Brand:  config.BrandConfig{Name: "Lacre", DefaultLang: "en", BrandPreset: "lacre", ThemePicker: true},
+	})
+	rec = get(t, h4.Public, "/branding.json")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("branding.json status = %d, want 200", rec.Code)
+	}
+	var presetOut brandingJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &presetOut); err != nil {
+		t.Fatalf("branding.json unmarshal: %v", err)
+	}
+	if presetOut.BrandPreset != "lacre" {
+		t.Errorf("branding.json brandPreset = %q, want lacre", presetOut.BrandPreset)
+	}
+	for _, path := range []string{"/favicon.svg", "/favicon.ico", "/favicon.png", "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/maskable-512.png", "/site.webmanifest"} {
+		rec := get(t, h4.Public, path)
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Errorf("%s status = %d, body = %d bytes", path, rec.Code, rec.Body.Len())
+		}
+	}
+	terminalIcon := get(t, h, "/favicon.svg").Body.Bytes()
+	lacreIcon := get(t, h4.Public, "/favicon.svg").Body.Bytes()
+	if bytes.Equal(terminalIcon, lacreIcon) {
+		t.Error("lacre favicon.svg is identical to terminal: the instance preset was not applied")
+	}
+	if !bytes.Contains(lacreIcon, []byte("#E0412F")) {
+		t.Error("lacre favicon.svg does not carry the lacre accent")
 	}
 
 	// Logo: 200, correct type, ETag, nosniff.

@@ -9,6 +9,9 @@ describe('branding', () => {
 		expect(brandingData.hasLogo).toBe(false)
 		expect(brandingData.hasFavicon).toBe(false)
 		expect(brandingData.footerLinks).toEqual([])
+		expect(brandingData.brandPreset).toBe('terminal')
+		expect(brandingData.hasBrandCSS).toBe(false)
+		expect(brandingData.themePicker).toBe(true)
 	})
 
 	it('name is always a non-empty string', () => {

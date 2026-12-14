@@ -191,10 +191,14 @@ brand:
   name: ""
   # -- Default UI language: en, es, fr, de or pt.
   defaultLang: en
+  # -- Instance default sealbox colour preset: terminal, lacre or ciruela.
+  # Sets the default theme seed (and the seal's flipper colour) plus the
+  # static favicon and app icons.
+  preset: terminal
   # -- Show the theme picker in the header: a person picks one seed colour and
   # the whole palette (surfaces, text, buttons, light and dark) is generated
-  # from it, Material You style, with the brand colour as the default seed.
-  # false hides the picker and fixes the palette to the brand colour.
+  # from it, Material You style, with the brand preset as the default seed.
+  # false hides the picker and locks the palette to the instance default.
   themePicker: true
   # -- Footer links as "Label|https://url" (at most 5, https only).
   footerLinks: []

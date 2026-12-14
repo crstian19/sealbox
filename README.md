@@ -187,7 +187,8 @@ would hand them the OAuth code.
 | `SEALBOX_BRAND_LOGO` | empty | Path to the logo file, read once at startup. | png, webp or svg by content, at most 256 KiB. Empty keeps the sealbox mark. |
 | `SEALBOX_BRAND_FAVICON` | empty | Path to the favicon file, read once at startup. | png, webp or svg by content, at most 64 KiB. Empty keeps the embedded favicon. |
 | `SEALBOX_BRAND_CSS` | empty | Path to a stylesheet that overrides the `--brand*` custom properties. | At most 32 KiB. |
-| `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header: a person picks one seed colour and the whole palette (surfaces, text, buttons in light and dark) is generated from it, Material You style. The brand colour is the default seed. | Boolean. `false` hides the picker and keeps the palette on the brand seed, for an instance whose colour is fixed. |
+| `SEALBOX_BRAND_PRESET` | `terminal` | Instance default sealbox colour preset: the theme seed (and so the primary colour and the seal's flipper) plus the favicon and app icons. The picker presets are `terminal` (acid green `#B4F23A`), `lacre` (wax red `#E0412F`) and `ciruela` (pink `#FF7A9A`). A configured `SEALBOX_BRAND_CSS` still sets the default brand colour. | `terminal`, `lacre` or `ciruela`. |
+| `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header: a person picks one seed colour and the whole palette (surfaces, text, buttons in light and dark) is generated from it, Material You style. The brand preset is the default seed. | Boolean. `false` hides the picker and locks the palette to the instance default (the brand stylesheet when set, else `SEALBOX_BRAND_PRESET`). |
 | `SEALBOX_DEFAULT_LANG` | `en` | Default UI language. | `en`, `es`, `fr`, `de` or `pt`. |
 | `SEALBOX_FOOTER_LINKS` | empty | Links shown in the footer. | Up to 5 `Label\|https://url` entries; labels up to 40 characters; `https` only (`http` only with `SEALBOX_DEV=true`). |
 

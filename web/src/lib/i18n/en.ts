@@ -230,6 +230,9 @@ export const en = {
 	// Theme picker (Material You dynamic colour).
 	theme: 'Theme',
 	themePresets: 'Colour',
+	themeTerminal: 'Terminal',
+	themeLacre: 'Lacre',
+	themeCiruela: 'Ciruela',
 	themeBrand: 'Brand colour',
 	themeBlue: 'Blue',
 	themeTeal: 'Teal',

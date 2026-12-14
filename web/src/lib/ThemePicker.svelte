@@ -185,7 +185,7 @@ function chooseMode(index: number): void {
 	}
 	.swatches {
 		display: grid;
-		grid-template-columns: repeat(8, 1fr);
+		grid-template-columns: repeat(6, 1fr);
 		gap: 6px;
 	}
 	.swatch {

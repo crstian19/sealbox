@@ -83,7 +83,8 @@ The following table lists the configurable parameters.
 | blob.s3.secretKeyKey | string | `secret-key` | Key in that Secret with the secret key. |
 | brand.name | string | `""` | Instance name shown in the UI (empty keeps `sealbox`). |
 | brand.defaultLang | string | `en` | Default UI language: `en`, `es`, `fr`, `de` or `pt`. |
-| brand.themePicker | bool | `true` | Show the theme picker: the palette is generated from the colour a person picks, brand colour by default. `false` hides it and fixes the palette to the brand colour. |
+| brand.preset | string | `terminal` | Instance default sealbox colour preset: `terminal`, `lacre` or `ciruela`. Sets the default theme seed (and the seal's flipper colour) plus the static favicon and app icons. |
+| brand.themePicker | bool | `true` | Show the theme picker: the palette is generated from the colour a person picks, the brand preset by default. `false` hides it and locks the palette to the instance default. |
 | brand.footerLinks | list | `[]` | Footer links as `Label\|https://url` (at most 5). |
 | brand.existingConfigMap | string | `""` | ConfigMap with the brand files, mounted read-only. |
 | brand.logoKey | string | `""` | Key in that ConfigMap with the logo (png, webp or svg). |
