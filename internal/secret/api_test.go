@@ -1335,14 +1335,12 @@ func doFromCtx(ctx context.Context, h http.Handler, ip, method, path string, bod
 		rd = strings.NewReader(body)
 	}
 	req := httptest.NewRequestWithContext(ctx, method, path, rd)
+	req.Header.Set("Content-Type", "application/json")
 	// IPv6 peers need the brackets of a dial address.
 	if strings.Contains(ip, ":") {
 		ip = "[" + ip + "]"
 	}
 	req.RemoteAddr = ip + ":40000"
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -2618,5 +2616,40 @@ func TestFileLimitWithoutDeclaredSizeIsAServerFault(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "padded_size") {
 		t.Errorf("the 503 blames the client's input: %s", rec.Body.String())
+	}
+}
+
+// TestReserveRequiresJSONMediaType pins that the create route is reached only
+// with a JSON body. An empty cross-site HTML form needs no preflight and no
+// session on an instance with auth off: the defaults made it a valid body, so
+// a stranger's page could create a pending record against the visitor's
+// address and spend their creation and pending quota. A form cannot set
+// application/json, and a cross-origin fetch that does faces a preflight the
+// server never allows, so the media type is the guard.
+func TestReserveRequiresJSONMediaType(t *testing.T) {
+	_, h := testServer(t, &fakeClock{now: time.Now()}, defaultTestConfig)
+
+	for _, ct := range []string{"", "application/x-www-form-urlencoded", "text/plain", "multipart/form-data"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", strings.NewReader(""))
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("Content-Type %q: status %d, want %d. body %s",
+				ct, rec.Code, http.StatusUnsupportedMediaType, rec.Body.String())
+		}
+	}
+
+	// The web app and the CLI always send the header, a charset included.
+	for _, ct := range []string{"application/json", "application/json; charset=utf-8"} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/secrets", strings.NewReader(""))
+		req.Header.Set("Content-Type", ct)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Errorf("Content-Type %q: status %d, want %d. body %s", ct, rec.Code, http.StatusOK, rec.Body.String())
+		}
 	}
 }

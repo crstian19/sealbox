@@ -72,6 +72,20 @@ describe('api error mapping', () => {
 		expect(err).not.toBeInstanceOf(NotFound)
 	})
 
+	it('always declares a JSON body, even when there is none', async () => {
+		// POST /api/requests reserves with no body, and the create routes
+		// answer 415 without the media type: a cross-site form cannot set it
+		// (spec §5, §9).
+		const fetchMock = stubFetch(200)
+		await api('POST', '/requests').catch(() => undefined)
+		const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+		expect(url).toBe('/api/requests')
+		expect((init.headers as Record<string, string>)['Content-Type']).toBe(
+			'application/json',
+		)
+		expect(init.body).toBeUndefined()
+	})
+
 	it('still returns the body of a successful call', async () => {
 		const fetchMock = vi
 			.fn()

@@ -101,6 +101,7 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Post(api, "/requests", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveRequest"
 		o.Summary = "Reserve a request-a-secret record"
+		o.Middlewares = requireJSONMediaType(api)
 	})
 	huma.Put(api, "/requests/{id}", h.complete, func(o *huma.Operation) {
 		o.OperationID = "completeRequest"

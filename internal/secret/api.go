@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"mime"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -33,6 +34,24 @@ import (
 // authHeader is the scheme of the Authorization header that carries every
 // token and grant (§5): never in the URL, never in the body.
 const authHeader = "Sealbox"
+
+// requireJSONMediaType guards a create route whose body is optional: it
+// answers 415 unless the request declares a JSON body (§5, §9). huma reads an
+// absent body as "no body" whatever its media type, so without this guard an
+// empty cross-site HTML form reserves a pending record with the defaults in a
+// visitor's name: a form cannot set application/json, and a cross-origin
+// request that does faces a preflight the server never allows. The web app and
+// the CLI always send the header.
+func requireJSONMediaType(api huma.API) huma.Middlewares {
+	return huma.Middlewares{func(ctx huma.Context, next func(huma.Context)) {
+		mediaType, _, err := mime.ParseMediaType(ctx.Header("Content-Type"))
+		if err != nil || mediaType != "application/json" {
+			_ = huma.WriteErr(api, ctx, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
+			return
+		}
+		next(ctx)
+	}}
+}
 
 // Config holds the secret limits the endpoints enforce (§9).
 type Config struct {
@@ -94,6 +113,7 @@ func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl rateli
 	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveSecret"
 		o.Summary = "Reserve a secret record"
+		o.Middlewares = requireJSONMediaType(api)
 	})
 	huma.Put(api, "/secrets/{id}", h.complete, func(o *huma.Operation) {
 		o.OperationID = "completeSecret"

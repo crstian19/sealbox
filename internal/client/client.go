@@ -122,9 +122,10 @@ func (c *Client) do(ctx context.Context, method, path string, token []byte, body
 		return fmt.Errorf("build the request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
+	// Every call of this client speaks JSON. The two create routes require the
+	// media type even when the body is absent, so a cross-site form cannot use
+	// them, and this client always declares it (§5, §9).
+	req.Header.Set("Content-Type", "application/json")
 	if token != nil {
 		req.Header.Set("Authorization", authScheme+" "+base64.RawURLEncoding.EncodeToString(token))
 	}

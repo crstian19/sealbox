@@ -75,9 +75,11 @@ export async function api<T>(
 	path: string,
 	opts: { token?: Uint8Array; body?: unknown } = {},
 ): Promise<T> {
-	const headers: Record<string, string> = {}
+	// The create routes require a JSON media type even when the body is
+	// optional and absent: a cross-site form cannot set it, so it cannot
+	// reserve a record in a visitor's name (spec §5, §9).
+	const headers: Record<string, string> = { 'Content-Type': 'application/json' }
 	if (opts.token) headers.Authorization = `Sealbox ${encode(opts.token)}`
-	if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
 	const res = await fetch(`/api${path}`, {
 		method,
 		headers,
