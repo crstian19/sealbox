@@ -56,6 +56,14 @@ jobs:
       # lets the runner push a test image into the mirror below. Read is not
       # enough to copy.
       packages: write
+    env:
+      # Both docker logins of this job write their credential here instead of
+      # ~/.docker/config.json, where the next job on the persistent runner
+      # (or the PR code this job runs) could read the packages: write token.
+      # The docker CLI and testcontainers both honour DOCKER_CONFIG, so the
+      # mirror push and the authenticated test pulls keep working; the config
+      # is removed in the last step of the job.
+      DOCKER_CONFIG: ${{ runner.temp }}/docker-config
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,6 +102,9 @@ jobs:
             echo "no digest-pinned test image found" >&2
             exit 1
           fi
+          # The login writes to this job's temp config (DOCKER_CONFIG above),
+          # never to ~/.docker/config.json.
+          mkdir -m 700 -p "$DOCKER_CONFIG"
           echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           for ref in $refs; do
             # The mirror name is the last path element of the upstream path,
@@ -114,6 +125,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        # The daemon never reads the config for a pull: the tests send the
+        # credential from it in the request (testctr.registryAuth, and the
+        # same lookup inside testcontainers-go). Writing it to the job's
+        # DOCKER_CONFIG is what makes that lookup find it.
       - run: just test-integration
         env:
           # The runner is thrown away after the job, so testcontainers' reaper
@@ -130,6 +145,11 @@ jobs:
           # A daemon that will not answer must not hide the second dump.
           docker info || true
           docker images || true
+      # The credential must not outlive the job on the persistent runner:
+      # remove the one file the logins wrote, whatever the job did.
+      - name: Remove the job docker config
+        if: always()
+        run: rm -f "$DOCKER_CONFIG/config.json"
 
   web:
     runs-on: self-hosted-sealbox
