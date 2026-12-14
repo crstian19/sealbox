@@ -34,7 +34,9 @@ async function pickOption(
 	control: string,
 	option: string,
 ): Promise<void> {
-	await touchTap(page.getByRole('button', { name: control }))
+	// The Select's accessible name carries the visible value too ("Value type:
+	// Passphrase", WCAG 2.5.3), so match the label as a prefix.
+	await touchTap(page.getByRole('button', { name: new RegExp(`^${control}:`) }))
 	const row = page.getByRole('option', { name: option })
 	await settled(row)
 	await touchTap(row)

@@ -8,6 +8,8 @@ import type { en } from './en'
 export const pt: Record<keyof typeof en, string> = {
 	footer: 'Cifrado no seu navegador',
 	language: 'Idioma',
+	skipToContent: 'Pular para o conteúdo principal',
+	headerNav: 'Site',
 
 	createTitle: 'Partilhar um segredo',
 	createLead:
@@ -120,6 +122,7 @@ export const pt: Record<keyof typeof en, string> = {
 	recentManage: 'Gerir',
 	recentManageRow: 'Gerir este segredo, criado em {date}',
 	recentRemove: 'Remover',
+	recentRemoveRow: 'Remover este segredo, criado em {date}',
 	recentClearAll: 'Esvaziar a lista',
 	recentStatusFailed: 'Estado indisponível',
 
@@ -184,6 +187,7 @@ export const pt: Record<keyof typeof en, string> = {
 	holdToDelete: 'Mantenha premido para eliminar definitivamente',
 	holdHint: 'Mantenha Espace ou Enter premido.',
 	deleted: 'O segredo foi eliminado.',
+	titleDeleted: 'Segredo eliminado',
 	deletedLead:
 		'O segredo já não está no servidor, por isso nenhuma das ligações funciona. Pode partilhar outro segredo.',
 	manageGone: 'Esta ligação de gestão já não é válida ou está incompleta.',

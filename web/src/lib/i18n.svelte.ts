@@ -66,6 +66,11 @@ function initialLang(): Lang {
 
 export const i18n = $state({ lang: initialLang() })
 
+// The document language follows the UI from the first render (WCAG 3.1.1):
+// app.html ships lang="en", and a browser that renders the UI in another
+// language would mismatch until the visitor changed the language by hand.
+if (typeof document !== 'undefined') document.documentElement.lang = i18n.lang
+
 export function setLang(lang: Lang): void {
 	i18n.lang = lang
 	document.documentElement.lang = lang

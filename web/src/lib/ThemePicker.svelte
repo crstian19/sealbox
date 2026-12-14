@@ -4,6 +4,7 @@
 // come from the platform; the triggers stay ordinary buttons and radios, so
 // the keyboard and a screen reader work without a focus trap.
 import { SegmentedControl } from '@crstian/aurora-ui'
+import { tick } from 'svelte'
 import { brandingData } from '#lib/branding.svelte.ts'
 import type { Key } from '#lib/i18n/en.ts'
 import { t } from '#lib/i18n.svelte.ts'
@@ -40,6 +41,32 @@ function chooseMode(index: number): void {
 	const mode = MODES[index]
 	if (mode) setThemeMode(mode)
 }
+
+// The trigger and the panel elements, for the aria-expanded state and the
+// focus handover: opening moves focus into the panel, closing returns it to
+// the trigger (WCAG 4.1.2, 2.4.3).
+let triggerEl = $state<HTMLButtonElement>()
+let panelEl = $state<HTMLDivElement>()
+
+function onToggle(event: ToggleEvent): void {
+	open = event.newState === 'open'
+	if (open) {
+		// The panel content renders once `open` flips; focus its first control
+		// after the DOM has it.
+		void tick().then(() => {
+			panelEl?.querySelector<HTMLElement>('button, input, [tabindex]')?.focus()
+		})
+	} else if (
+		// Close only pulls focus back when it landed nowhere useful: Escape
+		// or the removed panel content. A click outside already moved focus
+		// on purpose and keeps it.
+		document.activeElement === null ||
+		document.activeElement === document.body ||
+		panelEl?.contains(document.activeElement)
+	) {
+		triggerEl?.focus()
+	}
+}
 </script>
 
 {#if brandingData.themePicker}
@@ -47,9 +74,12 @@ function chooseMode(index: number): void {
 		<button
 			type="button"
 			class="trigger"
+			bind:this={triggerEl}
 			popovertarget={PANEL_ID}
 			aria-label={t('theme')}
 			title={t('theme')}
+			aria-expanded={open}
+			aria-controls={PANEL_ID}
 			data-testid="theme-picker"
 		>
 			<span class="dot" aria-hidden="true"></span>
@@ -59,7 +89,8 @@ function chooseMode(index: number): void {
 			id={PANEL_ID}
 			popover="auto"
 			role="dialog"
-			ontoggle={(event) => (open = event.newState === 'open')}
+			bind:this={panelEl}
+			ontoggle={onToggle}
 			class="panel"
 			aria-label={t('theme')}
 			data-testid="theme-panel"

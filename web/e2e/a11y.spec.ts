@@ -1,0 +1,265 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import { expect, type Page, test } from './fixtures.ts'
+import { touchTap } from './touch.ts'
+
+// The behaviour half of the accessibility report: document titles, language sync, focus and
+// announcements after transitions, the hidden file input, the invalid-key
+// state, unique Remove names, Select names with their value, the theme
+// popover state and the bypass blocks. The visual half lives elsewhere.
+
+/** activeId reads document.activeElement's id (or tag when it has none). */
+function activeId(page: Page): Promise<string> {
+	return page.evaluate(() => {
+		const el = document.activeElement
+		if (!el) return ''
+		return el.id || el.tagName.toLowerCase()
+	})
+}
+
+/** createAndRemember shares one secret and keeps its manage link in this
+ * browser, the way the recent page needs two rows to tell apart. */
+async function createAndRemember(page: Page, text: string): Promise<void> {
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill(text)
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	await touchTap(page.getByText('Remember on this device'))
+	await expect(
+		page.getByText('Adds the manage link to this browser'),
+	).toBeVisible()
+}
+
+test('the document title names the route and the state', async ({ page }) => {
+	await page.goto('/')
+	await expect(page).toHaveTitle(/Share a secret · /)
+	await page.goto('/recent')
+	await expect(page).toHaveTitle(/Recent links on this device · /)
+	await page.goto('/request')
+	await expect(page).toHaveTitle(/Request a secret · /)
+	await page.goto('/s/0123456789abcdef0123456789ab')
+	await expect(page).toHaveTitle(/Someone shared a secret with you · /)
+})
+
+test('create renames the document and focuses the ready heading', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('title and focus')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	// The new card names the document (WCAG 2.4.2) and takes focus, so the
+	// transition is announced instead of dropping focus on the body
+	// (WCAG 2.4.3).
+	await expect(page).toHaveTitle(/Your link is ready · /)
+	await expect.poll(() => activeId(page)).toBe('ready-title')
+})
+
+test('the request steps focus their new headings', async ({ page }) => {
+	await page.goto('/request')
+	await touchTap(page.getByRole('button', { name: 'Create request' }))
+	await expect(
+		page.getByRole('heading', {
+			name: 'How long should the request stay open?',
+		}),
+	).toBeVisible()
+	await expect.poll(() => activeId(page)).toBe('req-ttl-title')
+	await touchTap(page.getByRole('button', { name: 'Create the links' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your request links are ready' }),
+	).toBeVisible()
+	await expect.poll(() => activeId(page)).toBe('req-ready-title')
+})
+
+test('an invalid key fails the key, announces the error, keeps focus on the field', async ({
+	page,
+}) => {
+	await page.goto('/s/0123456789abcdef0123456789ab')
+	await page.fill('#key', 'not-a-sealbox-key')
+	await touchTap(page.locator('[data-testid="key-submit"] button'))
+	// The error is announced (WCAG 3.3.1, 4.1.3) ...
+	await expect(page.getByRole('alert')).toContainText('does not look like')
+	// ... focus stays with the invalid field ...
+	await expect.poll(() => activeId(page)).toBe('key')
+	// ... and the aurora key shows its failure state, never a green success
+	// (WCAG 1.4.1): its name becomes the retry label, not "Continue".
+	await expect(
+		page.locator('[data-testid="key-submit"] button').first(),
+	).toHaveAttribute('aria-label', 'Try again')
+})
+
+test('the file input is hidden and never a second control', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
+	// The picker input is out of the tab order and the accessibility tree
+	// (WCAG 2.4.7, 4.1.2): no label points at it, and it is hidden.
+	await expect(page.locator('label[for="attach-input"]')).toHaveCount(0)
+	await expect(page.locator('#attach-input')).toBeHidden()
+	// Tabbing past the drop zone never lands on the input.
+	await page.getByRole('button', { name: 'Add files' }).focus()
+	await page.keyboard.press('Tab')
+	await expect.poll(() => activeId(page)).not.toBe('attach-input')
+})
+
+test('every Remove button on the recent list names its row', async ({
+	page,
+}) => {
+	await createAndRemember(page, 'first secret for the a11y list')
+	await createAndRemember(page, 'second secret for the a11y list')
+	await page.goto('/recent')
+	// Each button keeps the visible word "Remove" and carries the row's
+	// creation date in its accessible name (WCAG 4.1.2, 2.5.3).
+	const removes = page.getByRole('button', {
+		name: /Remove this secret, created/,
+	})
+	await expect(removes).toHaveCount(2)
+	const labels = await removes.evaluateAll((els) =>
+		els.map((el) => el.getAttribute('aria-label') ?? ''),
+	)
+	for (const label of labels) {
+		expect(label).toMatch(/^Remove this secret, created /)
+	}
+	await expect(removes.first()).toContainText('Remove')
+})
+
+test('the theme trigger exposes its state and hands focus over', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const trigger = page.getByTestId('theme-picker')
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+	await trigger.focus()
+	await page.keyboard.press('Enter')
+	await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+	await expect(page.getByTestId('theme-panel')).toBeVisible()
+	// Focus moves into the panel on open (WCAG 2.4.3) ...
+	await expect
+		.poll(() =>
+			page.evaluate(() =>
+				Boolean(document.activeElement?.closest('[data-testid="theme-panel"]')),
+			),
+		)
+		.toBe(true)
+	await page.keyboard.press('Escape')
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+	// ... and back to the trigger on close.
+	await expect
+		.poll(() =>
+			page.evaluate(() => {
+				const el = document.activeElement as HTMLElement | null
+				return el?.dataset.testid ?? ''
+			}),
+		)
+		.toBe('theme-picker')
+})
+
+test('the skip link is the first stop and reaches main', async ({ page }) => {
+	await page.goto('/')
+	// The page is a client-rendered SPA: wait for the app before tabbing, or
+	// the first Tab lands on the empty document and focus never moves.
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await page.keyboard.press('Tab')
+	await expect
+		.poll(() =>
+			page.evaluate(() => document.activeElement?.textContent?.trim() ?? ''),
+		)
+		.toBe('Skip to main content')
+	await page.keyboard.press('Enter')
+	await expect.poll(() => activeId(page)).toBe('main')
+})
+
+test('the header controls are a named navigation landmark', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await expect(page.getByRole('navigation', { name: 'Site' })).toBeVisible()
+})
+
+test('the create shortcut is exposed to assistive technology', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'the hint is hidden on touch devices, where the shortcut does not exist',
+	)
+	await page.goto('/')
+	const hint = page.locator('.shortcut')
+	await expect(hint).toContainText('or press')
+	await expect(hint).not.toHaveAttribute('aria-hidden', 'true')
+})
+
+test('the selects name themselves with their visible value', async ({
+	page,
+}) => {
+	await page.goto('/')
+	// WCAG 2.5.3 label in name: the accessible name carries the visible
+	// label and the visible value.
+	await expect(
+		page.getByRole('button', { name: 'Expires after: 1 day' }),
+	).toBeVisible()
+	await expect(
+		page.getByRole('button', { name: 'Value type: Random password' }),
+	).toBeVisible()
+})
+
+test('the document language follows the UI language from the first render', async ({
+	browser,
+}) => {
+	// A browser whose locale the UI serves: the document language must be
+	// Spanish from the first render, not only after touching the language
+	// select (WCAG 3.1.1).
+	const context = await browser.newContext({ locale: 'es-ES' })
+	const page = await context.newPage()
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Comparte un secreto' }),
+	).toBeVisible()
+	await expect
+		.poll(() => page.evaluate(() => document.documentElement.lang))
+		.toBe('es')
+	await context.close()
+})
+
+test('axe finds no violations on the main pages', async ({ page }) => {
+	// The automated sweep: the violations axe can see on the routes and
+	// states this work touched. Colour contrast is measured and owned by the
+	// visual half of the report (the branded instance palette moves the faint
+	// tokens), and the aurora library internals are owned by the library.
+	const violations = async (scan: Page) =>
+		(
+			await new AxeBuilder({ page: scan })
+				.disableRules('color-contrast')
+				.analyze()
+		).violations
+
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	expect(await violations(page)).toEqual([])
+
+	await page.goto('/recent')
+	await expect(
+		page.getByRole('heading', { name: /Recent links/ }),
+	).toBeVisible()
+	expect(await violations(page)).toEqual([])
+
+	await page.goto('/request')
+	await expect(
+		page.getByRole('heading', { name: 'Request a secret' }),
+	).toBeVisible()
+	expect(await violations(page)).toEqual([])
+
+	await page.goto('/s/0123456789abcdef0123456789ab')
+	await expect(
+		page.getByRole('heading', { name: /Someone shared/ }),
+	).toBeVisible()
+	expect(await violations(page)).toEqual([])
+})

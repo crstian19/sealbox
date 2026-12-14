@@ -5,6 +5,7 @@ import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import { failure } from '#lib/errors.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
@@ -16,6 +17,7 @@ import {
 	ttlChoices,
 } from '#lib/requests.ts'
 import SignIn from '#lib/SignIn.svelte'
+import { setTitle } from '#lib/title.svelte.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
 // state, like the create page does.
@@ -37,6 +39,10 @@ let ttl = $derived(choices[ttlIndex] ?? 0)
 let links = $state<{ publicLink: string; privateLink: string } | null>(null)
 let busy = $state(false)
 let error = $state('')
+// The headings of the cards that replace the form: focus lands on them after
+// each transition so the change is announced (WCAG 2.4.3, 4.1.3).
+let ttlHeading = $state<HTMLHeadingElement>()
+let readyHeading = $state<HTMLHeadingElement>()
 // True when a create attempt got a 401: the session expired while the
 // user was on the page, same handling as the create page.
 let sessionExpired = $state(false)
@@ -54,6 +60,18 @@ function onFinish(e: SubmitEvent) {
 	e.preventDefault()
 	void finish()
 }
+
+// The document title follows the step (WCAG 2.4.2), in the current language.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(
+		step === 'ready'
+			? t('requestReadyTitle')
+			: step === 'ttl'
+				? t('requestTtlTitle')
+				: t('requestTitle'),
+	)
+})
 
 async function begin(): Promise<boolean> {
 	if (busy) return false
@@ -73,6 +91,7 @@ async function begin(): Promise<boolean> {
 			),
 		)
 		step = 'ttl'
+		void focusAfterRender(() => ttlHeading)
 		return true
 	} catch (err) {
 		const f = failure(err, 'requestFailed')
@@ -114,6 +133,7 @@ async function finish(): Promise<boolean> {
 		// The creator token is useless from here on: drop it.
 		reserved = null
 		step = 'ready'
+		void focusAfterRender(() => readyHeading)
 		return true
 	} catch (err) {
 		const f = failure(err, 'requestFailed')
@@ -131,7 +151,7 @@ async function finish(): Promise<boolean> {
 {#if step === 'ready' && links}
 	<section class="card flow appear" aria-labelledby="req-ready-title">
 		<div>
-			<h1 id="req-ready-title">{t('requestReadyTitle')}</h1>
+			<h1 id="req-ready-title" tabindex="-1" bind:this={readyHeading}>{t('requestReadyTitle')}</h1>
 			<p class="lead">{t('requestReadyLead')}</p>
 		</div>
 
@@ -152,7 +172,7 @@ async function finish(): Promise<boolean> {
 {:else if step === 'ttl' && reserved}
 	<form class="card flow appear" onsubmit={onFinish} aria-labelledby="req-ttl-title" novalidate>
 		<div>
-			<h1 id="req-ttl-title">{t('requestTtlTitle')}</h1>
+			<h1 id="req-ttl-title" tabindex="-1" bind:this={ttlHeading}>{t('requestTtlTitle')}</h1>
 			<p class="lead">{t('requestTtlLead')}</p>
 		</div>
 
@@ -160,7 +180,7 @@ async function finish(): Promise<boolean> {
 			<span class="field-label">{t('expiresLabel')}</span>
 			<Select
 				label=""
-				ariaLabel={t('expiresLabel')}
+				ariaLabel={`${t('expiresLabel')}: ${ttlOptions[ttlIndex] ?? ''}`}
 				options={ttlOptions}
 				value={ttlOptions[ttlIndex]}
 				onchange={(v) => (ttlIndex = Math.max(0, ttlOptions.indexOf(v)))}

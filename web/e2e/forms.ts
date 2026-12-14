@@ -12,7 +12,9 @@ import { touchTap } from './touch.ts'
  */
 export async function chooseViews(page: Page, label: string): Promise<void> {
 	const tabs = page.getByRole('tab', { name: label })
-	const select = page.getByRole('button', { name: 'Can be opened' })
+	// The Select's accessible name carries the visible value too ("Can be
+	// opened: 1 time", WCAG 2.5.3), so match the label as a prefix.
+	const select = page.getByRole('button', { name: /^Can be opened/ })
 	await expect(tabs.or(select)).toBeVisible()
 	if (await tabs.count()) {
 		await touchTap(tabs)

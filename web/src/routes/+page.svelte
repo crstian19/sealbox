@@ -13,6 +13,7 @@ import { getMe } from '#lib/auth.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { deleteFailure, failure } from '#lib/errors.ts'
 import { checkLimits, type PickedFile } from '#lib/files.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
@@ -30,6 +31,7 @@ import {
 } from '#lib/sealbox.ts'
 import { mailtoHref } from '#lib/share.ts'
 import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
+import { setTitle } from '#lib/title.svelte.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
 // state; authMode and the authenticated flag come from that shared state.
@@ -68,6 +70,9 @@ let error = $state('')
 let created = $state<Created | null>(null)
 let deleted = $state(false)
 let deletedHeading = $state<HTMLHeadingElement>()
+// The ready card's heading: the create transition lands focus here so the new
+// screen is announced instead of dropping focus on the body (WCAG 2.4.3).
+let readyHeading = $state<HTMLHeadingElement>()
 let burning = $state(false)
 // Off by default: the manage link is only kept in this browser when the
 // reader ticks the box on the created card.
@@ -96,6 +101,19 @@ let nearLimit = $derived(bytes > maxText * 0.8)
 
 onMount(() => {
 	void loadLimits()
+})
+
+// The document title follows the page state (WCAG 2.4.2): the form, the ready
+// card and the deleted card each name themselves, in the current language.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(
+		created && deleted
+			? t('titleDeleted')
+			: created
+				? t('readyTitle')
+				: t('createTitle'),
+	)
 })
 
 /** loadLimits fetches the §9 limits; a failure sets limitsFailed so the
@@ -190,6 +208,9 @@ async function submit(): Promise<boolean> {
 		text = ''
 		password = ''
 		files = []
+		// The form is replaced by the ready card: focus its heading so the
+		// transition is announced (WCAG 2.4.3, 4.1.3).
+		void focusAfterRender(() => readyHeading)
 	} catch (err) {
 		// The visitor pressed Cancel: a hint, not "could not create".
 		if (err instanceof DOMException && err.name === 'AbortError') {
@@ -266,7 +287,7 @@ const fmtWhen = (d: Date) =>
 {:else if created}
 	<section class="card flow appear" aria-labelledby="ready-title">
 		<div class="head">
-			<h1 id="ready-title">{t('readyTitle')}</h1>
+			<h1 id="ready-title" tabindex="-1" bind:this={readyHeading}>{t('readyTitle')}</h1>
 			<p class="lead">
 				{t('readyLead', {
 					views: created.views === 1 ? t('readyOnce') : t('readyTimes', { n: created.views }),
@@ -371,7 +392,7 @@ const fmtWhen = (d: Date) =>
 					<span class="field-label">{t('expiresLabel')}</span>
 					<Select
 						label=""
-						ariaLabel={t('expiresLabel')}
+						ariaLabel={`${t('expiresLabel')}: ${expiryOptions[expiryIndex] ?? ''}`}
 						options={expiryOptions}
 						value={expiryOptions[expiryIndex]}
 						onchange={(v) => (expiryIndex = Math.max(0, expiryOptions.indexOf(v)))}
@@ -394,7 +415,7 @@ const fmtWhen = (d: Date) =>
 					{:else}
 						<Select
 							label=""
-							ariaLabel={t('viewsLabel')}
+							ariaLabel={`${t('viewsLabel')}: ${viewOptions[viewsIndex] ?? ''}`}
 							options={viewOptions}
 							value={viewOptions[viewsIndex] ?? ''}
 							onchange={(v) => (viewsIndex = Math.max(0, viewOptions.indexOf(v)))}
@@ -454,7 +475,7 @@ const fmtWhen = (d: Date) =>
 						disabled={!canSubmit}
 					/>
 				</div>
-				<p class="shortcut" aria-hidden="true">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
+				<p class="shortcut">{t('shortcut', { keys: SHORTCUT_KEYS })}</p>
 			{/if}
 			<a class="instead" href="/request">{t('requestInstead')}</a>
 		</div>

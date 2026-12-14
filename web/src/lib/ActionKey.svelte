@@ -7,6 +7,7 @@ import { ActionButton } from '@crstian/aurora-ui'
 
 let {
 	label,
+	ariaLabel,
 	savingLabel,
 	savedLabel,
 	failedLabel,
@@ -17,6 +18,11 @@ let {
 }: {
 	/** Idle label, and the fallback for the other three phases. */
 	label: string
+	/** Accessible name override for rows that need context (two identical
+	 * visible labels must not announce identically). aurora's ActionButton
+	 * names itself with the visible label and takes no aria-label prop yet,
+	 * so the name is set on the rendered key once it is in the DOM. */
+	ariaLabel?: string
 	savingLabel?: string
 	savedLabel?: string
 	failedLabel?: string
@@ -29,15 +35,40 @@ let {
 	/** Takes no pointer, touch or keyboard input and dims the key. */
 	disabled?: boolean
 } = $props()
+
+let root = $state<HTMLElement>()
+
+// biome-ignore lint/style/noRestrictedGlobals: aurora's ActionButton names itself with the visible label; the contextual name is set on the rendered key once the DOM has it.
+$effect(() => {
+	if (!ariaLabel) return
+	root?.querySelector('button')?.setAttribute('aria-label', ariaLabel)
+})
 </script>
 
-<ActionButton
-	{label}
-	savingLabel={savingLabel ?? label}
-	savedLabel={savedLabel ?? label}
-	failedLabel={failedLabel ?? label}
-	retryLabel={retryLabel ?? label}
-	{onrun}
-	{variant}
-	{disabled}
-/>
+{#if ariaLabel}
+	<!-- display:contents keeps the key a direct flex/grid item exactly as the
+	     unwrapped key is. -->
+	<span bind:this={root} style="display: contents">
+		<ActionButton
+			{label}
+			savingLabel={savingLabel ?? label}
+			savedLabel={savedLabel ?? label}
+			failedLabel={failedLabel ?? label}
+			retryLabel={retryLabel ?? label}
+			{onrun}
+			{variant}
+			{disabled}
+		/>
+	</span>
+{:else}
+	<ActionButton
+		{label}
+		savingLabel={savingLabel ?? label}
+		savedLabel={savedLabel ?? label}
+		failedLabel={failedLabel ?? label}
+		retryLabel={retryLabel ?? label}
+		{onrun}
+		{variant}
+		{disabled}
+	/>
+{/if}

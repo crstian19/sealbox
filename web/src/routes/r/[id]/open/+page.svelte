@@ -11,6 +11,7 @@ import {
 	saveDecrypted,
 } from '#lib/downloads.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 import {
@@ -26,6 +27,7 @@ import {
 	reloadOnFragmentChange,
 	takeFragment,
 } from '#lib/sealbox.ts'
+import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
 type Phase =
@@ -56,6 +58,9 @@ let rootKey = $state<Uint8Array | null>(null)
 let requestIdBytes: Uint8Array | null = null
 // The element that holds the revealed answer, for the copy fallback below.
 let answerBox = $state<HTMLElement>()
+// The revealed card's heading: the reveal transition lands focus here so the
+// new screen is announced (WCAG 2.4.3).
+let answerHeading = $state<HTMLHeadingElement>()
 
 // Refuse before spending the single view (§3.6, §4.3): above the in-memory
 // budget and without the File System Access API, read is never called.
@@ -70,6 +75,20 @@ onMount(() => {
 	const stop = reloadOnFragmentChange()
 	readLink()
 	return stop
+})
+
+// The document title follows the phase (WCAG 2.4.2), in the current language.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(
+		phase === 'revealed'
+			? t('answerTitle')
+			: phase === 'gone'
+				? t('openGoneTitle')
+				: phase === 'broken'
+					? t('brokenTitle')
+					: t('openTitle'),
+	)
 })
 
 /** readLink parses the fragment strictly (the URL then loses it, §3.2).
@@ -164,6 +183,7 @@ async function attemptReveal() {
 		rootKey = opened.root
 		requestIdBytes = requestId
 		phase = 'revealed'
+		void focusAfterRender(() => answerHeading)
 	} catch {
 		// open() fails on every tampered or wrong-key input without
 		// releasing plaintext (§4.3): only the exact link can decrypt.
@@ -259,7 +279,7 @@ function onCopyAnswer() {
 	</section>
 {:else if phase === 'revealed'}
 	<section class="card flow appear" aria-labelledby="answer-title">
-		<h1 id="answer-title">{t('answerTitle')}</h1>
+		<h1 id="answer-title" tabindex="-1" bind:this={answerHeading}>{t('answerTitle')}</h1>
 		{#if answer}
 			<div class="answer-box mono" bind:this={answerBox}>
 				<ScrambleText

@@ -5,6 +5,8 @@ import type { en } from './en'
 export const es: Record<keyof typeof en, string> = {
 	footer: 'Cifrado en tu navegador',
 	language: 'Idioma',
+	skipToContent: 'Saltar al contenido principal',
+	headerNav: 'Sitio',
 
 	createTitle: 'Comparte un secreto',
 	createLead:
@@ -117,6 +119,7 @@ export const es: Record<keyof typeof en, string> = {
 	recentManage: 'Gestionar',
 	recentManageRow: 'Gestionar este secreto, creado el {date}',
 	recentRemove: 'Quitar',
+	recentRemoveRow: 'Quitar este secreto, creado el {date}',
 	recentClearAll: 'Vaciar la lista',
 	recentStatusFailed: 'Estado no disponible',
 
@@ -182,6 +185,7 @@ export const es: Record<keyof typeof en, string> = {
 	holdToDelete: 'Mantén pulsado para borrar definitivamente',
 	holdHint: 'Mantén pulsado Espacio o Intro.',
 	deleted: 'El secreto se ha borrado.',
+	titleDeleted: 'Secreto borrado',
 	deletedLead:
 		'El secreto ya no está en el servidor, así que ninguno de los dos enlaces funciona. Puedes compartir otro secreto.',
 	manageGone: 'Este enlace de gestión ya no es válido o está incompleto.',

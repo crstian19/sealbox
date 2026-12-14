@@ -104,7 +104,7 @@ async function generate(): Promise<boolean> {
 				the open list stays inside the card on a narrow phone. -->
 			<Select
 				label={t('genKind')}
-				ariaLabel={t('genKind')}
+				ariaLabel={`${t('genKind')}: ${kindLabel}`}
 				options={kindOptions}
 				value={kindLabel}
 				onchange={chooseKind}
@@ -149,7 +149,7 @@ async function generate(): Promise<boolean> {
 			<div class="pick">
 				<Select
 					label={t('genSeparator')}
-					ariaLabel={t('genSeparator')}
+					ariaLabel={`${t('genSeparator')}: ${separatorLabel}`}
 					options={separatorOptions}
 					value={separatorLabel}
 					onchange={chooseSeparator}
@@ -159,7 +159,7 @@ async function generate(): Promise<boolean> {
 			<div class="pick">
 				<Select
 					label={t('genFormat')}
-					ariaLabel={t('genFormat')}
+					ariaLabel={`${t('genFormat')}: ${formatLabel}`}
 					options={formatOptions}
 					value={formatLabel}
 					onchange={chooseFormat}

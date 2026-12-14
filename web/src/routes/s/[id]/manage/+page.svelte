@@ -15,6 +15,7 @@ import {
 	type Status,
 	takeFragment,
 } from '#lib/sealbox.ts'
+import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
 const id = page.params.id ?? ''
@@ -37,6 +38,13 @@ onMount(() => {
 	}
 	load()
 	return stop
+})
+
+// The document title says what this page is (WCAG 2.4.2), in the current
+// language: the status card or the invalid-link card.
+// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+$effect(() => {
+	setTitle(gone ? t('goneTitle') : t('manageHeading'))
 })
 
 async function load() {

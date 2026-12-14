@@ -63,6 +63,52 @@ describe('initial language without navigator.language', () => {
 	})
 })
 
+describe('document language sync (WCAG 3.1.1)', () => {
+	it('sets <html lang> to the initial language at module load', async () => {
+		vi.resetModules()
+		vi.stubGlobal('navigator', { language: 'es-ES' })
+		const doc = { documentElement: { lang: 'en' } }
+		vi.stubGlobal('document', doc)
+		try {
+			await import('./i18n.svelte.ts')
+			// The UI renders Spanish from the browser locale: the document
+			// language must follow from the first render, not wait for the
+			// language select.
+			expect(doc.documentElement.lang).toBe('es')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
+	it('follows setLang', async () => {
+		vi.resetModules()
+		vi.stubGlobal('navigator', {})
+		const doc = { documentElement: { lang: 'en' } }
+		vi.stubGlobal('document', doc)
+		try {
+			const mod = await import('./i18n.svelte.ts')
+			mod.setLang('de')
+			expect(doc.documentElement.lang).toBe('de')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
+	it('follows applyDefaultLang', async () => {
+		vi.resetModules()
+		vi.stubGlobal('navigator', { language: 'ja-JP' })
+		const doc = { documentElement: { lang: 'en' } }
+		vi.stubGlobal('document', doc)
+		try {
+			const mod = await import('./i18n.svelte.ts')
+			mod.applyDefaultLang('pt')
+			expect(doc.documentElement.lang).toBe('pt')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+})
+
 describe('pickLang', () => {
 	it.each([
 		// saved, browser, instance default, expected
