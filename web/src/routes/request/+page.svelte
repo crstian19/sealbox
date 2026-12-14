@@ -223,7 +223,10 @@ async function finish(): Promise<boolean> {
 		margin-top: 8px;
 	}
 	.quiet {
-		font-size: 13px;
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		font-size: var(--text-body);
 		color: var(--text-faint);
 		text-decoration: none;
 	}

@@ -357,9 +357,10 @@ async function retry() {
 		min-height: 140px;
 	}
 	.shortcut {
-		margin-top: -10px;
+		margin-top: calc(-1 * var(--space-2));
 		text-align: center;
-		font-size: 12px;
+		font-size: var(--text-caption);
+		line-height: 1.45;
 		color: var(--text-faint);
 	}
 	@media (hover: none) {

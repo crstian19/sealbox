@@ -15,6 +15,7 @@ import {
 	SchemeTonalSpot,
 	TonalPalette,
 } from '@material/material-color-utilities'
+import { hexFromRgb, parseCssColor } from './css-color'
 
 /** ThemeTokens maps a CSS custom property name to the value to set on <html>. */
 export type ThemeTokens = Record<string, string>
@@ -148,9 +149,12 @@ export function generateTheme(
 		'--surface-sunken': sunken,
 		'--line': outlineVariant,
 		'--line-strong': outline,
+		'--control-border': outline,
 		'--text': onSurface,
 		'--text-muted': onSurfaceVariant,
-		'--text-faint': `color-mix(in oklch, ${onSurfaceVariant} 78%, ${card})`,
+		// A solid blend so the faint text stays at 6:1 or better on every
+		// surface in light and dark, and the contrast test can read it.
+		'--text-faint': mixHex(onSurfaceVariant, card, 0.92),
 		'--danger': error,
 		'--danger-soft': `color-mix(in oklch, ${error} 12%, transparent)`,
 		'--success': success.fill,
@@ -174,6 +178,18 @@ export function generateTheme(
 		'--aurora-switch-off': outline,
 		'--aurora-toast-bg': card,
 	}
+}
+
+/** mixHex blends two hex colours in sRGB, weight being the first colour's share. */
+function mixHex(from: string, to: string, weight: number): string {
+	const a = parseCssColor(from)
+	const b = parseCssColor(to)
+	if (!a || !b) return from
+	return hexFromRgb({
+		r: a.r * weight + b.r * (1 - weight),
+		g: a.g * weight + b.g * (1 - weight),
+		b: a.b * weight + b.b * (1 - weight),
+	})
 }
 
 /** semanticPalette builds one fixed-hue role with Material's tone pair. */

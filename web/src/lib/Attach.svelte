@@ -138,20 +138,21 @@ function remove(index: number) {
 <style>
 	.attach {
 		display: grid;
-		gap: 10px;
+		gap: var(--space-3);
 	}
 	.drop {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 8px;
-		padding: 14px;
-		border: 1.5px dashed var(--line-strong);
+		gap: var(--space-2);
+		min-height: 2.75rem;
+		padding: var(--space-4);
+		border: 1.5px dashed var(--control-border);
 		border-radius: var(--radius-sm);
 		color: var(--text-muted);
 		cursor: pointer;
 		transition: border-color 0.15s ease, background-color 0.15s ease;
-		font-size: 14px;
+		font-size: var(--text-body);
 		font-weight: 500;
 	}
 	.drop:hover,
@@ -165,7 +166,7 @@ function remove(index: number) {
 	}
 	.filelist {
 		display: grid;
-		gap: 6px;
+		gap: var(--space-2);
 		margin: 0;
 		padding: 0;
 		list-style: none;
@@ -173,12 +174,12 @@ function remove(index: number) {
 	.file {
 		display: flex;
 		align-items: center;
-		gap: 10px;
-		padding: 8px 10px;
+		gap: var(--space-3);
+		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--line);
 		border-radius: var(--radius-sm);
 		background: var(--surface-sunken);
-		font-size: 14px;
+		font-size: var(--text-caption);
 	}
 	.fname {
 		flex: 1;
@@ -189,7 +190,7 @@ function remove(index: number) {
 	}
 	.fsize {
 		color: var(--text-faint);
-		font-size: 13px;
+		font-size: var(--text-caption);
 		flex: none;
 	}
 	.remove {

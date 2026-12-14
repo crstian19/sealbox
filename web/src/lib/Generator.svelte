@@ -173,8 +173,10 @@ async function generate(): Promise<boolean> {
 
 <style>
 	.gen {
-		display: grid;
-		gap: 10px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--space-3) var(--space-5);
 		min-width: 0;
 		/* An open list drops over the options row and the field below it, so
 		 * this block paints above the rest of the form. */
@@ -185,11 +187,11 @@ async function generate(): Promise<boolean> {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 10px 12px;
+		gap: var(--space-2) var(--space-3);
 		min-width: 0;
 	}
 	.opts {
-		gap: 6px 16px;
+		gap: var(--space-2) var(--space-4);
 	}
 	/* An aurora Select isolates its own stacking context, so the element
 	 * around it carries the order: the open list drops over the key beside it
@@ -202,23 +204,25 @@ async function generate(): Promise<boolean> {
 	.field {
 		display: flex;
 		align-items: center;
-		gap: 8px;
+		gap: var(--space-2);
 		min-width: 0;
-		font-size: 13px;
+		font-size: var(--text-label);
+		line-height: 1.4;
 		color: var(--text-muted);
 	}
 	.gen-num {
 		width: 5rem;
-		min-height: 44px;
+		min-height: 2.75rem;
 		text-align: center;
 		font-variant-numeric: tabular-nums;
 	}
 	.check {
 		display: inline-flex;
 		align-items: center;
-		gap: 10px;
-		min-height: 44px;
-		font-size: 13px;
+		gap: var(--space-2);
+		min-height: 2.75rem;
+		font-size: var(--text-label);
+		line-height: 1.4;
 		font-weight: 500;
 		color: var(--text-muted);
 		cursor: pointer;

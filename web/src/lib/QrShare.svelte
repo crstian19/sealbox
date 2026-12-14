@@ -51,8 +51,9 @@ let qr = $derived(qrGeometry(text))
 		display: inline-flex;
 		align-items: center;
 		gap: 10px;
-		min-height: 44px;
-		font-size: 14px;
+		min-height: 2.75rem;
+		font-size: var(--text-caption);
+		line-height: 1.45;
 		font-weight: 500;
 		color: var(--text);
 		cursor: pointer;
