@@ -4,9 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/moby/moby/api/pkg/authconfig"
 )
 
 // noWait keeps the retries instant in the tests.
@@ -217,5 +221,88 @@ func TestPullStopsWhenTheContextEnds(t *testing.T) {
 	}
 	if fake.pulled != 1 {
 		t.Fatalf("pulls: %d, want 1", fake.pulled)
+	}
+}
+
+func TestRegistryAuth(t *testing.T) {
+	const (
+		image = "ghcr.io/crstian19/sealbox/test-images/valkey@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508"
+		user  = "github-actions"
+		token = "ghs_exampletoken"
+		// basic is base64 of user:token, the shape `docker login` stores.
+		basic = "Z2l0aHViLWFjdGlvbnM6Z2hzX2V4YW1wbGV0b2tlbg=="
+	)
+
+	scenarios := []struct {
+		name string
+		// file is the docker config the pull reads the credential from, the
+		// file `docker login` writes.
+		file string
+		// wantAuth says whether the pull carries a credential, wantErr whether
+		// reading the config is expected to report one. Either way the pull
+		// still happens: without a credential it is anonymous.
+		wantAuth bool
+		wantErr  bool
+	}{
+		{
+			// What `docker login` writes, and what the daemon never reads.
+			name:     "the entry of the registry is sent",
+			file:     `{"auths":{"ghcr.io":{"auth":"` + basic + `"}}}`,
+			wantAuth: true,
+		},
+		{
+			name:     "an entry with a username and a password is sent",
+			file:     `{"auths":{"ghcr.io":{"username":"` + user + `","password":"` + token + `"}}}`,
+			wantAuth: true,
+		},
+		{
+			// A public registry, and the docker.io case: no entry, no login.
+			name:    "a config with no entry for the registry is anonymous",
+			file:    `{"auths":{}}`,
+			wantErr: true,
+		},
+		{
+			name:    "a config that cannot be read is anonymous",
+			file:    `{"auths":`,
+			wantErr: true,
+		},
+	}
+
+	for _, s := range scenarios {
+		t.Run(s.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(s.file), 0o600); err != nil {
+				t.Fatalf("write docker config: %v", err)
+			}
+			t.Setenv("DOCKER_CONFIG", dir)
+
+			registry, encoded, err := registryAuth(t.Context(), image)
+
+			if registry != "ghcr.io" {
+				t.Fatalf("registry: %q, want %q", registry, "ghcr.io")
+			}
+			if s.wantErr != (err != nil) {
+				t.Fatalf("registryAuth: %v, want error %t", err, s.wantErr)
+			}
+			if !s.wantAuth {
+				if encoded != "" {
+					t.Fatalf("encoded auth: %q, want empty", encoded)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("registryAuth: %v, want nil", err)
+			}
+
+			// The daemon expects base64url of the auth JSON: decoding it is
+			// what proves the pull would authenticate.
+			auth, err := authconfig.Decode(encoded)
+			if err != nil {
+				t.Fatalf("decode auth: %v", err)
+			}
+			if auth.Username != user || auth.Password != token {
+				t.Fatalf("credential: %q/%q, want %q/%q", auth.Username, auth.Password, user, token)
+			}
+		})
 	}
 }

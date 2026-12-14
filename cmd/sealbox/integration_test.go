@@ -42,7 +42,7 @@ func newValkeyAddrWithArgs(t *testing.T, args ...string) string {
 	t.Helper()
 	ctx := t.Context()
 
-	const image = "valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508"
+	image := testctr.Mirror("valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508")
 	testctr.Pull(ctx, t, image)
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{

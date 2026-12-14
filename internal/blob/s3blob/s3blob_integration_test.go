@@ -184,7 +184,7 @@ func startMinIO(t *testing.T) (endpoint, bucket string, cleanup func()) {
 
 	// The image is pinned by digest, so nothing can stand in for it: pull it
 	// first and let a failed pull report itself instead of a missing image.
-	const image = "cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e"
+	image := testctr.Mirror("cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e")
 	testctr.Pull(ctx, t, image)
 
 	ctr, err := tcminio.Run(ctx, image)
