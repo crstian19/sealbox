@@ -165,6 +165,14 @@ var (
 	// words of its own interface, while the code stays usage and exit 2.
 	ErrEmptySecret = newError(CodeUsage, 0, errors.New("the secret is empty"))
 
+	// ErrHasFiles is an Open of a secret with attachments, which Open cannot
+	// save. The terminal client adds the flag that can.
+	ErrHasFiles = newError(CodeRefused, 0,
+		errors.New("this secret has file attachments: open the link in a web browser"))
+
+	// ErrInterrupted is a transfer the caller cancelled.
+	ErrInterrupted = newError(CodeError, 0, errors.New("interrupted"))
+
 	// ErrEmptyAnswer is a response with no answer text. Each surface adds the
 	// words of its own interface, while the code stays usage and exit 2.
 	ErrEmptyAnswer = newError(CodeUsage, 0, errors.New("the answer is empty"))

@@ -63,6 +63,12 @@ func (e apiError) Error() string {
 type Client struct {
 	base string
 	http *http.Client
+	// transfers is http without the total timeout: a file has its own limits
+	// (transfer.go). The three durations are fields so tests can shorten them.
+	transfers   *http.Client
+	stall       time.Duration
+	fileTimeout time.Duration
+	retryWait   time.Duration
 }
 
 // newHTTPClient builds the client both surfaces use: a total timeout, and at most
@@ -96,7 +102,12 @@ func New(server string, hc *http.Client) (*Client, error) {
 	if hc == nil {
 		hc = newHTTPClient()
 	}
-	return &Client{base: base, http: hc}, nil
+	transfers := *hc
+	transfers.Timeout = 0
+	return &Client{
+		base: base, http: hc, transfers: &transfers,
+		stall: stallTimeout, fileTimeout: fileTimeout, retryWait: retryWait,
+	}, nil
 }
 
 // Server is the origin every call of this client goes to.
@@ -139,6 +150,21 @@ func (c *Client) do(ctx context.Context, method, path string, token []byte, body
 	if err != nil {
 		return err
 	}
+	if err := statusError(resp, data); err != nil {
+		return err
+	}
+	if out == nil || len(data) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return errors.New("the server sent a response the client does not understand")
+	}
+	return nil
+}
+
+// statusError maps the status of a response to the typed errors above, nil for
+// a 2xx. data is the body, which carries the detail of a 400.
+func statusError(resp *http.Response, data []byte) error {
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
 		return ErrLoginRequired
@@ -149,12 +175,6 @@ func (c *Client) do(ctx context.Context, method, path string, token []byte, body
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return apiError{status: resp.StatusCode, detail: problemDetail(data)}
-	}
-	if out == nil || len(data) == 0 {
-		return nil
-	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return errors.New("the server sent a response the client does not understand")
 	}
 	return nil
 }
@@ -238,6 +258,10 @@ type limits struct {
 	MaxViews             int `json:"max_views"`
 	DefaultExpirySeconds int `json:"default_expiry_seconds"`
 	MaxExpirySeconds     int `json:"max_expiry_seconds"`
+	// MaxFiles is 0 on a text-only server.
+	MaxFiles       int   `json:"max_files"`
+	MaxFileBytes   int64 `json:"max_file_bytes"`
+	MaxUploadBytes int64 `json:"max_upload_bytes"`
 }
 
 // secretReservation is the answer of POST /api/secrets (§3.1).
@@ -277,14 +301,27 @@ type secretMeta struct {
 
 // readResponse is the answer of POST /api/secrets/{id}/read (§5).
 type readResponse struct {
-	Envelope  string `json:"envelope"`
-	ViewsLeft int    `json:"views_left"`
+	Envelope   string `json:"envelope"`
+	Srv        string `json:"srv"`
+	ViewsLeft  int    `json:"views_left"`
+	FileGrants []struct {
+		Token  string `json:"token"`
+		FileID string `json:"file_id"`
+	} `json:"file_grants"`
 }
 
 // reserveBody is the optional body of POST /api/secrets (§3.1).
 type reserveBody struct {
-	Views         int `json:"views,omitempty"`
-	ExpirySeconds int `json:"expiry_seconds,omitempty"`
+	Views         int            `json:"views,omitempty"`
+	ExpirySeconds int            `json:"expiry_seconds,omitempty"`
+	Files         []declaredFile `json:"files,omitempty"`
+}
+
+// declaredFile is one file of a reservation: the server learns its random id
+// and padded size, never its name (§3.6).
+type declaredFile struct {
+	FileID     string `json:"file_id"`
+	PaddedSize int64  `json:"padded_size"`
 }
 
 // serverLimits reads the instance limits; it creates nothing and needs no session.
@@ -295,9 +332,9 @@ func (c *Client) serverLimits(ctx context.Context) (limits, error) {
 }
 
 // reserveSecret creates a pending record (§3.1 step 1).
-func (c *Client) reserveSecret(ctx context.Context, views, expirySeconds int) (secretReservation, error) {
+func (c *Client) reserveSecret(ctx context.Context, body reserveBody) (secretReservation, error) {
 	var out secretReservation
-	err := c.do(ctx, http.MethodPost, "/secrets", nil, reserveBody{Views: views, ExpirySeconds: expirySeconds}, &out)
+	err := c.do(ctx, http.MethodPost, "/secrets", nil, body, &out)
 	return out, err
 }
 
@@ -314,10 +351,13 @@ func (c *Client) secretMeta(ctx context.Context, idText string, lookupToken []by
 	return out, err
 }
 
-// secretRead is one spent view: the envelope plus the views left (§5).
+// secretRead is one spent view: the envelope, the views left, and what the
+// files need: the server key share and one download grant per file id (§5).
 type secretRead struct {
 	envelope  []byte
 	viewsLeft int
+	srv       string
+	grants    map[string]string
 }
 
 // readSecret spends one view and returns the envelope (§5).
@@ -330,7 +370,11 @@ func (c *Client) readSecret(ctx context.Context, idText string, readToken []byte
 	if err != nil {
 		return secretRead{}, errors.New("the server sent an envelope that is not base64url")
 	}
-	return secretRead{envelope: envelope, viewsLeft: out.ViewsLeft}, nil
+	grants := make(map[string]string, len(out.FileGrants))
+	for _, g := range out.FileGrants {
+		grants[g.FileID] = g.Token
+	}
+	return secretRead{envelope: envelope, viewsLeft: out.ViewsLeft, srv: out.Srv, grants: grants}, nil
 }
 
 // statusResponse is the answer of GET /api/secrets/{id}/status (§3.7).
