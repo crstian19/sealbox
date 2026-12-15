@@ -587,8 +587,11 @@ func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.R
 		WriteNotFound(w)
 		return
 	}
-	if err := h.st.RequestFileGrant(ctx, sid, fid, grant); err != nil {
-		WriteNotFound(w)
+	checkCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
+	err = h.st.RequestFileGrant(checkCtx, sid, fid, grant)
+	cancel()
+	if err != nil {
+		writeFileStoreError(w, "request: download check failed", err)
 		return
 	}
 	serveBlob(w, req, h.bs, h.cfg.TransferTimeout, sid, fid)

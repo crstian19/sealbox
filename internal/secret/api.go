@@ -610,6 +610,29 @@ func writeUniform503(w http.ResponseWriter) {
 	writeProblem(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
 }
 
+// fileStoreTimeout bounds each store call of the raw file routes. The store
+// client retries a lost connection until its context ends, so without a
+// deadline an outage holds the connection instead of answering. Five seconds is
+// far above a healthy round trip and still rides out a failover.
+const fileStoreTimeout = 5 * time.Second
+
+// writeFileStoreError answers a failed store call of a raw file route: the
+// uniform 404 only when the store said not found, and the uniform 503 for any
+// other failure, a timeout included. A recipient who already spent the
+// view must never read an outage as "the file is gone". msg names the step; only
+// the error's type is logged, because backend messages can quote keys.
+func writeFileStoreError(w http.ResponseWriter, msg string, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		WriteNotFound(w)
+		return
+	}
+	// A client that left is not a fault worth a log line.
+	if !errors.Is(err, context.Canceled) {
+		slog.Error(msg, "error_type", fmt.Sprintf("%T", err))
+	}
+	writeUniform503(w)
+}
+
 // allowLimit counts one create-side request against a limit; nil when allowed,
 // when the limiter is off or when the limit is disabled. A limiter fault is a
 // backend fault (generic 503).
@@ -1229,9 +1252,11 @@ func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files b
 	}
 
 	// (1) The declared size: checks the token, the pending state and the id.
-	declaredSize, err := files.declaredSize(ctx, sid, tok, fid)
+	checkCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
+	declaredSize, err := files.declaredSize(checkCtx, sid, tok, fid)
+	cancel()
 	if err != nil {
-		WriteNotFound(w)
+		writeFileStoreError(w, label+": upload check failed", err)
 		return
 	}
 
@@ -1298,21 +1323,20 @@ func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files b
 		return
 	}
 
-	// (5) Mark the file as uploaded. If this fails, delete the blob so a
-	// ready record never points at a blob that was never committed. The store
-	// returns ErrNotFound for every refusal that depends on the record or its
-	// state (unknown id, wrong or expired state, wrong token, file not
-	// declared, file already committed under an unfinished record), so those
-	// keep the uniform 404; only a backend fault (a full store refuses the
-	// mark, a connection or script fault fails it) is the uniform 503.
-	if err := files.markUploaded(ctx, sid, tok, fid); err != nil {
-		_ = bs.Delete(ctx, key.String())
+	// (5) Mark the file as uploaded. The store returns ErrNotFound for every
+	// refusal that depends on the record or its state, so nothing points at the
+	// blob: delete it and answer the uniform 404. A backend fault leaves the
+	// outcome unknown, because a lost reply can still have committed the mark,
+	// so the blob stays: deleting it could lose a committed file, and the
+	// janitor collects it when the record dies.
+	markCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
+	err = files.markUploaded(markCtx, sid, tok, fid)
+	cancel()
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			WriteNotFound(w)
-			return
+			_ = bs.Delete(ctx, key.String())
 		}
-		slog.Error(label+": mark uploaded failed", "error_type", fmt.Sprintf("%T", err))
-		writeUniform503(w)
+		writeFileStoreError(w, label+": mark uploaded failed", err)
 		return
 	}
 
@@ -1348,9 +1372,11 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Verify the grant is valid for this file.
-	err = h.st.FileGrant(ctx, sid, fid, grant)
+	checkCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
+	err = h.st.FileGrant(checkCtx, sid, fid, grant)
+	cancel()
 	if err != nil {
-		WriteNotFound(w)
+		writeFileStoreError(w, "secret: download check failed", err)
 		return
 	}
 	serveBlob(w, req, h.bs, h.cfg.TransferTimeout, sid, fid)

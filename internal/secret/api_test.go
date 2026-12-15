@@ -1889,8 +1889,9 @@ func (s *markFaultStore) MarkFileUploaded(context.Context, store.ID, []byte, []b
 }
 
 // TestUploadMarkBackendFaultIs503 verifies that a backend fault on the upload
-// mark answers the uniform 503 and still deletes the blob, while a missing or
-// unauthorised record keeps its 404.
+// mark answers the uniform 503 and keeps the blob: the mark may have landed
+// with its reply lost, and deleting the blob would then lose a committed file.
+// The janitor collects it when the record dies.
 func TestUploadMarkBackendFaultIs503(t *testing.T) {
 	clk := &fakeClock{now: time.Now()}
 	bs := fsblob.New(t.TempDir())
@@ -1905,9 +1906,11 @@ func TestUploadMarkBackendFaultIs503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := bs.Get(t.Context(), key.String(), 0); !errors.Is(err, blob.ErrNotFound) {
-		t.Fatalf("blob after a failed mark: %v, want ErrNotFound", err)
+	r, _, err := bs.Get(t.Context(), key.String(), 0)
+	if err != nil {
+		t.Fatalf("blob after a mark whose outcome is unknown: %v, want it kept", err)
 	}
+	_ = r.Close()
 }
 
 // TestUploadWrongToken: a PUT with a token that is not the creator token
