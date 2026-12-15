@@ -44,6 +44,20 @@ describe('checkLimits', () => {
 		expect(checkLimits(files, LIMITS)).toBeNull()
 	})
 
+	it('rejects every file when files are off (max_files 0)', () => {
+		const files = [
+			{
+				file: mockFile('a.txt', 10),
+				fileId: 'x'.repeat(22),
+				paddedSize: 288,
+			},
+		]
+		const err = checkLimits(files, { ...LIMITS, max_files: 0 })
+		expect(err).not.toBeNull()
+		expect(err?.kind).toBe('too_many')
+		expect(checkLimits([], { ...LIMITS, max_files: 0 })).toBeNull()
+	})
+
 	it('rejects too many files', () => {
 		const files = Array.from({ length: 11 }, (_, i) => ({
 			file: mockFile(`f${i}.txt`, 100),

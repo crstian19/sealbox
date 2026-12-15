@@ -367,6 +367,41 @@ func TestRequestFileResponseValidation(t *testing.T) {
 	}
 }
 
+// TestRequestResponseMaxFilesZero asserts that with files off a response
+// declaring files gets the same 400 as too many files, while a text-only
+// response still works.
+func TestRequestResponseMaxFilesZero(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	cfg := defaultRequestTestConfig
+	cfg.MaxFiles = 0
+	h := testRequestServer(t, clk, cfg, nil, RateLimitConfig{})
+	req := setupOpenRequest(t, h, 0)
+	file1 := bytes.Repeat([]byte{0x71}, store.IDSize)
+	size1, _ := fileSizes(t)
+	raw, _ := json.Marshal(map[string]any{"files": []map[string]any{
+		{"file_id": encode(file1), "padded_size": size1},
+	}})
+	rec := do(h, http.MethodPost, "/api/requests/"+encode(req.id)+"/response", bytes.NewReader(raw),
+		map[string]string{"Authorization": "Sealbox " + encode(req.respondToken)})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("file declaration status = %d, want 400 (body %s)", rec.Code, rec.Body.String())
+	}
+	var problem struct {
+		Detail string `json:"detail"`
+	}
+	decode(t, rec, &problem)
+	if problem.Detail != "too many files: max 0" {
+		t.Errorf("detail = %q, want %q", problem.Detail, "too many files: max 0")
+	}
+
+	rawText, _ := json.Marshal(map[string]any{"envelope": encode([]byte{0x01, 0x02, 0xAA})})
+	rec = do(h, http.MethodPut, "/api/requests/"+encode(req.id)+"/response", bytes.NewReader(rawText),
+		map[string]string{"Authorization": "Sealbox " + encode(req.respondToken)})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("text response status = %d, want 204 (body %s)", rec.Code, rec.Body.String())
+	}
+}
+
 // recordAuditor keeps the audit events a handler emits.
 type recordAuditor struct {
 	mu     sync.Mutex
