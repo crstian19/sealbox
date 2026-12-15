@@ -28,8 +28,6 @@ export function isLang(v: string): v is Lang {
 	return Object.hasOwn(dictionaries, v)
 }
 
-/** initialLang picks the saved choice, then the browser language, then
- * English. */
 /**
  * pickLang chooses the interface language: the visitor's saved choice, then
  * the browser language when sealbox has it, then the instance default the

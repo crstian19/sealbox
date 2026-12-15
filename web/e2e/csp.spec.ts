@@ -19,8 +19,16 @@ test('the shell answers with the Trusted Types policy', async ({ page }) => {
 	expect(route?.headers()['content-security-policy']).toBe(TRUSTED_TYPES)
 })
 
+test('the icon SVG carries the sandbox CSP', async ({ request }) => {
+	const svg = await request.get('/favicon.svg')
+	expect(svg.ok()).toBe(true)
+	const csp = svg.headers()['content-security-policy'] ?? ''
+	expect(csp).toContain("default-src 'none'")
+	expect(csp).toContain('sandbox')
+})
+
 test('assets and the API do not carry the policy', async ({ request }) => {
-	const asset = await request.get('/favicon.svg')
+	const asset = await request.get('/favicon.png')
 	expect(asset.ok()).toBe(true)
 	expect(asset.headers()['content-security-policy']).toBeUndefined()
 

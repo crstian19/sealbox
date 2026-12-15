@@ -148,6 +148,11 @@ func (j *Janitor) interrupted(ctx context.Context) bool {
 func (j *Janitor) Sweep(ctx context.Context) {
 	j.logger.Info("blob janitor: starting sweep")
 	j.reclaimBytes(ctx)
+	// A cancelled sweep stops here: the temp sweep and the listing would run
+	// against a store client the shutdown closes right after.
+	if j.interrupted(ctx) {
+		return
+	}
 	j.removeStaleTemp()
 
 	var keys []string
@@ -194,11 +199,17 @@ func (j *Janitor) Sweep(ctx context.Context) {
 // sweep.
 func (j *Janitor) reclaimBytes(ctx context.Context) {
 	for _, src := range []any{j.store, j.requests} {
+		if j.interrupted(ctx) {
+			return
+		}
 		reclaimer, ok := src.(store.Reclaimer)
 		if !ok {
 			continue
 		}
 		if err := reclaimer.ReclaimExpired(ctx); err != nil {
+			if j.interrupted(ctx) {
+				return
+			}
 			j.logger.Error("blob janitor: reclaim expired stored bytes failed", "error_type", fmt.Sprintf("%T", err))
 		}
 	}

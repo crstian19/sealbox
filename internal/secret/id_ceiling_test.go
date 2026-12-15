@@ -17,14 +17,15 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
-// ceilingLimits is the pair these tests run with: two failures per client per
-// minute and four per id, so two client addresses fill the id-wide counter
-// while neither reaches its own limit.
+// ceilingLimits is the pair these tests run with: two failures per (id, client)
+// per minute and four per id, so two client addresses at their own limit fill
+// the id-wide counter while neither address alone can trigger a 429.
 var ceilingLimits = RateLimitConfig{FailedReadsPerMinute: 2, FailedReadsPerIDPerMinute: 4}
 
 // fillIDCeiling sends ceilingLimits.FailedReadsPerIDPerMinute wrong guesses for
-// one id: two addresses of 203.0.113.10./11, two guesses each, half of their
-// own per-(id, IP) limit. The status of these guesses is not asserted: once the
+// one id: two addresses of 203.0.113.10./11, two guesses each, which is each
+// address's full per-(id, IP) limit of 2. Together the four guesses fill the
+// id-wide ceiling of 4. The status of these guesses is not asserted: once the
 // counter is full the per-id answer becomes a 429, which is the behaviour under
 // test.
 func fillIDCeiling(t *testing.T, h http.Handler, method, path string, auth map[string]string) {

@@ -148,7 +148,9 @@ async function useKey(raw: string) {
  * reader can try again without retyping anything. */
 async function loadMeta(): Promise<boolean> {
 	if (!key) return false
-	phase = 'checking'
+	// A retry keeps the retry card mounted so the key can show its own
+	// progress and failure state.
+	if (phase !== 'retry') phase = 'checking'
 	error = ''
 	try {
 		meta = await fetchMeta(id, key)
@@ -172,9 +174,10 @@ async function loadMeta(): Promise<boolean> {
 	}
 }
 
-/** retryMeta repeats the metadata fetch from the retry card. */
-function retryMeta(): void {
-	void loadMeta()
+/** retryMeta repeats the metadata fetch from the retry card; the boolean
+ * outcome puts the aurora key in its failure state when the retry fails too. */
+function retryMeta(): Promise<boolean> {
+	return loadMeta()
 }
 
 let fragmentWasGiven = true

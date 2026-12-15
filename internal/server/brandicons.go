@@ -48,5 +48,6 @@ func serveBrandIcon(w http.ResponseWriter, r *http.Request, preset string, route
 	w.Header().Set("Content-Type", route.contentType)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
 	w.Header().Set("ETag", `"`+hex.EncodeToString(hash[:8])+`"`)
+	setSVGHeaders(w, route.contentType)
 	_, _ = w.Write(content)
 }

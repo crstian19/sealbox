@@ -26,6 +26,9 @@ const lockedPort = port + 7
 /** styleEnvPort is an unbranded instance whose env default style is material,
  * so the style tests can prove the configured default reaches a fresh browser. */
 const styleEnvPort = port + 8
+/** presetPort is an unbranded instance with the lacre preset and the picker
+ * on, so a mode-only change can prove it keeps following the preset. */
+const presetPort = port + 9
 /** Metrics ride their own ports, one per instance. */
 const metricsAddr = (servicePort: number) => `127.0.0.1:${servicePort + 1000}`
 
@@ -46,13 +49,13 @@ export default defineConfig({
 			name: 'chromium',
 			use: { ...devices['Desktop Chrome'] },
 			testIgnore:
-				/\b(auth|github|logo|preset-lock|theme-off|style|style-env)\.spec\.ts$/,
+				/\b(auth|github|logo|preset-lock|theme-off|style|style-env|theme-preset)\.spec\.ts$/,
 		},
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] },
 			testIgnore:
-				/\b(auth|github|logo|preset-lock|theme-off|style|style-env)\.spec\.ts$/,
+				/\b(auth|github|logo|preset-lock|theme-off|style|style-env|theme-preset)\.spec\.ts$/,
 		},
 		{
 			name: 'auth',
@@ -122,6 +125,15 @@ export default defineConfig({
 				baseURL: `http://127.0.0.1:${styleEnvPort}`,
 			},
 			testMatch: 'style-env.spec.ts',
+		},
+		{
+			// The lacre preset instance with the picker on.
+			name: 'theme-preset',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${presetPort}`,
+			},
+			testMatch: 'theme-preset.spec.ts',
 		},
 	],
 	// webServer accepts an array: the fake OIDC provider, the fake GitHub
@@ -232,6 +244,24 @@ export default defineConfig({
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
 				SEALBOX_THEME_STYLE: 'material',
+			},
+		},
+		{
+			// The lacre preset instance with the picker on: mode-only changes
+			// must keep following the instance preset after a reload.
+			command: '../bin/sealbox',
+			url: `http://127.0.0.1:${presetPort}/healthz`,
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: `127.0.0.1:${presetPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(presetPort),
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_BRAND_PRESET: 'lacre',
 			},
 		},
 		{
