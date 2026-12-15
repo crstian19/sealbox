@@ -1,8 +1,9 @@
 // Package admin implements the operator-only server commands: taking down a
 // reported secret or request by id without its key. The command reads the
 // same environment as the server, talks to the store and blob backend
-// directly and never opens an HTTP endpoint. It reports only "burned" or
-// "not found" and never prints the id or any link fragment.
+// directly and never opens an HTTP endpoint. It reports "burned" or "not
+// found" on stdout, usage and backend errors on stderr, and never prints the
+// id or any link fragment.
 package admin
 
 import (
@@ -25,6 +26,10 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
 )
+
+// errBlobCleanup marks a burn whose store deletion succeeded but whose blob
+// cleanup failed; the server's janitor will collect the leftover blobs.
+var errBlobCleanup = errors.New("blob cleanup failed")
 
 // Deps are the backends the operator burn acts on.
 type Deps struct {
@@ -91,7 +96,7 @@ func Burn(ctx context.Context, dep Deps, id store.ID) (bool, error) {
 	}
 	if dep.Blobs != nil {
 		if err := deleteBlobs(ctx, dep.Blobs, id); err != nil {
-			return true, errors.New("blob cleanup failed")
+			return true, errBlobCleanup
 		}
 	}
 	return true, nil
@@ -123,45 +128,44 @@ type wallClock struct{}
 func (wallClock) Now() time.Time { return time.Now() }
 
 // Run executes `sealbox admin <args...>`: currently only `burn <id-or-link>`.
-// It loads the server configuration, opens the store and blob backends, burns
-// the target and writes exactly "burned" or "not found" to stdout.
-func Run(ctx context.Context, args []string, getenv func(string) string, stdout, _ io.Writer) error {
+// It loads the server configuration, opens the Valkey store and blob backend,
+// burns the target and writes exactly "burned" or "not found" to stdout. It
+// returns the process exit code: 0 for a valid run (found or not), 1 for a
+// configuration/backend/blob-cleanup failure and 2 for a usage error.
+func Run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) != 2 || args[0] != "burn" {
-		return errors.New("usage: sealbox admin burn <id-or-link>")
+		_, _ = fmt.Fprintln(stderr, "usage: sealbox admin burn <id-or-link>")
+		return 2
 	}
 	id, err := ParseTarget(args[1])
 	if err != nil {
-		// An unparseable id or link is simply not found; never echo it back.
-		_, _ = fmt.Fprintln(stdout, "not found")
-		return nil
+		// Never echo the input or its fragment back.
+		_, _ = fmt.Fprintln(stderr, "that is not a sealbox id or link")
+		return 2
+	}
+	if getenv("SEALBOX_VALKEY_URL") == "" {
+		_, _ = fmt.Fprintln(stderr, "admin burn needs SEALBOX_VALKEY_URL: the in-memory store belongs to the running server")
+		return 1
 	}
 	cfg, err := config.Load(getenv)
 	if err != nil {
-		return err
+		_, _ = fmt.Fprintln(stderr, "admin burn:", err)
+		return 1
 	}
 
-	var secrets store.Store
-	var requests store.RequestStore
-	var vk valkey.Client
-	if cfg.ValkeyURL != "" {
-		opt, err := valkey.ParseURL(cfg.ValkeyURL)
-		if err != nil {
-			return errors.New("store URL is invalid")
-		}
-		vk, err = valkey.NewClient(opt)
-		if err != nil {
-			return errors.New("cannot connect to the store")
-		}
-		defer vk.Close()
-		secrets = valkeystore.New(vk, wallClock{})
-		requests = valkeystore.NewRequests(vk, wallClock{})
-	} else {
-		// SEALBOX_DEV without a Valkey URL: an in-memory store, matching the
-		// server's development mode. It starts empty in its own process.
-		stored := store.NewStoredBytes(0)
-		secrets = store.NewMemoryWithStoredBytes(wallClock{}, stored)
-		requests = store.NewRequestMemoryWithStoredBytes(wallClock{}, stored)
+	opt, err := valkey.ParseURL(cfg.ValkeyURL)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "admin burn: invalid store URL")
+		return 1
 	}
+	vk, err := valkey.NewClient(opt)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "admin burn: cannot connect to the store")
+		return 1
+	}
+	defer vk.Close()
+	secrets := valkeystore.New(vk, wallClock{})
+	requests := valkeystore.NewRequests(vk, wallClock{})
 
 	var blobs blob.Store
 	switch cfg.Blob.Backend {
@@ -179,20 +183,27 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			UseSSL:    cfg.Blob.S3.UseSSL,
 		})
 		if err != nil {
-			return errors.New("cannot open the blob backend")
+			_, _ = fmt.Fprintln(stderr, "admin burn: cannot open the blob backend")
+			return 1
 		}
 	default:
-		return errors.New("unknown blob backend")
+		_, _ = fmt.Fprintln(stderr, "admin burn: unknown blob backend")
+		return 1
 	}
 
 	found, err := Burn(ctx, Deps{Secrets: secrets, Requests: requests, Blobs: blobs}, id)
 	if err != nil {
-		return err
+		if errors.Is(err, errBlobCleanup) {
+			_, _ = fmt.Fprintln(stderr, "burned, but its files could not be removed now: the server removes them on its next sweep")
+			return 1
+		}
+		_, _ = fmt.Fprintln(stderr, "admin burn:", err)
+		return 1
 	}
 	if found {
 		_, _ = fmt.Fprintln(stdout, "burned")
 	} else {
 		_, _ = fmt.Fprintln(stdout, "not found")
 	}
-	return nil
+	return 0
 }

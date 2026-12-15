@@ -218,21 +218,41 @@ The content-free audit log records who did what and never the secret, its id or 
 ## Take down a link
 
 An operator who receives a report can burn a secret or a request by its id without its key, using
-the server binary on a host that has the server environment (the same `SEALBOX_VALKEY_URL` and
-blob backend settings):
+the server binary with the server environment (the same `SEALBOX_VALKEY_URL` and blob backend
+settings):
 
 ```bash
 sealbox admin burn <id-or-link>
 ```
 
+The command needs `SEALBOX_VALKEY_URL`: without it the binary refuses to guess, because the
+in-memory store belongs to the running server process. In Kubernetes, run it inside the server
+deployment (the ko release image puts the binary at `/ko-app/sealbox`):
+
+```bash
+kubectl exec -n <namespace> deploy/sealbox -- /ko-app/sealbox admin burn <id-or-link>
+```
+
+With the local compose file (the Dockerfile image uses `/sealbox`):
+
+```bash
+docker compose exec sealbox /sealbox admin burn <id-or-link>
+```
+
 The argument is a raw 22-character id or a link to the secret, request, private request or manage
-page. A full link may include its `#fragment`: the fragment is dropped before the id is parsed and
-is never printed. The command loads the same configuration as the server, deletes the record, its
-grants and tombstones atomically in the store, gives its reserved bytes back to the stored-bytes
-account and removes its blobs. It prints only `burned` or `not found`, and exits non-zero only on a
-usage, configuration or backend error. It opens no HTTP endpoint, needs no token, does not list
-ids and never logs the id. The terminal client's `burn` command is separate: it burns one secret
-through the API with its manage link.
+page. A link without its `#fragment` is enough: ask reporters to send only the link without the
+fragment (or just the id) and never the key fragment. If a full link with a `#fragment` is pasted,
+the fragment is dropped before parsing and is never printed. A malformed id or link is a usage error
+on stderr (exit `2`) and prints no `not found`; bad usage exits `2` too.
+
+The command loads the same configuration as the server, deletes the record, its grants and
+tombstones atomically in the store, gives its reserved bytes back to the stored-bytes account and
+removes its blobs. A well-formed id that does not exist prints `not found` on stdout and exits `0`;
+a burned one prints `burned` and exits `0`. If the blob cleanup fails after the store burn, it says
+`burned, but its files could not be removed now: the server removes them on its next sweep` on
+stderr and exits `1`. It opens no HTTP endpoint, needs no token, does not list ids and never logs
+the id. The terminal client's `burn` command is separate: it burns one secret through the API with
+its manage link.
 
 ## The terminal client
 

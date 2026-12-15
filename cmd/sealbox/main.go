@@ -52,9 +52,8 @@ func main() {
 	}()
 
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
-		if err := admin.Run(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "admin:", err)
-			os.Exit(1)
+		if code := admin.Run(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
 		}
 		return
 	}

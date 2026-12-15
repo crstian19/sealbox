@@ -178,24 +178,80 @@ func TestBurnNotFound(t *testing.T) {
 }
 
 func TestRunInvalidTargetDoesNotEchoFragment(t *testing.T) {
-	var out bytes.Buffer
+	var out, errOut bytes.Buffer
 	const secretFragment = "super-secret-key-material"
-	err := Run(context.Background(), []string{"burn", "https://seal.example/s/short#" + secretFragment},
-		func(string) string { return "" }, &out, &bytes.Buffer{})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+	code := Run(context.Background(), []string{"burn", "https://seal.example/s/short#" + secretFragment},
+		func(string) string { return "" }, &out, &errOut)
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
 	}
-	if got := strings.TrimSpace(out.String()); got != "not found" {
-		t.Fatalf("output = %q, want not found", got)
+	if out.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", out.String())
 	}
-	if strings.Contains(out.String(), secretFragment) {
-		t.Fatal("output contains the link fragment")
+	if got := strings.TrimSpace(errOut.String()); got != "that is not a sealbox id or link" {
+		t.Fatalf("stderr = %q, want usage error", got)
+	}
+	if strings.Contains(errOut.String(), secretFragment) {
+		t.Fatal("stderr contains the link fragment")
 	}
 }
 
 func TestRunUsage(t *testing.T) {
-	err := Run(context.Background(), nil, func(string) string { return "" }, &bytes.Buffer{}, &bytes.Buffer{})
-	if err == nil {
-		t.Fatal("Run accepted a missing target")
+	var out, errOut bytes.Buffer
+	code := Run(context.Background(), nil, func(string) string { return "" }, &out, &errOut)
+	if code != 2 {
+		t.Fatalf("exit code = %d, want 2", code)
+	}
+	if got := errOut.String(); !strings.HasPrefix(got, "usage:") {
+		t.Fatalf("stderr = %q, want usage line", got)
+	}
+}
+
+func TestRunNeedsValkeyURL(t *testing.T) {
+	var out, errOut bytes.Buffer
+	id := store.ID(bytes.Repeat([]byte{0x5A}, store.IDSize))
+	code := Run(context.Background(), []string{"burn", id.String()},
+		func(k string) string {
+			if k == "SEALBOX_DEV" {
+				return "true"
+			}
+			return ""
+		}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1", code)
+	}
+	if got := strings.TrimSpace(errOut.String()); got != "admin burn needs SEALBOX_VALKEY_URL: the in-memory store belongs to the running server" {
+		t.Fatalf("stderr = %q", got)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout = %q, want empty", out.String())
+	}
+}
+
+type failingBlobStore struct {
+	blob.Store
+}
+
+func (failingBlobStore) List(context.Context, string, func(string) error) error {
+	return errors.New("backend unavailable")
+}
+
+func TestBurnReportsBlobCleanupFailure(t *testing.T) {
+	ctx := t.Context()
+	secrets, requests := newStores(t)
+	res, err := secrets.Reserve(ctx, store.Reservation{Views: 1, Expiry: time.Hour})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	found, err := Burn(ctx, Deps{
+		Secrets:  secrets,
+		Requests: requests,
+		Blobs:    failingBlobStore{},
+	}, res.ID)
+	if !found || !errors.Is(err, errBlobCleanup) {
+		t.Fatalf("Burn = %v, %v; want true, errBlobCleanup", found, err)
+	}
+	if alive, err := secrets.Exists(ctx, res.ID); err != nil || alive {
+		t.Fatalf("Exists after burn = %v, %v; want false, nil", alive, err)
 	}
 }
