@@ -2533,6 +2533,56 @@ func TestLimitsEndpoint(t *testing.T) {
 	}
 }
 
+// TestMaxFilesZeroTextOnly asserts the files-off behaviour of the secret flow:
+// the limits report zero, a declaration of any file gets the same 400 as too
+// many files, and a text-only secret still reserves.
+func TestMaxFilesZeroTextOnly(t *testing.T) {
+	clk := &fakeClock{now: time.Now()}
+	cfg := defaultTestConfig
+	cfg.MaxFiles = 0
+	_, h := testServer(t, clk, cfg)
+
+	rec := do(h, http.MethodGet, "/api/limits", nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("limits: %d, body %s", rec.Code, rec.Body.String())
+	}
+	var limits struct {
+		MaxFiles int `json:"max_files"`
+	}
+	decode(t, rec, &limits)
+	if limits.MaxFiles != 0 {
+		t.Errorf("max_files = %d, want 0", limits.MaxFiles)
+	}
+
+	fileID := encode(bytes.Repeat([]byte{0x51}, store.IDSize))
+	rec = do(h, http.MethodPost, "/api/secrets",
+		strings.NewReader(`{"files":[{"file_id":"`+fileID+`","padded_size":288}]}`), nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("file declaration status = %d, want 400", rec.Code)
+	}
+	var problem struct {
+		Detail string `json:"detail"`
+	}
+	decode(t, rec, &problem)
+	if problem.Detail != "too many files: max 0" {
+		t.Errorf("detail = %q, want %q", problem.Detail, "too many files: max 0")
+	}
+
+	rec = do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{}`), nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("text reserve: %d, body %s", rec.Code, rec.Body.String())
+	}
+	var reserved struct {
+		Limits struct {
+			MaxFiles int `json:"max_files"`
+		} `json:"limits"`
+	}
+	decode(t, rec, &reserved)
+	if reserved.Limits.MaxFiles != 0 {
+		t.Errorf("reserve limits.max_files = %d, want 0", reserved.Limits.MaxFiles)
+	}
+}
+
 // ----------------------------------------------------------------
 // Meta file sizes (spec §3.6: the client picks a sink from the padded
 // sizes in the public metadata, before it spends a view).

@@ -98,7 +98,7 @@ a blob whose record is already gone does not count again.
 | `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Failed reads allowed before the secret burns. | `0` (off) to `20`. |
 | `SEALBOX_MAX_FILE_BYTES` | `104857600` (100 MiB) | Largest plaintext size of one file, in bytes. | `1` to `1073741823`: the largest length whose declared padded size exists (its padding still fits the suite bound; 1 GiB does not). |
 | `SEALBOX_MAX_UPLOAD_BYTES` | `134217728` (128 MiB) | Largest total declared padded size per secret, in bytes. | `1` to `2147483648` (2 GiB). |
-| `SEALBOX_MAX_FILES` | `10` | Largest declared file count per secret. | `1` to `50`. |
+| `SEALBOX_MAX_FILES` | `10` | Largest declared file count per secret. `0` means text only: secrets and request responses refuse any declared file with a `400` and the web UI hides attachments. | `0` to `50`. |
 
 The file limits also bound the files of a request-a-secret response.
 
@@ -149,6 +149,10 @@ Both lists use the same client address as the rate limits, so `SEALBOX_TRUSTED_P
 
 A secret whose blob lives on a volume this instance cannot see is unreadable, so point every
 replica at the same store.
+
+With `SEALBOX_MAX_FILES=0` (text only) and no blob setting, the blob backend is not required at
+start: the server runs without a blob store or janitor, and the file routes answer the uniform
+`404`.
 
 ### Login
 

@@ -39,7 +39,7 @@ The following table lists the configurable parameters.
 | config.maxFailedAttempts | int | `0` | Failed read attempts before burn (0 disables). |
 | config.maxFileBytes | int | `104857600` | Maximum plaintext size of one file in bytes. |
 | config.maxUploadBytes | int | `134217728` | Maximum total declared padded size per secret in bytes. |
-| config.maxFiles | int | `10` | Maximum declared file count per secret. |
+| config.maxFiles | int | `10` | Maximum declared file count per secret (0 means text only, no file attachments). |
 | config.maxStoredBytes | int | `107374182400` | Global cap on the declared padded bytes the store holds across every client, secrets and request responses (0 turns it off). |
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
 | config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
