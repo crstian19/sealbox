@@ -151,7 +151,7 @@ func TestCompleteResponseAfterTheAccountLostTheEntry(t *testing.T) {
 		t.Fatalf("complete request: %v", err)
 	}
 	files := []DeclaredFile{{FileID: fileID, PaddedSize: amount}}
-	upload, err := reqs.ReserveResponse(ctx, res.ID, respond, files, PendingTTL)
+	upload, err := reqs.ReserveResponse(ctx, res.ID, respond, files, 0, PendingTTL)
 	if err != nil {
 		t.Fatalf("reserve response: %v", err)
 	}

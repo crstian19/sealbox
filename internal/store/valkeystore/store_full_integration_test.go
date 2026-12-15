@@ -219,7 +219,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 
 		answeredFile := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
 		fileR := store.DeclaredFile{FileID: fileID(0xD1), PaddedSize: 512}
-		resFile, err := requests.ReserveResponse(ctx, answeredFile.id, answeredFile.respond, []store.DeclaredFile{fileR}, store.PendingTTL)
+		resFile, err := requests.ReserveResponse(ctx, answeredFile.id, answeredFile.respond, []store.DeclaredFile{fileR}, 0, store.PendingTTL)
 		if err != nil {
 			t.Fatalf("reserve response: %v", err)
 		}
@@ -232,7 +232,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 
 		responding := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
 		fileL := store.DeclaredFile{FileID: fileID(0xE1), PaddedSize: 256}
-		resResponding, err := requests.ReserveResponse(ctx, responding.id, responding.respond, []store.DeclaredFile{fileL}, store.PendingTTL)
+		resResponding, err := requests.ReserveResponse(ctx, responding.id, responding.respond, []store.DeclaredFile{fileL}, 0, store.PendingTTL)
 		if err != nil {
 			t.Fatalf("reserve responding: %v", err)
 		}
@@ -242,13 +242,13 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		// changing the record.
 		respondingLapsed := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
 		if _, err := requests.ReserveResponse(ctx, respondingLapsed.id, respondingLapsed.respond,
-			[]store.DeclaredFile{{FileID: fileID(0xE2), PaddedSize: 256}}, store.PendingTTL); err != nil {
+			[]store.DeclaredFile{{FileID: fileID(0xE2), PaddedSize: 256}}, 0, store.PendingTTL); err != nil {
 			t.Fatalf("reserve lapsed response: %v", err)
 		}
 
 		readyResponse := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
 		fileC := store.DeclaredFile{FileID: fileID(0xF1), PaddedSize: 128}
-		resReady, err := requests.ReserveResponse(ctx, readyResponse.id, readyResponse.respond, []store.DeclaredFile{fileC}, store.PendingTTL)
+		resReady, err := requests.ReserveResponse(ctx, readyResponse.id, readyResponse.respond, []store.DeclaredFile{fileC}, 0, store.PendingTTL)
 		if err != nil {
 			t.Fatalf("reserve ready response: %v", err)
 		}
@@ -391,8 +391,8 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		if !bytes.Equal(textRead.Envelope, []byte{0x01, 0x02, 0x03}) {
 			t.Fatalf("text response envelope = %v", textRead.Envelope)
 		}
-		if got := storedCounterOf(ctx, t, client); got != beforeTextRead {
-			t.Fatalf("counter after text response read = %d, want %d", got, beforeTextRead)
+		if got := storedCounterOf(ctx, t, client); got != beforeTextRead-3 {
+			t.Fatalf("counter after text response read = %d, want %d", got, beforeTextRead-3)
 		}
 
 		beforeFileRead := storedCounterOf(ctx, t, client)
@@ -427,7 +427,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 			t.Fatalf("open request changed after refused respond: %v", err)
 		}
 		refusedFile := store.DeclaredFile{FileID: fileID(0x88), PaddedSize: 1024}
-		if _, err := requests.ReserveResponse(ctx, openReq.id, openReq.respond, []store.DeclaredFile{refusedFile}, store.PendingTTL); err == nil {
+		if _, err := requests.ReserveResponse(ctx, openReq.id, openReq.respond, []store.DeclaredFile{refusedFile}, 0, store.PendingTTL); err == nil {
 			t.Fatal("reserve response succeeded at maxmemory, want a backend refusal")
 		}
 		if err := requests.MarkResponseFileUploaded(ctx, responding.id, resResponding.UploadToken, fileL.FileID); err == nil {
@@ -444,12 +444,13 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		if err != nil || state != string(store.RequestStateResponding) {
 			t.Fatalf("state after refused lapsed respond = %q (%v), want responding", state, err)
 		}
-		beforeLapse := storedCounterOf(ctx, t, client)
 		if _, err := requests.RequestKey(ctx, responding.id, responding.respond); err != nil {
 			t.Fatalf("request key lapse at maxmemory: %v", err)
 		}
-		if got := storedCounterOf(ctx, t, client); got != beforeLapse-256 {
-			t.Fatalf("counter after lapse = %d, want %d", got, beforeLapse-256)
+		// Every reservation is past its deadline, and the refused respond gave
+		// its own bytes back: only the secret to burn still counts.
+		if got := storedCounterOf(ctx, t, client); got != 8192 {
+			t.Fatalf("counter after lapse = %d, want 8192", got)
 		}
 
 		// Burn frees the record, grants and tombstone, and its account bytes.
@@ -599,7 +600,7 @@ func TestValkeyStoreFullReadMemoryBounded(t *testing.T) {
 		requests := valkeystore.NewRequestsWithMaxStoredBytes(client, clk, 0)
 		req := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
 		file := store.DeclaredFile{FileID: fileID(0x52), PaddedSize: 512}
-		res, err := requests.ReserveResponse(ctx, req.id, req.respond, []store.DeclaredFile{file}, store.PendingTTL)
+		res, err := requests.ReserveResponse(ctx, req.id, req.respond, []store.DeclaredFile{file}, 0, store.PendingTTL)
 		if err != nil {
 			t.Fatalf("reserve response: %v", err)
 		}
@@ -743,7 +744,7 @@ func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
 		requests := valkeystore.NewRequestsWithMaxStoredBytes(client, clk, 0)
 		req := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
 		file := store.DeclaredFile{FileID: fileID(0x51), PaddedSize: 512}
-		res, err := requests.ReserveResponse(ctx, req.id, req.respond, []store.DeclaredFile{file}, store.PendingTTL)
+		res, err := requests.ReserveResponse(ctx, req.id, req.respond, []store.DeclaredFile{file}, 0, store.PendingTTL)
 		if err != nil {
 			t.Fatalf("reserve response: %v", err)
 		}
@@ -783,4 +784,48 @@ func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
 			t.Fatalf("the refused normal response read changed the keys:\nbefore %v\nafter  %v", keysBefore, keysAfter)
 		}
 	})
+}
+
+// TestValkeyStoreFullBoundsFileGrants reads a secret with many views and files
+// over and over on a full server. Each read writes one key per file past
+// maxmemory, so past the budget it is refused without spending a view, while a
+// secret without files stays readable and a wrong token learns nothing.
+func TestValkeyStoreFullBoundsFileGrants(t *testing.T) {
+	client, st, _ := newTestValkey(t)
+	ctx := t.Context()
+	const budget, files = 20_000, store.MaxFiles
+
+	declared := make([]store.DeclaredFile, files)
+	for i := range declared {
+		declared[i] = store.DeclaredFile{FileID: fileID(byte(i + 1)), PaddedSize: 288}
+	}
+	many := newReadySecret(ctx, t, st, 1000, 24*time.Hour, declared, []byte{0x01})
+	text := newReadySecret(ctx, t, st, 1, 24*time.Hour, nil, []byte{0x02})
+	fillToMaxmemory(t, client)
+	before := usedMemory(t, client)
+
+	for i := range budget / files {
+		if _, err := st.Read(ctx, many.id, many.read); err != nil {
+			t.Fatalf("read %d within the budget: %v", i, err)
+		}
+	}
+	if _, err := st.Read(ctx, many.id, many.read); !errors.Is(err, store.ErrFull) {
+		t.Fatalf("read past the budget = %v, want ErrFull", err)
+	}
+	growth := usedMemory(t, client) - before
+	t.Logf("growth past maxmemory: %d bytes for %d grants (%d each)", growth, budget, growth/budget)
+	if 2*growth > 16<<20 {
+		t.Fatalf("two windows of grants would take %d bytes, more than a quarter of the 64 MiB headroom", 2*growth)
+	}
+
+	status, err := st.Status(ctx, many.id, many.manage)
+	if err != nil || status.ViewsLeft != 1000-budget/files {
+		t.Fatalf("status after the refusal = %+v, %v: the refused read spent a view", status, err)
+	}
+	if _, err := st.Read(ctx, many.id, tokenFor(many.id, "wrong")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("wrong token past the budget = %v, want ErrNotFound", err)
+	}
+	if _, err := st.Read(ctx, text.id, text.read); err != nil {
+		t.Fatalf("read of a text secret past the budget: %v", err)
+	}
 }

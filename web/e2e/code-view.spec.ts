@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { chooseViews } from './forms.ts'
+import { chooseViews, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 /**
@@ -69,4 +69,31 @@ test('code view keeps the text as it was, with line numbers', async ({
 	await expect(layer).toHaveCount(0)
 
 	expect(await page.locator('.code-box .real').textContent()).toBe(secret)
+})
+
+test('code view keeps short text next to its line numbers', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, 'a=1\nb=2')
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await touchTap(page.getByRole('checkbox', { name: 'Code view' }))
+	expect(
+		(await page.locator('.code .gutter').boundingBox())?.width,
+	).toBeLessThan(60)
+})
+
+test('code view keeps the line numbers in place while a long line scrolls', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, `${'x'.repeat(2000)}\nend`)
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await touchTap(page.getByRole('checkbox', { name: 'Code view' }))
+	const before = await page.locator('.code .gutter').boundingBox()
+	await page.locator('.code').evaluate((el) => {
+		el.scrollLeft = el.scrollWidth
+	})
+	const after = await page.locator('.code .gutter').boundingBox()
+	expect(Math.abs((after?.x ?? 0) - (before?.x ?? 99))).toBeLessThan(1)
 })

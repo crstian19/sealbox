@@ -1,10 +1,22 @@
 // Request-a-secret API glue and pure helpers (spec §4, §5). The crypto runs
-// in the browser (suite 2): the request pages load it lazily with
-// `await import('#lib/crypto/suite2.ts')`, so the HPKE library never lands in
-// the bundle of the share pages — this module must not import it.
+// in the browser (suite 2): the request pages load it lazily with loadSuite2,
+// so the HPKE library never lands in the bundle of the share pages. This
+// module must not import it statically.
 
 import { decode, encode, tokenHash } from '#lib/crypto/index.ts'
-import { api, NotFound } from './sealbox'
+import { api, Network, NotFound, putBlob } from './sealbox'
+
+/**
+ * loadSuite2 loads the HPKE code on demand. It is a download like any other:
+ * without a connection it fails, and that is no verdict on the link.
+ */
+export async function loadSuite2() {
+	try {
+		return await import('#lib/crypto/suite2.ts')
+	} catch {
+		throw new Network()
+	}
+}
 
 /** Request limits the reserve response carries (§4.3, §9). */
 export interface RequestLimits {
@@ -147,19 +159,12 @@ export async function uploadResponseFile(
 	blob: Blob,
 	signal?: AbortSignal,
 ): Promise<void> {
-	const res = await fetch(`/api/requests/${idText}/response/files/${fileId}`, {
-		method: 'PUT',
-		headers: {
-			Authorization: `Sealbox ${encode(uploadToken)}`,
-			'Content-Type': 'application/octet-stream',
-		},
-		body: blob,
-		cache: 'no-store',
-		credentials: 'same-origin',
-		referrerPolicy: 'no-referrer',
+	await putBlob(
+		`/requests/${idText}/response/files/${fileId}`,
+		uploadToken,
+		blob,
 		signal,
-	})
-	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
+	)
 }
 
 /**

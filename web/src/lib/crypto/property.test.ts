@@ -358,14 +358,14 @@ describe('suite 1 (text) crypto', () => {
 
 	it('marshals a files payload with text byte-identical to Go', () => {
 		// Output of Go suite1.MarshalPayload for the same payload: the text
-		// message travels with the files and is HTML-escaped like Go's encoder.
+		// message travels with the files, and markup is not escaped.
 		const payload: Payload = {
 			kind: 'files',
 			text: 'hi <x>',
 			files: [{ id: 'AAAAAAAAAAAAAAAAAAAAAA', name: 'a', type: '', size: 1 }],
 		}
 		expect(new TextDecoder().decode(marshal(payload))).toBe(
-			'{"kind":"files","text":"hi \\u003cx\\u003e","files":[{"id":"AAAAAAAAAAAAAAAAAAAAAA","name":"a","type":"","size":1}]}',
+			'{"kind":"files","text":"hi <x>","files":[{"id":"AAAAAAAAAAAAAAAAAAAAAA","name":"a","type":"","size":1}]}',
 		)
 	})
 

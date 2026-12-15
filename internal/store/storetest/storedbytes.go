@@ -52,7 +52,7 @@ func RunStoredBytes(t *testing.T, newStores NewStores) {
 	// reserveResponse reserves the files of a request response.
 	reserveResponseWith := func(reqs store.RequestStore, rec requestRec, size uint64) (store.ResponseReserved, error) {
 		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: size}}
-		return reqs.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, store.PendingTTL)
+		return reqs.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, 0, store.PendingTTL)
 	}
 
 	// readyWithFile reserves, completes and marks uploaded a secret with one
@@ -147,29 +147,93 @@ func RunStoredBytes(t *testing.T, newStores NewStores) {
 		}
 	})
 
-	t.Run("a text secret counts no bytes", func(t *testing.T) {
-		// The account holds declared padded file sizes only; the envelope is
-		// bounded by the text limits and is not part of it (§9). A secret with
-		// no files therefore completes and stays ready under any cap, even a
-		// zero one.
-		st, _, _ := setup(t, 1)
-		res, err := st.Reserve(t.Context(), store.Reservation{Views: 1, Expiry: 24 * time.Hour})
+	t.Run("the room for an envelope counts until the record dies", func(t *testing.T) {
+		st, _, clk := setup(t, 2)
+		text := func() (store.Reserved, error) {
+			return st.Reserve(t.Context(), store.Reservation{Views: 1, Expiry: 24 * time.Hour, EnvelopeBytes: unit})
+		}
+		res, err := text()
 		if err != nil {
 			t.Fatalf("reserve a text secret: %v", err)
 		}
+		read := bytes.Repeat([]byte{0x77}, store.TokenSize)
 		if err := st.Complete(t.Context(), res.ID, res.CreatorToken, store.Completion{
 			LookupHash: hashOf(bytes.Repeat([]byte{0x66}, store.TokenSize)),
-			ReadHash:   hashOf(bytes.Repeat([]byte{0x77}, store.TokenSize)),
-			Envelope:   []byte{0x01, 0x01, 0x03},
+			ReadHash:   hashOf(read),
+			Envelope:   bytes.Repeat([]byte{0x01}, int(unit)),
 		}); err != nil {
 			t.Fatalf("complete a text secret: %v", err)
 		}
-		status, err := st.Status(t.Context(), res.ID, res.ManageToken)
-		if err != nil {
-			t.Fatalf("status: %v", err)
+		// Past the pending window the completed record still holds its bytes.
+		clk.Advance(store.PendingTTL + time.Second)
+		if _, err := reserveSecret(st, 2*unit, 24*time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("reserve over the cap: %v, want ErrStoredBytesFull", err)
 		}
-		if status.State != store.StateReady {
-			t.Fatalf("state = %v, want ready", status.State)
+		if _, err := text(); err != nil {
+			t.Fatalf("second text secret at the cap: %v", err)
+		}
+		if _, err := text(); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("third text secret: %v, want ErrStoredBytesFull", err)
+		}
+		if _, err := st.Read(t.Context(), res.ID, read); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		if _, err := text(); err != nil {
+			t.Fatalf("reserve after the read: %v", err)
+		}
+	})
+
+	t.Run("a text response counts its envelope until the record dies", func(t *testing.T) {
+		st, reqs, clk := setup(t, 1)
+		envelope := bytes.Repeat([]byte{0x01}, int(unit))
+		rec := openRequestTTL(t, reqs, time.Hour)
+
+		// A refused response holds nothing.
+		if err := reqs.Respond(t.Context(), rec.id, rec.readToken, envelope); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("respond with the wrong token: %v, want ErrNotFound", err)
+		}
+		if err := reqs.Respond(t.Context(), rec.id, rec.respondToken, append(envelope, 0)); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("respond over the cap: %v, want ErrStoredBytesFull", err)
+		}
+		if err := reqs.Respond(t.Context(), rec.id, rec.respondToken, envelope); err != nil {
+			t.Fatalf("respond at the cap: %v", err)
+		}
+		// Well past any short deadline the answer is alive and still counted.
+		clk.Advance(30 * time.Minute)
+		if _, err := reserveSecret(st, unit, time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("reserve beside the response: %v, want ErrStoredBytesFull", err)
+		}
+		if _, err := reqs.ReadResponse(t.Context(), rec.id, rec.readToken); err != nil {
+			t.Fatalf("read response: %v", err)
+		}
+		res, err := reserveSecret(st, unit, time.Hour)
+		if err != nil {
+			t.Fatalf("reserve after the response was read: %v", err)
+		}
+		if err := st.Burn(t.Context(), res.ID, res.ManageToken); err != nil {
+			t.Fatalf("burn: %v", err)
+		}
+
+		// An answer nobody reads gives its bytes back when the request expires.
+		unread := openRequestTTL(t, reqs, time.Hour)
+		if err := reqs.Respond(t.Context(), unread.id, unread.respondToken, envelope); err != nil {
+			t.Fatalf("respond: %v", err)
+		}
+		clk.Advance(time.Hour + time.Second)
+		if _, err := reserveSecret(st, unit, time.Hour); err != nil {
+			t.Fatalf("reserve after the request expired: %v", err)
+		}
+	})
+
+	t.Run("a file response holds room for its envelope", func(t *testing.T) {
+		st, reqs, _ := setup(t, 2)
+		rec := openRequest(t, reqs)
+		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
+		if _, err := reqs.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, unit, store.PendingTTL); err != nil {
+			t.Fatalf("reserve response: %v", err)
+		}
+		if _, err := reserveSecret(st, unit, time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("reserve beside the response: %v, want ErrStoredBytesFull", err)
 		}
 	})
 

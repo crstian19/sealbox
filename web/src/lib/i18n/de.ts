@@ -7,6 +7,8 @@ export const de: Record<keyof typeof en, string> = {
 	language: 'Sprache',
 	skipToContent: 'Zum Hauptinhalt springen',
 	headerNav: 'Site',
+	leaveConfirm:
+		'Diese Seite verlassen? Ihr Inhalt ist nirgendwo sonst gespeichert und geht verloren.',
 
 	createTitle: 'Geheimnis teilen',
 	createLead:
@@ -47,12 +49,16 @@ export const de: Record<keyof typeof en, string> = {
 	createButton: 'Link erstellen',
 	shortcut: 'oder {keys} drücken',
 	creating: 'Verschlüsseln …',
-	tooLong: 'Dieses Geheimnis ist zu lang. Das Limit liegt bei {n} Zeichen.',
+	tooLong: 'Dieses Geheimnis ist zu lang. Entfernen Sie etwa {n} Zeichen.',
 	createFailed:
 		'Das Geheimnis konnte nicht erstellt werden. Versuchen Sie es gleich noch einmal.',
 	createCancelled: 'Hochladen abgebrochen. Es wurde nichts geteilt.',
 	backendDown:
 		'Der Dienst konnte gerade nicht antworten. Versuchen Sie es gleich noch einmal.',
+	networkDown:
+		'Keine Antwort vom Server. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
+	readLost:
+		'Die Verbindung brach ab, bevor die Antwort ankam. Dieser Versuch hat womöglich einen Aufruf verbraucht. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
 	createRestricted:
 		'Auf dieser Instanz können Geheimnisse nur aus dem Firmennetz erstellt werden.',
 	tooMany: 'Zu viele Anfragen. Versuchen Sie es in {s} Sekunden noch einmal.',
@@ -68,6 +74,7 @@ export const de: Record<keyof typeof en, string> = {
 	fileDone: '{name}: {done} von {total}',
 	uploadProgress: 'Hochladefortschritt',
 	uploadingFile: '{name} wird hochgeladen …',
+	finishing: 'Wird abgeschlossen …',
 	filesRevealed: 'Ihre Dateien',
 	download: 'Herunterladen',
 	downloadFile: '{name} herunterladen',
@@ -108,8 +115,7 @@ export const de: Record<keyof typeof en, string> = {
 	emailSubject: 'Ein Geheimnis für Sie',
 	emailIntro:
 		'Ich habe ein Geheimnis mit Ihnen geteilt. Öffnen Sie diesen Link, um es zu lesen:',
-	emailNote:
-		'Der Link funktioniert so oft, wie ich es gewählt habe. Ist er heikel, fragen Sie mich nach dem Schlüssel über einen anderen Weg.',
+	emailNote: 'Der Link funktioniert so oft, wie ich es gewählt habe.',
 	emailHint:
 		'Ihr E-Mail-Anbieter sieht diesen Link. Senden Sie bei einem heiklen Geheimnis Link und Schlüssel getrennt.',
 	rememberLabel: 'Auf diesem Gerät merken',
@@ -144,7 +150,12 @@ export const de: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Dieses Passwort war falsch. Prüfen Sie es und versuchen Sie es noch einmal.',
 	keyNeeded:
-		'Geben Sie den separat erhaltenen Schlüssel ein, um dieses Geheimnis zu öffnen.',
+		'Geben Sie den separat erhaltenen Schlüssel ein. Haben Sie einen einzigen vollständigen Link erhalten, öffnen Sie ihn erneut aus Ihrer Nachricht.',
+	reopenTitle: 'Öffnen Sie den Link erneut',
+	reopenLead:
+		'Diese Seite hat den Schlüssel aus dem Link nicht mehr. Öffnen Sie den ursprünglichen Link erneut aus Ihrer Nachricht.',
+	reopenPrivateLead:
+		'Diese Seite hat den Schlüssel aus dem Link nicht mehr. Öffnen Sie ihn erneut von dort, wo Sie ihn aufbewahrt haben.',
 	keyLabel: 'Schlüssel',
 	keyPlaceholder: '43 Zeichen',
 	keyContinue: 'Weiter',
@@ -175,7 +186,7 @@ export const de: Record<keyof typeof en, string> = {
 	stateReadGone: 'Geöffnet · vom Server gelöscht',
 	stateOpenedView: 'Geöffnet · noch 1 Aufruf',
 	stateOpenedViews: 'Geöffnet · noch {n} Aufrufe',
-	charsLeft: 'Noch {n} Zeichen',
+	charsLeft: 'Noch etwa {n} Zeichen',
 	statePending: 'Wird erstellt',
 	stateBurned: 'Gelöscht',
 	stateExpired: 'Abgelaufen',
@@ -231,6 +242,15 @@ export const de: Record<keyof typeof en, string> = {
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
+	respondGoneTitle: 'Diese Anforderung ist nicht verfügbar',
+	respondGoneLead:
+		'Vielleicht wurde sie bereits beantwortet, ist abgelaufen, oder der Link ist unvollständig. Bitten Sie die absendende Person um einen neuen.',
+	respondLocked:
+		'Das Senden hat begonnen, die Antwort lässt sich jetzt nicht mehr ändern. Versuchen Sie es erneut, um es abzuschließen.',
+	respondMaybeSent:
+		'Ihre Antwort ist vielleicht schon angekommen. Fragen Sie die anfragende Person, bevor Sie sie noch einmal senden.',
+	respondHeld:
+		'Ein früherer Versuch hält diese Anforderung noch. Warten Sie 15 Minuten und versuchen Sie es erneut.',
 	keyMismatchTitle: 'Dieser Link passt nicht zur Anforderung',
 	keyMismatchLead:
 		'Unterwegs wurde der Link verändert. Es wurde nichts gesendet. Verwenden Sie ihn nicht: Bitten Sie um einen neuen Link.',

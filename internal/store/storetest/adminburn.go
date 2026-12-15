@@ -256,14 +256,14 @@ func runAdminBurnStoredBytes(t *testing.T, newStores NewStores) {
 		_, reqs := setup(t)
 		rec := openRequest(t, reqs)
 		files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
-		if _, err := reqs.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); err != nil {
+		if _, err := reqs.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, store.PendingTTL); err != nil {
 			t.Fatalf("reserve response: %v", err)
 		}
 		if err := reqs.AdminBurn(ctx, rec.id); err != nil {
 			t.Fatalf("admin burn request: %v", err)
 		}
 		rec2 := openRequest(t, reqs)
-		if _, err := reqs.ReserveResponse(ctx, rec2.id, rec2.respondToken, files, store.PendingTTL); err != nil {
+		if _, err := reqs.ReserveResponse(ctx, rec2.id, rec2.respondToken, files, 0, store.PendingTTL); err != nil {
 			t.Fatalf("reserve response after admin burn: %v", err)
 		}
 	})

@@ -107,7 +107,8 @@ type RequestStore interface {
 
 	// Respond stores a text-only response envelope and turns the record
 	// answered, authorised by the respond token, only while open. First write
-	// wins: a second respond returns ErrNotFound (§4.3).
+	// wins: a second respond returns ErrNotFound (§4.3). The envelope counts
+	// against the stored-bytes account until the record dies (§9).
 	Respond(ctx context.Context, id ID, respondToken []byte, envelope []byte) error
 
 	// AdminBurn deletes a request by id without a token, for the operator
@@ -124,8 +125,10 @@ type RequestStore interface {
 	// that reservation. First write wins: only one sender can reserve, and a
 	// second reservation returns ErrNotFound. A reservation that is not
 	// completed within window lapses and the record is open again, so an
-	// abandoned upload never locks the request until its TTL.
-	ReserveResponse(ctx context.Context, id ID, respondToken []byte, files []DeclaredFile, window time.Duration) (ResponseReserved, error)
+	// abandoned upload never locks the request until its TTL. envelopeBytes is
+	// the largest envelope CompleteResponse may store: the stored-bytes account
+	// holds it with the files from the reservation on (§9).
+	ReserveResponse(ctx context.Context, id ID, respondToken []byte, files []DeclaredFile, envelopeBytes uint64, window time.Duration) (ResponseReserved, error)
 
 	// ResponseMeta returns the public metadata of a completed response for
 	// the read token: the declared padded sizes the reader needs to choose a

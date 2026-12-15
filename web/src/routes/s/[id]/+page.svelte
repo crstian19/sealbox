@@ -1,7 +1,9 @@
 <script lang="ts">
 import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
+import { selectionHolds, writeConfirmed } from '#lib/clipboard.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -13,11 +15,13 @@ import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
+import { guardLeaving } from '#lib/leave-guard.ts'
 import {
 	Backend,
 	downloadFile,
 	fetchMeta,
 	type Meta,
+	Network,
 	NotFound,
 	parseKey,
 	RateLimited,
@@ -105,6 +109,18 @@ const tooLarge = $derived(
 		!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess()),
 )
 
+// What the reader already took with them. Once a secret with no views left is on
+// screen, this page is the only copy until all of it is taken.
+let copied = $state(false)
+const savedFiles = new SvelteSet<string>()
+guardLeaving(
+	() =>
+		phase === 'revealed' &&
+		viewsLeft === 0 &&
+		((secret !== '' && !copied) ||
+			revealedFiles.some((f) => !savedFiles.has(f.id))),
+)
+
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment:
 	// start over so it is read again.
@@ -144,18 +160,19 @@ async function useKey(raw: string) {
 }
 
 /** loadMeta fetches the metadata with the parsed key. A retryable failure
- * (429, 5xx) lands on the retry card with the key kept in memory, so the
+ * (429, 5xx, no answer) lands on the retry card with the key kept in memory, so the
  * reader can try again without retyping anything. */
 async function loadMeta(): Promise<boolean> {
 	if (!key) return false
-	// A retry keeps the retry card mounted so the key can show its own
-	// progress and failure state.
-	if (phase !== 'retry') phase = 'checking'
+	// The retry card and the reveal form stay mounted, so their key can show
+	// its own progress and failure state.
+	const revealing = phase === 'revealing'
+	if (phase !== 'retry' && !revealing) phase = 'checking'
 	error = ''
 	try {
 		meta = await fetchMeta(id, key)
 		phase = 'ready'
-		void focusAfterRender(() => revealHeading)
+		if (!revealing) void focusAfterRender(() => revealHeading)
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
@@ -165,6 +182,9 @@ async function loadMeta(): Promise<boolean> {
 			// A temporary backend fault is not a verdict on the link
 			//: offer the retry instead of the gone card.
 			error = t('backendDown')
+			phase = 'retry'
+		} else if (err instanceof Network) {
+			error = t('networkDown')
 			phase = 'retry'
 		} else {
 			phase = 'gone'
@@ -242,12 +262,16 @@ async function reveal(): Promise<boolean> {
 			// usable with a retryable error.
 			error = t('backendDown')
 			phase = 'ready'
-		} else if (err instanceof NotFound && meta.hasPassword) {
-			// The metadata was there a moment ago, so a password secret
-			// failing now most likely means a wrong password (it never
-			// burns the secret unless the sender capped attempts).
-			passwordWrong = true
+		} else if (err instanceof Network) {
+			// The read may have run without its answer reaching us. The key
+			// and the password stay, so the next try can still succeed.
+			error = t('readLost')
 			phase = 'ready'
+		} else if (err instanceof NotFound && meta.hasPassword) {
+			// A wrong password and a secret that went away in the meantime
+			// answer alike (§5), but the metadata opens with the key alone:
+			// while it still answers, it was the password.
+			if (await loadMeta()) passwordWrong = true
 		} else {
 			phase = 'gone'
 			void focusAfterRender(() => goneHeading)
@@ -263,21 +287,32 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 	const root = rootKey
 	const secret = srv
 	if (!grant || !root || !secret) return false
-	return saveDecrypted(sanitiseFileName(file.name), file.size, () =>
-		downloadFile(id, file.id, grant, root, secret, file.size),
+	const saved = await saveDecrypted(
+		sanitiseFileName(file.name),
+		file.size,
+		() => downloadFile(id, file.id, grant, root, secret, file.size),
 	)
+	if (saved) savedFiles.add(file.id)
+	return saved
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
  * the clipboard API is absent, select the revealed text so the user can copy
  * by hand, like the original fallback did. The scramble layer cannot be
  * selected, so the selection is the real text whether it is drawn or not. */
-function onCopySecret() {
+async function onCopySecret() {
 	const el = codeView ? codeBox : secretBox
 	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
+	if (await writeConfirmed(secret)) copied = true
+}
+
+/** onManualCopy counts the whole text copied by hand. */
+function onManualCopy() {
+	if (phase === 'revealed' && selectionHolds(secret)) copied = true
 }
 </script>
 
+<svelte:document oncopy={onManualCopy} />
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}
@@ -498,7 +533,9 @@ function onCopySecret() {
 	 * minimal treatment as the plain view: one faint tint, no border, no divider. */
 	.code {
 		display: grid;
-		grid-template-columns: auto auto;
+		/* The text takes the free width, so short lines stay next to their
+		 * numbers. */
+		grid-template-columns: max-content 1fr;
 		max-height: 50vh;
 		overflow: auto;
 		border-radius: var(--radius);

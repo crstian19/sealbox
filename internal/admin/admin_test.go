@@ -141,7 +141,7 @@ func TestBurnRequestWithBlob(t *testing.T) {
 		t.Fatalf("complete request: %v", err)
 	}
 	fileID := bytes.Repeat([]byte{0x55}, store.IDSize)
-	if _, err := requests.ReserveResponse(ctx, req.ID, respond, []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}}, store.PendingTTL); err != nil {
+	if _, err := requests.ReserveResponse(ctx, req.ID, respond, []store.DeclaredFile{{FileID: fileID, PaddedSize: 256}}, 0, store.PendingTTL); err != nil {
 		t.Fatalf("reserve response: %v", err)
 	}
 	key, err := blob.NewKey(req.ID, fileID)

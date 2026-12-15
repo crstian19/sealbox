@@ -5,7 +5,10 @@ package valkeylimit_test
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,8 +24,9 @@ import (
 
 // newValkeyClient starts a Valkey container on the pinned image and returns a
 // client for it. It skips the test when Docker is unavailable, and fails when
-// the CI env is set (integration must not silently pass without Valkey).
-func newValkeyClient(t *testing.T) valkey.Client {
+// the CI env is set (integration must not silently pass without Valkey). cmd
+// replaces the image's default command.
+func newValkeyClient(t *testing.T, cmd ...string) valkey.Client {
 	t.Helper()
 	ctx := t.Context()
 
@@ -32,6 +36,7 @@ func newValkeyClient(t *testing.T) valkey.Client {
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
+			Cmd:          cmd,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForLog("Ready to accept connections"),
 		},
@@ -200,4 +205,145 @@ func scanLimiterKeys(t *testing.T, client valkey.Client) []string {
 			return keys
 		}
 	}
+}
+
+// TestValkeyPeekAfterFailedSave puts the server in the state a failed
+// background save leaves it in (MISCONF, every write refused): Peek only reads,
+// so it must answer, while a count is a limiter fault and never a pass.
+func TestValkeyPeekAfterFailedSave(t *testing.T) {
+	// The server user cannot write to /, so the save fails.
+	client := newValkeyClient(t, "valkey-server", "--dir", "/", "--save", "3600 1")
+	l := valkeylimit.New(client, newClock())
+	ctx := t.Context()
+
+	if ok, _, err := l.Allow(ctx, "peeked", 1, time.Minute); err != nil || !ok {
+		t.Fatalf("allow before the failed save = %v, %v", ok, err)
+	}
+	if err := client.Do(ctx, client.B().Bgsave().Build()).Error(); err != nil {
+		t.Fatalf("bgsave: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := client.Do(ctx, client.B().Set().Key("probe").Value("1").Build()).Error()
+		if err != nil {
+			if !strings.Contains(err.Error(), "MISCONF") {
+				t.Fatalf("probe write: %v, want MISCONF", err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed save never blocked writes")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if ok, _, err := l.Peek(ctx, "peeked", 1, time.Minute); err != nil || ok {
+		t.Fatalf("peek of a full key = %v, %v, want refused without an error", ok, err)
+	}
+	if ok, _, err := l.AllowRead(ctx, "counted", 1, time.Minute); err == nil || ok {
+		t.Fatalf("count that cannot be written = %v, %v, want an error", ok, err)
+	}
+}
+
+// TestValkeyFullCreatesABoundedNumberOfKeys floods a Valkey at maxmemory with
+// keys a client can make up. The read-side scripts may grow past maxmemory, so
+// only this bound keeps the server below its container limit, where the kernel
+// kills it and every secret is lost.
+func TestValkeyFullCreatesABoundedNumberOfKeys(t *testing.T) {
+	client := newValkeyClient(t)
+	l := valkeylimit.New(client, newClock())
+	ctx := t.Context()
+	const budget, flood, workers = 10_000, 12_000, 50
+
+	if ok, _, err := l.AllowRead(ctx, "read|known", 2, time.Minute); err != nil || !ok {
+		t.Fatalf("allow read below maxmemory = %v, %v", ok, err)
+	}
+	if err := client.Do(ctx, client.B().ConfigSet().ParameterValue().ParameterValue("maxmemory", "1").Build()).Error(); err != nil {
+		t.Fatalf("set maxmemory: %v", err)
+	}
+	before := usedMemory(t, client)
+
+	var refusedHits, refusedReads atomic.Int64
+	run := func(call func(i int)) {
+		var wg sync.WaitGroup
+		for w := range workers {
+			wg.Go(func() {
+				for i := w; i < flood; i += workers {
+					call(i)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	run(func(i int) {
+		if err := l.Hit(ctx, fmt.Sprintf("failed|%040d", i), time.Minute); err != nil {
+			refusedHits.Add(1)
+		}
+	})
+	run(func(i int) {
+		if ok, _, err := l.AllowRead(ctx, fmt.Sprintf("read|%040d", i), 2, time.Minute); err != nil || !ok {
+			refusedReads.Add(1)
+		}
+	})
+
+	// Every scope has its own budget, plus the known key and the two budgets.
+	keys, err := client.Do(ctx, client.B().Dbsize().Build()).ToInt64()
+	if err != nil {
+		t.Fatalf("dbsize: %v", err)
+	}
+	if want := int64(2*budget + 3); keys != want {
+		t.Fatalf("%d keys after the flood, want %d", keys, want)
+	}
+	// A failed read that could not be counted is a fault, never a pass; a read
+	// that could not be counted passes, so existing records stay readable.
+	if got := refusedHits.Load(); got != flood-budget {
+		t.Fatalf("%d failed reads reported as not counted, want %d", got, flood-budget)
+	}
+	if got := refusedReads.Load(); got != 0 {
+		t.Fatalf("%d reads refused on a full server, want 0", got)
+	}
+	growth := usedMemory(t, client) - before
+	t.Logf("growth past maxmemory: %d bytes for %d keys (%d per key)", growth, keys, growth/keys)
+	if perWindow := growth / 2; 2*4*perWindow > 32<<20 {
+		t.Fatalf("four scopes over two windows would take %d bytes, more than half of the 64 MiB headroom", 8*perWindow)
+	}
+
+	// A key that exists keeps its limit with the budget spent.
+	if ok, _, err := l.AllowRead(ctx, "read|known", 2, time.Minute); err != nil || !ok {
+		t.Fatalf("second read of a known key = %v, %v, want allowed", ok, err)
+	}
+	if ok, retry, err := l.AllowRead(ctx, "read|known", 2, time.Minute); err != nil || ok || retry <= 0 {
+		t.Fatalf("third read of a known key = %v, %v, %v, want refused", ok, retry, err)
+	}
+	// The per-address scope still counts: the flood did not touch its budget.
+	for i := range 3 {
+		ok, _, err := l.AllowRead(ctx, "calls|ip4:198.51.100.1", 2, time.Minute)
+		if err != nil || ok != (i < 2) {
+			t.Fatalf("call %d of an address = %v, %v", i, ok, err)
+		}
+	}
+	// Creation stays refused.
+	if ok, _, err := l.Allow(ctx, "create|ip4:198.51.100.1", 2, time.Minute); err == nil || ok {
+		t.Fatalf("create on a full server = %v, %v, want an error", ok, err)
+	}
+}
+
+// usedMemory returns Valkey's used_memory in bytes.
+func usedMemory(t *testing.T, client valkey.Client) int64 {
+	t.Helper()
+	info, err := client.Do(t.Context(), client.B().Info().Section("memory").Build()).ToString()
+	if err != nil {
+		t.Fatalf("info memory: %v", err)
+	}
+	for line := range strings.SplitSeq(info, "\r\n") {
+		if v, ok := strings.CutPrefix(line, "used_memory:"); ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				t.Fatalf("parse %q: %v", line, err)
+			}
+			return n
+		}
+	}
+	t.Fatal("used_memory missing from INFO memory")
+	return 0
 }

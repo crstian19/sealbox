@@ -84,6 +84,10 @@ func TestCreateNetworkGuard(t *testing.T) {
 		// A malformed entry stops the walk and keeps the peer address.
 		{"trusted proxy with malformed XFF", http.MethodPost, "/api/secrets", "192.0.2.10", "10.1.2.3, not-an-ip", http.StatusForbidden, "restricted"},
 
+		// A client that sends its own line before the proxy's is still resolved
+		// from the line the proxy wrote.
+		{"trusted proxy with a second XFF line", http.MethodPost, "/api/secrets", "192.0.2.10", "10.1.2.3\n203.0.113.7", http.StatusForbidden, "restricted"},
+
 		// Reading, responding, managing and burning are never gated: a
 		// recipient outside the office must still open the link.
 		{"meta outside", http.MethodGet, "/api/secrets/abc123/meta", "203.0.113.7", "", http.StatusOK, ""},
@@ -104,7 +108,9 @@ func TestCreateNetworkGuard(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), tt.method, tt.path, nil)
 			req.RemoteAddr = remoteAddr(tt.peer)
 			if tt.xff != "" {
-				req.Header.Set("X-Forwarded-For", tt.xff)
+				for line := range strings.SplitSeq(tt.xff, "\n") {
+					req.Header.Add("X-Forwarded-For", line)
+				}
 			}
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
