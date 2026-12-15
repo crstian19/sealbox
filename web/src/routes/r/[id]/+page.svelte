@@ -320,7 +320,7 @@ async function retry(): Promise<boolean> {
 			<ActionKey
 				label={t('respondButton')}
 				savingLabel={t('creating')}
-				failedLabel={t('respondFailed')}
+				failedLabel={t('actionFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={runSend}
 				variant="primary"
@@ -341,7 +341,7 @@ async function retry(): Promise<boolean> {
 		<ActionKey
 			label={t('tryAgain')}
 			savingLabel={t('checking')}
-			failedLabel={t('respondFailed')}
+			failedLabel={t('actionFailed')}
 			onrun={retry}
 		/>
 	</section>

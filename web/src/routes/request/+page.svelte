@@ -198,7 +198,7 @@ async function finish(): Promise<boolean> {
 				<ActionKey
 					label={t('requestTtlButton')}
 					savingLabel={t('creating')}
-					failedLabel={t('requestFailed')}
+					failedLabel={t('actionFailed')}
 					retryLabel={t('tryAgain')}
 					onrun={finish}
 					variant="primary"
@@ -225,7 +225,7 @@ async function finish(): Promise<boolean> {
 				<ActionKey
 					label={t('createRequestButton')}
 					savingLabel={t('creating')}
-					failedLabel={t('requestFailed')}
+					failedLabel={t('actionFailed')}
 					retryLabel={t('tryAgain')}
 					onrun={begin}
 					variant="primary"

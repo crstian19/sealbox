@@ -68,10 +68,10 @@ export const es: Record<keyof typeof en, string> = {
 	uploadProgress: 'Progreso de la subida',
 	uploadingFile: 'Subiendo {name}…',
 	filesRevealed: 'Tus archivos',
+	download: 'Descargar',
 	downloadFile: 'Descargar {name}',
 	downloading: 'Descargando…',
 	downloadDone: 'Descargado',
-	downloadFailed: 'La descarga ha fallado. Inténtalo de nuevo.',
 
 	hour: '1 hora',
 	hours: '{n} horas',
@@ -188,7 +188,7 @@ export const es: Record<keyof typeof en, string> = {
 		'No se pudo borrar el secreto. Inténtalo de nuevo en un momento.',
 	cancel: 'Cancelar',
 	// ConfirmSheet on the manage page.
-	holdToDelete: 'Mantén pulsado para borrar definitivamente',
+	holdToDelete: 'Mantén pulsado para borrar',
 	holdHint: 'Mantén pulsado Espacio o Intro.',
 	deleted: 'El secreto se ha borrado.',
 	titleDeleted: 'Secreto borrado',
@@ -234,6 +234,7 @@ export const es: Record<keyof typeof en, string> = {
 	sentTitle: 'Enviada',
 	sentLead:
 		'Solo la persona que lo pidió puede leerlo. Se borra cuando la abra una vez.',
+	actionFailed: 'Ha fallado',
 	tryAgain: 'Reintentar',
 	openTitle: 'Alguien ha respondido a tu petición',
 	openLead: 'La respuesta se puede abrir una vez y se borra justo después.',

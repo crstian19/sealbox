@@ -71,10 +71,10 @@ export const pt: Record<keyof typeof en, string> = {
 	uploadProgress: 'Progresso do envio',
 	uploadingFile: 'A carregar {name}…',
 	filesRevealed: 'Os seus ficheiros',
+	download: 'Transferir',
 	downloadFile: 'Transferir {name}',
 	downloading: 'A transferir…',
 	downloadDone: 'Transferido',
-	downloadFailed: 'A transferência falhou. Tente novamente.',
 
 	hour: '1 hora',
 	hours: '{n} horas',
@@ -190,7 +190,7 @@ export const pt: Record<keyof typeof en, string> = {
 	deleteFailed:
 		'Não foi possível eliminar o segredo. Tente novamente daqui a pouco.',
 	cancel: 'Cancelar',
-	holdToDelete: 'Mantenha premido para eliminar definitivamente',
+	holdToDelete: 'Mantenha premido para eliminar',
 	holdHint: 'Mantenha Espace ou Enter premido.',
 	deleted: 'O segredo foi eliminado.',
 	titleDeleted: 'Segredo eliminado',
@@ -235,7 +235,8 @@ export const pt: Record<keyof typeof en, string> = {
 	sentTitle: 'Enviado',
 	sentLead:
 		'Só quem pediu o consegue ler. É eliminado depois de o abrir uma vez.',
-	tryAgain: 'Tentar novamente',
+	actionFailed: 'Falhou',
+	tryAgain: 'Repetir',
 	openTitle: 'Alguém respondeu ao seu pedido',
 	openLead: 'A resposta pode ser aberta uma vez e é eliminada logo depois.',
 	openButton: 'Revelar resposta',

@@ -67,10 +67,10 @@ export const fr: Record<keyof typeof en, string> = {
 	uploadProgress: 'Progression de l’envoi',
 	uploadingFile: 'Envoi de {name}…',
 	filesRevealed: 'Vos fichiers',
+	download: 'Télécharger',
 	downloadFile: 'Télécharger {name}',
 	downloading: 'Téléchargement…',
 	downloadDone: 'Téléchargé',
-	downloadFailed: 'Le téléchargement a échoué. Réessayez.',
 
 	hour: '1 heure',
 	hours: '{n} heures',
@@ -181,13 +181,13 @@ export const fr: Record<keyof typeof en, string> = {
 	firstOpened: 'Première ouverture',
 	deletedAt: 'Supprimé',
 	never: 'Pas encore',
-	deleteNow: 'Supprimer le secret maintenant',
+	deleteNow: 'Supprimer maintenant',
 	deleteConfirm:
 		'Le supprimer ? Le lien cessera de fonctionner pour tout le monde.',
 	deleteFailed:
 		'Le secret n’a pas pu être supprimé. Réessayez dans un instant.',
 	cancel: 'Annuler',
-	holdToDelete: 'Maintenez pour supprimer définitivement',
+	holdToDelete: 'Maintenez pour supprimer',
 	holdHint: 'Maintenez Espace ou Entrée enfoncée.',
 	deleted: 'Le secret a été supprimé.',
 	titleDeleted: 'Secret supprimé',
@@ -230,6 +230,7 @@ export const fr: Record<keyof typeof en, string> = {
 	sentTitle: 'Envoyé',
 	sentLead:
 		'Seule la personne qui a fait la demande peut le lire. Il est supprimé après une ouverture.',
+	actionFailed: 'Échec',
 	tryAgain: 'Réessayer',
 	openTitle: 'Quelqu’un a répondu à votre demande',
 	openLead:

@@ -347,7 +347,7 @@ function onCopySecret() {
 			<ActionKey
 				label={t('revealButton')}
 				savingLabel={t('revealing')}
-				failedLabel={t('revealButton')}
+				failedLabel={t('actionFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={reveal}
 				variant="primary"
@@ -414,10 +414,11 @@ function onCopySecret() {
 							<span class="fname">{sanitiseFileName(file.name)}</span>
 							<span class="fsize tabular">{formatBytes(file.size)}</span>
 							<ActionKey
-								label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								label={t('download')}
+								ariaLabel={t('downloadFile', { name: sanitiseFileName(file.name) })}
 								savingLabel={t('downloading')}
 								savedLabel={t('downloadDone')}
-								failedLabel={t('downloadFailed')}
+								failedLabel={t('actionFailed')}
 								retryLabel={t('tryAgain')}
 								onrun={() => downloadOne(file)}
 							/>
@@ -555,6 +556,7 @@ function onCopySecret() {
 	}
 	.filelist {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
 		margin: 0;
 		padding: 0;
