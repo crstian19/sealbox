@@ -164,14 +164,15 @@ async function useKey(raw: string) {
  * reader can try again without retyping anything. */
 async function loadMeta(): Promise<boolean> {
 	if (!key) return false
-	// A retry keeps the retry card mounted so the key can show its own
-	// progress and failure state.
-	if (phase !== 'retry') phase = 'checking'
+	// The retry card and the reveal form stay mounted, so their key can show
+	// its own progress and failure state.
+	const revealing = phase === 'revealing'
+	if (phase !== 'retry' && !revealing) phase = 'checking'
 	error = ''
 	try {
 		meta = await fetchMeta(id, key)
 		phase = 'ready'
-		void focusAfterRender(() => revealHeading)
+		if (!revealing) void focusAfterRender(() => revealHeading)
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
@@ -267,11 +268,10 @@ async function reveal(): Promise<boolean> {
 			error = t('readLost')
 			phase = 'ready'
 		} else if (err instanceof NotFound && meta.hasPassword) {
-			// The metadata was there a moment ago, so a password secret
-			// failing now most likely means a wrong password (it never
-			// burns the secret unless the sender capped attempts).
-			passwordWrong = true
-			phase = 'ready'
+			// A wrong password and a secret that went away in the meantime
+			// answer alike (§5), but the metadata opens with the key alone:
+			// while it still answers, it was the password.
+			if (await loadMeta()) passwordWrong = true
 		} else {
 			phase = 'gone'
 			void focusAfterRender(() => goneHeading)
