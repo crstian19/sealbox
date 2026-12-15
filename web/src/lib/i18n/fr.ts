@@ -239,7 +239,7 @@ export const fr: Record<keyof typeof en, string> = {
 	respondGoneLead:
 		'Elle a peut-être déjà reçu une réponse, elle a expiré ou le lien est incomplet. Demandez-en un nouveau à la personne qui vous l’a envoyé.',
 	respondLocked:
-		'Une partie de votre réponse est déjà envoyée, elle ne peut donc plus changer. Réessayez pour terminer l’envoi.',
+		'L’envoi a commencé, la réponse ne peut donc plus changer. Réessayez pour le terminer.',
 	respondMaybeSent:
 		'Votre réponse est peut-être déjà arrivée. Demandez à la personne concernée avant de la renvoyer.',
 	respondHeld:

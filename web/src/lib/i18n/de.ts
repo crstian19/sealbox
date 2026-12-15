@@ -246,7 +246,7 @@ export const de: Record<keyof typeof en, string> = {
 	respondGoneLead:
 		'Vielleicht wurde sie bereits beantwortet, ist abgelaufen, oder der Link ist unvollständig. Bitten Sie die absendende Person um einen neuen.',
 	respondLocked:
-		'Ein Teil Ihrer Antwort ist schon hochgeladen und lässt sich jetzt nicht mehr ändern. Versuchen Sie es erneut, um sie fertig zu senden.',
+		'Das Senden hat begonnen, die Antwort lässt sich jetzt nicht mehr ändern. Versuchen Sie es erneut, um es abzuschließen.',
 	respondMaybeSent:
 		'Ihre Antwort ist vielleicht schon angekommen. Fragen Sie die anfragende Person, bevor Sie sie noch einmal senden.',
 	respondHeld:

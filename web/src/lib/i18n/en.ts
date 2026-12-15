@@ -235,7 +235,7 @@ export const en = {
 	respondGoneLead:
 		'It may have been answered already, have expired, or the link may be incomplete. Ask the person who sent it for a new one.',
 	respondLocked:
-		'Part of your answer is already uploaded, so it cannot change now. Try again to finish sending it.',
+		'Sending has started, so your answer cannot change now. Try again to finish it.',
 	respondMaybeSent:
 		'Your answer may have arrived already. Ask the person who requested it before you send it again.',
 	respondHeld:

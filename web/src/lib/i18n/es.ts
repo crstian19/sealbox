@@ -243,7 +243,7 @@ export const es: Record<keyof typeof en, string> = {
 	respondGoneLead:
 		'Puede que ya la hayan respondido, que haya caducado o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
 	respondLocked:
-		'Parte de tu respuesta ya está subida, así que ahora no se puede cambiar. Inténtalo de nuevo para terminar de enviarla.',
+		'El envío ya ha empezado, así que ahora no se puede cambiar la respuesta. Inténtalo de nuevo para terminarlo.',
 	respondMaybeSent:
 		'Puede que tu respuesta ya haya llegado. Pregunta a quien la pidió antes de enviarla otra vez.',
 	respondHeld:
