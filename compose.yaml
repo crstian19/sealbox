@@ -1,5 +1,7 @@
 # Local compose file: sealbox built from the Dockerfile (not ko) plus Valkey.
 # Release images are published with ko (.ko.yaml); this file is for development.
+# The Valkey password and connection URL come from the gitignored .env, passed
+# as an environment file to both containers (see README.md).
 services:
   sealbox:
     build:
@@ -13,6 +15,16 @@ services:
     depends_on:
       valkey:
         condition: service_healthy
+    env_file:
+      - .env
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      - /var/lib/sealbox/blobs
     environment:
       SEALBOX_ADDR: ":8080"
       SEALBOX_METRICS_ADDR: ":9090"
@@ -21,18 +33,37 @@ services:
       # It records who created or read a secret, never anything that helps
       # read one (spec §10).
       SEALBOX_AUDIT: "stdout"
-      SEALBOX_VALKEY_URL: "redis://valkey:6379/0"
+      # The fs blob store lives on the tmpfs mounted above: the root
+      # filesystem is read-only, so uploads need a writable directory.
+      SEALBOX_BLOB_BACKEND: "fs"
+      SEALBOX_BLOB_DIR: "/var/lib/sealbox/blobs"
     restart: unless-stopped
 
   valkey:
     image: valkey/valkey:9.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+    env_file:
+      - .env
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+      - /data
     # noeviction: every sealbox key carries a TTL, so any other policy could
-    # drop a live secret or a burn marker (spec §6.1).
-    command: --save "" --appendonly no --maxmemory-policy noeviction
+    # drop a live secret or a burn marker (spec §6.1). maxmemory refuses writes
+    # before the container is OOM-killed, matching the chart's 192mb default.
+    command:
+      - sh
+      - -c
+      - exec valkey-server --requirepass "$$VALKEY_PASSWORD" --save "" --appendonly no --maxmemory-policy noeviction --maxmemory 192mb
     ports:
       - "127.0.0.1:6379:6379"
     healthcheck:
-      test: valkey-cli ping
+      # The password reaches valkey-cli through the environment, so it does
+      # not appear in the probe command line.
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping"]
       interval: 2s
       timeout: 3s
       retries: 5

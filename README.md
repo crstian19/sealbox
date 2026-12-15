@@ -35,9 +35,20 @@ arm64 on linux and macOS, next to a `checksums.txt`.
 
 ## Run locally with Docker Compose
 
+Create a local `.env` with a random Valkey password and its connection URL, then start the stack:
+
 ```bash
+umask 077
+password="$(openssl rand -hex 24)"
+printf 'VALKEY_PASSWORD=%s\nSEALBOX_VALKEY_URL=redis://:%s@valkey:6379/0\n' \
+  "$password" "$password" > .env
 docker compose up --build
 ```
+
+The password stays in the gitignored `.env` and reaches the containers as an environment file. Use
+a URL-safe value such as the hex string above: the password is embedded in the Valkey connection
+URL. Both services run read-only with all capabilities dropped and `no-new-privileges`; temporary
+directories are tmpfs mounts.
 
 The app answers on `http://localhost:8080`. The Dockerfile exists only for local development;
 release images come from ko (`.ko.yaml`).
