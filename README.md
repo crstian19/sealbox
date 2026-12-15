@@ -87,7 +87,15 @@ Kubernetes users set these through the Helm chart values instead of the environm
 
 The store's Lua scripts use the `#!lua flags=...` shebang, which Redis OSS added in 7.0 and every
 Valkey release supports. Point `SEALBOX_VALKEY_URL` at Valkey or at Redis 7.0 or newer; older
-servers cannot parse the scripts. With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
+servers cannot parse the scripts.
+
+Set `maxmemory` on the Valkey server. When the memory in use passes 80% of it, creating a secret or a
+request and sending an answer get the uniform `503` until secrets are read, burned or expire; an
+upload that already started can still finish up to 90%. The rest stays free for rate-limit counters
+and download grants, so opening a secret never depends on how many others exist. There is no separate
+setting. Without `maxmemory` there is no such limit and the server logs a warning at startup.
+
+With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
 burn and the janitor keep working for existing records, while paths that create a record or upload
 bytes answer the uniform `503` until memory is freed. A full server also writes at most 20,000 file
 download grants every ten minutes; past that, opening a secret with files answers `503` without
@@ -234,6 +242,45 @@ The content-free audit log records who did what and never the secret, its id or 
 | `SEALBOX_AUDIT` | `off` | Audit log sink. | `off`, `stdout` or `file`, any case. |
 | `SEALBOX_AUDIT_FILE` | empty | Path of the JSON-lines audit log. | Absolute path, created with mode `0600`. Required when `SEALBOX_AUDIT=file`, refused otherwise. |
 | `SEALBOX_AUDIT_IP` | `false` | Adds the client IP to every audit event. | Boolean. That is personal data: document the decision before turning it on. |
+
+## Take down a link
+
+An operator who receives a report can burn a secret or a request by its id without its key, using
+the server binary with the server environment (the same `SEALBOX_VALKEY_URL` and blob backend
+settings):
+
+```bash
+sealbox admin burn <id-or-link>
+```
+
+The command needs `SEALBOX_VALKEY_URL`: without it the binary refuses to guess, because the
+in-memory store belongs to the running server process. In Kubernetes, run it inside the server
+deployment (the ko release image puts the binary at `/ko-app/sealbox`):
+
+```bash
+kubectl exec -n <namespace> deploy/sealbox -- /ko-app/sealbox admin burn <id-or-link>
+```
+
+With the local compose file (the Dockerfile image uses `/sealbox`):
+
+```bash
+docker compose exec sealbox /sealbox admin burn <id-or-link>
+```
+
+The argument is a raw 22-character id or a link to the secret, request, private request or manage
+page. A link without its `#fragment` is enough: ask reporters to send only the link without the
+fragment (or just the id) and never the key fragment. If a full link with a `#fragment` is pasted,
+the fragment is dropped before parsing and is never printed. A malformed id or link is a usage error
+on stderr (exit `2`) and prints no `not found`; bad usage exits `2` too.
+
+The command loads the same configuration as the server, deletes the record, its grants and
+tombstones atomically in the store, gives its reserved bytes back to the stored-bytes account and
+removes its blobs. A well-formed id that does not exist prints `not found` on stdout and exits `0`;
+a burned one prints `burned` and exits `0`. If the blob cleanup fails after the store burn, it says
+`burned, but its files could not be removed now: the server removes them on its next sweep` on
+stderr and exits `1`. It opens no HTTP endpoint, needs no token, does not list ids and never logs
+the id. The terminal client's `burn` command is separate: it burns one secret through the API with
+its manage link.
 
 ## The terminal client
 

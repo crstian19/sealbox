@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -434,5 +435,41 @@ func TestReadyRecordExpiresWithoutTouch(t *testing.T) {
 	// though nothing ever read the expired record.
 	if _, err := ms.Reserve(ctx, Reservation{Views: 1, Expiry: time.Hour}); err != nil {
 		t.Fatalf("reserve after the ready record expired: %v, want success", err)
+	}
+}
+
+// TestGrantsShareOneEnvelope checks that reading a secret many times keeps one
+// copy of its envelope, as the Valkey backend does, and that a caller cannot
+// write to it.
+func TestGrantsShareOneEnvelope(t *testing.T) {
+	clk := &fakeClockSweep{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	s := NewMemory(clk)
+	ctx := t.Context()
+	res, err := s.Reserve(ctx, Reservation{Views: 3, Expiry: time.Hour})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	read := bytes.Repeat([]byte{0x77}, TokenSize)
+	h := sha256.Sum256(read)
+	if err := s.Complete(ctx, res.ID, res.CreatorToken, Completion{LookupHash: h[:], ReadHash: h[:], Envelope: []byte("envelope")}); err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	first := &s.ids[string(res.ID)].envelope[0]
+	for range 3 {
+		rr, err := s.Read(ctx, res.ID, read)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		rr.Envelope[0] = 'X'
+		again, err := s.Envelope(ctx, res.ID, rr.EnvelopeGrant.Token)
+		if err != nil || string(again.Envelope) != "envelope" {
+			t.Fatalf("re-fetch = %q, %v", again.Envelope, err)
+		}
+		again.Envelope[0] = 'X'
+	}
+	for _, g := range s.grants {
+		if &g.envelope[0] != first {
+			t.Fatal("a grant holds its own copy of the envelope")
+		}
 	}
 }

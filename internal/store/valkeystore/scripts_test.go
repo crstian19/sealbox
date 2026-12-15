@@ -13,14 +13,16 @@ import (
 // the Go side (§6.1). Scanning the script sources catches regressions.
 func TestScriptNoLuaKeyBuilding(t *testing.T) {
 	scripts := map[string]string{
-		"reserve":         reserveScriptSrc,
-		"complete":        completeScriptSrc,
-		"markUploaded":    markUploadedScriptSrc,
-		"read":            readScriptSrc,
-		"burn":            burnScriptSrc,
-		"envelopeLookup":  envelopeLookupSrc,
-		"fileGrantLookup": fileGrantLookupSrc,
-		"status":          statusScriptSrc,
+		"reserve":          reserveScriptSrc,
+		"complete":         completeScriptSrc,
+		"markUploaded":     markUploadedScriptSrc,
+		"read":             readScriptSrc,
+		"burn":             burnScriptSrc,
+		"adminBurn":        adminBurnScriptSrc,
+		"adminBurnRequest": adminBurnRequestScriptSrc,
+		"envelopeLookup":   envelopeLookupSrc,
+		"fileGrantLookup":  fileGrantLookupSrc,
+		"status":           statusScriptSrc,
 	}
 
 	for name, src := range scripts {
@@ -68,12 +70,30 @@ func TestScriptKeyCountBurn(t *testing.T) {
 	}
 }
 
+// TestScriptKeyCountAdminBurn verifies the admin burn scripts use the same
+// grant-index protocol as burnScript: four fixed keys plus one grant key per
+// index member, and -1 on mismatch so the Go side retries.
+func TestScriptKeyCountAdminBurn(t *testing.T) {
+	for name, src := range map[string]string{
+		"adminBurn":        adminBurnScriptSrc,
+		"adminBurnRequest": adminBurnRequestScriptSrc,
+	} {
+		if !strings.Contains(src, "#members ~= #KEYS - 4") {
+			t.Fatalf("%s missing index mismatch check", name)
+		}
+		if !strings.Contains(src, "SISMEMBER") {
+			t.Fatalf("%s missing SISMEMBER verification", name)
+		}
+	}
+}
+
 // TestScriptKeyCountRead verifies the grant-index protocol of readScript: of
 // the keys it receives, the record, the receipt, the tombstone, the grant
-// index, the fresh envelope grant and one fresh file grant per file are fixed,
-// and every further key is an outstanding grant listed by the index.
+// index, the fresh envelope grant, the moved record and one fresh file grant per
+// file are fixed, and every further key is an outstanding grant listed by the
+// index.
 func TestScriptKeyCountRead(t *testing.T) {
-	if !strings.Contains(readScriptSrc, "#members ~= (#KEYS - 5 - fileCount)") {
+	if !strings.Contains(readScriptSrc, "#members ~= (#KEYS - 6 - fileCount)") {
 		t.Fatal("readScript missing grant index mismatch check")
 	}
 }
@@ -136,7 +156,7 @@ var accountScripts = map[string]bool{
 func TestScriptOneSlot(t *testing.T) {
 	// Every script the store registers must be classified below; a new one
 	// fails here until someone decides which slot it belongs to.
-	const wantRegistered = 23
+	const wantRegistered = 25
 	if got := len(scriptSources); got != wantRegistered {
 		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
 	}
@@ -182,7 +202,7 @@ func TestScriptKeysShareOneSlot(t *testing.T) {
 	readKeys := make([]string, 0, 8)
 	readKeys = append(readKeys,
 		recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id),
-		envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash),
+		envelopeGrantKey(id, grantHash), movedRecordKey(id), fileGrantKey(id, grantHash),
 		envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash),
 	)
 
@@ -204,7 +224,7 @@ func TestScriptKeysShareOneSlot(t *testing.T) {
 		{"markUploaded", []string{recordKey(id), receiptKey(id)}},
 		{"read", readKeys}, {"burn", []string{recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id),
 			envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash)}},
-		{"envelopeGrant", []string{envelopeGrantKey(id, grantHash)}},
+		{"envelopeGrant", []string{envelopeGrantKey(id, grantHash), recordKey(id), movedRecordKey(id)}},
 		{"fileGrant", []string{fileGrantKey(id, grantHash)}},
 		{"status", []string{recordKey(id), receiptKey(id)}},
 		{"reserveRequest", []string{requestKey(id)}},
@@ -291,6 +311,8 @@ var scriptShebang = map[string]string{
 	"read":                   "",
 	"readLean":               allowOOMShebang,
 	"burn":                   allowOOMShebang,
+	"adminBurn":              allowOOMShebang,
+	"adminBurnRequest":       allowOOMShebang,
 	"envelopeLookup":         readOnlyShebang,
 	"fileGrantLookup":        readOnlyShebang,
 	"status":                 readOnlyShebang,

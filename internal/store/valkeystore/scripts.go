@@ -27,8 +27,9 @@ import (
 // script verifies the index still matches the keys it received.
 //
 // The grant index (sb:{<id>}:gi) holds prefixed members: "e:<hash>" for
-// envelope grants and "g:<hash>" for file grants, so a member alone tells
-// which key prefix to build.
+// envelope grants, "g:<hash>" for file grants and "e:last" for the record the
+// last view moved aside, so a member alone tells which key to build and a burn
+// that deletes the indexed keys leaves nothing behind.
 //
 // One hash tag per script: a record script touches only the keys of that
 // record (`sb:{<id>}:*`), and every script of the stored-bytes account (§9)
@@ -182,7 +183,7 @@ return reclaimStored(tonumber(ARGV[1]))
 // reserveScriptSrc writes the record of a new secret, on the record's own
 // slot. Its bytes are already counted by reserveStoredSrc, and sm carries the
 // account member that gives them back (§9).
-const reserveScriptSrc = `
+const reserveScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=record
 -- ARGV: now views expiryMs pendingMs maxFailed ch mh srv fileCount (fidB64 size)*
 --       fileOrderStr declared storedMember
@@ -199,6 +200,8 @@ local fileCount = tonumber(ARGV[9])
 local fileOrderStr = ARGV[10 + 2 * fileCount]
 local declared = tonumber(ARGV[11 + 2 * fileCount])
 local member = ARGV[12 + 2 * fileCount]
+
+if nearlyFull(80) then return -4 end
 
 redis.call('HSET', rec,
   'state', 'pending',
@@ -222,11 +225,12 @@ redis.call('PEXPIRE', rec, pendingMs)
 return 1
 `
 
-const completeScriptSrc = `
+const completeScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=record KEYS[2]=receipt
 -- ARGV: now creatorHash lookupHash readHash kdfJSON envB64 indexReady
--- Returns 1 when applied, 0 for ErrNotFound and -3 when this call makes the
--- record ready and the caller has not moved the account entry yet (§6.1, §9).
+-- Returns 1 when applied, 0 for ErrNotFound, -4 when the server is nearly full
+-- and -3 when this call makes the record ready and the caller has not moved the
+-- account entry yet (§6.1, §9).
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local now = tonumber(ARGV[1])
@@ -257,6 +261,10 @@ if now >= expiresAt then return 0 end
 
 if recState ~= 'pending' then return 0 end
 if recCh ~= creatorHash then return 0 end
+
+-- Asked only before the account entry moves: refusing after it would leave the
+-- bytes counted until the expiry of a record that dies pending.
+if ARGV[7] ~= '1' and nearlyFull(90) then return -4 end
 
 -- Ready requires completed and every declared file uploaded (§3.1), and it
 -- grows the record's life from the pending window to the expiry. The account
@@ -367,16 +375,22 @@ return 1
 // account member that gives the bytes back: the account lives in another slot,
 // so the caller moves it with releaseStoredSrc (§9).
 //
+// Valkey holds one copy of the envelope. An envelope grant carries only its
+// expiry and the lookup reads the record; the last view renames the record to
+// the moved key, which costs no memory, strips it to what a grant returns and
+// keeps it until the last grant dies.
+//
 // The normal script has no shebang, so at maxmemory it stops at its first
 // memory-growing write (the envelope grant) before changing anything. The
 // caller then runs the allow-oom variant built from the same source with the
-// lean flag set: a non-last view skips the envelope copy (the record survives,
-// so the reader can read again), and a last view deletes the record before
-// copying the envelope into its grant, keeping peak growth one envelope.
+// lean flag set: a non-last view writes no envelope grant (the record survives,
+// so the reader can read again), and a last view frees more of the record than
+// its grant takes.
 const readScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
--- KEYS[5]=envelopeGrantKey (fresh) KEYS[6..5+fileCount]=fileGrantKeys (fresh)
--- KEYS[6+fileCount..#KEYS]=existing grant keys read from the grant index
+-- KEYS[5]=envelopeGrantKey (fresh) KEYS[6]=moved record
+-- KEYS[7..6+fileCount]=fileGrantKeys (fresh)
+-- KEYS[7+fileCount..#KEYS]=existing grant keys read from the grant index
 -- ARGV: [1]=now [2]=readHash [3]=grantExpiryMs [4]=fileCount
 --       [5]=envGrantHash [6..5+fileCount]=fileGrantHashes
 --       [6+fileCount..5+2*fileCount]=fileIds
@@ -418,16 +432,16 @@ if recRh ~= readHash then
   redis.call('HSET', rec, 'fails', tostring(fails))
   if maxFailed > 0 and fails >= maxFailed then
     -- Burn on the failed-attempt limit (§5). Delete the grants Go read from
-    -- the grant index (KEYS[6+fileCount..]), not the fresh keys generated for
+    -- the grant index (KEYS[7+fileCount..]), not the fresh keys generated for
     -- this failed read, so an earlier successful read's grants die with the
     -- secret, exactly like the explicit burn (§6.1).
     local members = redis.call('SMEMBERS', gidx)
-    if #members ~= (#KEYS - 5 - fileCount) then
+    if #members ~= (#KEYS - 6 - fileCount) then
       return -1
     end
     redis.call('DEL', rec)
     redis.call('DEL', tomb)
-    for i = 6 + fileCount, #KEYS do
+    for i = 7 + fileCount, #KEYS do
       redis.call('DEL', KEYS[i])
     end
     redis.call('DEL', gidx)
@@ -445,17 +459,11 @@ if views <= 0 then return {} end
 views = views - 1
 local lastView = views == 0
 
--- In the lean fallback the last view frees the record's envelope before the
--- grant copy exists, so the peak stays one envelope. A non-last lean read
--- creates no envelope grant: the record is still there for a retry, and the
--- returned grant may answer the uniform not-found on re-fetch.
-if lean and lastView then
-  redis.call('DEL', rec)
-end
-
+-- A non-last lean read creates no envelope grant: the record is still there
+-- for a retry, and the returned grant answers the uniform not-found on re-fetch.
 if (not lean) or lastView then
-  -- Create the envelope grant (§6.1).
-  redis.call('HSET', KEYS[5], 'env', recEnv, 'srv', recSrv, 'expiresAt', tostring(grantExpiryMs))
+  -- Create the envelope grant (§6.1). It must stay the first write.
+  redis.call('HSET', KEYS[5], 'expiresAt', tostring(grantExpiryMs))
   redis.call('PEXPIRE', KEYS[5], grantExpiryMs - now)
   redis.call('SADD', gidx, 'e:' .. ARGV[5])
 end
@@ -464,16 +472,28 @@ end
 for i = 1, fileCount do
   local fhash = ARGV[5 + i]
   local fileId = ARGV[5 + fileCount + i]
-  redis.call('HSET', KEYS[5 + i], 'fileId', fileId, 'expiresAt', tostring(grantExpiryMs))
-  redis.call('PEXPIRE', KEYS[5 + i], grantExpiryMs - now)
+  redis.call('HSET', KEYS[6 + i], 'fileId', fileId, 'expiresAt', tostring(grantExpiryMs))
+  redis.call('PEXPIRE', KEYS[6 + i], grantExpiryMs - now)
   redis.call('SADD', gidx, 'g:' .. fhash)
 end
-redis.call('PEXPIRE', gidx, grantExpiryMs - now)
 
--- Spend the view (§6.1). The lean last view already deleted the record.
-if not (lean and lastView) then
+-- Spend the view (§6.1).
+if lastView then
+  -- The record is over, and its envelope and share stay under the moved key for
+  -- every grant still alive. The newest grant is the last to expire. The key is
+  -- indexed like a grant, so every burn deletes it.
+  local moved = KEYS[6]
+  redis.call('RENAME', rec, moved)
+  for _, field in ipairs(redis.call('HKEYS', moved)) do
+    if field ~= 'env' and field ~= 'srv' then redis.call('HDEL', moved, field) end
+  end
+  redis.call('HSET', moved, 'expiresAt', tostring(grantExpiryMs))
+  redis.call('PEXPIRE', moved, grantExpiryMs - now)
+  redis.call('SADD', gidx, 'e:last')
+else
   redis.call('HSET', rec, 'views', tostring(views))
 end
+redis.call('PEXPIRE', gidx, grantExpiryMs - now)
 
 -- Receipt update (§3.7). The receipt is only updated if it still exists.
 if redis.call('EXISTS', rcpt) == 1 then
@@ -489,12 +509,9 @@ end
 
 local freed = ''
 if views == 0 then
-  -- Last view: delete the record and keep a tombstone for the grant TTL. The
-  -- declared bytes go back to the account, which the caller moves (§9).
+  -- Last view: keep a tombstone for the grant TTL. The declared bytes go back
+  -- to the account, which the caller moves (§9).
   freed = recMember
-  if not lean then
-    redis.call('DEL', rec)
-  end
   redis.call('SET', tomb, '1')
   redis.call('PEXPIRE', tomb, grantExpiryMs - now)
 end
@@ -591,9 +608,11 @@ return {'1', freed}
 `
 
 const envelopeLookupSrc = readOnlyShebang + `
--- KEYS[1]=envelopeGrantKey
+-- KEYS[1]=envelopeGrantKey KEYS[2]=record KEYS[3]=moved record
 -- ARGV: now
--- Returns {} for ErrNotFound or {envB64, srvB64}
+-- Returns {} for ErrNotFound or {envB64, srvB64}. A live grant never outlives
+-- the secret, so the envelope is in the record, or in the moved record once the
+-- last view was read. A grant of an earlier version carries its own copy.
 local gfields = redis.call('HGETALL', KEYS[1])
 if #gfields == 0 then return {} end
 local gmap = {}
@@ -601,7 +620,12 @@ for i = 1, #gfields, 2 do gmap[gfields[i]] = gfields[i + 1] end
 local now = tonumber(ARGV[1])
 local expiresAt = tonumber(gmap.expiresAt)
 if now >= expiresAt then return {} end
-return {gmap.env, gmap.srv}
+if gmap.env then return {gmap.env, gmap.srv} end
+for i = 2, 3 do
+  local f = redis.call('HMGET', KEYS[i], 'env', 'srv')
+  if f[1] and f[2] then return f end
+end
+return {}
 `
 
 const fileGrantLookupSrc = readOnlyShebang + `

@@ -17,6 +17,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crstian19/sealbox/internal/admin"
 	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/blob"
@@ -49,6 +50,13 @@ func main() {
 		<-ctx.Done()
 		stop()
 	}()
+
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		if code := admin.Run(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr); code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 
 	err := run(ctx, os.Getenv, os.Stdout)
 	stop()
@@ -122,6 +130,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 				return err
 			}
 			logger.Warn("store: Valkey may evict live secrets; SEALBOX_VALKEY_ALLOW_EVICTION is set", "maxmemory_policy", policy.MaxmemoryPolicy, "maxmemory", policy.Maxmemory)
+		}
+		if err == nil && policy.Maxmemory == 0 {
+			// Creation stops at a share of maxmemory (§9), so without one secrets
+			// can take all the memory the server has.
+			logger.Warn("store: Valkey has no maxmemory, so nothing stops secrets from filling its memory; set one")
 		}
 	} else {
 		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
