@@ -14,6 +14,13 @@ import "github.com/valkey-io/valkey-go"
 // every key comes through KEYS. Byte amounts stay below 2^53, so Lua doubles
 // hold them exactly.
 
+// allowOOMShebang lets a script run while Valkey is at maxmemory with
+// noeviction. Only the scripts of read-side buckets carry it: a full store
+// must still count reads, failed attempts and meta/status requests, while the
+// create-side counters keep refusing writes with the uniform 503. Valkey and
+// Redis OSS have parsed script flags since 7.0.
+const allowOOMShebang = "#!lua flags=allow-oom\n"
+
 const windowScriptSrc = `
 -- KEYS[1]=window hash
 -- ARGV[1]=now ms ARGV[2]=window ms ARGV[3]=mode (allow|hit|spend)
@@ -68,7 +75,12 @@ redis.call('PEXPIRE', key, ttl)
 return {1, 0}
 `
 
-const peekScriptSrc = `
+// readWindowScriptSrc is the window script of read-side buckets (read limits
+// and failed-attempt hits), allowed to run at maxmemory. The create-side
+// Allow and Spend keep the unflagged windowScript.
+const readWindowScriptSrc = allowOOMShebang + windowScriptSrc
+
+const peekScriptSrc = allowOOMShebang + `
 -- KEYS[1]=window hash
 -- ARGV[1]=now ms ARGV[2]=limit
 -- Never writes and never counts: an unknown, expired or under-limit key is
@@ -110,7 +122,7 @@ redis.call('PEXPIRE', key, expire)
 return {1, 0}
 `
 
-const releaseScriptSrc = `
+const releaseScriptSrc = allowOOMShebang + `
 -- KEYS[1]=slot set
 -- Frees the oldest slot, live or not, like MemLimiter. An unknown key is a
 -- no-op, so a release after an expiry cannot fail.
@@ -121,10 +133,14 @@ return 1
 `
 
 var (
-	// windowScript counts one call (allow, hit) or spends bytes.
+	// windowScript counts one create-side call or spends bytes; it keeps
+	// refusing under OOM.
 	windowScript = valkey.NewLuaScript(windowScriptSrc)
+	// readWindowScript is the same window for read-side buckets, allowed to
+	// run under OOM so reads stay usable on a full server.
+	readWindowScript = valkey.NewLuaScript(readWindowScriptSrc)
 	// peekScript only reads the window. It still runs as a script, so a Peek
-	// never sees a half-applied check.
+	// never sees a half-applied check. It is used only on the read path.
 	peekScript    = valkey.NewLuaScript(peekScriptSrc)
 	acquireScript = valkey.NewLuaScript(acquireScriptSrc)
 	releaseScript = valkey.NewLuaScript(releaseScriptSrc)

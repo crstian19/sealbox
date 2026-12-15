@@ -136,7 +136,7 @@ var accountScripts = map[string]bool{
 func TestScriptOneSlot(t *testing.T) {
 	// Every script the store registers must be classified below; a new one
 	// fails here until someone decides which slot it belongs to.
-	const wantRegistered = 20
+	const wantRegistered = 22
 	if got := len(scriptSources); got != wantRegistered {
 		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
 	}
@@ -274,4 +274,70 @@ func testHashTag(t *testing.T, key string) string {
 		t.Fatalf("key %q has an empty hash tag", key)
 	}
 	return tag
+}
+
+// scriptAllowsOOM pins which scripts carry the allow-oom shebang. Scripts
+// that only read, spend or free an existing record, and the lean fallbacks
+// for the two reads that would otherwise copy an envelope or add grants
+// before freeing one, run at maxmemory; scripts that add a record or bytes
+// keep the default flags and are refused. Every registered script must choose
+// here, so a new script cannot land without a decision.
+var scriptAllowsOOM = map[string]bool{
+	"reserve":                false,
+	"complete":               false,
+	"markUploaded":           false,
+	"read":                   false,
+	"readLean":               true,
+	"burn":                   true,
+	"envelopeLookup":         true,
+	"fileGrantLookup":        true,
+	"status":                 true,
+	"reserveStored":          false,
+	"releaseStored":          true,
+	"rescoreStored":          false,
+	"reclaimStored":          true,
+	"reserveRequest":         false,
+	"completeRequest":        false,
+	"respond":                false,
+	"reserveResponse":        false,
+	"completeResponse":       false,
+	"markResponseUploaded":   false,
+	"readResponseGrants":     false,
+	"readResponseGrantsLean": true,
+	"requestKey":             true,
+}
+
+// TestScriptLeanVariants pin that each lean fallback is the same source as
+// the normal script with the allow-oom shebang, so the two cannot drift.
+func TestScriptLeanVariants(t *testing.T) {
+	if readLeanScriptSrc != allowOOMShebang+readScriptSrc {
+		t.Fatal("readLean is not the normal read source with the allow-oom shebang")
+	}
+	if readResponseGrantsLeanScriptSrc != allowOOMShebang+readResponseGrantsScriptSrc {
+		t.Fatal("readResponseGrantsLean is not the normal source with the allow-oom shebang")
+	}
+}
+
+// TestScriptAllowOOMFlags checks the shebang of every registered script
+// against the decision table above, on the exact source Valkey executes.
+func TestScriptAllowOOMFlags(t *testing.T) {
+	for name, want := range scriptAllowsOOM {
+		src, ok := scriptSources[name]
+		if !ok {
+			t.Fatalf("scriptAllowsOOM names %q, which is not registered", name)
+		}
+		has := strings.HasPrefix(src, allowOOMShebang)
+		if has != want {
+			t.Fatalf("script %q allow-oom = %v, want %v: it must %s", name, has, want,
+				map[bool]string{true: "carry the shebang", false: "keep the default flags"}[want])
+		}
+		if !want && strings.Contains(src, "#!lua") {
+			t.Fatalf("script %q has a shebang but must keep the default flags", name)
+		}
+	}
+	for name := range scriptSources {
+		if _, ok := scriptAllowsOOM[name]; !ok {
+			t.Fatalf("script %q is not classified in scriptAllowsOOM: choose whether it may run at maxmemory", name)
+		}
+	}
 }

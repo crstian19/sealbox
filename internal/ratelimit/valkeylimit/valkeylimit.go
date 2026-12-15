@@ -60,6 +60,16 @@ func (b *Backend) Allow(ctx context.Context, key string, limit int, window time.
 	return b.window(ctx, "allow", key, int64(limit), 0, window)
 }
 
+// AllowRead implements ratelimit.Limiter. Read-side buckets run the allow-oom
+// window script, so a full Valkey still counts reads, meta and status requests;
+// creation keeps using Allow and keeps refusing at maxmemory.
+func (b *Backend) AllowRead(ctx context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || window <= 0 {
+		return false, 0, ratelimit.ErrBadLimit
+	}
+	return b.windowWith(ctx, readWindowScript, "allow", key, int64(limit), 0, window)
+}
+
 // Peek implements ratelimit.Limiter.
 func (b *Backend) Peek(ctx context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
 	if limit <= 0 || window <= 0 {
@@ -75,12 +85,13 @@ func (b *Backend) Peek(ctx context.Context, key string, limit int, window time.D
 	return decision(res, "peek")
 }
 
-// Hit implements ratelimit.Limiter.
+// Hit implements ratelimit.Limiter. It is only used by the failed-read
+// counters, a read-side bucket, so it runs the allow-oom window script.
 func (b *Backend) Hit(ctx context.Context, key string, window time.Duration) error {
 	if window <= 0 {
 		return ratelimit.ErrBadLimit
 	}
-	_, _, err := b.window(ctx, "hit", key, 0, 0, window)
+	_, _, err := b.windowWith(ctx, readWindowScript, "hit", key, 0, 0, window)
 	return err
 }
 
@@ -130,12 +141,17 @@ func (b *Backend) Spend(ctx context.Context, key string, amount, limit int64, wi
 	return b.window(ctx, "spend", key, limit, amount, window)
 }
 
-// window runs the shared window script in one of its three modes.
+// window runs the create-side window script in one of its three modes.
 func (b *Backend) window(ctx context.Context, mode, key string, limit, amount int64, window time.Duration) (bool, time.Duration, error) {
+	return b.windowWith(ctx, windowScript, mode, key, limit, amount, window)
+}
+
+// windowWith runs one of the window scripts in its allow, hit or spend mode.
+func (b *Backend) windowWith(ctx context.Context, script *valkey.Lua, mode, key string, limit, amount int64, window time.Duration) (bool, time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return false, 0, err
 	}
-	res := windowScript.Exec(ctx, b.client, []string{windowKey(key)}, []string{
+	res := script.Exec(ctx, b.client, []string{windowKey(key)}, []string{
 		b.now(),
 		strconv.FormatInt(ttlMillis(window), 10),
 		mode,

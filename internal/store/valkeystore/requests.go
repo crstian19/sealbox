@@ -559,10 +559,18 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 	for _, g := range grantKeys {
 		args = append(args, g.hash, g.file)
 	}
+	args = append(args, "0") // lean flag: "1" only for the allow-oom fallback
 	// The account (§9) moves in its own call after this script, which only
 	// reports the entry to give back.
 
 	msg, err := readResponseGrantsScript.Exec(ctx, b.client, keys, args).ToMessage()
+	if err != nil && isOOMError(err) {
+		// The normal script stopped at its first write before changing
+		// anything; retry the same source with the allow-oom shebang and
+		// the lean behaviour enabled.
+		args[len(args)-1] = "1"
+		msg, err = readResponseGrantsLeanScript.Exec(ctx, b.client, keys, args).ToMessage()
+	}
 	if err != nil {
 		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
 	}

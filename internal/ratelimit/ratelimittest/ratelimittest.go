@@ -55,6 +55,7 @@ func Run(t *testing.T, newLimiter Factory) {
 		run  func(t *testing.T, h *harness)
 	}{
 		{"AllowCountsPerWindow", testAllowCountsPerWindow},
+		{"AllowReadCountsPerWindow", testAllowReadCountsPerWindow},
 		{"AllowKeysAreIndependent", testAllowKeysAreIndependent},
 		{"AllowIsAtomicUnderConcurrency", testAllowAtomicUnderConcurrency},
 		{"PeekDoesNotCount", testPeekDoesNotCount},
@@ -95,6 +96,22 @@ func RunShared(t *testing.T, newLimiter Factory) {
 		}
 		if ok, retry, err := b.Allow(ctx, h.key(t, "shared"), 3, time.Minute); err != nil || ok || retry <= 0 {
 			t.Fatalf("fourth call on the other instance: ok=%v retry=%v err=%v, want denied", ok, retry, err)
+		}
+	})
+
+	t.Run("OneReadCountForEveryInstance", func(t *testing.T) {
+		clk := newClock()
+		a := h.newLimiter(t, clk)
+		b := h.newLimiter(t, clk)
+		ctx := t.Context()
+
+		for _, l := range []ratelimit.Limiter{a, b} {
+			if ok, _, err := l.AllowRead(ctx, h.key(t, "shared-read"), 2, time.Minute); err != nil || !ok {
+				t.Fatalf("read call under the limit: ok=%v err=%v, want allowed", ok, err)
+			}
+		}
+		if ok, retry, err := a.AllowRead(ctx, h.key(t, "shared-read"), 2, time.Minute); err != nil || ok || retry <= 0 {
+			t.Fatalf("third read call: ok=%v retry=%v err=%v, want denied", ok, retry, err)
 		}
 	})
 
@@ -194,6 +211,27 @@ func testAllowCountsPerWindow(t *testing.T, h *harness) {
 				t.Fatal("not allowed again after the window")
 			}
 		})
+	}
+}
+
+// testAllowReadCountsPerWindow keeps the read-side limit on the same window
+// and retry-after contract as Allow, including expiry and isolation.
+func testAllowReadCountsPerWindow(t *testing.T, h *harness) {
+	clk := newClock()
+	l := h.newLimiter(t, clk)
+	key := h.key(t, "read")
+	for i := range 2 {
+		if ok, _, err := l.AllowRead(t.Context(), key, 2, time.Minute); err != nil || !ok {
+			t.Fatalf("read request %d: ok=%v err=%v, want allowed", i+1, ok, err)
+		}
+	}
+	ok, retry, err := l.AllowRead(t.Context(), key, 2, time.Minute)
+	if err != nil || ok || retry <= 0 {
+		t.Fatalf("over the read limit: ok=%v retry=%v err=%v, want denied", ok, retry, err)
+	}
+	clk.advance(time.Minute)
+	if ok, _, err := l.AllowRead(t.Context(), key, 2, time.Minute); err != nil || !ok {
+		t.Fatalf("after the read window: ok=%v err=%v, want allowed", ok, err)
 	}
 }
 

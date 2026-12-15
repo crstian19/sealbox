@@ -610,14 +610,31 @@ func writeUniform503(w http.ResponseWriter) {
 	writeProblem(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
 }
 
-// allowLimit counts one request against a limit; nil when allowed, when the
-// limiter is off or when the limit is disabled. A limiter fault is a backend
-// fault (generic 503).
+// allowLimit counts one create-side request against a limit; nil when allowed,
+// when the limiter is off or when the limit is disabled. A limiter fault is a
+// backend fault (generic 503).
 func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int, window time.Duration) error {
 	if rl == nil || limit <= 0 {
 		return nil
 	}
 	ok, retry, err := rl.Allow(ctx, key, limit, window)
+	if err != nil {
+		return storeError(err)
+	}
+	if !ok {
+		return rateLimitError(retry)
+	}
+	return nil
+}
+
+// allowReadLimit is allowLimit for a read-side bucket (reads, meta and
+// status): the limiter still counts it when the backend is at maxmemory, so a
+// full store keeps serving existing records while creation keeps failing.
+func allowReadLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int) error {
+	if rl == nil || limit <= 0 {
+		return nil
+	}
+	ok, retry, err := rl.AllowRead(ctx, key, limit, time.Minute)
 	if err != nil {
 		return storeError(err)
 	}
@@ -898,7 +915,7 @@ type kdfOutput struct {
 
 func (h *handler) meta(ctx context.Context, in *metaInput) (*metaOutput, error) {
 	// Per-IP meta/status limit (§9).
-	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+	if err := allowReadLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute); err != nil {
 		return nil, err
 	}
 
@@ -981,7 +998,7 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	// failed-read counters below still apply.
 	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
 		readKey := ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx)))
-		if err := allowLimit(ctx, h.rl, readKey, h.rlCfg.ReadPerMinute, time.Minute); err != nil {
+		if err := allowReadLimit(ctx, h.rl, readKey, h.rlCfg.ReadPerMinute); err != nil {
 			return nil, err
 		}
 	}
@@ -1009,6 +1026,11 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	out := &readOutput{}
 	out.Body.Envelope = b64uEnc(res.Envelope)
 	out.Body.Srv = b64uEnc(res.Srv)
+	// The envelope grant lets the browser re-fetch the envelope for ten
+	// minutes. A read that ran through the maxmemory fallback while views
+	// remained does not copy the envelope into a grant, so this token answers
+	// the uniform 404 on GET /envelope; the record survives and the client can
+	// read again. On the last view (and below maxmemory) the grant works.
 	out.Body.EnvelopeGrant = &grantOutput{
 		Token:     b64uEnc(res.EnvelopeGrant.Token),
 		ExpiresAt: res.EnvelopeGrant.ExpiresAt.UTC().Format(time.RFC3339),
@@ -1081,7 +1103,7 @@ type statusOutput struct {
 
 func (h *handler) status(ctx context.Context, in *statusInput) (*statusOutput, error) {
 	// Per-IP meta/status limit (§9).
-	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+	if err := allowReadLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute); err != nil {
 		return nil, err
 	}
 
@@ -1277,10 +1299,20 @@ func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files b
 	}
 
 	// (5) Mark the file as uploaded. If this fails, delete the blob so a
-	// ready record never points at a blob that was never committed.
+	// ready record never points at a blob that was never committed. The store
+	// returns ErrNotFound for every refusal that depends on the record or its
+	// state (unknown id, wrong or expired state, wrong token, file not
+	// declared, file already committed under an unfinished record), so those
+	// keep the uniform 404; only a backend fault (a full store refuses the
+	// mark, a connection or script fault fails it) is the uniform 503.
 	if err := files.markUploaded(ctx, sid, tok, fid); err != nil {
 		_ = bs.Delete(ctx, key.String())
-		WriteNotFound(w)
+		if errors.Is(err, store.ErrNotFound) {
+			WriteNotFound(w)
+			return
+		}
+		slog.Error(label+": mark uploaded failed", "error_type", fmt.Sprintf("%T", err))
+		writeUniform503(w)
 		return
 	}
 
