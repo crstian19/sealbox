@@ -1510,11 +1510,11 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 	})
 
-	t.Run("DeclaredFilePaddedSize: pending, ready, wrong token, unknown file", func(t *testing.T) {
+	t.Run("PendingUpload: pending, ready, wrong token, unknown file", func(t *testing.T) {
 		s, clk := setup(t, newStore)
 		ctx := t.Context()
 
-		// pending: DeclaredFilePaddedSize returns the size for a pending secret
+		// pending: PendingUpload returns the size for a pending secret
 		fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
 		paddedSize := uint64(288)
 		rec := reserveWithCaps(t, s, clk, store.Reservation{
@@ -1524,30 +1524,30 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 				{FileID: fileID, PaddedSize: paddedSize},
 			},
 		})
-		got, err := s.DeclaredFilePaddedSize(ctx, rec.id, rec.creator, fileID)
+		got, err := s.PendingUpload(ctx, rec.id, rec.creator, fileID)
 		if err != nil {
-			t.Fatalf("DeclaredFilePaddedSize pending: %v", err)
+			t.Fatalf("PendingUpload pending: %v", err)
 		}
-		if got != paddedSize {
-			t.Fatalf("DeclaredFilePaddedSize pending: got %d, want %d", got, paddedSize)
+		if got.PaddedSize != paddedSize || got.Committed {
+			t.Fatalf("PendingUpload pending: got %+v, want %d not committed", got, paddedSize)
 		}
 
-		// wrong token: DeclaredFilePaddedSize with wrong token returns ErrNotFound
+		// wrong token: PendingUpload with wrong token returns ErrNotFound
 		wrongToken := bytes.Repeat([]byte{0xFF}, store.TokenSize)
-		_, err = s.DeclaredFilePaddedSize(ctx, rec.id, wrongToken, fileID)
+		_, err = s.PendingUpload(ctx, rec.id, wrongToken, fileID)
 		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("DeclaredFilePaddedSize wrong token: want ErrNotFound, got %v", err)
+			t.Fatalf("PendingUpload wrong token: want ErrNotFound, got %v", err)
 		}
 
-		// unknown file id: DeclaredFilePaddedSize for unknown file returns ErrNotFound
+		// unknown file id: PendingUpload for unknown file returns ErrNotFound
 		unknownFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
-		_, err = s.DeclaredFilePaddedSize(ctx, rec.id, rec.creator, unknownFileID)
+		_, err = s.PendingUpload(ctx, rec.id, rec.creator, unknownFileID)
 		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("DeclaredFilePaddedSize unknown file: want ErrNotFound, got %v", err)
+			t.Fatalf("PendingUpload unknown file: want ErrNotFound, got %v", err)
 		}
 
-		// ready: after MarkFileUploaded and Complete, DeclaredFilePaddedSize returns
-		// ErrNotFound (only pending records can query declared sizes).
+		// committed: from the mark on, also once the record is ready, the file
+		// reports that nothing is left to send.
 		if err := s.MarkFileUploaded(ctx, rec.id, rec.creator, fileID); err != nil {
 			t.Fatalf("mark uploaded: %v", err)
 		}
@@ -1561,16 +1561,19 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		if err := s.Complete(ctx, rec.id, rec.creator, c); err != nil {
 			t.Fatalf("complete: %v", err)
 		}
-		_, err = s.DeclaredFilePaddedSize(ctx, rec.id, rec.creator, fileID)
-		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("DeclaredFilePaddedSize ready: want ErrNotFound, got %v", err)
+		if got, err := s.PendingUpload(ctx, rec.id, rec.creator, fileID); err != nil || !got.Committed {
+			t.Fatalf("PendingUpload ready: got %+v, %v, want committed", got, err)
+		}
+		// The token is still checked once the record is ready.
+		if _, err := s.PendingUpload(ctx, rec.id, wrongToken, fileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("PendingUpload ready, wrong token: want ErrNotFound, got %v", err)
 		}
 
-		// unknown secret id: DeclaredFilePaddedSize for unknown secret returns ErrNotFound
+		// unknown secret id: PendingUpload for unknown secret returns ErrNotFound
 		unknownID := bytes.Repeat([]byte{0xEE}, store.IDSize)
-		_, err = s.DeclaredFilePaddedSize(ctx, unknownID, rec.creator, fileID)
+		_, err = s.PendingUpload(ctx, unknownID, rec.creator, fileID)
 		if !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("DeclaredFilePaddedSize unknown secret: want ErrNotFound, got %v", err)
+			t.Fatalf("PendingUpload unknown secret: want ErrNotFound, got %v", err)
 		}
 	})
 

@@ -67,6 +67,11 @@ func Run(t *testing.T, newLimiter Factory) {
 		{"Spend", testSpend},
 		{"SpendRejectedOnAFreshWindowStartsIt", testSpendRejectedOnAFreshWindowStartsIt},
 		{"SpendIsAtomicUnderConcurrency", testSpendAtomicUnderConcurrency},
+		{"Hold", testHold},
+		{"HoldBadArguments", testHoldBadArguments},
+		{"HoldIsAtomicUnderConcurrency", testHoldAtomicUnderConcurrency},
+		{"Draw", testDraw},
+		{"DrawIsAtomicUnderConcurrency", testDrawAtomicUnderConcurrency},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

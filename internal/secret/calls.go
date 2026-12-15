@@ -26,7 +26,18 @@ func LimitCalls(rl ratelimit.Limiter, rlCfg RateLimitConfig) func(http.Handler) 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if rl != nil && namesRecord(r.URL.Path) {
-				if err := allowAddress(r.Context(), rl, rl.AllowRead, ratelimit.ScopeCalls, rlCfg.CallsPerMinute, time.Minute); err != nil {
+				// The client of the limiter retries a dead connection until its
+				// context ends, and this check comes before every other one.
+				ctx, cancel := context.WithTimeout(r.Context(), fileStoreTimeout)
+				err := allowAddress(ctx, rl, rl.AllowRead, ratelimit.ScopeCalls, rlCfg.CallsPerMinute, time.Minute)
+				timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
+				cancel()
+				if err != nil && timedOut {
+					// Our deadline, so a backend fault and not a client that left.
+					writeUniform503(w)
+					return
+				}
+				if err != nil {
 					writeLimitError(w, err)
 					return
 				}

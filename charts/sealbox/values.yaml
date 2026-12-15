@@ -54,8 +54,11 @@ config:
   # the server refuses declared files and the web UI hides attachments.
   maxFiles: 10
   # Global cap on the declared padded bytes the store holds across every
-  # client, secrets and request responses, in bytes (0 turns it off).
-  maxStoredBytes: 107374182400
+  # client, secrets and request responses, in bytes (0 turns it off). Keep it
+  # at about half the blob volume: a file outlives its record by up to 15
+  # minutes, and those bytes are not counted any more. The chart refuses a cap
+  # above the volume it manages. With S3 set it to what the bucket may hold.
+  maxStoredBytes: 5368709120
   # -- CIDRs of the reverse proxies allowed to set X-Forwarded-For. Set this to
   # the ingress controller's pod or node range, or every client shares one
   # rate limit bucket (the proxy's address).
@@ -159,6 +162,9 @@ blob:
   # 1h).
   janitorInterval: 5m
   fs:
+    # -- Size limit of the emptyDir that holds the files when there is no claim.
+    # Without one, uploads could fill the disk of the node.
+    emptyDirSizeLimit: 10Gi
     # -- Existing PersistentVolumeClaim mounted at blob.dir. Required when
     # replicas > 1: every replica must see the same files.
     existingClaim: ""

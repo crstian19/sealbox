@@ -211,8 +211,8 @@ func runRequestAdminBurnFiles(t *testing.T, newStore func(t *testing.T, clock st
 		if err := s.AdminBurn(ctx, rec.id); err != nil {
 			t.Fatalf("admin burn responding request: %v", err)
 		}
-		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("declared size after admin burn = %v, want ErrNotFound", err)
+		if _, err := s.PendingResponseUpload(ctx, rec.id, upload, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("pending upload after admin burn = %v, want ErrNotFound", err)
 		}
 	})
 }

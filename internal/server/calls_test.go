@@ -198,3 +198,13 @@ func TestCallsLimitIsNeverExempt(t *testing.T) {
 		t.Fatalf("exempt address over the limit: status %d, want 429", rec.Code)
 	}
 }
+
+func (f faultyLimiter) Hold(context.Context, string, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+func (f faultyLimiter) Drop(context.Context, string, string) error { return f.err }
+
+func (f faultyLimiter) Draw(context.Context, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}

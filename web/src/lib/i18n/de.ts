@@ -250,7 +250,7 @@ export const de: Record<keyof typeof en, string> = {
 	respondMaybeSent:
 		'Ihre Antwort ist vielleicht schon angekommen. Fragen Sie die anfragende Person, bevor Sie sie noch einmal senden.',
 	respondHeld:
-		'Ein früherer Versuch hält diese Anforderung noch. Warten Sie 15 Minuten und versuchen Sie es erneut.',
+		'Ein früherer Versuch hält diese Anforderung noch. Warten Sie 2 Minuten und versuchen Sie es erneut.',
 	keyMismatchTitle: 'Dieser Link passt nicht zur Anforderung',
 	keyMismatchLead:
 		'Unterwegs wurde der Link verändert. Es wurde nichts gesendet. Verwenden Sie ihn nicht: Bitten Sie um einen neuen Link.',

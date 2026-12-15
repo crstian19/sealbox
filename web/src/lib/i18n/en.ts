@@ -239,7 +239,7 @@ export const en = {
 	respondMaybeSent:
 		'Your answer may have arrived already. Ask the person who requested it before you send it again.',
 	respondHeld:
-		'An earlier try still holds this request. Wait 15 minutes and try again.',
+		'An earlier try still holds this request. Wait 2 minutes and try again.',
 	keyMismatchTitle: 'This link does not match the request',
 	keyMismatchLead:
 		'Something changed the link on its way here. Nothing was sent. Do not use it: ask for a new link.',

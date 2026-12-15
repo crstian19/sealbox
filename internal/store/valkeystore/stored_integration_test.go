@@ -191,6 +191,45 @@ func TestValkeyStoredAccountUniqueMembers(t *testing.T) {
 	}
 }
 
+// TestValkeyKeepStoredOnlyMovesLater: the renewal of an upload can reach the
+// account after the completion moved the entry to the record's expiry. Pulling
+// it back would give away bytes the record still holds.
+func TestValkeyKeepStoredOnlyMovesLater(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	ctx := t.Context()
+	if err := client.Do(ctx, client.B().Flushdb().Build()).Error(); err != nil {
+		t.Fatalf("flushdb: %v", err)
+	}
+	now := clk.Now()
+	member := valkeystore.NewStoredMemberForTest("sb:{kept}:s", 4096)
+	if _, err := valkeystore.ReserveStoredForTest(ctx, client, member, 0, now.Add(2*time.Minute).UnixMilli(), now.UnixMilli()); err != nil {
+		t.Fatalf("reserve stored: %v", err)
+	}
+	deadline := func() time.Time {
+		t.Helper()
+		score, err := client.Do(ctx, client.B().Zscore().Key(valkeystore.StoredIndexKeyForTest).Member(member).Build()).AsFloat64()
+		if err != nil {
+			t.Fatalf("zscore: %v", err)
+		}
+		return time.UnixMilli(int64(score))
+	}
+	for _, step := range []struct{ to, want time.Duration }{
+		{5 * time.Minute, 5 * time.Minute},
+		{24 * time.Hour, 24 * time.Hour},
+		{6 * time.Minute, 24 * time.Hour},
+	} {
+		if err := valkeystore.KeepStoredForTest(ctx, client, member, now.Add(step.to).UnixMilli()); err != nil {
+			t.Fatalf("keep to %s: %v", step.to, err)
+		}
+		if got := deadline().Sub(now).Round(time.Second); got != step.want {
+			t.Fatalf("deadline after keep to %s = %s, want %s", step.to, got, step.want)
+		}
+	}
+	if err := valkeystore.KeepStoredForTest(ctx, client, valkeystore.NewStoredMemberForTest("sb:{gone}:s", 1), now.UnixMilli()); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("keep of an entry that is gone: %v, want ErrNotFound", err)
+	}
+}
+
 // leavingClient cancels the caller's context before the script call number
 // leaveAt, like a client that closes the connection halfway through a request.
 type leavingClient struct {

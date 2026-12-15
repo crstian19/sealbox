@@ -67,6 +67,7 @@ type reqModel struct {
 	pendingUntil    time.Time
 	expiresAt       time.Time
 	respondingUntil time.Time
+	respondingFirst time.Time
 
 	// lapsed holds the file ids of lapsed reservations and the instant their
 	// blob becomes collectable (§6.2). lapseHoldUntil is when the store
@@ -399,12 +400,12 @@ func (sm *reqSM) seedClaim(rt *rapid.T, r *reqModel, upload bool) {
 	}
 	for i := range r.files {
 		f := &r.files[i]
-		size, err := sm.s.DeclaredResponseFilePaddedSize(sm.ctx, r.id, r.upload, f.id)
+		size, err := sm.s.PendingResponseUpload(sm.ctx, r.id, r.upload, f.id)
 		if err != nil {
 			rt.Fatalf("seed declared size: %v", err)
 		}
-		if size != f.padded {
-			rt.Fatalf("seed declared size = %d, want %d", size, f.padded)
+		if size.PaddedSize != f.padded || size.Committed {
+			rt.Fatalf("seed declared size = %+v, want %d not committed", size, f.padded)
 		}
 		sm.assertErr("seed mark uploaded", sm.s.MarkResponseFileUploaded(sm.ctx, r.id, r.upload, f.id), nil)
 		f.uploaded = true
@@ -443,6 +444,7 @@ func (r *reqModel) applyClaim(res store.ResponseReserved, files []store.Declared
 	r.state = reqStateResponding
 	r.upload = res.UploadToken
 	r.respondingUntil = end
+	r.respondingFirst = end
 	r.files = make([]reqModelFile, len(files))
 	for i, f := range files {
 		r.files[i] = reqModelFile{id: f.FileID, padded: f.PaddedSize}
@@ -649,29 +651,66 @@ func (sm *reqSM) uploadResponseFile(rt *rapid.T) {
 	now := sm.clk.Now()
 	f := r.fileByID(fileID)
 	allowed := f != nil && !wrongToken
+	wasUploaded := f != nil && f.uploaded
 	claimLives := r.state == reqStateResponding && r.live(now)
-	size, sizeErr := sm.s.DeclaredResponseFilePaddedSize(sm.ctx, r.id, token, fileID)
+	size, sizeErr := sm.s.PendingResponseUpload(sm.ctx, r.id, token, fileID)
 	markErr := sm.s.MarkResponseFileUploaded(sm.ctx, r.id, token, fileID)
 
-	// The size lookup only answers while the claim accepts uploads (§4.3).
-	if !claimLives || !allowed {
+	committed := r.state == reqStateAnswered && r.live(now) && allowed && f.uploaded
+
+	// The size lookup answers while the claim accepts uploads, and afterwards
+	// only for a file the answered response committed (§4.3).
+	if (!claimLives || !allowed) && !committed {
 		sm.assertErr("declared size of an upload that is not allowed", sizeErr, store.ErrNotFound)
 	} else {
 		sm.assertErr("declared size", sizeErr, nil)
-		if size != f.padded {
-			rt.Fatalf("declared size = %d, want %d", size, f.padded)
+		if size.PaddedSize != f.padded || size.Committed != wasUploaded {
+			rt.Fatalf("declared upload = %+v, want %d committed=%v", size, f.padded, wasUploaded)
 		}
 	}
 
 	// The mark accepts the upload while the claim lives and answers again for
 	// a file an answered response committed, but for nothing else.
-	committed := r.state == reqStateAnswered && r.live(now) && allowed && f.uploaded
 	if (claimLives && allowed) || committed {
 		sm.assertErr("mark uploaded", markErr, nil)
 		f.uploaded = true
 		return
 	}
 	sm.assertErr("mark of an upload that is not allowed", markErr, store.ErrNotFound)
+}
+
+// extendResponse draws an ExtendResponseUpload call: a file being uploaded
+// keeps its claim alive for one more idle window, up to a bound that starts
+// again with every claim (§4.3, §9).
+func (sm *reqSM) extendResponse(rt *rapid.T) {
+	r := sm.target(rt, func(r *reqModel) bool {
+		return (r.state == reqStateResponding || r.state == reqStateAnswered) && r.live(sm.clk.Now()) && len(r.files) > 0
+	})
+	if len(r.files) == 0 {
+		rt.Skip("no declared file")
+	}
+	f := r.files[rapid.IntRange(0, len(r.files)-1).Draw(rt, "file")]
+	token := r.upload
+	wrongToken := rarely(rt, "wrong_upload")
+	if wrongToken || token == nil {
+		token = wrongReqToken()
+	}
+
+	now := sm.clk.Now()
+	up, err := sm.s.ExtendResponseUpload(sm.ctx, r.id, token, f.id)
+	claimLives := r.state == reqStateResponding && r.live(now)
+	committed := r.state == reqStateAnswered && r.live(now) && f.uploaded
+	if wrongToken || (!claimLives && !committed) {
+		sm.assertErr("extend of an upload that is not allowed", err, store.ErrNotFound)
+		return
+	}
+	sm.assertErr("extend upload", err, nil)
+	if up.PaddedSize != f.padded || up.Committed != f.uploaded {
+		rt.Fatalf("extend upload = %+v, want %+v", up, f)
+	}
+	if claimLives && !f.uploaded {
+		r.respondingUntil = extendedDeadline(now, r.respondingUntil, r.respondingFirst, r.expiresAt)
+	}
 }
 
 // completeResponse draws a CompleteResponse call (§4.3): the envelope is
@@ -1044,6 +1083,7 @@ func runRequestStateMachine(t *testing.T, newStore func(t *testing.T, clock stor
 			"claimResponse":    sm.claimResponse,
 			"uploadFile":       sm.uploadResponseFile,
 			"completeResponse": sm.completeResponse,
+			"extendResponse":   sm.extendResponse,
 			"readResponse":     sm.readResponse,
 			"responseMeta":     sm.responseMeta,
 			"abandonedFile":    sm.abandonedResponseFile,

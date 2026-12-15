@@ -243,7 +243,7 @@ export const fr: Record<keyof typeof en, string> = {
 	respondMaybeSent:
 		'Votre réponse est peut-être déjà arrivée. Demandez à la personne concernée avant de la renvoyer.',
 	respondHeld:
-		'Un essai précédent bloque encore cette demande. Attendez 15 minutes et réessayez.',
+		'Un essai précédent bloque encore cette demande. Attendez 2 minutes et réessayez.',
 	keyMismatchTitle: 'Ce lien ne correspond pas à la demande',
 	keyMismatchLead:
 		'Quelque chose a modifié le lien en chemin. Rien n’a été envoyé. Ne l’utilisez pas : demandez un nouveau lien.',

@@ -95,6 +95,45 @@ test('a failed upload goes on where it stopped', async ({ page }) => {
 	}
 })
 
+test('a file that arrived without a reply is not stored twice', async ({
+	page,
+}) => {
+	const { publicLink, privateLink } = await createRequest(page)
+	await draft(page, publicLink)
+	const seen = calls(page)
+	let uploads = 0
+	await page.route('**/response/files/*', async (route) => {
+		uploads++
+		// The first file reaches the server and its reply is lost. The second
+		// try meets an upload the server still reads, the third goes through.
+		if (uploads === 1) {
+			expect((await route.fetch()).status()).toBe(204)
+			await route.abort('connectionreset')
+		} else if (uploads === 2) {
+			await route.fulfill({ status: 429, headers: { 'Retry-After': '20' } })
+		} else await route.fallback()
+	})
+	await touchTap(sendKey(page))
+	await expect(page.getByRole('alert')).toContainText('No answer')
+	await touchTap(retryKey(page))
+	await expect(page.getByRole('alert')).toContainText('20')
+	await touchTap(page.locator('button.key.err'))
+	await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
+	expect(seen.filter(isClaim)).toHaveLength(1)
+
+	// The blob of the first try, under its own nonce, still opens.
+	await page.goto(privateLink)
+	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	for (const f of FILES) {
+		const download = page.waitForEvent('download')
+		await touchTap(page.getByRole('button', { name: `Download ${f.name}` }))
+		const stream = await (await download).createReadStream()
+		const parts: Buffer[] = []
+		for await (const part of stream) parts.push(part as Buffer)
+		expect(Buffer.concat(parts).equals(f.buffer)).toBe(true)
+	}
+})
+
 test('a lapsed claim starts over with new file ids', async ({ page }) => {
 	const { publicLink } = await createRequest(page)
 	await draft(page, publicLink)
@@ -189,7 +228,7 @@ test('a claim whose reply was lost says how long to wait', async ({ page }) => {
 	await touchTap(sendKey(page))
 	await expect(page.getByRole('alert')).toContainText('No answer')
 	await touchTap(retryKey(page))
-	await expect(page.getByRole('alert')).toContainText('15 minutes')
+	await expect(page.getByRole('alert')).toContainText('2 minutes')
 	await expect(field(page)).toHaveValue('typed by hand')
 })
 
@@ -214,6 +253,6 @@ test('a file that went away mid-send gives the draft back', async ({
 	await touchTap(page.getByRole('button', { name: 'Remove two.txt' }))
 	await touchTap(retryKey(page))
 	// The claim of the first try is still there.
-	await expect(page.getByRole('alert')).toContainText('15 minutes')
+	await expect(page.getByRole('alert')).toContainText('2 minutes')
 	await expect(field(page)).toHaveValue('typed by hand')
 })

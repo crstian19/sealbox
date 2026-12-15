@@ -20,6 +20,9 @@ func TestScriptFlags(t *testing.T) {
 		{"peek", peekScriptSrc, readOnlyShebang},
 		{"acquire", acquireScriptSrc, ""},
 		{"release", releaseScriptSrc, allowOOMShebang},
+		{"hold", holdScriptSrc, allowOOMShebang},
+		{"drop", dropScriptSrc, allowOOMShebang},
+		{"draw", drawScriptSrc, allowOOMShebang},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

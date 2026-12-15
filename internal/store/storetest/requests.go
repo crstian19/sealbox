@@ -435,12 +435,12 @@ func completeFileResponse(t *testing.T, s store.RequestStore, rec requestRec, fi
 	t.Helper()
 	ctx := t.Context()
 	for _, f := range files {
-		size, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, f.FileID)
+		size, err := s.PendingResponseUpload(ctx, rec.id, upload, f.FileID)
 		if err != nil {
 			t.Fatalf("declared size: %v", err)
 		}
-		if size != f.PaddedSize {
-			t.Fatalf("declared size = %d, want %d", size, f.PaddedSize)
+		if size.PaddedSize != f.PaddedSize || size.Committed {
+			t.Fatalf("declared upload = %+v, want %d not committed", size, f.PaddedSize)
 		}
 		if err := s.MarkResponseFileUploaded(ctx, rec.id, upload, f.FileID); err != nil {
 			t.Fatalf("mark uploaded: %v", err)
@@ -491,8 +491,9 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		if err := s.CompleteResponse(ctx, rec.id, upload, envelope); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("complete twice: %v, want ErrNotFound", err)
 		}
-		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
-			t.Fatalf("declared size after complete: %v, want ErrNotFound", err)
+		// The committed file still answers, so a retried upload sends nothing.
+		if up, err := s.PendingResponseUpload(ctx, rec.id, upload, files[0].FileID); err != nil || !up.Committed {
+			t.Fatalf("committed upload after complete: %+v, %v", up, err)
 		}
 
 		// The metadata exposes the padded sizes before the single view.
@@ -625,7 +626,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 			t.Fatalf("reserve after the window lapsed: %v", err)
 		}
 		// The lapsed reservation's token must not work on the new one.
-		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, bytes.Repeat([]byte{0xEE}, store.TokenSize), files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.PendingResponseUpload(ctx, rec.id, bytes.Repeat([]byte{0xEE}, store.TokenSize), files[0].FileID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("stale upload token: %v, want ErrNotFound", err)
 		}
 		completeFileResponse(t, s, rec, files, upload.UploadToken, []byte{0x01, 0x02})
@@ -660,7 +661,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		upload := reserveResponse(t, s, rec, files)
 
 		// The respond token cannot upload or complete.
-		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, rec.respondToken, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.PendingResponseUpload(ctx, rec.id, rec.respondToken, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("declared size with respond token: %v, want ErrNotFound", err)
 		}
 		if err := s.MarkResponseFileUploaded(ctx, rec.id, rec.respondToken, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
@@ -670,7 +671,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 			t.Fatalf("complete with respond token: %v, want ErrNotFound", err)
 		}
 		// Unknown file id and wrong upload token are not found.
-		if _, err := s.DeclaredResponseFilePaddedSize(ctx, rec.id, upload, bytes.Repeat([]byte{0x99}, store.IDSize)); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.PendingResponseUpload(ctx, rec.id, upload, bytes.Repeat([]byte{0x99}, store.IDSize)); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("unknown file id: %v, want ErrNotFound", err)
 		}
 		if err := s.MarkResponseFileUploaded(ctx, rec.id, wrong, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
@@ -690,7 +691,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		if _, err := s.ResponseMeta(ctx, unknown, token); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("meta unknown id: %v, want ErrNotFound", err)
 		}
-		if _, err := s.DeclaredResponseFilePaddedSize(ctx, unknown, token, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.PendingResponseUpload(ctx, unknown, token, files[0].FileID); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("declared size unknown id: %v, want ErrNotFound", err)
 		}
 		if err := s.MarkResponseFileUploaded(ctx, unknown, token, files[0].FileID); !errors.Is(err, store.ErrNotFound) {

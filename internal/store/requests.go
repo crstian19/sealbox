@@ -136,12 +136,18 @@ type RequestStore interface {
 	// never returns the envelope. Only an answered record has metadata.
 	ResponseMeta(ctx context.Context, id ID, readToken []byte) (ResponseMeta, error)
 
-	// DeclaredResponseFilePaddedSize returns the declared padded size of one
-	// file of the in-progress response, authorised by the response upload
-	// token, while the response is being uploaded (§4.3). It returns
-	// ErrNotFound for unknown id, wrong token, wrong file id, a lapsed
-	// reservation or a record that is not responding.
-	DeclaredResponseFilePaddedSize(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (uint64, error)
+	// PendingResponseUpload returns what the sender declared for one response
+	// file and whether its blob is already committed, authorised by the
+	// response upload token (§4.3). A live reservation answers for every
+	// declared file; an answered response only for a file it committed.
+	// Everything else (unknown id, wrong token, wrong file id, a lapsed
+	// reservation) is ErrNotFound.
+	PendingResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error)
+
+	// ExtendResponseUpload is PendingResponseUpload for an upload that runs: it
+	// also moves the end of the reservation, and of its declared bytes, to
+	// ExtendedDeadline. A committed file moves nothing.
+	ExtendResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error)
 
 	// MarkResponseFileUploaded marks one declared response file uploaded,
 	// authorised by the response upload token, while the response is being

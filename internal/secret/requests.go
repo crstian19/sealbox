@@ -58,9 +58,9 @@ type RequestConfig struct {
 	// TransferTimeout is the read+write deadline of one file transfer
 	// (§9, 0 means the default of 10 minutes).
 	TransferTimeout time.Duration
-	// FirstByteTimeout is how long an upload may wait for its first byte
-	// (§9, 0 means the default of 60 seconds).
-	FirstByteTimeout time.Duration
+	// StallTimeout is how long an upload may wait for its next uploadStep bytes
+	// (§9, 0 means the default of 30 seconds).
+	StallTimeout time.Duration
 }
 
 // DefaultRequestTTL is the request lifetime when the client asks for none
@@ -73,6 +73,12 @@ const DefaultRequestTTL = 7 * 24 * time.Hour
 // files) the cap is 144510 bytes.
 func MaxResponseEnvelopeBytes(maxTextBytes, maxFiles int) int {
 	return envelopeLen(maxTextBytes, maxFiles, requestEnvelopeOverhead)
+}
+
+// maxRecordBytes is the most one response may declare: its files and the room
+// for its envelope.
+func (c RequestConfig) maxRecordBytes() int64 {
+	return c.MaxUploadBytes + int64(MaxResponseEnvelopeBytes(c.MaxTextBytes, c.MaxFiles))
 }
 
 // validRequestPK reports whether pk is a well-formed X-Wing public key: the
@@ -106,6 +112,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Put(api, "/requests/{id}", h.complete, func(o *huma.Operation) {
 		o.OperationID = "completeRequest"
 		o.Summary = "Complete a pending request with the public key"
+		o.MaxBodyBytes = smallBody
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Get(api, "/requests/{id}", h.key, func(o *huma.Operation) {
 		o.OperationID = "requestKey"
@@ -114,6 +122,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Put(api, "/requests/{id}/response", h.respond, func(o *huma.Operation) {
 		o.OperationID = "respondRequest"
 		o.Summary = "Upload the first response (first write wins)"
+		o.MaxBodyBytes = envelopeBody(MaxResponseEnvelopeBytes(cfg.MaxTextBytes, cfg.MaxFiles))
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Post(api, "/requests/{id}/read", h.read, func(o *huma.Operation) {
 		o.OperationID = "readRequestResponse"
@@ -125,6 +135,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Post(api, "/requests/{id}/response", h.reserveResponse, func(o *huma.Operation) {
 		o.OperationID = "reserveRequestResponse"
 		o.Summary = "Declare the files of a response and claim it"
+		o.MaxBodyBytes = smallBody
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Get(api, "/requests/{id}/response/meta", h.responseMeta, func(o *huma.Operation) {
 		o.OperationID = "requestResponseMeta"
@@ -133,6 +145,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Put(api, "/requests/{id}/response/complete", h.completeResponse, func(o *huma.Operation) {
 		o.OperationID = "completeRequestResponse"
 		o.Summary = "Complete a file response"
+		o.MaxBodyBytes = envelopeBody(MaxResponseEnvelopeBytes(cfg.MaxTextBytes, cfg.MaxFiles))
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 }
 
@@ -453,9 +467,15 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 		return nil, err
 	}
 
-	res, err := h.st.ReserveResponse(ctx, id, tok, files, envelopeRoom, store.PendingTTL)
+	res, err := h.st.ReserveResponse(ctx, id, tok, files, envelopeRoom, store.UploadIdleTTL)
 	if err != nil {
 		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
+	}
+	// A refusal leaves the reservation to lapse on its own, within
+	// store.UploadIdleTTL: the id is the caller's word until the store accepted
+	// the token, so the hold cannot come first.
+	if err := holdDeclared(ctx, h.rl, h.rlCfg, h.cfg.maxRecordBytes(), id, total+envelopeRoom); err != nil {
+		return nil, holdError(err)
 	}
 	out := &requestReserveResponseOutput{}
 	out.Body.UploadToken = b64uEnc(res.UploadToken)
@@ -537,6 +557,7 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
 		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
+	releaseDeclared(ctx, h.rl, id)
 	// A response with files is answered here, like a text-only PUT (§10).
 	h.emit(ctx, audit.EventRequestAnswered, audit.OutcomeSuccess)
 	return nil, nil
@@ -550,7 +571,7 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 // returns.
 func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
 	cfg.TransferTimeout = cmp.Or(cfg.TransferTimeout, defaultTransferTimeout)
-	cfg.FirstByteTimeout = cmp.Or(cfg.FirstByteTimeout, defaultFirstByteTimeout)
+	cfg.StallTimeout = cmp.Or(cfg.StallTimeout, defaultStallTimeout)
 	h := &requestHandler{
 		st:    st,
 		bs:    bs,
@@ -567,7 +588,10 @@ func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store
 // response, exact declared size, authorised by the response upload token
 // (§4.3). The checks and the order are the secret upload route's.
 func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Request) {
-	uploadBlob(w, req, h.bs, requestBlobs{h.st}, "request", h.cfg.TransferTimeout, h.cfg.FirstByteTimeout)
+	uploads{
+		label: "request", bs: h.bs, files: requestBlobs{h.st}, rl: h.rl, rlCfg: h.rlCfg,
+		maxRecordBytes: h.cfg.maxRecordBytes(), transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
+	}.serve(w, req)
 }
 
 // DownloadResponseFile handles GET
@@ -575,26 +599,8 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 // by a download grant from the read (§4.3). Range resumes follow the secret
 // rules (§3.6).
 func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-
-	sid, err := parseID(req.PathValue("id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	fid, err := parseID(req.PathValue("file_id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	grant, err := tokenFromRequest(req)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	if err := h.st.RequestFileGrant(ctx, sid, fid, grant); err != nil {
-		WriteNotFound(w)
-		return
-	}
-	serveBlob(w, req, h.bs, h.cfg.TransferTimeout, sid, fid)
+	downloads{
+		label: "request", bs: h.bs, checkGrant: h.st.RequestFileGrant, rl: h.rl, rlCfg: h.rlCfg,
+		transferTimeout: h.cfg.TransferTimeout,
+	}.serve(w, req)
 }

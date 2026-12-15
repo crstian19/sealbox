@@ -592,7 +592,8 @@ func Test400Cases(t *testing.T) {
 		{"files declared with valid sizes", http.MethodPost, "/api/secrets", `{"files":[{"file_id":"` + encode(make([]byte, 16)) + `","padded_size":288}]}`, "", http.StatusOK},
 		{"envelope bad b64", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"<not-b64>!"}`, goodToken, http.StatusBadRequest},
 		{"envelope empty", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":""}`, goodToken, http.StatusBadRequest},
-		{"envelope oversize", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", 600000) + `"}`, goodToken, http.StatusBadRequest},
+		{"envelope oversize", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", base64.RawURLEncoding.EncodedLen(MaxEnvelopeBytes(cfg.MaxTextBytes, cfg.MaxFiles)+3)) + `"}`, goodToken, http.StatusBadRequest},
+		{"body over the route limit", http.MethodPut, "/api/secrets/" + goodID, `{"lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","envelope":"` + strings.Repeat("A", 600000) + `"}`, goodToken, http.StatusRequestEntityTooLarge},
 		{"lookup_hash wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","read_hash":"` + encode(make([]byte, 32)) + `","lookup_hash":"` + encode(make([]byte, 16)) + `"}`, goodToken, http.StatusBadRequest},
 		{"read_hash wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 16)) + `"}`, goodToken, http.StatusBadRequest},
 		{"kdf salt wrong length", http.MethodPut, "/api/secrets/" + goodID, `{"envelope":"` + strings.Repeat("A", 100) + `","lookup_hash":"` + encode(make([]byte, 32)) + `","read_hash":"` + encode(make([]byte, 32)) + `","kdf":{"m_kib":64,"t":2,"p":1,"salt":"` + encode(make([]byte, 8)) + `"}}`, goodToken, http.StatusBadRequest},
@@ -1176,6 +1177,16 @@ func (f *faultLimiter) Spend(context.Context, string, int64, int64, time.Duratio
 	return false, 0, f.err
 }
 
+func (f *faultLimiter) Hold(context.Context, string, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+func (f *faultLimiter) Draw(context.Context, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
+func (f *faultLimiter) Drop(context.Context, string, string) error { return f.err }
+
 // acquireFaultLimiter allows every count and fails only when a pending slot is
 // taken, so the handler reaches the Acquire check.
 type acquireFaultLimiter struct {
@@ -1594,6 +1605,12 @@ func TestRetryAfterRoundsUp(t *testing.T) {
 // alongside the secret routes, for file round-trip tests.
 func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) http.Handler {
 	t.Helper()
+	return fileServerWithLimiter(t, st, bs, cfg, nil)
+}
+
+// fileServerWithLimiter is fileTestServer with a limiter.
+func fileServerWithLimiter(t *testing.T, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter) http.Handler {
+	t.Helper()
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(func(next http.Handler) http.Handler {
@@ -1613,8 +1630,8 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 		hc.CreateHooks = nil
 		api.NotFound(NotFoundHandler)
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, bs, cfg, nil, RateLimitConfig{})
-		MountFileRoutes(api, st, bs, cfg, nil, RateLimitConfig{})
+		Register(apiHuma, st, bs, cfg, rl, RateLimitConfig{})
+		MountFileRoutes(api, st, bs, cfg, rl, RateLimitConfig{})
 	})
 	return r
 }
@@ -1913,8 +1930,9 @@ func (s *markFaultStore) MarkFileUploaded(context.Context, store.ID, []byte, []b
 }
 
 // TestUploadMarkBackendFaultIs503 verifies that a backend fault on the upload
-// mark answers the uniform 503 and still deletes the blob, while a missing or
-// unauthorised record keeps its 404.
+// mark answers the uniform 503 and keeps the blob: the mark may have landed
+// with its reply lost, and deleting the blob would then lose a committed file.
+// The janitor collects it when the record dies.
 func TestUploadMarkBackendFaultIs503(t *testing.T) {
 	clk := &fakeClock{now: time.Now()}
 	bs := fsblob.New(t.TempDir())
@@ -1929,9 +1947,11 @@ func TestUploadMarkBackendFaultIs503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := bs.Get(t.Context(), key.String(), 0); !errors.Is(err, blob.ErrNotFound) {
-		t.Fatalf("blob after a failed mark: %v, want ErrNotFound", err)
+	r, _, err := bs.Get(t.Context(), key.String(), 0)
+	if err != nil {
+		t.Fatalf("blob after a mark whose outcome is unknown: %v, want it kept", err)
 	}
+	_ = r.Close()
 }
 
 // TestUploadWrongToken: a PUT with a token that is not the creator token
@@ -2013,9 +2033,9 @@ func TestUploadChunkedEncodingRejected(t *testing.T) {
 	}
 }
 
-// TestUploadAfterReady: uploading after the secret is complete (ready) must
-// return 404 (§3.1: DeclaredFilePaddedSize only answers while pending) and must
-// not touch the blob the ready record committed.
+// TestUploadAfterReady: uploading a committed file after the secret is complete
+// (ready) answers 204, like the retry it is (§5), and must not touch the blob
+// the ready record committed. A wrong token still gets the uniform 404.
 func TestUploadAfterReady(t *testing.T) {
 	s := setupFileTest(t, &fakeClock{now: time.Now()})
 	blobBytes := generateBlob(t, s.secretID, s.fileID)
@@ -2029,28 +2049,31 @@ func TestUploadAfterReady(t *testing.T) {
 	// Complete the secret.
 	completeSecret(t, s)
 
-	// Upload again: must return 404 (record is ready, not pending).
-	rec = putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("upload after ready: status %d, want 404", rec.Code)
+	// Upload again, with other bytes: nothing is left to send.
+	rec = putBlob(t, s, bytes.Repeat([]byte{0xEE}, len(blobBytes)), s.creatorToken)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("upload after ready: status %d, want 204", rec.Code)
+	}
+	if rec = putBlob(t, s, blobBytes, bytes.Repeat([]byte{0xEE}, store.TokenSize)); rec.Code != http.StatusNotFound {
+		t.Fatalf("upload after ready with a wrong token: status %d, want 404", rec.Code)
 	}
 
-	// The rejection happened before the blob store: the committed blob is
-	// intact and the reader still gets its bytes.
+	// The answer came before the blob store: the committed blob is intact and
+	// the reader still gets its bytes.
 	grant := getGrant(t, s)
 	rec = do(s.r, http.MethodGet, s.uploadPath, nil, map[string]string{
 		"Authorization": "Sealbox " + encode(grant),
 	})
 	if rec.Code != http.StatusOK {
-		t.Fatalf("download after the rejected upload: status %d, want 200", rec.Code)
+		t.Fatalf("download after the repeated upload: status %d, want 200", rec.Code)
 	}
 	if !bytes.Equal(rec.Body.Bytes(), blobBytes) {
 		t.Fatalf("downloaded %d bytes, want %d", rec.Body.Len(), len(blobBytes))
 	}
 }
 
-// TestUploadSecondPUT: a second PUT of the same file while pending is
-// allowed (overwrite).
+// TestUploadSecondPUT: a second PUT of a committed file while pending answers
+// 204, so a retry whose first answer was lost succeeds.
 func TestUploadSecondPUT(t *testing.T) {
 	s := setupFileTest(t, &fakeClock{now: time.Now()})
 	blobBytes := generateBlob(t, s.secretID, s.fileID)
@@ -2060,7 +2083,7 @@ func TestUploadSecondPUT(t *testing.T) {
 		t.Fatalf("first upload: status %d, body %s", rec.Code, rec.Body.String())
 	}
 
-	// Second PUT while still pending: succeeds (overwrite allowed).
+	// Second PUT while still pending: nothing is left to send.
 	newBlob := generateBlob(t, s.secretID, s.fileID)
 	rec = putBlob(t, s, newBlob, s.creatorToken)
 	if rec.Code != http.StatusNoContent {
@@ -2284,7 +2307,7 @@ func TestSizeMismatch400(t *testing.T) {
 	}
 }
 
-// TestUploadOrderDeclaredBeforePut: DeclaredFilePaddedSize is called before
+// TestUploadOrderDeclaredBeforePut: PendingUpload is called before
 // blob.Put, so a wrong token never reaches the blob store.
 func TestUploadOrderDeclaredBeforePut(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -2338,53 +2361,6 @@ func TestTransferDeadlineHooks(t *testing.T) {
 	rec := putBlob(t, s, blobBytes, s.creatorToken)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("upload with default deadlines: status %d", rec.Code)
-	}
-}
-
-// TestUploadSlowBodyAfterFirstByte is the regression test for the first-byte
-// deadline: once the first byte arrives, the whole-transfer deadline applies,
-// so an upload that takes longer than the first-byte window still succeeds.
-// It needs a real connection, because deadlines act on the net.Conn.
-func TestUploadSlowBodyAfterFirstByte(t *testing.T) {
-	st := store.NewMemory(&fakeClock{now: time.Now()})
-	bs := fsblob.New(t.TempDir())
-	cfg := fileConfig()
-	cfg.FirstByteTimeout = 150 * time.Millisecond
-	cfg.TransferTimeout = 10 * time.Second
-	srv := httptest.NewServer(fileTestServer(t, st, bs, cfg))
-	defer srv.Close()
-	s := reserveFile(t, srv.Config.Handler)
-
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	pr, pw := io.Pipe()
-	go func() {
-		// First byte at once, then the rest slowly: three times the
-		// first-byte window in total.
-		_, _ = pw.Write(blobBytes[:1])
-		rest := blobBytes[1:]
-		step := len(rest)/3 + 1
-		for len(rest) > 0 {
-			time.Sleep(150 * time.Millisecond)
-			n := min(step, len(rest))
-			_, _ = pw.Write(rest[:n])
-			rest = rest[n:]
-		}
-		_ = pw.Close()
-	}()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, srv.URL+s.uploadPath, pr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.ContentLength = int64(len(blobBytes))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
-	resp, err := srv.Client().Do(req)
-	if err != nil {
-		t.Fatalf("upload: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("upload status %d, want 204", resp.StatusCode)
 	}
 }
 

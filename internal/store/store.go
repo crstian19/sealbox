@@ -32,8 +32,43 @@ const TokenSize = 32
 // GrantTTL is how long a read grant stays valid (§6.1): ten minutes.
 const GrantTTL = 10 * time.Minute
 
-// PendingTTL is how long a record may stay pending before it expires (§3.1).
+// PendingTTL is how long a record may stay pending at most (§3.1). One that
+// declares files expires sooner when no upload runs, see UploadIdleTTL.
 const PendingTTL = 15 * time.Minute
+
+// UploadIdleTTL is how long declared files may wait with no upload running
+// (§3.1, §9): for the first one, between two, and before the completion. An
+// upload in flight keeps moving the deadline, so a slow client keeps its
+// declaration and an abandoned one gives its bytes back after two minutes. A
+// browser needs seconds between those steps: it only encrypts the next file.
+const UploadIdleTTL = 2 * time.Minute
+
+// maxUploadExtension is how far uploads can move that deadline in total: a
+// record with files never waits longer than PendingTTL, however slowly its
+// uploads drip.
+const maxUploadExtension = PendingTTL - UploadIdleTTL
+
+// PendingWindow is how long a reservation may wait for its completion: the
+// idle window when it declares files, PendingTTL when it holds no bytes.
+func PendingWindow(files []DeclaredFile) time.Duration {
+	if len(files) > 0 {
+		return UploadIdleTTL
+	}
+	return PendingTTL
+}
+
+// ExtendedDeadline is the new deadline of a declaration that has an upload
+// running: one idle window from now, never past what first, the deadline it was
+// reserved with, allows, nor past the record's expiry.
+func ExtendedDeadline(now, first, expiresAt time.Time) time.Time {
+	end := now.Add(UploadIdleTTL)
+	for _, limit := range []time.Time{first.Add(maxUploadExtension), expiresAt} {
+		if limit.Before(end) {
+			end = limit
+		}
+	}
+	return end
+}
 
 // Hard limits (§9). Values outside these bounds are rejected at Reserve with
 // ErrInvalid, never ErrNotFound: bad input is a 400, not a 404.
@@ -104,6 +139,19 @@ type DeclaredFile struct {
 	FileID []byte
 	// PaddedSize is the declared padded blob size in bytes.
 	PaddedSize uint64
+}
+
+// PendingUpload is what an upload route needs to know about one declared file
+// before it reads the body.
+type PendingUpload struct {
+	// PaddedSize is the declared padded blob size of the file in bytes.
+	PaddedSize uint64
+	// Declared is what the record holds in the stored-bytes account: every
+	// declared file and the room for its envelope.
+	Declared uint64
+	// Committed reports that the blob is stored and marked: there is nothing
+	// left to upload.
+	Committed bool
 }
 
 // Reservation is the input of Reserve.
@@ -325,11 +373,18 @@ type Store interface {
 	// janitor uses it to decide whether a blob is still needed.
 	Exists(ctx context.Context, id ID) (bool, error)
 
-	// DeclaredFilePaddedSize returns the declared padded blob size for one
-	// file id of this secret, authorised by the creator token, while the
-	// record is pending (§3.1 step 4). Returns ErrNotFound for unknown id,
-	// wrong token, not pending or unknown file id.
-	DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error)
+	// PendingUpload returns what the creator declared for one file of this
+	// secret and whether its blob is already committed, authorised by the
+	// creator token (§3.1 step 4). A pending record answers for every declared
+	// file; a ready one only for a file it committed, so a retried upload
+	// learns that it has nothing left to send. Everything else (unknown id,
+	// wrong token, unknown file id) is ErrNotFound.
+	PendingUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error)
+
+	// ExtendUpload is PendingUpload for an upload that runs: it also moves the
+	// deadline of the pending record, and of its declared bytes, to
+	// ExtendedDeadline. A committed file moves nothing.
+	ExtendUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error)
 }
 
 // ValidateReservation is the shared input validation used by every Reserve

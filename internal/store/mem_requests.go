@@ -40,7 +40,10 @@ type memRequest struct {
 	pendingUntil  time.Time
 	expiresAt     time.Time
 	respondingEnd time.Time
-	files         []memFile
+	// respondingFirst is the respondingEnd of the reservation: what bounds how
+	// far uploads may move it.
+	respondingFirst time.Time
+	files           []memFile
 	// declared is what the response holds in the stored-bytes account (§9): its
 	// files and its envelope, 0 when there is no response.
 	declared uint64
@@ -257,6 +260,7 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 	rec.uploadHash = sha256.Sum256(upload)
 	rec.hasUpload = true
 	rec.respondingEnd = end
+	rec.respondingFirst = end
 	rec.files = declared
 	// A file this claim declares is live again: its blob must not be treated
 	// as the leftovers of an earlier lapsed reservation (§6.2).
@@ -296,31 +300,55 @@ func (s *reqMemStore) ResponseMeta(ctx context.Context, id ID, readToken []byte)
 	return meta, nil
 }
 
-// DeclaredResponseFilePaddedSize returns the declared size of one file of the
-// in-progress response (§4.3).
-func (s *reqMemStore) DeclaredResponseFilePaddedSize(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (uint64, error) {
+// PendingResponseUpload returns what the sender declared for one response file
+// and whether its blob is committed (§4.3).
+func (s *reqMemStore) PendingResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return PendingUpload{}, err
 	}
 	if !validID(id) {
-		return 0, ErrNotFound
+		return PendingUpload{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != RequestStateResponding || !rec.hasUpload {
-		return 0, ErrNotFound
+	if rec == nil || !hashEq(uploadToken, rec.uploadHash) {
+		return PendingUpload{}, ErrNotFound
 	}
-	if !hashEq(uploadToken, rec.uploadHash) {
-		return 0, ErrNotFound
+	return pendingUpload(rec.files, fileID, rec.declared, rec.state == RequestStateResponding)
+}
+
+// ExtendResponseUpload is PendingResponseUpload for an upload that runs: it
+// moves the end of the reservation and of its account entry (§9).
+func (s *reqMemStore) ExtendResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error) {
+	if err := ctx.Err(); err != nil {
+		return PendingUpload{}, err
 	}
-	for i := range rec.files {
-		if equalBytes(rec.files[i].fileID, fileID) {
-			return rec.files[i].paddedSize, nil
-		}
+	if !validID(id) {
+		return PendingUpload{}, ErrNotFound
 	}
-	return 0, ErrNotFound
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	s.expireDue(now)
+	rec := s.live(string(id), now)
+	if rec == nil || !hashEq(uploadToken, rec.uploadHash) {
+		return PendingUpload{}, ErrNotFound
+	}
+	up, err := pendingUpload(rec.files, fileID, rec.declared, rec.state == RequestStateResponding)
+	if err != nil || up.Committed {
+		return up, err
+	}
+	end := ExtendedDeadline(now, rec.respondingFirst, rec.expiresAt)
+	if !end.After(rec.respondingEnd) {
+		return up, nil
+	}
+	if !s.stored.rescore(requestStoredKey(rec.id), end, rec.declared) {
+		return PendingUpload{}, ErrNotFound
+	}
+	rec.respondingEnd = end
+	return up, nil
 }
 
 // MarkResponseFileUploaded marks one declared response file uploaded (§4.3).

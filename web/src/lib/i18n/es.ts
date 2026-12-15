@@ -247,7 +247,7 @@ export const es: Record<keyof typeof en, string> = {
 	respondMaybeSent:
 		'Puede que tu respuesta ya haya llegado. Pregunta a quien la pidió antes de enviarla otra vez.',
 	respondHeld:
-		'Un intento anterior aún retiene esta petición. Espera 15 minutos e inténtalo de nuevo.',
+		'Un intento anterior aún retiene esta petición. Espera 2 minutos e inténtalo de nuevo.',
 	keyMismatchTitle: 'Este enlace no coincide con la petición',
 	keyMismatchLead:
 		'Algo ha modificado el enlace al llegar aquí. No se ha enviado nada. No lo uses: pide uno nuevo.',

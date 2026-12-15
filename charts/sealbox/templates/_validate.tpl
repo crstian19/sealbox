@@ -67,6 +67,13 @@ combination fails the render instead of crash-looping the pod on startup.
 {{- if and (eq .Values.blob.backend "fs") (gt (int .Values.replicas) 1) (not .Values.blob.fs.existingClaim) }}
 {{- fail "blob.backend=fs with replicas > 1 needs a shared Claim: set blob.fs.existingClaim to a ReadWriteMany PersistentVolumeClaim, or use blob.backend=s3" }}
 {{- end }}
+{{- if and (eq .Values.blob.backend "fs") (not .Values.blob.fs.existingClaim) }}
+{{- $size := .Values.blob.fs.persistence.enabled | ternary .Values.blob.fs.persistence.size .Values.blob.fs.emptyDirSizeLimit }}
+{{- $bytes := include "sealbox.quantityBytes" $size }}
+{{- if and $bytes (gt (int64 .Values.config.maxStoredBytes) (int64 $bytes)) }}
+{{- fail (printf "config.maxStoredBytes (%d) is larger than the blob volume (%s): uploads would fill it before the cap refuses them" (int64 .Values.config.maxStoredBytes) $size) }}
+{{- end }}
+{{- end }}
 {{- if and .Values.audit.persistence.enabled .Values.audit.existingClaim }}
 {{- fail "audit.existingClaim and audit.persistence.enabled are mutually exclusive: pick the existing claim OR the chart-managed one" }}
 {{- end }}

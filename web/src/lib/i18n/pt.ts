@@ -248,7 +248,7 @@ export const pt: Record<keyof typeof en, string> = {
 	respondMaybeSent:
 		'A sua resposta pode já ter chegado. Pergunte a quem a pediu antes de a enviar outra vez.',
 	respondHeld:
-		'Uma tentativa anterior ainda retém este pedido. Espere 15 minutos e tente novamente.',
+		'Uma tentativa anterior ainda retém este pedido. Espere 2 minutos e tente novamente.',
 	keyMismatchTitle: 'Esta ligação não corresponde ao pedido',
 	keyMismatchLead:
 		'Algo alterou a ligação no caminho. Não foi enviado nada. Não a use: peça uma ligação nova.',

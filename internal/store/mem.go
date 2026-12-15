@@ -93,8 +93,11 @@ type memRecord struct {
 	expiresAt         time.Time
 	maxFailedAttempts int
 	pendingUntil      time.Time
-	firstReadAt       time.Time
-	burnedAt          time.Time
+	// pendingFirst is the pendingUntil of the reservation: what bounds how far
+	// uploads may move it.
+	pendingFirst time.Time
+	firstReadAt  time.Time
+	burnedAt     time.Time
 	// declared is the total declared padded size of the files (§9). It never
 	// changes while the record lives.
 	declared uint64
@@ -180,7 +183,8 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		createdAt:         now,
 		expiresAt:         now.Add(r.Expiry),
 		maxFailedAttempts: r.MaxFailedAttempts,
-		pendingUntil:      now.Add(PendingTTL),
+		pendingUntil:      now.Add(PendingWindow(r.Files)),
+		pendingFirst:      now.Add(PendingWindow(r.Files)),
 		declared:          declared,
 		stored:            declared + r.EnvelopeBytes,
 		bytes:             declared,
@@ -619,31 +623,67 @@ func (s *MemStore) Exists(ctx context.Context, id ID) (bool, error) {
 	return s.live(string(id), s.clock.Now()) != nil, nil
 }
 
-// DeclaredFilePaddedSize returns the declared padded blob size for one file id
-// of this secret, authorised by the creator token, while pending (§3.1 step 4).
-func (s *MemStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error) {
+// PendingUpload returns what the creator declared for one file and whether its
+// blob is committed (§3.1 step 4).
+func (s *MemStore) PendingUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return PendingUpload{}, err
 	}
 	if !validID(id) {
-		return 0, ErrNotFound
+		return PendingUpload{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != StatePending {
-		return 0, ErrNotFound
+	if rec == nil || !hashEq(creatorToken, rec.creatorHash) {
+		return PendingUpload{}, ErrNotFound
 	}
-	if !hashEq(creatorToken, rec.creatorHash) {
-		return 0, ErrNotFound
+	return pendingUpload(rec.files, fileID, rec.stored, rec.state == StatePending)
+}
+
+// ExtendUpload is PendingUpload for an upload that runs: it moves the pending
+// deadline of the record and of its account entry (§9).
+func (s *MemStore) ExtendUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error) {
+	if err := ctx.Err(); err != nil {
+		return PendingUpload{}, err
 	}
-	for i := range rec.files {
-		if equalBytes(rec.files[i].fileID, fileID) {
-			return rec.files[i].paddedSize, nil
+	if !validID(id) {
+		return PendingUpload{}, ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	s.expireDue(now)
+	rec := s.live(string(id), now)
+	if rec == nil || !hashEq(creatorToken, rec.creatorHash) {
+		return PendingUpload{}, ErrNotFound
+	}
+	up, err := pendingUpload(rec.files, fileID, rec.stored, rec.state == StatePending)
+	if err != nil || up.Committed {
+		return up, err
+	}
+	end := ExtendedDeadline(now, rec.pendingFirst, rec.expiresAt)
+	if !end.After(rec.pendingUntil) {
+		return up, nil
+	}
+	if !s.stored.rescore(secretStoredKey(rec.id), end, rec.stored) {
+		return PendingUpload{}, ErrNotFound
+	}
+	rec.pendingUntil = end
+	heap.Push(s.expHeap, expEntry{deadline: end, kind: expRecord, key: rec.id})
+	return up, nil
+}
+
+// pendingUpload looks fileID up among the declared files. A record that no
+// longer takes uploads (open false) only answers for a file it committed.
+func pendingUpload(files []memFile, fileID []byte, declared uint64, open bool) (PendingUpload, error) {
+	for i := range files {
+		if equalBytes(files[i].fileID, fileID) && (open || files[i].uploaded) {
+			return PendingUpload{PaddedSize: files[i].paddedSize, Declared: declared, Committed: files[i].uploaded}, nil
 		}
 	}
-	return 0, ErrNotFound
+	return PendingUpload{}, ErrNotFound
 }
 
 // ReclaimExpired frees the bytes of records whose deadline passed while no

@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
 )
 
 // syncBuffer lets the test read the logs while run is still writing them.
@@ -268,5 +271,28 @@ func TestRunClosedValkeyPortFails(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("run hung with Valkey unreachable")
+	}
+}
+
+// TestWarnSmallVolume: a stored-bytes cap that does not fit the disk is said at
+// start, because uploads would fill the disk before the cap refuses them.
+func TestWarnSmallVolume(t *testing.T) {
+	files := fsblob.New(t.TempDir())
+	size, err := files.Capacity()
+	if err != nil || size == 0 {
+		t.Fatalf("capacity = %d, %v", size, err)
+	}
+	for _, tt := range []struct {
+		name  string
+		limit uint64
+		warn  bool
+	}{{"fits", size, false}, {"larger", size + 1, true}, {"off", 0, true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			warnSmallVolume(slog.New(slog.NewJSONHandler(&logs, nil)), files, tt.limit)
+			if got := strings.Contains(logs.String(), "SEALBOX_MAX_STORED_BYTES"); got != tt.warn {
+				t.Fatalf("warned = %v, want %v: %s", got, tt.warn, logs.String())
+			}
+		})
 	}
 }

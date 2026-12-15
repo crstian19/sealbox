@@ -178,7 +178,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	case "":
 		logger.Info("blob store: disabled (SEALBOX_MAX_FILES=0)")
 	case "fs":
-		blobStore = fsblob.New(cfg.Blob.Dir)
+		files := fsblob.New(cfg.Blob.Dir)
+		warnSmallVolume(logger, files, maxStoredBytes)
+		blobStore = files
 	case "s3":
 		blobStore, err = s3blob.New(s3blob.Config{
 			Endpoint:  cfg.Blob.S3.Endpoint,
@@ -323,4 +325,19 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// warnSmallVolume says at start that uploads can fill the disk before the
+// stored-bytes cap refuses them. It only warns: the disk may be shared, grown
+// later or limited by something this process cannot see.
+func warnSmallVolume(logger *slog.Logger, files *fsblob.Store, maxStoredBytes uint64) {
+	size, err := files.Capacity()
+	if err != nil {
+		// The first upload reports a directory that does not work.
+		return
+	}
+	if maxStoredBytes == 0 || maxStoredBytes > size {
+		logger.Warn("blob: the disk is smaller than SEALBOX_MAX_STORED_BYTES, uploads can fill it",
+			"max_stored_bytes", maxStoredBytes, "disk_bytes", size)
+	}
 }
