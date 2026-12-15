@@ -34,6 +34,16 @@ import "github.com/valkey-io/valkey-go"
 // counts the bytes before the record exists, a record that dies reports the
 // account member it held, and the caller gives the bytes back.
 
+// allowOOMShebang lets a script run while Valkey is at maxmemory with
+// noeviction. Scripts without a flag shebang are stopped at the first write
+// that would allocate memory; the script would then fail midway, so only
+// scripts that read, spend or free an existing record carry this flag, and
+// every script that adds a record or bytes stays without it. Any shebang also
+// switches the script to Valkey's flagged-script defaults, which keep the
+// single-slot rule the store already follows (§6.1). Valkey and Redis OSS
+// have parsed script flags since 7.0.
+const allowOOMShebang = "#!lua flags=allow-oom\n"
+
 // storedHelpersSrc holds the account of declared padded bytes (§9
 // SEALBOX_MAX_STORED_BYTES): one string counter (KEYS[1]) and one sorted set
 // (KEYS[2]) of members `<record key>:<reservation token>:<declared bytes>`
@@ -108,7 +118,7 @@ return 1
 // was still there subtracts, so the paths that free the same reservation twice
 // (an expiry the reclaim already collected and a burn, a lapse and the
 // janitor) can never subtract twice.
-const releaseStoredSrc = storedHelpersSrc + `
+const releaseStoredSrc = allowOOMShebang + storedHelpersSrc + `
 -- KEYS[1]=stored counter KEYS[2]=stored expiry index
 -- ARGV: member
 -- Returns 1 when this call freed the entry, 0 when it was already gone.
@@ -141,7 +151,7 @@ return 1
 // deadline passed. It is the janitor's sweep: the reserve reclaims the same
 // entries before it checks the cap, so a quiet instance only needs the sweep
 // to make the count visible, never to make it correct.
-const reclaimStoredSrc = storedHelpersSrc + `
+const reclaimStoredSrc = allowOOMShebang + storedHelpersSrc + `
 -- KEYS[1]=stored counter KEYS[2]=stored expiry index
 -- ARGV: nowMs
 -- Returns the number of entries this batch reclaimed, so the caller repeats
@@ -336,7 +346,7 @@ return 1
 // readScriptSrc consumes one view. When it deletes the record it reports the
 // account member that gives the bytes back: the account lives in another slot,
 // so the caller moves it with releaseStoredSrc (§9).
-const readScriptSrc = `
+const readScriptSrc = allowOOMShebang + `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
 -- KEYS[5]=envelopeGrantKey (fresh) KEYS[6..5+fileCount]=fileGrantKeys (fresh)
 -- KEYS[6+fileCount..#KEYS]=existing grant keys read from the grant index
@@ -447,7 +457,7 @@ end
 return {recEnv, recSrv, tostring(views), tostring(grantExpiryMs), recFileOrder or '', freed}
 `
 
-const burnScriptSrc = `
+const burnScriptSrc = allowOOMShebang + `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
 -- KEYS[5..#KEYS]=every grant key the Go side read from the index, one per member
 -- ARGV: now tokenHash
@@ -532,7 +542,7 @@ end
 return {'1', freed}
 `
 
-const envelopeLookupSrc = `
+const envelopeLookupSrc = allowOOMShebang + `
 -- KEYS[1]=envelopeGrantKey
 -- ARGV: now
 -- Returns {} for ErrNotFound or {envB64, srvB64}
@@ -546,7 +556,7 @@ if now >= expiresAt then return {} end
 return {gmap.env, gmap.srv}
 `
 
-const fileGrantLookupSrc = `
+const fileGrantLookupSrc = allowOOMShebang + `
 -- KEYS[1]=fileGrantKey
 -- ARGV: now fileIdB64
 -- Returns {} for ErrNotFound or {fileIdB64}
@@ -561,7 +571,7 @@ if gmap.fileId ~= ARGV[2] then return {} end
 return {gmap.fileId}
 `
 
-const statusScriptSrc = `
+const statusScriptSrc = allowOOMShebang + `
 -- KEYS[1]=record KEYS[2]=receipt
 -- ARGV: now manageHash
 -- Returns {} for ErrNotFound or {state viewsLeft viewsTotal createdAt expiresAt firstReadAt burnedAt}

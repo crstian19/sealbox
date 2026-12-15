@@ -199,7 +199,7 @@ end
 return 1
 `
 
-const readResponseGrantsScriptSrc = `
+const readResponseGrantsScriptSrc = allowOOMShebang + `
 -- KEYS[1]=request record KEYS[2]=tombstone KEYS[3]=grant index KEYS[4..]=grant keys
 -- ARGV: nowMs readHashHex grantExpiryMs fileCount (grantHash fileIdB64)*
 -- Returns {} for ErrNotFound or {envelopeB64, freedMember}: the account entry
@@ -248,7 +248,7 @@ var (
 	completeResponseScript     = luaScript("completeResponse", completeResponseScriptSrc)
 	markResponseUploadedScript = luaScript("markResponseUploaded", markResponseUploadedScriptSrc)
 	readResponseGrantsScript   = luaScript("readResponseGrants", readResponseGrantsScriptSrc)
-	requestKeyScript           = luaScript("requestKey", lapseRespondingPrelude+requestKeyScriptSrc)
+	requestKeyScript           = luaScript("requestKey", allowOOMShebang+lapseRespondingPrelude+requestKeyScriptSrc)
 )
 
 // lapseRespondingPrelude runs at the top of every request script that may
@@ -275,8 +275,12 @@ if lapsedRec[1] == 'responding' and lapsedNow >= tonumber(lapsedRec[2] or '0') t
   local order = lapsedRec[3]
   if order and order ~= '' then
     for fid in string.gmatch(order, '[^,]+') do
-      redis.call('HDEL', KEYS[1], 'f:' .. fid)
+      -- Write the lapsed entry before deleting the declared field: HSET is
+      -- refused when the server is full, so an add-path script that lapses a
+      -- reservation at maxmemory stops before changing anything, and only
+      -- the allow-oom read script may carry the lapse through.
       redis.call('HSET', lapsed, fid, collectAt)
+      redis.call('HDEL', KEYS[1], 'f:' .. fid)
     end
   end
   -- The lapsed reservation gives its declared bytes back (§9); the blobs it

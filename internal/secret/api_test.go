@@ -1132,6 +1132,10 @@ func (f *faultLimiter) Allow(context.Context, string, int, time.Duration) (bool,
 	return false, 0, f.err
 }
 
+func (f *faultLimiter) AllowRead(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
 func (f *faultLimiter) Peek(context.Context, string, int, time.Duration) (bool, time.Duration, error) {
 	return false, 0, f.err
 }
@@ -1872,6 +1876,39 @@ func getGrant(t *testing.T, s fileTestSetup) []byte {
 // ----------------------------------------------------------------
 // Test file upload and download matrix (fix(api) items 2, 5, 12, 13).
 // ----------------------------------------------------------------
+
+// markFaultStore fails the upload mark like a full or broken backend while
+// the rest of the store works.
+type markFaultStore struct {
+	store.Store
+	err error
+}
+
+func (s *markFaultStore) MarkFileUploaded(context.Context, store.ID, []byte, []byte) error {
+	return s.err
+}
+
+// TestUploadMarkBackendFaultIs503 verifies that a backend fault on the upload
+// mark answers the uniform 503 and still deletes the blob, while a missing or
+// unauthorised record keeps its 404.
+func TestUploadMarkBackendFaultIs503(t *testing.T) {
+	clk := &fakeClock{now: time.Now()}
+	bs := fsblob.New(t.TempDir())
+	st := &markFaultStore{Store: store.NewMemory(clk), err: errors.New("backend down")}
+	s := reserveFile(t, fileTestServer(t, st, bs, fileConfig()))
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	rec := putBlob(t, s, blobBytes, s.creatorToken)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("mark fault: status %d, want 503; body %s", rec.Code, rec.Body.String())
+	}
+	key, err := blob.NewKey(s.secretID, s.fileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bs.Get(t.Context(), key.String(), 0); !errors.Is(err, blob.ErrNotFound) {
+		t.Fatalf("blob after a failed mark: %v, want ErrNotFound", err)
+	}
+}
 
 // TestUploadWrongToken: a PUT with a token that is not the creator token
 // must return 404 (uniform) and must not store anything.
