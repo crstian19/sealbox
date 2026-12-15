@@ -10,6 +10,10 @@ const WIDTHS = [320, 390, 768, 1175]
 // and waiting for some forty springs per test took minutes in CI.
 test.use({ contextOptions: { reducedMotion: 'reduce' } })
 
+/** FULL_INTRO_URL is the instance that serves SEALBOX_INTRO=full (the
+ * extra port block starts at SEALBOX_E2E_PORT, see playwright.config.ts). */
+const FULL_INTRO_URL = `http://127.0.0.1:${Number(process.env.SEALBOX_E2E_PORT ?? 18091) + 11}`
+
 test.beforeEach(() => {
 	test.skip(
 		test.info().project.name !== 'chromium',
@@ -301,5 +305,27 @@ for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
 		await expect(page.locator('header .brand')).toContainText('Example')
 		await expect(page.locator('header .email')).toHaveCount(1)
 		await eachWidth('signed in')
+	})
+}
+
+// The full explainer is the longest content the create page can carry: the
+// layout checks walk it in every language at every width, from the narrowest
+// phone to a wide desktop.
+for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+	test(`the full explainer stays inside the page in ${lang}`, async ({
+		page,
+	}) => {
+		test.setTimeout(90_000)
+		await page.addInitScript(
+			(code) => localStorage.setItem('sealbox.lang', code),
+			lang,
+		)
+		for (const width of [320, 414, 660, 768, 1175, 1440]) {
+			await page.setViewportSize({ width, height: 1800 })
+			await page.goto(`${FULL_INTRO_URL}/`)
+			await expect(page.locator('.intro details')).toHaveCount(4)
+			await expect(page.locator('.intro')).toBeVisible()
+			await checkLayout(page, `full intro ${lang} at ${width}px`)
+		}
 	})
 }

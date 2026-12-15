@@ -12,6 +12,7 @@ describe('branding', () => {
 		expect(brandingData.brandPreset).toBe('terminal')
 		expect(brandingData.hasBrandCSS).toBe(false)
 		expect(brandingData.themePicker).toBe(true)
+		expect(brandingData.intro).toBe('short')
 	})
 
 	it('name is always a non-empty string', () => {

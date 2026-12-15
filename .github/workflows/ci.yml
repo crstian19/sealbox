@@ -287,7 +287,9 @@ jobs:
 
   e2e:
     runs-on: self-hosted-sealbox
-    timeout-minutes: 15
+    # About ten minutes, and the system packages of the browser have taken five
+    # more on a slow mirror.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -296,5 +298,5 @@ jobs:
         with:
           version: 2026.12.6
       - run: just web-install build
-      - run: cd web && bunx playwright install --with-deps chromium
+      - run: cd web && bunx playwright install --with-deps --only-shell chromium
       - run: just web-e2e

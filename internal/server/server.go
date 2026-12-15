@@ -125,6 +125,9 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	if dep.Brand.ThemeStyle == "" {
 		dep.Brand.ThemeStyle = "neutral"
 	}
+	if dep.Brand.Intro == "" {
+		dep.Brand.Intro = "short"
+	}
 	logger, spa, st, secCfg, readyFn := dep.Logger, dep.SPA, dep.Store, dep.SecretConfig, dep.Ready
 	rl, rlCfg, bs, brand, authCfg := dep.RateLimiter, dep.RateLimitConfig, dep.BlobStore, dep.Brand, dep.Auth
 	reqStore, reqCfg := dep.RequestStore, dep.RequestConfig
@@ -413,7 +416,10 @@ type brandingJSON struct {
 	// seed: the UI then hides the header picker.
 	ThemePicker bool `json:"themePicker"`
 	// ThemeStyle is the instance default style: neutral or material.
-	ThemeStyle  string `json:"themeStyle"`
+	ThemeStyle string `json:"themeStyle"`
+	// Intro is how much the create page explains below the form: full,
+	// short or off.
+	Intro       string `json:"intro"`
 	FooterLinks []struct {
 		Label string `json:"label"`
 		URL   string `json:"url"`
@@ -433,6 +439,7 @@ func serveBrandingJSON(w http.ResponseWriter, _ *http.Request, brand config.Bran
 		HasBrandCSS: len(brand.CSS) > 0,
 		ThemePicker: brand.ThemePicker,
 		ThemeStyle:  brand.ThemeStyle,
+		Intro:       brand.Intro,
 	}
 	for _, fl := range brand.FooterLinks {
 		out.FooterLinks = append(out.FooterLinks, struct {

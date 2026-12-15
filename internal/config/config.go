@@ -214,6 +214,10 @@ var brandStyles = []string{"neutral", "material"}
 // accepts these names; terminal is the default.
 var brandPresets = []string{"terminal", "lacre", "ciruela"}
 
+// brandIntros lists the explainer modes. SEALBOX_INTRO picks how much the
+// create page explains below the form; short is the default.
+var brandIntros = []string{"full", "short", "off"}
+
 // BrandConfig holds the instance branding.
 // A company brands its sealbox by configuration only; the sealbox mark in the
 // footer stays visible always.
@@ -255,6 +259,10 @@ type BrandConfig struct {
 	// surfaces plain and uses the brand colour only as the accent; material
 	// tints the whole interface from the seed.
 	ThemeStyle string
+	// Intro is how much the create page explains below the form: full, short
+	// or off (default "short"), from SEALBOX_INTRO. Full adds what the
+	// server can see and the common questions.
+	Intro string
 	// FooterLinks are the instance footer links (at most 5, https only;
 	// http is allowed only with Dev), from SEALBOX_FOOTER_LINKS.
 	FooterLinks []FooterLink
@@ -363,7 +371,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 	// Brand defaults are always present; a set but invalid value fails the
 	// startup, like every other setting.
-	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", BrandPreset: "terminal", ThemePicker: true, ThemeStyle: "neutral"}
+	cfg.Brand = BrandConfig{Name: "sealbox", DefaultLang: "en", BrandPreset: "terminal", ThemePicker: true, ThemeStyle: "neutral", Intro: "short"}
 	if err := loadBrand(getenv, &cfg.Brand, cfg.Dev); err != nil {
 		return Config{}, err
 	}
@@ -1031,6 +1039,13 @@ func loadBrand(getenv func(string) string, b *BrandConfig, dev bool) error {
 			return fmt.Errorf("SEALBOX_THEME_STYLE %q: want one of %s", v, strings.Join(brandStyles, ", "))
 		}
 		b.ThemeStyle = v
+	}
+
+	if v := getenv("SEALBOX_INTRO"); v != "" {
+		if !slices.Contains(brandIntros, v) {
+			return fmt.Errorf("SEALBOX_INTRO %q: want one of %s", v, strings.Join(brandIntros, ", "))
+		}
+		b.Intro = v
 	}
 
 	if v := getenv("SEALBOX_BRAND_LOGO"); v != "" {

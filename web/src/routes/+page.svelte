@@ -10,12 +10,14 @@ import { MediaQuery } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
+import { brandingData } from '#lib/branding.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { deleteFailure, failure } from '#lib/errors.ts'
 import { checkLimits, type PickedFile } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
+import Intro from '#lib/Intro.svelte'
 import { duration, formatDateTime, t } from '#lib/i18n.svelte.ts'
 import { confirmLeave, guardLeaving } from '#lib/leave-guard.ts'
 import QrShare from '#lib/QrShare.svelte'
@@ -374,6 +376,7 @@ function reset() {
 {:else if authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} returnTo="/" />
 {:else}
+	<div class="page">
 	<form class="card flow appear" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
 		<div class="head">
 			<h1 id="create-title">{t('createTitle')}</h1>
@@ -517,12 +520,30 @@ function reset() {
 					{t('shortcut', { keys: SHORTCUT_KEYS })}
 				</p>
 			{/if}
-			<a class="instead" href="/request">{t('requestInstead')}</a>
+			<p class="instead">
+				<a href="/request">{t('requestInstead')}</a>
+				{#if brandingData.intro === 'full'}
+					<a href="#agents">{t('introAgentNav')}</a>
+				{/if}
+			</p>
 		</div>
 	</form>
+	{#if brandingData.intro !== 'off'}
+		<Intro mode={brandingData.intro} />
+	{/if}
+	</div>
 {/if}
 
 <style>
+	/* The form keeps its card; the explainer is a second one below it. */
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-5);
+		width: 100%;
+		max-width: 1080px;
+		min-width: 0;
+	}
 	/* The card's own rhythm: what the page says, then the form itself. */
 	.head {
 		display: grid;
@@ -731,15 +752,19 @@ function reset() {
 		color: var(--text-muted);
 	}
 	.instead {
-		display: block;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0 var(--space-5);
 		margin-top: calc(-1 * var(--space-2));
-		text-align: center;
+	}
+	.instead a {
 		font-size: var(--text-body);
 		color: var(--text-faint);
 		text-decoration: none;
 	}
 	@media (pointer: coarse), (max-width: 639px) {
-		.instead {
+		.instead a {
 			display: inline-flex;
 			align-items: center;
 			min-height: 2.75rem;
@@ -747,11 +772,11 @@ function reset() {
 	}
 	@media (min-width: 640px) {
 		.instead {
-			text-align: left;
+			justify-content: flex-start;
 		}
 	}
 	@media (hover: hover) {
-		.instead:hover {
+		.instead a:hover {
 			color: var(--text-muted);
 		}
 	}

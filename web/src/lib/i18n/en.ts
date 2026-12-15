@@ -132,8 +132,8 @@ export const en = {
 
 	revealTitle: 'Someone shared a secret with you',
 	revealLead:
-		'It can be opened {views}. Once revealed, it may be gone for good, so copy it somewhere safe.',
-	revealOnceLeft: 'one more time',
+		'Someone sent you a secret through {name}. It can be opened {views}; opening it uses one view, so do it when you are ready to save it.',
+	revealOnceLeft: 'once',
 	revealTimesLeft: '{n} more times',
 	revealButton: 'Reveal secret',
 	tooLargeNoFSA:
@@ -228,7 +228,7 @@ export const en = {
 		'This link is the only way to open the answer later, and it is not stored anywhere. Keep it somewhere safe.',
 	respondTitle: 'Someone asked you for a secret',
 	respondLead:
-		'Write what they need below, with files if they asked for them. Only the person who asked can open it.',
+		'Someone asked you for a secret through {name}. What you send is encrypted in this browser, and only they can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
 	respondGoneTitle: 'This request is not available',
@@ -259,6 +259,41 @@ export const en = {
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
 	copyAnswer: 'Copy answer',
+	introWhoTitle: 'Who sees what',
+	introSample: 'Hello, world',
+	introYou: 'You',
+	introYouText:
+		'You paste the secret. It is encrypted in this browser before it leaves.',
+	introServer: 'The server',
+	introServerText:
+		'It stores the encrypted text, its approximate size, the dates and your IP address to limit abuse. Never the key, the password or the file names.',
+	introReader: 'The person you send it to',
+	introReaderText:
+		'They open the link, which carries the key. Then it is deleted, or earlier if it expires.',
+	introAgentTitle: 'Or let your agent do it',
+	introAgentText:
+		'Connect sealbox over MCP and your agent can send a secret, ask someone for one, and use the answer without reading it.',
+	introAgentCopy: 'Copy the configuration',
+	introAgentLink: 'How to connect it',
+	introAgentExample: 'Example of an agent asking for a password',
+	introAgentAsk: '“Ask Ana for the database password and save it.”',
+	introAgentStep1: 'Creates a link for Ana',
+	introAgentStep2: 'Saves her answer to a file',
+	introAgentSees: 'What your agent sees',
+	introAgentNav: 'Use it from your agent',
+	introQ1: 'What if someone opens the link before the right person?',
+	introA1:
+		'Whoever opens it first uses a view, and on a one-time link the secret is deleted as soon as it is revealed. Send the link and the key through different channels so only the recipient can open it.',
+	introQ2: 'Can I get it back?',
+	introA2:
+		'No: the server only holds encrypted content and never has the key, so a secret that was opened, expired or deleted cannot be recovered. Create a new link and send it again.',
+	introQ3: 'What does the password add?',
+	introA3:
+		'It is mixed with the key in your browser, so the link alone does not open the secret. Send it another way; a wrong guess only counts as a failed attempt and does not delete the secret.',
+	introQ4: 'Can I run it myself?',
+	introA4Lead: 'Yes, it is open source and runs from a container.',
+	introA4Link: 'Setup and configuration are in the README.',
+
 	// Theme picker (Material You dynamic colour).
 	theme: 'Theme',
 	themePresets: 'Colour',

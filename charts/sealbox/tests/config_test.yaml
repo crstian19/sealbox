@@ -173,3 +173,20 @@ tests:
       - equal:
           path: data.SEALBOX_VALKEY_ALLOW_EVICTION
           value: "true"
+  - it: renders the intro mode
+    asserts:
+      - equal:
+          path: data.SEALBOX_INTRO
+          value: short
+  - it: renders the intro mode when it is set
+    set:
+      brand.intro: full
+    asserts:
+      - equal:
+          path: data.SEALBOX_INTRO
+          value: full
+  - it: rejects an unknown intro mode
+    set:
+      brand.intro: verbose
+    asserts:
+      - failedTemplate: {}

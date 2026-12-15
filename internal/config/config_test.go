@@ -84,6 +84,7 @@ var brandDefaults = BrandConfig{
 	BrandPreset: "terminal",
 	ThemePicker: true,
 	ThemeStyle:  "neutral",
+	Intro:       "short",
 }
 
 func TestLoadRateLimits(t *testing.T) {
@@ -546,6 +547,45 @@ func TestLoadBrand(t *testing.T) {
 			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_THEME_STYLE": "Neutral"},
 			wantErr: true,
 			errText: "SEALBOX_THEME_STYLE",
+		},
+		{
+			name: "intro full",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_INTRO": "full"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.Intro != "full" {
+					t.Errorf("Intro = %q, want full", b.Intro)
+				}
+			},
+		},
+		{
+			name: "intro off",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_INTRO": "off"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.Intro != "off" {
+					t.Errorf("Intro = %q, want off", b.Intro)
+				}
+			},
+		},
+		{
+			name: "intro short",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_INTRO": "short"},
+			check: func(t *testing.T, b BrandConfig) {
+				if b.Intro != "short" {
+					t.Errorf("Intro = %q, want short", b.Intro)
+				}
+			},
+		},
+		{
+			name:    "intro unknown is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_INTRO": "verbose"},
+			wantErr: true,
+			errText: "SEALBOX_INTRO",
+		},
+		{
+			name:    "intro wrong case is an error",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_INTRO": "Full"},
+			wantErr: true,
+			errText: "SEALBOX_INTRO",
 		},
 		{
 			name: "default lang pt",

@@ -212,6 +212,9 @@ brand:
   # only as the accent) or material (the whole interface tinted from the
   # seed). A person can switch styles in the picker unless it is locked.
   themeStyle: neutral
+  # -- Explainer below the create form: full (steps, what the server can see
+  # and common questions), short (the three steps) or off.
+  intro: short
   # -- Footer links as "Label|https://url" (at most 5, https only).
   footerLinks: []
   # -- Existing ConfigMap holding the brand files. It is mounted read-only

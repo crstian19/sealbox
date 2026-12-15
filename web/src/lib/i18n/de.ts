@@ -139,8 +139,8 @@ export const de: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Jemand hat ein Geheimnis mit Ihnen geteilt',
 	revealLead:
-		'Es kann {views} geöffnet werden. Nach dem Aufdecken ist es womöglich endgültig weg, also kopieren Sie es an einen sicheren Ort.',
-	revealOnceLeft: 'noch einmal',
+		'Jemand hat Ihnen über {name} ein Geheimnis geschickt. Es kann {views} geöffnet werden; jede Öffnung verbraucht einen Aufruf, also öffnen Sie es, wenn Sie bereit sind, es zu speichern.',
+	revealOnceLeft: 'nur einmal',
 	revealTimesLeft: 'noch {n} Mal',
 	revealButton: 'Geheimnis aufdecken',
 	tooLargeNoFSA:
@@ -238,7 +238,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Nur mit diesem Link lässt sich die Antwort später öffnen, und er wird nirgends gespeichert. Bewahren Sie ihn sicher auf.',
 	respondTitle: 'Jemand hat Sie um ein Geheimnis gebeten',
 	respondLead:
-		'Schreiben Sie unten, was gebraucht wird, mit Dateien, wenn danach gefragt wurde. Nur die anfragende Person kann es öffnen.',
+		'Jemand hat Sie über {name} um ein Geheimnis gebeten. Was Sie senden, wird in diesem Browser verschlüsselt, und nur diese Person kann es öffnen.',
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
@@ -271,6 +271,41 @@ export const de: Record<keyof typeof en, string> = {
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
 	copyAnswer: 'Antwort kopieren',
+	introWhoTitle: 'Wer sieht was',
+	introSample: 'Hallo, Welt',
+	introYou: 'Sie',
+	introYouText:
+		'Sie fügen das Geheimnis ein. Es wird in diesem Browser verschlüsselt, bevor es ihn verlässt.',
+	introServer: 'Der Server',
+	introServerText:
+		'Er speichert den verschlüsselten Text, seine ungefähre Größe, die Zeitpunkte und Ihre IP-Adresse, um Missbrauch zu begrenzen. Nie den Schlüssel, das Passwort oder die Dateinamen.',
+	introReader: 'Wer es empfängt',
+	introReaderText:
+		'Öffnet den Link, der den Schlüssel enthält. Danach wird es gelöscht, oder früher, wenn es abläuft.',
+	introAgentTitle: 'Oder Ihr Agent übernimmt es',
+	introAgentText:
+		'Verbinden Sie sealbox über MCP: Ihr Agent kann ein Geheimnis senden, jemanden um eines bitten und die Antwort verwenden, ohne sie zu lesen.',
+	introAgentCopy: 'Konfiguration kopieren',
+	introAgentLink: 'So verbinden Sie ihn',
+	introAgentExample: 'Beispiel: Ein Agent bittet um ein Passwort',
+	introAgentAsk: '„Bitte Ana um das Datenbankpasswort und speichere es.“',
+	introAgentStep1: 'Erstellt einen Link für Ana',
+	introAgentStep2: 'Speichert ihre Antwort in einer Datei',
+	introAgentSees: 'Das sieht Ihr Agent',
+	introAgentNav: 'Mit Ihrem Agenten verwenden',
+	introQ1: 'Was, wenn jemand den Link vor der richtigen Person öffnet?',
+	introA1:
+		'Wer ihn zuerst öffnet, verbraucht einen Aufruf, und bei einem Einmal-Link wird das Geheimnis gelöscht, sobald es aufgedeckt ist. Senden Sie Link und Schlüssel über verschiedene Wege, damit nur die Empfängerin ihn öffnen kann.',
+	introQ2: 'Kann ich es zurückholen?',
+	introA2:
+		'Nein: Der Server speichert nur verschlüsselten Inhalt und hat den Schlüssel nie, ein geöffnetes, abgelaufenes oder gelöschtes Geheimnis lässt sich also nicht wiederherstellen. Erstellen Sie einen neuen Link und senden Sie ihn erneut.',
+	introQ3: 'Wozu dient das Passwort?',
+	introA3:
+		'Es wird in Ihrem Browser mit dem Schlüssel verbunden, der Link allein öffnet das Geheimnis also nicht. Senden Sie es über einen anderen Weg; ein falscher Versuch zählt nur als Fehlversuch und löscht das Geheimnis nicht.',
+	introQ4: 'Kann ich es selbst installieren?',
+	introA4Lead: 'Ja, es ist quelloffen und läuft in einem Container.',
+	introA4Link: 'Einrichtung und Konfiguration stehen im README.',
+
 	theme: 'Design',
 	themePresets: 'Farbe',
 	themeTerminal: 'Terminal',

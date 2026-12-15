@@ -110,6 +110,11 @@ type Colors = {
 async function sampleControl(control: Locator): Promise<Colors> {
 	await expect(control).toBeVisible()
 	return control.evaluate((tray) => {
+		// The labels and the pill fade to a new theme: end the fade, so the
+		// colours read are the ones that stay.
+		for (const animation of tray.getAnimations({ subtree: true })) {
+			if (animation instanceof CSSTransition) animation.finish()
+		}
 		const canvas = document.createElement('canvas')
 		canvas.width = 1
 		canvas.height = 1

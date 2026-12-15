@@ -140,8 +140,8 @@ export const pt: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Alguém partilhou um segredo consigo',
 	revealLead:
-		'Pode ser aberto {views}. Depois de revelado, pode desaparecer para sempre, por isso copie-o para um local seguro.',
-	revealOnceLeft: 'mais uma vez',
+		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso abra-o quando estiver pronto para o guardar.',
+	revealOnceLeft: 'uma única vez',
 	revealTimesLeft: 'mais {n} vezes',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
@@ -236,7 +236,7 @@ export const pt: Record<keyof typeof en, string> = {
 		'Esta ligação é a única forma de abrir a resposta mais tarde e não é guardada em lado nenhum. Guarde-a em local seguro.',
 	respondTitle: 'Alguém lhe pediu um segredo',
 	respondLead:
-		'Escreva abaixo o que é preciso, com ficheiros se os tiverem pedido. Só quem pediu o pode abrir.',
+		'Alguém lhe pediu um segredo através de {name}. O que enviar é cifrado neste navegador, e só essa pessoa o pode abrir.',
 	respondButton: 'Enviar resposta',
 	respondFailed:
 		'Não foi possível enviar a resposta. Tente novamente daqui a pouco.',
@@ -268,6 +268,40 @@ export const pt: Record<keyof typeof en, string> = {
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',
 	answerTitle: 'Aqui está a sua resposta',
 	copyAnswer: 'Copiar resposta',
+	introWhoTitle: 'Quem vê o quê',
+	introSample: 'Olá, mundo',
+	introYou: 'Quem envia',
+	introYouText: 'Cola o segredo. É cifrado neste navegador antes de sair.',
+	introServer: 'O servidor',
+	introServerText:
+		'Guarda o texto cifrado, o tamanho aproximado, as datas e o seu endereço IP para limitar abusos. Nunca a chave, a palavra-passe nem os nomes dos ficheiros.',
+	introReader: 'Quem recebe',
+	introReaderText:
+		'Abre a ligação, que leva a chave. Depois é eliminado, ou antes se expirar.',
+	introAgentTitle: 'Ou deixe que o seu agente o faça',
+	introAgentText:
+		'Ligue o sealbox por MCP e o seu agente pode enviar um segredo, pedir um a alguém e usar a resposta sem a ler.',
+	introAgentCopy: 'Copiar a configuração',
+	introAgentLink: 'Como ligá-lo',
+	introAgentExample: 'Exemplo de um agente que pede uma palavra-passe',
+	introAgentAsk: '«Pede à Ana a palavra-passe da base de dados e guarda-a.»',
+	introAgentStep1: 'Cria uma ligação para a Ana',
+	introAgentStep2: 'Guarda a resposta num ficheiro',
+	introAgentSees: 'O que o seu agente vê',
+	introAgentNav: 'Usar a partir do seu agente',
+	introQ1: 'E se alguém abrir a ligação antes da pessoa certa?',
+	introA1:
+		'Quem abre primeiro gasta uma visualização e, numa ligação de uso único, o segredo é eliminado logo que é revelado. Envie a ligação e a chave por canais diferentes para que só o destinatário a possa abrir.',
+	introQ2: 'Posso recuperá-lo?',
+	introA2:
+		'Não: o servidor só guarda conteúdo cifrado e nunca tem a chave, por isso um segredo aberto, expirado ou eliminado não pode ser recuperado. Crie uma ligação nova e envie-a outra vez.',
+	introQ3: 'Para que serve a palavra-passe?',
+	introA3:
+		'É combinada com a chave no seu navegador, por isso a ligação sozinha não abre o segredo. Envie-a por outro meio; uma tentativa falhada conta apenas como tentativa falhada e não elimina o segredo.',
+	introQ4: 'Posso instalá-lo no meu servidor?',
+	introA4Lead: 'Sim, é código aberto e é executado num contentor.',
+	introA4Link: 'A instalação e a configuração estão no README.',
+
 	theme: 'Tema',
 	themePresets: 'Cor',
 	themeTerminal: 'Terminal',

@@ -405,7 +405,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &bmap); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["brandPreset"] != "terminal" || bmap["hasBrandCSS"] != false || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true || bmap["themeStyle"] != "neutral" {
+	if bmap["name"] != "sealbox" || bmap["defaultLang"] != "en" || bmap["brandPreset"] != "terminal" || bmap["hasBrandCSS"] != false || bmap["hasLogo"] != false || bmap["hasFavicon"] != false || bmap["footerLinks"] != nil || bmap["themePicker"] != true || bmap["themeStyle"] != "neutral" || bmap["intro"] != "short" {
 		t.Errorf("branding.json body = %v", bmap)
 	}
 
@@ -443,6 +443,7 @@ func TestBrandRoutes(t *testing.T) {
 			CSS:         cssData,
 			ThemePicker: true,
 			ThemeStyle:  "material",
+			Intro:       "full",
 			FooterLinks: []config.FooterLink{
 				{Label: "Acme", URL: "https://acme.example"},
 			},
@@ -458,7 +459,7 @@ func TestBrandRoutes(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &brandOut); err != nil {
 		t.Fatalf("branding.json unmarshal: %v", err)
 	}
-	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || brandOut.BrandPreset != "terminal" || brandOut.ThemeStyle != "material" || !brandOut.HasBrandCSS || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
+	if brandOut.Name != "Acme" || brandOut.DefaultLang != "en" || brandOut.BrandPreset != "terminal" || brandOut.ThemeStyle != "material" || brandOut.Intro != "full" || !brandOut.HasBrandCSS || !brandOut.HasLogo || !brandOut.HasFavicon || !brandOut.ThemePicker || len(brandOut.FooterLinks) != 1 {
 		t.Errorf("branding.json = %+v", brandOut)
 	}
 
@@ -483,6 +484,9 @@ func TestBrandRoutes(t *testing.T) {
 	}
 	if fixedOut.ThemeStyle != "neutral" {
 		t.Errorf("branding.json themeStyle = %q, want neutral by default", fixedOut.ThemeStyle)
+	}
+	if fixedOut.Intro != "short" {
+		t.Errorf("branding.json intro = %q, want short by default", fixedOut.Intro)
 	}
 
 	// The instance preset travels in branding.json, and the static favicon

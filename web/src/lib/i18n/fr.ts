@@ -135,8 +135,8 @@ export const fr: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Quelqu’un vous a partagé un secret',
 	revealLead:
-		'Il peut être ouvert {views}. Une fois révélé, il peut disparaître pour de bon : copiez-le dans un endroit sûr.',
-	revealOnceLeft: 'une fois de plus',
+		'Quelqu’un vous a envoyé un secret via {name}. Il peut être ouvert {views} ; chaque ouverture consomme une vue, alors ouvrez-le quand vous êtes prêt à l’enregistrer.',
+	revealOnceLeft: 'une seule fois',
 	revealTimesLeft: '{n} fois de plus',
 	revealButton: 'Révéler le secret',
 	tooLargeNoFSA:
@@ -231,7 +231,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Ce lien est le seul moyen d’ouvrir la réponse plus tard, et il n’est stocké nulle part. Conservez-le en lieu sûr.',
 	respondTitle: 'Quelqu’un vous a demandé un secret',
 	respondLead:
-		'Écrivez ci-dessous ce dont cette personne a besoin, avec des fichiers si elle en a demandé. Seule la personne qui a fait la demande peut l’ouvrir.',
+		'Quelqu’un vous a demandé un secret via {name}. Ce que vous envoyez est chiffré dans ce navigateur, et seule cette personne peut l’ouvrir.',
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',
@@ -264,6 +264,42 @@ export const fr: Record<keyof typeof en, string> = {
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',
 	answerTitle: 'Voici votre réponse',
 	copyAnswer: 'Copier la réponse',
+	introWhoTitle: 'Qui voit quoi',
+	introSample: 'Bonjour le monde',
+	introYou: 'Vous',
+	introYouText:
+		'Vous collez le secret. Il est chiffré dans ce navigateur avant de partir.',
+	introServer: 'Le serveur',
+	introServerText:
+		'Il garde le texte chiffré, sa taille approximative, les dates et votre adresse IP pour limiter les abus. Jamais la clé, le mot de passe ni les noms des fichiers.',
+	introReader: 'La personne qui le reçoit',
+	introReaderText:
+		'Elle ouvre le lien, qui contient la clé. Il est ensuite supprimé, ou plus tôt s’il expire.',
+	introAgentTitle: 'Ou confiez-le à votre agent',
+	introAgentText:
+		'Connectez sealbox via MCP : votre agent peut envoyer un secret, en demander un à quelqu’un et utiliser la réponse sans la lire.',
+	introAgentCopy: 'Copier la configuration',
+	introAgentLink: 'Comment le connecter',
+	introAgentExample: 'Exemple d’un agent qui demande un mot de passe',
+	introAgentAsk:
+		'« Demande à Ana le mot de passe de la base de données et enregistre-le. »',
+	introAgentStep1: 'Crée un lien pour Ana',
+	introAgentStep2: 'Enregistre sa réponse dans un fichier',
+	introAgentSees: 'Ce que voit votre agent',
+	introAgentNav: 'L’utiliser depuis votre agent',
+	introQ1: 'Et si quelqu’un ouvre le lien avant la bonne personne ?',
+	introA1:
+		'La première personne qui l’ouvre consomme une vue et, sur un lien à usage unique, le secret est supprimé dès qu’il est révélé. Envoyez le lien et la clé par des canaux différents pour que seul le destinataire puisse l’ouvrir.',
+	introQ2: 'Puis-je le récupérer ?',
+	introA2:
+		'Non : le serveur ne garde que du contenu chiffré et n’a jamais la clé, donc un secret ouvert, expiré ou supprimé ne peut pas être récupéré. Créez un nouveau lien et envoyez-le à nouveau.',
+	introQ3: 'À quoi sert le mot de passe ?',
+	introA3:
+		'Il est combiné à la clé dans votre navigateur, le lien seul n’ouvre donc pas le secret. Envoyez-le par un autre canal ; une mauvaise tentative compte seulement comme un échec et ne supprime pas le secret.',
+	introQ4: 'Puis-je l’installer sur mon serveur ?',
+	introA4Lead: 'Oui, c’est un logiciel libre qui s’exécute dans un conteneur.',
+	introA4Link: 'L’installation et la configuration sont dans le README.',
+
 	theme: 'Thème',
 	themePresets: 'Couleur',
 	themeTerminal: 'Terminal',

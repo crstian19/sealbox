@@ -92,6 +92,9 @@
 	--brand-hover: oklch(0.47 0.2 275);
 	--brand-contrast: oklch(0.99 0 0);
 	--brand-soft: color-mix(in oklch, var(--brand) 10%, transparent);
+	/* The brand as text: --brand clears 3:1, enough for fills and rings, and
+	 * words need 4.5:1 on every surface in every preset. */
+	--brand-text: color-mix(in oklch, var(--brand) 70%, var(--text));
 
 	--bg: #f7f7f7;
 	--surface: #ffffff;
@@ -212,9 +215,14 @@ body {
 	outline-offset: 2px;
 	border-radius: 4px;
 }
+/* Headings take focus from script so a screen reader announces the new state.
+ * They are not controls: a ring around them would look like one. */
+:is(h1, h2)[tabindex="-1"]:focus-visible {
+	outline: none;
+}
 
 a {
-	color: var(--brand);
+	color: var(--brand-text);
 	text-underline-offset: 3px;
 }
 /* An aurora key the form gates: `inert` keeps it out of the tab order and out
@@ -247,7 +255,7 @@ a {
 	gap: var(--space-2);
 	min-height: 2.75rem;
 	font-size: var(--text-body);
-	color: var(--brand);
+	color: var(--brand-text);
 	font-weight: 600;
 	text-decoration: none;
 }
