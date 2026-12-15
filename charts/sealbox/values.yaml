@@ -243,6 +243,16 @@ valkey:
     # stable across upgrades via the lookup strategy. Only used when bundled
     # is enabled.
     password: ""
+    # -- Maximum memory the bundled Valkey may use before it refuses writes
+    # (a Valkey size: bytes, kb, mb or gb, case-insensitive). Keep it below
+    # resources.limits.memory: 192mb is about 75% of the 256Mi limit, leaving
+    # the rest for Valkey overhead and the fork of a background save. Under
+    # --maxmemory-policy noeviction a full server refuses writes (sealbox
+    # answers the uniform 503) instead of being OOM-killed and losing every
+    # secret, because there is no persistence by default. One live text secret
+    # takes about 3 KiB of Valkey memory, so 192mb holds roughly 65k secrets
+    # and the old 256Mi limit filled at about 85k. "0" keeps it unlimited.
+    maxmemory: 192mb
     # -- Persist Valkey data on a PVC. When false Valkey runs with
     # --save "" --appendonly no (cache mode, data lost on restart).
     persistence:

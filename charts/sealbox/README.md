@@ -97,6 +97,7 @@ The following table lists the configurable parameters.
 | valkey.bundled.image.digest | string | `sha256:1789cb...` | Valkey image digest. |
 | valkey.bundled.replicas | int | `1` | Valkey replicas (single expected). |
 | valkey.bundled.password | string | `""` | Valkey password (generated on first install if empty). |
+| valkey.bundled.maxmemory | string | `192mb` | Maximum memory before the bundled Valkey refuses writes (bytes, kb, mb or gb; `0` keeps it unlimited). Keep it below the memory limit: 192mb is about 75% of the 256Mi limit. One live text secret takes about 3 KiB, so 192mb holds roughly 65k secrets. |
 | valkey.bundled.persistence.enabled | bool | `false` | Persist Valkey data on a PVC. |
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
@@ -160,7 +161,9 @@ By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled
 
 Set `valkey.bundled.password` to choose the bundled Valkey password; when empty, it is generated on first install and kept stable across upgrades using the `lookup` Helm function. The server requires that password and its probes authenticate with it. Changing the password on an existing release updates the Secret; restart the Valkey pod so it reloads the new value.
 
-The bundled Valkey runs with `--maxmemory-policy noeviction` and no `maxmemory`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
+The bundled Valkey runs with `--maxmemory-policy noeviction`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
+
+The bundled Valkey also runs with `--maxmemory` set from `valkey.bundled.maxmemory`, 192mb by default, about 75% of the 256Mi memory limit. The headroom covers Valkey overhead and the fork of a background save, and a full server refuses writes instead of being OOM-killed: with persistence off by default, an OOM kill loses every secret, while a refused write answers the uniform 503. One live text secret takes about 3 KiB of Valkey memory, so 192mb holds roughly 65k secrets (the old 256Mi limit filled at about 85k). Raise it only together with `valkey.bundled.resources.limits.memory`, keeping the same ratio; `0` keeps it unlimited, as before.
 
 The rate-limit and quota counters live in this Valkey too, so they are shared by every replica and each counter key carries a TTL: the limits do not grow with `replicas`. A limit check that cannot reach Valkey answers `503`, the same as a store failure, instead of letting the request through.
 

@@ -25,6 +25,8 @@ tests:
             - "$(VALKEY_PASSWORD)"
             - "--maxmemory-policy"
             - noeviction
+            - "--maxmemory"
+            - 192mb
             - "--save"
             - ""
             - "--appendonly"
@@ -68,6 +70,20 @@ tests:
           value:
             - valkey-cli
             - ping
+        documentIndex: 0
+
+  - it: should set maxmemory from valkey.bundled.maxmemory
+    set:
+      valkey.bundled.enabled: true
+      valkey.bundled.maxmemory: 512MB
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--maxmemory"
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: 512MB
         documentIndex: 0
 
   - it: should pin the Valkey image tag and digest to the compose build
