@@ -117,6 +117,10 @@ type Reservation struct {
 	MaxFailedAttempts int
 	// Files declares the files and their padded sizes (§3.1 step 4).
 	Files []DeclaredFile
+	// EnvelopeBytes is the largest envelope the record may receive. The
+	// stored-bytes account holds it with the files from the reservation on, so
+	// completing a record never needs more room (§9).
+	EnvelopeBytes uint64
 }
 
 // Reserved is the output of Reserve. The tokens are returned exactly once;
@@ -298,6 +302,13 @@ type Store interface {
 	// (§5 DELETE). Authorised by the read token or the manage token. The
 	// receipt lives until the original expiry.
 	Burn(ctx context.Context, id ID, token []byte) error
+
+	// AdminBurn deletes a secret by id without a token, for the operator
+	// command (§5, §11). It removes a live record, every outstanding grant and
+	// the tombstone, frees the record's stored bytes and marks a live receipt
+	// burned; a receipt in the read state with a live grant or tombstone is
+	// cleaned up too. Any other absent id returns ErrNotFound.
+	AdminBurn(ctx context.Context, id ID) error
 
 	// FileGrant reports whether the grant is a live file grant for exactly
 	// this secret id and file id. The janitor uses it to decide whether a

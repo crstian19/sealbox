@@ -71,6 +71,7 @@ config:
   rateLimitExemptCIDRs: []
   # -- Per-IP rate limits. Unset keys keep the server defaults.
   rateLimit: {}
+    # callsPerMinute: 300
     # createPerIP: 30
     # pendingPerIP: 20
     # readPerMinute: 60
@@ -254,8 +255,9 @@ valkey:
     # --maxmemory-policy noeviction a full server refuses writes (sealbox
     # answers the uniform 503) instead of being OOM-killed and losing every
     # secret, because there is no persistence by default. One live text secret
-    # takes about 3 KiB of Valkey memory, so 192mb holds roughly 65k secrets
-    # and the old 256Mi limit filled at about 85k. "0" keeps it unlimited.
+    # takes from about 3 KiB of Valkey memory (a short text) to about 200 KB
+    # (64 KiB of text), so 192mb holds from about 1,000 of the largest to
+    # roughly 65,000 short ones. "0" keeps it unlimited.
     maxmemory: 192mb
     # -- Persist Valkey data on a PVC. When false Valkey runs with
     # --save "" --appendonly no (cache mode, data lost on restart).

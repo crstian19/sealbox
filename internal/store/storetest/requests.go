@@ -16,6 +16,8 @@ import (
 func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore) {
 	t.Helper()
 
+	runRequestAdminBurn(t, newStore)
+
 	t.Run("reserve returns a fresh id and creator token", func(t *testing.T) {
 		s, _ := setupRequests(t, newStore)
 		ctx := t.Context()
@@ -418,7 +420,7 @@ func requestFiles(n int) []store.DeclaredFile {
 // upload token.
 func reserveResponse(t *testing.T, s store.RequestStore, rec requestRec, files []store.DeclaredFile) []byte {
 	t.Helper()
-	res, err := s.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, store.PendingTTL)
+	res, err := s.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, 0, store.PendingTTL)
 	if err != nil {
 		t.Fatalf("reserve response: %v", err)
 	}
@@ -456,6 +458,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 	t.Helper()
 
 	runRequestStateMachine(t, newStore)
+	runRequestAdminBurnFiles(t, newStore)
 
 	t.Run("file response: declare, upload, complete, read with grants", func(t *testing.T) {
 		s, clk := setupRequests(t, newStore)
@@ -564,10 +567,10 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		ctx := t.Context()
 		rec := openRequest(t, s)
 		files := requestFiles(1)
-		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); err != nil {
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, store.PendingTTL); err != nil {
 			t.Fatalf("first reserve: %v", err)
 		}
-		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("second reserve: %v, want ErrNotFound", err)
 		}
 		if err := s.Respond(ctx, rec.id, rec.respondToken, []byte{0x01, 0x02}); !errors.Is(err, store.ErrNotFound) {
@@ -591,7 +594,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		for range n {
 			go func() {
 				defer wg.Done()
-				if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, store.PendingTTL); err == nil {
+				if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, store.PendingTTL); err == nil {
 					wins.Add(1)
 				} else if !errors.Is(err, store.ErrNotFound) {
 					t.Errorf("reserve: %v, want nil or ErrNotFound", err)
@@ -610,14 +613,14 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		rec := openRequest(t, s)
 		files := requestFiles(1)
 		window := 5 * time.Minute
-		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, window); err != nil {
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, window); err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
 		clk.Advance(window)
 		if _, err := s.RequestKey(ctx, rec.id, rec.respondToken); err != nil {
 			t.Fatalf("key after the window lapsed: %v", err)
 		}
-		upload, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, window)
+		upload, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, window)
 		if err != nil {
 			t.Fatalf("reserve after the window lapsed: %v", err)
 		}
@@ -633,7 +636,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		ctx := t.Context()
 		rec := openRequestTTL(t, s, time.Hour)
 		files := requestFiles(1)
-		res, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 24*time.Hour)
+		res, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, 24*time.Hour)
 		if err != nil {
 			t.Fatalf("reserve: %v", err)
 		}
@@ -651,7 +654,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		wrong := bytes.Repeat([]byte{0xEE}, store.TokenSize)
 
 		// A wrong respond token cannot reserve.
-		if _, err := s.ReserveResponse(ctx, rec.id, wrong, files, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.ReserveResponse(ctx, rec.id, wrong, files, 0, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("reserve with wrong respond token: %v, want ErrNotFound", err)
 		}
 		upload := reserveResponse(t, s, rec, files)
@@ -681,7 +684,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		unknown := store.ID(bytes.Repeat([]byte{0xAA}, store.IDSize))
 		token := bytes.Repeat([]byte{0xBB}, store.TokenSize)
 		files := requestFiles(1)
-		if _, err := s.ReserveResponse(ctx, unknown, token, files, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
+		if _, err := s.ReserveResponse(ctx, unknown, token, files, 0, store.PendingTTL); !errors.Is(err, store.ErrNotFound) {
 			t.Fatalf("reserve unknown id: %v, want ErrNotFound", err)
 		}
 		if _, err := s.ResponseMeta(ctx, unknown, token); !errors.Is(err, store.ErrNotFound) {
@@ -732,12 +735,12 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, tc.files, store.PendingTTL); !errors.Is(err, store.ErrInvalid) {
+				if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, tc.files, 0, store.PendingTTL); !errors.Is(err, store.ErrInvalid) {
 					t.Fatalf("reserve: %v, want ErrInvalid", err)
 				}
 			})
 		}
-		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, requestFiles(1), 0); !errors.Is(err, store.ErrInvalid) {
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, requestFiles(1), 0, 0); !errors.Is(err, store.ErrInvalid) {
 			t.Fatalf("zero window: %v, want ErrInvalid", err)
 		}
 	})
@@ -780,7 +783,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 			return abandoned
 		}
 
-		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, window); err != nil {
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files, 0, window); err != nil {
 			t.Fatalf("reserve response: %v", err)
 		}
 		// A live claim never marks its files, and an undeclared file id is
@@ -817,7 +820,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 		}
 
 		// A new claim that declares one of them makes that file live again.
-		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files[:1], window); err != nil {
+		if _, err := s.ReserveResponse(ctx, rec.id, rec.respondToken, files[:1], 0, window); err != nil {
 			t.Fatalf("reserve after the lapse: %v", err)
 		}
 		if reservedAbandoned(files[0].FileID) {

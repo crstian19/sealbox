@@ -7,12 +7,15 @@ tests:
       - notExists:
           path: data.SEALBOX_TRUSTED_PROXIES
       - notExists:
+          path: data.SEALBOX_CALLS_PER_MINUTE
+      - notExists:
           path: data.SEALBOX_CREATE_PER_IP
       - notExists:
           path: data.SEALBOX_FAILED_READS_PER_ID_PER_MINUTE
   - it: renders trusted proxies and only the rate limits that are set
     set:
       config.trustedProxies: ["10.0.0.0/8", "fd00::/8"]
+      config.rateLimit.callsPerMinute: 900
       config.rateLimit.createPerIP: 5
       config.rateLimit.failedReadsPerIDPerMinute: 500
       config.rateLimit.maxKeys: 5000
@@ -20,6 +23,9 @@ tests:
       - equal:
           path: data.SEALBOX_TRUSTED_PROXIES
           value: "10.0.0.0/8,fd00::/8"
+      - equal:
+          path: data.SEALBOX_CALLS_PER_MINUTE
+          value: "900"
       - equal:
           path: data.SEALBOX_CREATE_PER_IP
           value: "5"

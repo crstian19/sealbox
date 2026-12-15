@@ -225,3 +225,28 @@ func filesN(n int) []FileEntry {
 	}
 	return out
 }
+
+// TestMarshalPayloadEscapes pins the bytes of the characters JSON encoders
+// differ on. The same cases run in web/src/lib/crypto/payload.test.ts: the two
+// clients must write the same bytes, and markup must not grow past the envelope
+// limit of a text within the text limit (§9).
+func TestMarshalPayloadEscapes(t *testing.T) {
+	for text, escaped := range map[string]string{
+		`<a href="x">&</a>`: `<a href=\"x\">&</a>`,
+		"a\tb\nc\\":         `a\tb\nc\\`,
+		"\u2028\u2029":      `\u2028\u2029`,
+		"\x1b[0m":           `\u001b[0m`,
+	} {
+		got, err := MarshalPayload(Payload{Kind: KindText, Text: text})
+		if err != nil {
+			t.Fatalf("marshal %q: %v", text, err)
+		}
+		if want := `{"kind":"text","text":"` + escaped + `"}`; string(got) != want {
+			t.Errorf("marshal %q = %s, want %s", text, got, want)
+		}
+		back, err := UnmarshalPayload(got)
+		if err != nil || back.Text != text {
+			t.Errorf("round trip of %q = %q, %v", text, back.Text, err)
+		}
+	}
+}

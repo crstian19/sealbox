@@ -174,7 +174,8 @@ type Config struct {
 	// Auth holds the optional "login to create" settings. AuthMode is "off"
 	// unless SEALBOX_AUTH says otherwise.
 	Auth AuthConfig
-	// RateLimit holds the request limits (§9), from SEALBOX_CREATE_PER_IP,
+	// RateLimit holds the request limits (§9), from SEALBOX_CALLS_PER_MINUTE,
+	// SEALBOX_CREATE_PER_IP,
 	// SEALBOX_PENDING_PER_IP, SEALBOX_READ_PER_MINUTE,
 	// SEALBOX_FAILED_READS_PER_MINUTE, SEALBOX_FAILED_READS_PER_ID_PER_MINUTE,
 	// SEALBOX_META_PER_MINUTE, SEALBOX_TRUSTED_PROXIES and
@@ -375,7 +376,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.RateLimit = secret.RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
+	cfg.RateLimit = secret.RateLimitConfig{CallsPerMinute: 300, CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
 	cfg.RateLimitMaxKeys = 100_000
 	if err := loadRateLimits(getenv, &cfg.RateLimit, &cfg.RateLimitMaxKeys); err != nil {
 		return Config{}, err
@@ -388,6 +389,9 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
+		return Config{}, err
+	}
+	if err := validateByteBudgets(cfg); err != nil {
 		return Config{}, err
 	}
 	if err := validateSecretConfig(cfg.Secret); err != nil {
@@ -714,6 +718,25 @@ func loadRequestConfig(getenv func(string) string, rc *secret.RequestConfig) err
 	return nil
 }
 
+// validateByteBudgets refuses a byte budget that no secret fits: every
+// reservation counts the room for its envelope, so a smaller one would turn
+// creation off without saying so.
+func validateByteBudgets(cfg Config) error {
+	room := int64(secret.MaxEnvelopeBytes(cfg.Secret.MaxTextBytes, cfg.Secret.MaxFiles))
+	for _, b := range []struct {
+		name  string
+		value int64
+	}{
+		{"SEALBOX_MAX_STORED_BYTES", cfg.MaxStoredBytes},
+		{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR", cfg.RateLimit.UploadBytesPerIPPerHour},
+	} {
+		if b.value > 0 && b.value < room {
+			return fmt.Errorf("%s (%d) is below the %d bytes one text secret may take; raise it, or set 0 to turn it off", b.name, b.value, room)
+		}
+	}
+	return nil
+}
+
 // validateSecretConfig enforces DEFAULT ≤ MAX for views and expiry so the
 // user cannot misconfigure the system at startup.
 func validateSecretConfig(sc secret.Config) error {
@@ -911,6 +934,7 @@ func loadRateLimits(getenv func(string) string, rl *secret.RateLimitConfig, maxK
 		min, max int
 		dst      *int
 	}{
+		{"SEALBOX_CALLS_PER_MINUTE", 1, 100_000, &rl.CallsPerMinute},
 		{"SEALBOX_CREATE_PER_IP", 1, 1000, &rl.CreatePerIP},
 		{"SEALBOX_PENDING_PER_IP", 1, 100, &rl.PendingPerIP},
 		{"SEALBOX_READ_PER_MINUTE", 1, 1000, &rl.ReadPerMinute},

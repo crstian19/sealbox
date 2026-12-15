@@ -17,9 +17,16 @@ import "github.com/valkey-io/valkey-go"
 // allowOOMShebang lets a script run while Valkey is at maxmemory with
 // noeviction. Only the scripts of read-side buckets carry it: a full store
 // must still count reads, failed attempts and meta/status requests, while the
-// create-side counters keep refusing writes with the uniform 503. Valkey and
+// create-side counters keep refusing writes with the uniform 503. Growth under
+// this flag has no limit but the container's, so every script that carries it
+// must free memory or be bounded by its caller. Valkey and
 // Redis OSS have parsed script flags since 7.0.
 const allowOOMShebang = "#!lua flags=allow-oom\n"
+
+// readOnlyShebang is for the script that never writes: no-writes also keeps it
+// running after a failed background save (MISCONF), which allow-oom alone does
+// not.
+const readOnlyShebang = "#!lua flags=no-writes,allow-oom\n"
 
 const windowScriptSrc = `
 -- KEYS[1]=window hash
@@ -75,12 +82,18 @@ redis.call('PEXPIRE', key, ttl)
 return {1, 0}
 `
 
-// readWindowScriptSrc is the window script of read-side buckets (read limits
-// and failed-attempt hits), allowed to run at maxmemory. The create-side
-// Allow and Spend keep the unflagged windowScript.
+// readWindowScriptSrc is the window script of read-side buckets, allowed to run
+// at maxmemory. It can create a key there, so Backend.readWindow only runs it
+// inside a fixed budget.
 const readWindowScriptSrc = allowOOMShebang + windowScriptSrc
 
-const peekScriptSrc = allowOOMShebang + `
+// knownWindowScriptSrc counts at maxmemory only on a key that already exists,
+// so it never grows the keyspace. It answers {-1, 0} for an unknown key.
+const knownWindowScriptSrc = allowOOMShebang + `
+if redis.call('EXISTS', KEYS[1]) == 0 then return {-1, 0} end
+` + windowScriptSrc
+
+const peekScriptSrc = readOnlyShebang + `
 -- KEYS[1]=window hash
 -- ARGV[1]=now ms ARGV[2]=limit
 -- Never writes and never counts: an unknown, expired or under-limit key is
@@ -133,12 +146,12 @@ return 1
 `
 
 var (
-	// windowScript counts one create-side call or spends bytes; it keeps
-	// refusing under OOM.
+	// windowScript counts one call or spends bytes; it is refused under OOM.
 	windowScript = valkey.NewLuaScript(windowScriptSrc)
-	// readWindowScript is the same window for read-side buckets, allowed to
-	// run under OOM so reads stay usable on a full server.
-	readWindowScript = valkey.NewLuaScript(readWindowScriptSrc)
+	// readWindowScript and knownWindowScript are the same window for read-side
+	// buckets on a full server (Backend.readWindow).
+	readWindowScript  = valkey.NewLuaScript(readWindowScriptSrc)
+	knownWindowScript = valkey.NewLuaScript(knownWindowScriptSrc)
 	// peekScript only reads the window. It still runs as a script, so a Peek
 	// never sees a half-applied check. It is used only on the read path.
 	peekScript    = valkey.NewLuaScript(peekScriptSrc)

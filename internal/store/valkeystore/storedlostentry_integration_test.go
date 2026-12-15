@@ -168,7 +168,7 @@ func TestValkeyStoredAccountCompleteResponseAfterReclaimAnswersNotFound(t *testi
 	}
 	fileID := bytes.Repeat([]byte{0x6B}, store.IDSize)
 	files := []store.DeclaredFile{{FileID: fileID, PaddedSize: amount}}
-	upload, err := reqs.ReserveResponse(ctx, res.ID, respond, files, store.PendingTTL)
+	upload, err := reqs.ReserveResponse(ctx, res.ID, respond, files, 0, store.PendingTTL)
 	if err != nil {
 		t.Fatalf("reserve response: %v", err)
 	}

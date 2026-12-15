@@ -13,14 +13,16 @@ import (
 // the Go side (§6.1). Scanning the script sources catches regressions.
 func TestScriptNoLuaKeyBuilding(t *testing.T) {
 	scripts := map[string]string{
-		"reserve":         reserveScriptSrc,
-		"complete":        completeScriptSrc,
-		"markUploaded":    markUploadedScriptSrc,
-		"read":            readScriptSrc,
-		"burn":            burnScriptSrc,
-		"envelopeLookup":  envelopeLookupSrc,
-		"fileGrantLookup": fileGrantLookupSrc,
-		"status":          statusScriptSrc,
+		"reserve":          reserveScriptSrc,
+		"complete":         completeScriptSrc,
+		"markUploaded":     markUploadedScriptSrc,
+		"read":             readScriptSrc,
+		"burn":             burnScriptSrc,
+		"adminBurn":        adminBurnScriptSrc,
+		"adminBurnRequest": adminBurnRequestScriptSrc,
+		"envelopeLookup":   envelopeLookupSrc,
+		"fileGrantLookup":  fileGrantLookupSrc,
+		"status":           statusScriptSrc,
 	}
 
 	for name, src := range scripts {
@@ -65,6 +67,23 @@ func TestScriptKeyCountBurn(t *testing.T) {
 	}
 	if !strings.Contains(src, "SISMEMBER") {
 		t.Fatal("burnScript missing SISMEMBER verification")
+	}
+}
+
+// TestScriptKeyCountAdminBurn verifies the admin burn scripts use the same
+// grant-index protocol as burnScript: four fixed keys plus one grant key per
+// index member, and -1 on mismatch so the Go side retries.
+func TestScriptKeyCountAdminBurn(t *testing.T) {
+	for name, src := range map[string]string{
+		"adminBurn":        adminBurnScriptSrc,
+		"adminBurnRequest": adminBurnRequestScriptSrc,
+	} {
+		if !strings.Contains(src, "#members ~= #KEYS - 4") {
+			t.Fatalf("%s missing index mismatch check", name)
+		}
+		if !strings.Contains(src, "SISMEMBER") {
+			t.Fatalf("%s missing SISMEMBER verification", name)
+		}
 	}
 }
 
@@ -136,7 +155,7 @@ var accountScripts = map[string]bool{
 func TestScriptOneSlot(t *testing.T) {
 	// Every script the store registers must be classified below; a new one
 	// fails here until someone decides which slot it belongs to.
-	const wantRegistered = 22
+	const wantRegistered = 25
 	if got := len(scriptSources); got != wantRegistered {
 		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
 	}
@@ -220,6 +239,7 @@ func TestScriptKeysShareOneSlot(t *testing.T) {
 		{"releaseStored", storedKeys()},
 		{"rescoreStored", storedKeys()},
 		{"reclaimStored", storedKeys()},
+		{"fullGrants", []string{fullGrantsKey}},
 	}
 
 	// The members the grant index carries must also be keys of the record's
@@ -276,35 +296,39 @@ func testHashTag(t *testing.T, key string) string {
 	return tag
 }
 
-// scriptAllowsOOM pins which scripts carry the allow-oom shebang. Scripts
+// scriptShebang pins the flags of every script: none, allow-oom, or no-writes
+// with allow-oom for the ones that never write. Scripts
 // that only read, spend or free an existing record, and the lean fallbacks
 // for the two reads that would otherwise copy an envelope or add grants
 // before freeing one, run at maxmemory; scripts that add a record or bytes
 // keep the default flags and are refused. Every registered script must choose
 // here, so a new script cannot land without a decision.
-var scriptAllowsOOM = map[string]bool{
-	"reserve":                false,
-	"complete":               false,
-	"markUploaded":           false,
-	"read":                   false,
-	"readLean":               true,
-	"burn":                   true,
-	"envelopeLookup":         true,
-	"fileGrantLookup":        true,
-	"status":                 true,
-	"reserveStored":          false,
-	"releaseStored":          true,
-	"rescoreStored":          false,
-	"reclaimStored":          true,
-	"reserveRequest":         false,
-	"completeRequest":        false,
-	"respond":                false,
-	"reserveResponse":        false,
-	"completeResponse":       false,
-	"markResponseUploaded":   false,
-	"readResponseGrants":     false,
-	"readResponseGrantsLean": true,
-	"requestKey":             true,
+var scriptShebang = map[string]string{
+	"reserve":                "",
+	"complete":               "",
+	"markUploaded":           "",
+	"read":                   "",
+	"readLean":               allowOOMShebang,
+	"burn":                   allowOOMShebang,
+	"adminBurn":              allowOOMShebang,
+	"adminBurnRequest":       allowOOMShebang,
+	"envelopeLookup":         readOnlyShebang,
+	"fileGrantLookup":        readOnlyShebang,
+	"status":                 readOnlyShebang,
+	"reserveStored":          "",
+	"releaseStored":          allowOOMShebang,
+	"rescoreStored":          "",
+	"reclaimStored":          allowOOMShebang,
+	"fullGrants":             allowOOMShebang,
+	"reserveRequest":         "",
+	"completeRequest":        "",
+	"respond":                "",
+	"reserveResponse":        "",
+	"completeResponse":       "",
+	"markResponseUploaded":   "",
+	"readResponseGrants":     "",
+	"readResponseGrantsLean": allowOOMShebang,
+	"requestKey":             allowOOMShebang,
 }
 
 // TestScriptLeanVariants pin that each lean fallback is the same source as
@@ -318,26 +342,26 @@ func TestScriptLeanVariants(t *testing.T) {
 	}
 }
 
-// TestScriptAllowOOMFlags checks the shebang of every registered script
-// against the decision table above, on the exact source Valkey executes.
-func TestScriptAllowOOMFlags(t *testing.T) {
-	for name, want := range scriptAllowsOOM {
+// TestScriptFlags checks the shebang of every registered script against the
+// table above, on the exact source Valkey executes.
+func TestScriptFlags(t *testing.T) {
+	for name, want := range scriptShebang {
 		src, ok := scriptSources[name]
 		if !ok {
-			t.Fatalf("scriptAllowsOOM names %q, which is not registered", name)
+			t.Fatalf("scriptShebang names %q, which is not registered", name)
 		}
-		has := strings.HasPrefix(src, allowOOMShebang)
-		if has != want {
-			t.Fatalf("script %q allow-oom = %v, want %v: it must %s", name, has, want,
-				map[bool]string{true: "carry the shebang", false: "keep the default flags"}[want])
+		got := ""
+		if strings.HasPrefix(src, "#!") {
+			line, _, _ := strings.Cut(src, "\n")
+			got = line + "\n"
 		}
-		if !want && strings.Contains(src, "#!lua") {
-			t.Fatalf("script %q has a shebang but must keep the default flags", name)
+		if got != want {
+			t.Fatalf("script %q shebang = %q, want %q", name, got, want)
 		}
 	}
 	for name := range scriptSources {
-		if _, ok := scriptAllowsOOM[name]; !ok {
-			t.Fatalf("script %q is not classified in scriptAllowsOOM: choose whether it may run at maxmemory", name)
+		if _, ok := scriptShebang[name]; !ok {
+			t.Fatalf("script %q is not classified in scriptShebang: choose its flags", name)
 		}
 	}
 }

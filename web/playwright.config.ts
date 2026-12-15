@@ -197,6 +197,7 @@ export default defineConfig({
 				// few seconds: the 60/min metadata budget is for one person,
 				// not for two projects of parallel tests.
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				// Branded instance for branding e2e tests
 				SEALBOX_BRAND_NAME: 'Acme Corp',
 				SEALBOX_BRAND_CSS: '../testdata/brand.css',
@@ -221,6 +222,7 @@ export default defineConfig({
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				SEALBOX_BRAND_CSS: '../testdata/brand.css',
 				SEALBOX_BRAND_LOGO: '../testdata/brand-logo.svg',
 				SEALBOX_BRAND_FAVICON: '../testdata/brand-favicon.svg',
@@ -241,6 +243,7 @@ export default defineConfig({
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 			},
 		},
 		{
@@ -257,6 +260,7 @@ export default defineConfig({
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				SEALBOX_BRAND_PRESET: 'lacre',
 				SEALBOX_THEME_PICKER: 'false',
 				SEALBOX_THEME_STYLE: 'material',
@@ -276,6 +280,7 @@ export default defineConfig({
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				SEALBOX_THEME_STYLE: 'material',
 			},
 		},
@@ -310,6 +315,7 @@ export default defineConfig({
 				SEALBOX_CREATE_PER_IP: '1000',
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				SEALBOX_BRAND_PRESET: 'lacre',
 			},
 		},
@@ -369,6 +375,7 @@ export default defineConfig({
 				// few seconds: the 60/min metadata budget is for one person,
 				// not for two projects of parallel tests.
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				SEALBOX_AUTH: 'oidc',
 				SEALBOX_OIDC_ISSUER: `http://127.0.0.1:${oidcPort}`,
 				SEALBOX_OIDC_CLIENT_ID: 'sealbox-e2e',
@@ -395,6 +402,7 @@ export default defineConfig({
 				// few seconds: the 60/min metadata budget is for one person,
 				// not for two projects of parallel tests.
 				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_CALLS_PER_MINUTE: '100000',
 				SEALBOX_AUTH: 'github',
 				SEALBOX_GITHUB_CLIENT_ID: 'sealbox-e2e-gh',
 				SEALBOX_GITHUB_CLIENT_SECRET: 'test-only-not-a-real-secret',
