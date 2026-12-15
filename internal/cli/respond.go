@@ -2,10 +2,12 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/crstian19/sealbox/internal/client"
+	"github.com/crstian19/sealbox/internal/localfile"
 )
 
 // respondJSON is the result object of `respond --json`.
@@ -68,25 +70,42 @@ type answerJSON struct {
 	Text string `json:"text"`
 }
 
+// answerFileJSON is the result object of `answer --output --json`: the path
+// and byte count, never the answer text.
+type answerFileJSON struct {
+	Path  string `json:"path"`
+	Bytes int    `json:"bytes"`
+}
+
 // answerCmd reads the answer of a private request link (§4.2).
 func (a *app) answerCmd() *cobra.Command {
-	return &cobra.Command{
+	var output string
+	cmd := &cobra.Command{
 		Use:   "answer <private link>",
 		Short: "Open the answer of your request, from its private link",
 		Long: `answer reads the response of your request, decrypts it and prints the text on
 stdout. Reading burns the response: it has a single view, and the private link
-is the only key that opens it.`,
+is the only key that opens it.
+
+With --output FILE the answer is written to a new file (mode 0600) instead of
+stdout. The target is created before the view is spent and is never overwritten;
+the --json result then carries path and bytes, never text. The file is removed
+if the answer cannot be read or written.`,
 		Example: `  sealbox-cli answer "https://sealbox.example/r/<id>/open#2.<M>"
-  sealbox-cli answer --json "https://sealbox.example/r/<id>/open#2.<M>"`,
+  sealbox-cli answer --json "https://sealbox.example/r/<id>/open#2.<M>"
+  sealbox-cli answer --output answer.txt --json "$private_link"`,
 		Args: usageArgs(linkArg("answer")),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.answer(cmd, args[0])
+			return a.answer(cmd, args[0], output)
 		},
 	}
+	cmd.Flags().StringVar(&output, "output", "",
+		"write the answer to FILE (mode 0600, never overwritten) instead of stdout")
+	return cmd
 }
 
 // answer runs the reader side of suite 2.
-func (a *app) answer(cmd *cobra.Command, raw string) error {
+func (a *app) answer(cmd *cobra.Command, raw, output string) error {
 	origin, err := client.LinkOrigin(raw)
 	if err != nil {
 		return err
@@ -95,11 +114,31 @@ func (a *app) answer(cmd *cobra.Command, raw string) error {
 	if err != nil {
 		return err
 	}
+	if output == "" {
+		text, err := svc.Answer(cmd.Context(), raw)
+		if err != nil {
+			return err
+		}
+		return a.result(cmd, answerJSON{Text: text}, func() error {
+			return writeText(cmd.OutOrStdout(), text)
+		})
+	}
+	draft, err := localfile.CreatePath(output)
+	if err != nil {
+		return client.Usagef("%v", err)
+	}
 	text, err := svc.Answer(cmd.Context(), raw)
 	if err != nil {
+		_ = draft.Abort()
 		return err
 	}
-	return a.result(cmd, answerJSON{Text: text}, func() error {
-		return writeText(cmd.OutOrStdout(), text)
+	n, err := draft.Commit(text)
+	if err != nil {
+		return client.Errorf(client.CodeError,
+			"the answer was read and spent, but saving it to %q failed: %v", draft.Path(), err)
+	}
+	out := answerFileJSON{Path: draft.Path(), Bytes: n}
+	return a.result(cmd, out, func() error {
+		return line(cmd.ErrOrStderr(), fmt.Sprintf("Saved %d bytes to %s", n, draft.Path()))
 	})
 }

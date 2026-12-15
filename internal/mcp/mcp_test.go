@@ -30,6 +30,12 @@ type session struct {
 // connect starts the real API, builds the MCP server and connects a client.
 func connect(t *testing.T, allowRead bool) *session {
 	t.Helper()
+	return connectFiles(t, allowRead, "")
+}
+
+// connectFiles is connect with an optional files directory.
+func connectFiles(t *testing.T, allowRead bool, filesDir string) *session {
+	t.Helper()
 	ts := httptest.NewServer(clienttest.NewHandler())
 	t.Cleanup(ts.Close)
 	api, err := client.New(ts.URL, nil)
@@ -39,7 +45,10 @@ func connect(t *testing.T, allowRead bool) *session {
 
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
 	ctx := context.Background()
-	srv := New(Config{Client: api, AllowRead: allowRead, Version: "test"})
+	srv, err := New(Config{Client: api, AllowRead: allowRead, FilesDir: filesDir, Version: "test"})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
 	serverSession, err := srv.Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("connect the server: %v", err)
@@ -146,8 +155,11 @@ func TestToolAnnotations(t *testing.T) {
 		"burn_secret":     {"Burn a secret", false, false, true, true},
 		"open_secret":     {"Open a secret", false, false, true, true},
 		"read_answer":     {"Read an answer", false, false, true, true},
+		"save_answer":     {"Save an answer", false, false, true, true},
+		"save_secret":     {"Save a secret", false, false, true, true},
+		"share_file":      {"Share a file", false, false, false, true},
 	}
-	s := connect(t, true)
+	s := connectFiles(t, true, t.TempDir())
 	have := s.tools()
 	if len(have) != len(wantTools) {
 		t.Fatalf("tools = %v, want %v", keys(have), len(wantTools))

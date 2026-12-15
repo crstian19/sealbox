@@ -214,9 +214,11 @@ locally like the web UI does.
 ```sh
 sealbox-cli share --server https://sealbox.example --expiry 24h < secret.txt  # prints the link
 sealbox-cli open "$link" > secret.txt                                       # reads it once
+sealbox-cli open "$link" --output secret.txt                                # or write it to a new 0600 file
 sealbox-cli request --server https://sealbox.example                         # a public link to send
 sealbox-cli respond "$public_link" < answer.txt                              # answer it
 sealbox-cli answer "$private_link"                                           # read the answer
+sealbox-cli answer "$private_link" --output answer.txt                       # or save the answer to a new 0600 file
 sealbox-cli status "$manage_link"                                            # state, views, timestamps
 sealbox-cli burn "$manage_link"                                              # burn it early
 ```
@@ -272,10 +274,10 @@ The result of each command (`--json`):
 | Command | `result` |
 |---|---|
 | `share` | `link`, `expires_at`, `views`, and `manage_link` with `--manage` |
-| `open` | `text`, `views_left` |
+| `open` | `text`, `views_left`; with `--output`: `path`, `bytes`, `views_left` and no `text` |
 | `request` | `public_link`, `private_link`, `expires_at` |
 | `respond` | `sent` |
-| `answer` | `text` |
+| `answer` | `text`; with `--output`: `path`, `bytes` and no `text` |
 | `status` | `state`, `views_left`, `views_total`, `created_at`, `expires_at`, and `first_read_at` / `burned_at` when set |
 | `burn` | `burned` |
 
@@ -290,8 +292,12 @@ Exit codes and error codes:
 | 6 | refused | `key_mismatch`, `plain_http`, `login_required`, `wrong_host`, `refused` |
 | 7 | rate limited, with `retry_after` in seconds in the error object | `rate_limited` |
 
-Codes and fields are added, never renamed or repurposed. Two rules keep an agent from hanging or
-leaking:
+Codes and fields are added, never renamed or repurposed. `open --output FILE` and
+`answer --output FILE` create a new file with mode `0600` and `O_EXCL` before spending a view, so
+they never overwrite an existing file or follow a symlink; the file is removed if the read or the
+write fails. The result carries the path and byte count instead of the text.
+
+Two rules keep an agent from hanging or leaking:
 
 - **Passwords never come from a flag value or the environment.** Use `--password-file` (it must not
   be readable by group or others; `chmod 600` it) or let the command ask on the terminal. With
@@ -325,9 +331,9 @@ human and only open it when asked to. Expiry and ttl take the same whole-day syn
 (`3d`, `7d`).
 
 Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent;
-`share_secret`, `create_request` and `respond_request` are not destructive; `burn_secret`,
-`open_secret` and `read_answer` are destructive because they spend or delete; all of them are open
-world because they talk to a server.
+`share_secret`, `create_request`, `respond_request` and `share_file` are not destructive;
+`burn_secret`, `open_secret`, `read_answer`, `save_answer` and `save_secret` are destructive because
+they spend or delete; all of them are open world because they talk to a server.
 
 Two more tools put a secret in the model's context **and in the provider's logs**: `open_secret`
 (link, optional password) and `read_answer` (private link). They are off by default and only appear
@@ -339,6 +345,43 @@ with `--allow-read`:
 
 Reading burns a view, and a secret that passed through a model's context cannot be burned again.
 Enable them only when the person running the client wants the model to read secrets.
+
+#### Use a secret without reading it
+
+Three local file tools appear only when the operator starts the server with `--files-dir DIR`:
+
+- `save_answer(private_link, name)` opens the answer once and writes it to `DIR/name`; it returns
+  only `path` and `bytes`, never the content or a hash of it.
+- `save_secret(link, optional password, name)` does the same for a secret link.
+- `share_file(name, views, expiry, password)` seals the UTF-8 text of `DIR/name` without showing
+  it to the model. Non-UTF-8 content and content over the server text limit fail with a usage
+  error.
+
+```json
+"args": ["mcp", "--server", "https://sealbox.example", "--files-dir", "/run/user/1000/sealbox-files"]
+```
+
+DIR must be a dedicated directory that holds only what the model may see and use, **never your
+home directory or a repository**: `share_file` can upload any text file inside it, so an injected
+prompt must not be able to point it at anything else. DIR must exist and must not be writable by
+group or others (`chmod 700 DIR`), and the server refuses to start otherwise. Every file access goes
+through an `os.Root` on DIR; absolute names, `..` and symlinks that leave DIR are refused. New files
+are created with mode `0600` and `O_EXCL`: an existing file or symlink is never overwritten or
+followed. The target is created before the view is spent, and the empty file is removed if the
+read or the write fails.
+
+The recommended flow for a model that needs a credential:
+
+1. `create_request` and give the private link to the human who asked for it (or take a secret link
+   from them).
+2. The human answers through the public link, or shares the secret link.
+3. `save_answer` or `save_secret` writes the text into DIR and returns only the path.
+4. The model uses the file with its own tools, for example as a credentials file or an environment
+   file, without its content entering the conversation.
+5. The model deletes the file when it is done.
+
+The model never chooses DIR and never sees the secret text; it only learns the path and byte
+count. Every file error message carries the path, never the content, key or token.
 
 ## License
 

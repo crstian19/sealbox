@@ -9,6 +9,11 @@
 // open_secret and read_answer. They are off unless the operator starts the
 // server with --allow-read, because reading a secret is exactly what a model
 // should do only when a person asked for it.
+//
+// Three more tools keep content local: save_answer, save_secret and share_file
+// are off unless the operator starts the server with --files-dir DIR. All their
+// access goes through an os.Root on DIR, a dedicated directory that is not
+// writable by group or others.
 package mcp
 
 import (
@@ -20,6 +25,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crstian19/sealbox/internal/client"
+	"github.com/crstian19/sealbox/internal/localfile"
 )
 
 // Instructions are the server instructions a client may show to the model.
@@ -41,25 +47,47 @@ Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
 Without the read tools (open_secret, read_answer) you can create and answer
 secrets but never see their content.`
 
+// fileInstructions is appended when --files-dir is set: the local file tools
+// exist, and the model has to know they only see paths.
+const fileInstructions = `
+
+The local file tools (save_answer, save_secret, share_file) work only inside the
+operator's dedicated files directory. save_answer and save_secret write the text
+to a new file and return only its path and byte count; share_file seals the text
+of a file there without showing it to you. Delete a saved file when you are done
+with it.`
+
 // Config is what the server needs to run.
 type Config struct {
 	// Client is the sealbox server this session is bound to.
 	Client *client.Client
 	// AllowRead registers open_secret and read_answer.
 	AllowRead bool
+	// FilesDir enables save_answer, save_secret and share_file inside this
+	// dedicated directory. Empty keeps every local file tool off.
+	FilesDir string
 	// Version is the version the server reports to clients.
 	Version string
 }
 
 // New builds the MCP server with its tools. The caller runs it over a
 // transport (stdio in the binary, in memory in the tests).
-func New(cfg Config) *sdkmcp.Server {
+func New(cfg Config) (*sdkmcp.Server, error) {
+	h := &handler{api: cfg.Client}
+	note := instructions
+	if cfg.FilesDir != "" {
+		files, err := localfile.Open(cfg.FilesDir)
+		if err != nil {
+			return nil, client.Usagef("--files-dir: %v", err)
+		}
+		h.files = files
+		note += fileInstructions
+	}
 	srv := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "sealbox",
 		Version: cfg.Version,
-	}, &sdkmcp.ServerOptions{Instructions: instructions})
+	}, &sdkmcp.ServerOptions{Instructions: note})
 
-	h := &handler{api: cfg.Client}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "share_secret",
 		Title:       "Share a secret",
@@ -114,7 +142,10 @@ func New(cfg Config) *sdkmcp.Server {
 				"provider's logs: use it only when the human asked you to read the answer.",
 		}, h.readAnswer)
 	}
-	return srv
+	if cfg.FilesDir != "" {
+		h.registerFileTools(srv)
+	}
+	return srv, nil
 }
 
 // annotations describes one tool to the client. Every tool has a title, and
@@ -133,12 +164,17 @@ func annotations(title string, readOnly, idempotent, destructive bool) *sdkmcp.T
 // Run serves the protocol over stdio until the client disconnects or the
 // context ends. The protocol owns stdout: nothing else may be written there.
 func Run(ctx context.Context, cfg Config) error {
-	return New(cfg).Run(ctx, &sdkmcp.StdioTransport{})
+	srv, err := New(cfg)
+	if err != nil {
+		return err
+	}
+	return srv.Run(ctx, &sdkmcp.StdioTransport{})
 }
 
-// handler carries the bound client for the tool functions.
+// handler carries the bound client and the optional files directory.
 type handler struct {
-	api *client.Client
+	api   *client.Client
+	files *localfile.Root
 }
 
 // toolError renders as the JSON error object of the agent contract on the wire,
