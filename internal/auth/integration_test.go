@@ -278,6 +278,7 @@ func TestOIDCHappyPath(t *testing.T) {
 
 	auth := &Auth{
 		Mode:         "oidc",
+		Dev:          true,
 		OidcIssuer:   fake.URL,
 		OidcClient:   "test-client",
 		OidcSecret:   "secret",
@@ -348,6 +349,7 @@ func TestOIDCBadState(t *testing.T) {
 
 	auth := &Auth{
 		Mode:         "oidc",
+		Dev:          true,
 		OidcIssuer:   fake.URL,
 		OidcClient:   "test-client",
 		OidcSecret:   "secret",
@@ -386,6 +388,7 @@ func TestOIDCEmailNotVerified(t *testing.T) {
 
 	auth := &Auth{
 		Mode:         "oidc",
+		Dev:          true,
 		OidcIssuer:   fake.URL,
 		OidcClient:   "test-client",
 		OidcSecret:   "secret",
@@ -435,6 +438,7 @@ func TestOIDCDomainNotAllowed(t *testing.T) {
 
 	auth := &Auth{
 		Mode:           "oidc",
+		Dev:            true,
 		OidcIssuer:     fake.URL,
 		OidcClient:     "test-client",
 		OidcSecret:     "secret",
@@ -489,6 +493,7 @@ func TestOIDCWrongAudience(t *testing.T) {
 
 	auth := &Auth{
 		Mode:         "oidc",
+		Dev:          true,
 		OidcIssuer:   fake.URL,
 		OidcClient:   "wrong-client",
 		OidcSecret:   "secret",
@@ -539,6 +544,7 @@ func TestOIDCWrongAudience(t *testing.T) {
 func githubTestAuth(fake *httptest.Server, key []byte, store SessionStore) *Auth {
 	return &Auth{
 		Mode:         "github",
+		Dev:          true,
 		GitHubURL:    fake.URL,
 		GitHubAPIURL: fake.URL,
 		GitHubID:     "gh-id",
