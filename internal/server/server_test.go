@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -483,6 +484,17 @@ func TestBrandRoutes(t *testing.T) {
 		t.Error("lacre favicon.svg does not carry the lacre accent")
 	}
 
+	// The preset kit serves its SVG under the sandbox CSP, the same header
+	// the /brand/favicon route sets: an icon file navigated to directly must
+	// not run scripts.
+	rec = get(t, h4.Public, "/favicon.svg")
+	if rec.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("/favicon.svg content-type = %q", rec.Header().Get("Content-Type"))
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("/favicon.svg CSP missing sandbox: %q", csp)
+	}
+
 	// Logo: 200, correct type, ETag, nosniff.
 	rec = get(t, h2.Public, "/brand/logo")
 	if rec.Code != http.StatusOK {
@@ -909,6 +921,79 @@ func TestAuthGuardsCreation(t *testing.T) {
 		h.Public.ServeHTTP(rec, req)
 		if rec.Code == http.StatusUnauthorized {
 			t.Errorf("%s %s: 401 without a session; reading must never need login", rt.method, rt.path)
+		}
+	}
+}
+
+// TestBrandIconKits checks every preset kit file by file: each preset serves
+// a complete icon set (all 8 canonical routes, non-empty body, correct
+// content type and ETag), and its SVG answers under the sandbox CSP the
+// other SVG route sets. The default and the fallback (unknown preset) serve
+// the terminal kit.
+func TestBrandIconKits(t *testing.T) {
+	kitFiles, err := brandIconFS.ReadDir("brandicons/terminal")
+	if err != nil {
+		t.Fatalf("read brandicons/terminal: %v", err)
+	}
+
+	for _, preset := range []string{"", "terminal", "lacre", "ciruela"} {
+		wantPreset := preset
+		if wantPreset == "" || (wantPreset != "lacre" && wantPreset != "ciruela") {
+			wantPreset = "terminal"
+		}
+		h := New(Deps{
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			SPA:    spaStub,
+			Store:  store.NewMemory(storetestClock{}),
+			Brand:  config.BrandConfig{Name: "Preset", DefaultLang: "en", BrandPreset: preset},
+		})
+
+		// Every canonical route serves a non-empty body with the expected
+		// content type and an ETag.
+		for path, route := range brandIconRoutes {
+			rec := get(t, h.Public, path)
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s (%s): status = %d, want 200", preset, path, rec.Code)
+				continue
+			}
+			if rec.Body.Len() == 0 {
+				t.Errorf("%s %s: empty body", preset, path)
+			}
+			if got := rec.Header().Get("Content-Type"); got != route.contentType {
+				t.Errorf("%s %s: content-type = %q, want %q", preset, path, got, route.contentType)
+			}
+			if rec.Header().Get("ETag") == "" {
+				t.Errorf("%s %s: missing ETag", preset, path)
+			}
+			if route.contentType == "image/svg+xml" {
+				csp := rec.Header().Get("Content-Security-Policy")
+				if !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
+					t.Errorf("%s %s: CSP missing sandbox: %q", preset, path, csp)
+				}
+			}
+		}
+
+		// The served kit is complete: the embedded files match the routes
+		// one by one, and the bodies match the embedded content of the
+		// intended preset.
+		if len(brandIconRoutes) != len(kitFiles) {
+			t.Errorf("preset %s: %d routes for %d embedded files", preset, len(brandIconRoutes), len(kitFiles))
+		}
+		for path, route := range brandIconRoutes {
+			want, err := brandIconFS.ReadFile("brandicons/" + wantPreset + "/" + route.file)
+			if err != nil {
+				t.Errorf("%s: embedded file %s: %v", preset, route.file, err)
+				continue
+			}
+			rec := get(t, h.Public, path)
+			if got := rec.Body.Bytes(); !bytes.Equal(got, want) {
+				t.Errorf("%s %s: body does not match the embedded %s kit file", preset, path, wantPreset)
+			}
+			sum := sha256.Sum256(want)
+			wantETag := `"` + hex.EncodeToString(sum[:8]) + `"`
+			if got := rec.Header().Get("ETag"); got != wantETag {
+				t.Errorf("%s %s: ETag = %s, want %s", preset, path, got, wantETag)
+			}
 		}
 	}
 }
