@@ -114,6 +114,9 @@ func TestRespondRefusesEmptyAnswer(t *testing.T) {
 	if res.err == nil || ExitCode(res.err) != client.ExitUsage {
 		t.Fatalf("error = %v, want a usage error for an empty answer", res.err)
 	}
+	if !strings.Contains(res.err.Error(), "--text") {
+		t.Fatalf("error = %v, want usage words naming --text", res.err)
+	}
 	if e.server.puts.Load() != before {
 		t.Fatal("an empty answer still uploaded an envelope")
 	}
@@ -180,11 +183,13 @@ func TestAnswerBadLinks(t *testing.T) {
 // TestRequestTTL checks the TTL flag against the server cap.
 func TestRequestTTL(t *testing.T) {
 	e := newTestEnv(t)
-	if public, _, _ := e.requestLinks("--ttl", "1h"); !publicRequestPattern.MatchString(public) {
-		t.Fatalf("public link = %q", public)
+	for _, ttl := range []string{"1h", "3d"} {
+		if public, _, _ := e.requestLinks("--ttl", ttl); !publicRequestPattern.MatchString(public) {
+			t.Fatalf("--ttl %s public link = %q", ttl, public)
+		}
 	}
 
-	for _, ttl := range []string{"800h", "500ms"} {
+	for _, ttl := range []string{"800h", "500ms", "1d12h", "0d", "-1d"} {
 		res := e.run("", "request", "--server", e.server.URL, "--ttl", ttl)
 		if res.err == nil {
 			t.Fatalf("request --ttl %s succeeded", ttl)

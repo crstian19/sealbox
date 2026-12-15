@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +118,9 @@ func TestRefusesLinksOfAnotherHost(t *testing.T) {
 			_, err := c.Status(ctx, manageLink)
 			return err
 		},
+		"burn": func() error {
+			return c.Burn(ctx, manageLink)
+		},
 		"respond": func() error {
 			return c.Respond(ctx, publicLink, "answer")
 		},
@@ -145,5 +149,56 @@ func TestStatusOfAnUnknownSecretIsTheUniformNotFound(t *testing.T) {
 	manage := c.Server() + "/s/" + zerosID() + "/manage#1." + b64u(make([]byte, 32))
 	if _, err := c.Status(context.Background(), manage); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("error = %v, want the uniform not found", err)
+	}
+}
+
+// TestBurnWithManageLink burns a secret with its manage link and proves the
+// receipt keeps the burned state while the secret can no longer be opened.
+func TestBurnWithManageLink(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t)
+
+	shared, err := c.Share(ctx, ShareOptions{Text: "burn me", Views: 2, Manage: true})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	if err := c.Burn(ctx, shared.ManageLink); err != nil {
+		t.Fatalf("burn: %v", err)
+	}
+	if _, err := c.Open(ctx, OpenOptions{Link: shared.Link}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("open after burn = %v, want the uniform not found", err)
+	}
+	st, err := c.Status(ctx, shared.ManageLink)
+	if err != nil {
+		t.Fatalf("status after burn: %v", err)
+	}
+	if st.State != "burned" || st.BurnedAt.IsZero() {
+		t.Fatalf("status after burn = %+v, want burned with a burned_at", st)
+	}
+}
+
+// TestBurnUnknownOrWrongTokenIsUniformNotFound keeps the manage surface from
+// telling an unknown id apart from a wrong token or an expired receipt.
+func TestBurnUnknownOrWrongTokenIsUniformNotFound(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t)
+	shared, err := c.Share(ctx, ShareOptions{Text: "managed", Manage: true})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	base, _, ok := strings.Cut(shared.ManageLink, "#1.")
+	if !ok {
+		t.Fatalf("manage link = %q", shared.ManageLink)
+	}
+	cases := map[string]string{
+		"unknown id":  c.Server() + "/s/" + zerosID() + "/manage#1." + b64u(make([]byte, 32)),
+		"wrong token": base + "#1." + b64u(make([]byte, 32)),
+	}
+	for name, link := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := c.Burn(ctx, link); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("burn = %v, want the uniform not found", err)
+			}
+		})
 	}
 }

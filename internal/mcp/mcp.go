@@ -14,6 +14,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,12 +26,18 @@ import (
 const instructions = `sealbox shares one-time secrets: the content is encrypted in this process and the
 server only ever holds ciphertext and a burned-after-read record.
 
-share_secret returns a link to give to the human. Nobody else, including this
-server, can read the secret: the key travels in the link fragment.
+share_secret returns a link to give to the human, and its manage link. Nobody
+else, including this server, can read the secret: the key travels in the link
+fragment.
 create_request returns a public link for the human who already has a secret and
 a private link for the human who asked for it.
 create_request's private link must be handed to the human, not used by you,
 unless the human explicitly asks you to read the answer.
+secret_status reads the state, views and timestamps of a secret from its manage
+link, and burn_secret deletes the secret early with that same manage link. Neither
+ever returns the content.
+Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
+3d or 7d.
 Without the read tools (open_secret, read_answer) you can create and answer
 secrets but never see their content.`
 
@@ -54,41 +61,73 @@ func New(cfg Config) *sdkmcp.Server {
 
 	h := &handler{api: cfg.Client}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
-		Name: "share_secret",
+		Name:        "share_secret",
+		Title:       "Share a secret",
+		Annotations: annotations("Share a secret", false, false, false),
 		Description: "Seal a text secret and return a one-time link for the human. " +
 			"The secret is encrypted here; the server only stores ciphertext.",
 	}, h.shareSecret)
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
-		Name: "create_request",
+		Name:        "create_request",
+		Title:       "Create a request",
+		Annotations: annotations("Create a request", false, false, false),
 		Description: "Create a request-a-secret link pair. Give the public link to the human " +
 			"who has the secret, and the private link to the human who asked for it: " +
 			"the private link is stored nowhere else and only it can open the answer.",
 	}, h.createRequest)
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
-		Name: "respond_request",
+		Name:        "respond_request",
+		Title:       "Respond to a request",
+		Annotations: annotations("Respond to a request", false, false, false),
 		Description: "Answer a public request link with a secret. Only the first answer is " +
 			"accepted, so send it once.",
 	}, h.respondRequest)
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
-		Name: "secret_status",
+		Name:        "secret_status",
+		Title:       "Read secret status",
+		Annotations: annotations("Read secret status", true, true, false),
 		Description: "Read the status of a secret from its manage link: state, views left and " +
 			"timestamps. It never returns the content.",
 	}, h.secretStatus)
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "burn_secret",
+		Title:       "Burn a secret",
+		Annotations: annotations("Burn a secret", false, false, true),
+		Description: "Burn a secret with its manage link so it can no longer be opened. " +
+			"It deletes the secret early and cannot be undone.",
+	}, h.burnSecret)
 	if cfg.AllowRead {
 		sdkmcp.AddTool(srv, &sdkmcp.Tool{
-			Name: "open_secret",
+			Name:        "open_secret",
+			Title:       "Open a secret",
+			Annotations: annotations("Open a secret", false, false, true),
 			Description: "Open a secret link and return its text. This burns a view and puts the " +
 				"secret in your context and in the provider's logs: use it only when the human " +
 				"asked you to read the secret.",
 		}, h.openSecret)
 		sdkmcp.AddTool(srv, &sdkmcp.Tool{
-			Name: "read_answer",
+			Name:        "read_answer",
+			Title:       "Read an answer",
+			Annotations: annotations("Read an answer", false, false, true),
 			Description: "Open the answer of a request from its private link and return its text. " +
 				"This burns the single view and puts the answer in your context and in the " +
 				"provider's logs: use it only when the human asked you to read the answer.",
 		}, h.readAnswer)
 	}
 	return srv
+}
+
+// annotations describes one tool to the client. Every tool has a title, and
+// every hint is set explicitly so a new tool has to choose each one.
+func annotations(title string, readOnly, idempotent, destructive bool) *sdkmcp.ToolAnnotations {
+	openWorld := true
+	return &sdkmcp.ToolAnnotations{
+		Title:           title,
+		ReadOnlyHint:    readOnly,
+		IdempotentHint:  idempotent,
+		DestructiveHint: &destructive,
+		OpenWorldHint:   &openWorld,
+	}
 }
 
 // Run serves the protocol over stdio until the client disconnects or the
@@ -121,15 +160,15 @@ func fail(err error) error {
 	return toolError{payload: client.JSONErrorOf(code, err)}
 }
 
-// duration parses a Go duration from a tool argument; empty means the
-// server default.
+// duration parses a tool duration argument through the shared parser; empty
+// means the server default.
 func duration(field, value string) (time.Duration, error) {
 	if value == "" {
 		return 0, nil
 	}
-	d, err := time.ParseDuration(value)
+	d, err := client.ParseDuration(value)
 	if err != nil {
-		return 0, client.Usagef("%s %q is not a duration: use a value such as 24h or 30m", field, value)
+		return 0, client.Usagef("%s %q is not a duration: use whole days such as 3d or a Go duration such as 24h", field, value)
 	}
 	return d, nil
 }
@@ -150,7 +189,7 @@ func passwordFunc(pw string) client.PasswordFunc {
 type shareInput struct {
 	Text     string `json:"text" jsonschema:"the secret text to seal, verbatim"`
 	Views    int    `json:"views,omitempty" jsonschema:"how many times the link can be opened (default: the server default, 1)"`
-	Expiry   string `json:"expiry,omitempty" jsonschema:"how long the link stays valid, as a duration such as 24h (default: the server default)"`
+	Expiry   string `json:"expiry,omitempty" jsonschema:"how long the link stays valid, as a Go duration such as 24h or whole days such as 7d (default: the server default)"`
 	Password string `json:"password,omitempty" jsonschema:"optional password the human will have to type to open it; tell the human out of band, never in the same channel as the link"`
 }
 
@@ -176,6 +215,9 @@ func (h *handler) shareSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 		Manage:   true,
 	})
 	if err != nil {
+		if errors.Is(err, client.ErrEmptySecret) {
+			err = client.Usagef("the text argument is empty: pass the secret text to seal")
+		}
 		return nil, shareOutput{}, fail(err)
 	}
 	out := shareOutput{
@@ -189,7 +231,7 @@ func (h *handler) shareSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in
 
 // createRequestInput is the input schema of create_request.
 type createRequestInput struct {
-	TTL string `json:"ttl,omitempty" jsonschema:"how long the request stays open, as a duration such as 48h (default: 7 days)"`
+	TTL string `json:"ttl,omitempty" jsonschema:"how long the request stays open, as a Go duration such as 48h or whole days such as 7d (default: 7 days)"`
 }
 
 // createRequestOutput is the output schema of create_request.
@@ -229,6 +271,9 @@ type respondRequestOutput struct {
 
 func (h *handler) respondRequest(ctx context.Context, _ *sdkmcp.CallToolRequest, in respondRequestInput) (*sdkmcp.CallToolResult, respondRequestOutput, error) {
 	if err := h.api.Respond(ctx, in.PublicLink, in.Text); err != nil {
+		if errors.Is(err, client.ErrEmptyAnswer) {
+			err = client.Usagef("the text argument is empty: pass the answer text")
+		}
 		return nil, respondRequestOutput{}, fail(err)
 	}
 	return nil, respondRequestOutput{Sent: true}, nil
@@ -265,6 +310,23 @@ func (h *handler) secretStatus(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 		BurnedAt:    client.TimeText(st.BurnedAt),
 	}
 	return nil, out, nil
+}
+
+// burnSecretInput is the input schema of burn_secret.
+type burnSecretInput struct {
+	ManageLink string `json:"manage_link" jsonschema:"the manage link, /s/<id>/manage#1.<token>"`
+}
+
+// burnSecretOutput is the output schema of burn_secret.
+type burnSecretOutput struct {
+	Burned bool `json:"burned" jsonschema:"true when the secret was burned"`
+}
+
+func (h *handler) burnSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in burnSecretInput) (*sdkmcp.CallToolResult, burnSecretOutput, error) {
+	if err := h.api.Burn(ctx, in.ManageLink); err != nil {
+		return nil, burnSecretOutput{}, fail(err)
+	}
+	return nil, burnSecretOutput{Burned: true}, nil
 }
 
 // openSecretInput is the input schema of open_secret.

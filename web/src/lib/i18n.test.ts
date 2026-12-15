@@ -4,7 +4,7 @@ import { en } from './i18n/en'
 import { es } from './i18n/es'
 import { fr } from './i18n/fr'
 import { pt } from './i18n/pt'
-import { pickLang } from './i18n.svelte.ts'
+import { dateLocale, formatDateTime, i18n, pickLang } from './i18n.svelte.ts'
 
 const dictionaries: Record<string, Record<string, string>> = { es, fr, de, pt }
 
@@ -150,5 +150,32 @@ describe('instance default language', () => {
 		} finally {
 			vi.unstubAllGlobals()
 		}
+	})
+})
+
+describe('dates', () => {
+	it('keeps the regional habits only when the browser speaks the UI language', () => {
+		expect(dateLocale('en', 'en-GB')).toBe('en-GB')
+		expect(dateLocale('es', 'es-MX')).toBe('es-MX')
+		expect(dateLocale('es', 'en-US')).toBe('es')
+		expect(dateLocale('de', '')).toBe('de')
+	})
+
+	it('writes the month in the language of the UI, not of the browser', () => {
+		vi.stubGlobal('navigator', { language: 'en-US' })
+		const before = i18n.lang
+		const august = new Date(2026, 7, 16, 10, 57)
+		const month = {
+			en: 'Aug',
+			es: 'ago',
+			fr: 'août',
+			de: '16.08.2026',
+		} as const
+		for (const [lang, want] of Object.entries(month)) {
+			i18n.lang = lang as keyof typeof month
+			expect(formatDateTime(august)).toContain(want)
+		}
+		i18n.lang = before
+		vi.unstubAllGlobals()
 	})
 })

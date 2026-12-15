@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"time"
-
 	"github.com/spf13/cobra"
 
 	"github.com/crstian19/sealbox/internal/client"
@@ -17,7 +15,7 @@ type requestJSON struct {
 
 // requestCmd creates a request-a-secret record (§4.2) and prints both links.
 func (a *app) requestCmd() *cobra.Command {
-	var ttl time.Duration
+	var ttl string
 	cmd := &cobra.Command{
 		Use:   "request",
 		Short: "Create a request-a-secret link and print both links",
@@ -29,7 +27,9 @@ func (a *app) requestCmd() *cobra.Command {
 
 Only the public key reaches the server; the private link carries the request
 master M, which never leaves this machine. Without --json the public link goes
-to stdout and both links go to stderr with their labels.`,
+to stdout and both links go to stderr with their labels.
+
+--ttl accepts a Go duration such as 48h, or whole days such as 3d or 7d.`,
 		Example: `  sealbox-cli request --server https://sealbox.example --ttl 48h
   sealbox-cli request --json --ttl 48h >> requests.json`,
 		Args: usageArgs(cobra.NoArgs),
@@ -37,12 +37,16 @@ to stdout and both links go to stderr with their labels.`,
 			return a.request(cmd, ttl)
 		},
 	}
-	cmd.Flags().DurationVar(&ttl, "ttl", 0, "how long the request stays open, e.g. 48h (server default: 7 days)")
+	cmd.Flags().StringVar(&ttl, "ttl", "", "how long the request stays open, e.g. 48h or 7d (server default: 7 days)")
 	return cmd
 }
 
 // request runs the requester side of suite 2.
-func (a *app) request(cmd *cobra.Command, ttl time.Duration) error {
+func (a *app) request(cmd *cobra.Command, ttlValue string) error {
+	ttl, err := durationFlag("--ttl", ttlValue)
+	if err != nil {
+		return err
+	}
 	svc, err := a.service("")
 	if err != nil {
 		return err

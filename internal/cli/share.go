@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"time"
+	"errors"
 
 	"github.com/spf13/cobra"
 
@@ -11,7 +11,7 @@ import (
 // shareFlags are the flags of `share`.
 type shareFlags struct {
 	views        int
-	expiry       time.Duration
+	expiry       string
 	password     bool
 	passwordFile string
 	text         string
@@ -43,7 +43,9 @@ terminal without echo, or read from --password-file; it is never a flag value,
 because arguments are visible in the process list and in shell history.
 
 With --json the password is never asked: pass --password-file, or a secret that
-needs one fails with no_prompt (exit 2) instead of hanging.`,
+needs one fails with no_prompt (exit 2) instead of hanging.
+
+--expiry accepts a Go duration such as 24h, or whole days such as 3d or 7d.`,
 		Example: `  sealbox-cli share --server https://sealbox.example --expiry 24h < secret.txt
   sealbox-cli share --json --text "hunter2" --views 2 --manage
   sealbox-cli share --json --text-file secret.txt --password-file ~/.sealbox-pw`,
@@ -54,7 +56,7 @@ needs one fails with no_prompt (exit 2) instead of hanging.`,
 	}
 	f := cmd.Flags()
 	f.IntVar(&o.views, "views", 0, "how many times the link can be opened (server default: 1)")
-	f.DurationVar(&o.expiry, "expiry", 0, "how long the link stays valid, e.g. 24h (server default)")
+	f.StringVar(&o.expiry, "expiry", "", "how long the link stays valid, e.g. 24h or 3d (server default)")
 	f.BoolVar(&o.password, "password", false, "protect the secret with a password, asked on the terminal")
 	f.StringVar(&o.passwordFile, "password-file", "", "read the password from FILE (mode 0600) instead of asking")
 	f.StringVar(&o.text, "text", "", "the secret text (default: read stdin, verbatim)")
@@ -65,6 +67,10 @@ needs one fails with no_prompt (exit 2) instead of hanging.`,
 
 // share runs the link flow for a text secret.
 func (a *app) share(cmd *cobra.Command, o shareFlags) error {
+	expiry, err := durationFlag("--expiry", o.expiry)
+	if err != nil {
+		return err
+	}
 	text, err := a.readText(cmd, o.text, o.textFile)
 	if err != nil {
 		return err
@@ -82,12 +88,15 @@ func (a *app) share(cmd *cobra.Command, o shareFlags) error {
 	res, err := svc.Share(cmd.Context(), client.ShareOptions{
 		Text:     text,
 		Views:    o.views,
-		Expiry:   o.expiry,
+		Expiry:   expiry,
 		Protect:  o.password || o.passwordFile != "",
 		Password: pw,
 		Manage:   o.manage,
 	})
 	if err != nil {
+		if errors.Is(err, client.ErrEmptySecret) {
+			return client.Usagef("the secret is empty: pass --text, --text-file or pipe the text on stdin")
+		}
 		return err
 	}
 	return a.result(cmd, shareJSON{

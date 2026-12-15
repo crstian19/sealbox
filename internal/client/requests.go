@@ -85,7 +85,7 @@ func effectiveRequestExpiry(ttl time.Duration, lim requestLimits) time.Time {
 // H(pk) is checked before anything is encrypted, and a mismatch sends nothing.
 func (c *Client) Respond(ctx context.Context, publicLink, text string) error {
 	if strings.TrimSpace(text) == "" {
-		return Usagef("the answer is empty: pass --text, --text-file or pipe it on stdin")
+		return ErrEmptyAnswer
 	}
 	l, err := parsePublicRequestLink(publicLink)
 	if err != nil {

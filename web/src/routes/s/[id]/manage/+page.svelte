@@ -4,7 +4,7 @@ import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import { deleteFailure } from '#lib/errors.ts'
 import Icon from '#lib/Icon.svelte'
-import { t } from '#lib/i18n.svelte.ts'
+import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import {
 	Backend,
 	burn,
@@ -108,13 +108,7 @@ const stateBadge = (): string => {
 	}
 	return labels[status.state]()
 }
-const fmt = (d: Date | null) =>
-	d
-		? new Intl.DateTimeFormat(undefined, {
-				dateStyle: 'medium',
-				timeStyle: 'short',
-			}).format(d)
-		: t('never')
+const fmt = (d: Date | null) => (d ? formatDateTime(d) : t('never'))
 // A secret with no views left is already gone from the server (spec §6.1):
 // offering to delete it would contradict what the reader was told.
 let consumed = $derived(

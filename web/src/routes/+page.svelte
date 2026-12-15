@@ -16,7 +16,7 @@ import { checkLimits, type PickedFile } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
-import { duration, t } from '#lib/i18n.svelte.ts'
+import { duration, formatDateTime, t } from '#lib/i18n.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
 import { entryFromCreated, forget, remember } from '#lib/recent.ts'
 import SignIn from '#lib/SignIn.svelte'
@@ -265,12 +265,6 @@ function reset() {
 	files = []
 	fileError = ''
 }
-
-const fmtWhen = (d: Date) =>
-	new Intl.DateTimeFormat(undefined, {
-		dateStyle: 'medium',
-		timeStyle: 'short',
-	}).format(d)
 </script>
 
 {#if created && deleted}
@@ -291,7 +285,7 @@ const fmtWhen = (d: Date) =>
 			<p class="lead">
 				{t('readyLead', {
 					views: created.views === 1 ? t('readyOnce') : t('readyTimes', { n: created.views }),
-					when: fmtWhen(created.expiresAt),
+					when: formatDateTime(created.expiresAt),
 				})}
 			</p>
 		</div>

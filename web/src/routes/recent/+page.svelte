@@ -3,7 +3,7 @@ import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import Icon from '#lib/Icon.svelte'
-import { t } from '#lib/i18n.svelte.ts'
+import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import {
 	forget,
 	forgetAll,
@@ -108,11 +108,7 @@ function stateText(entry: RecentEntry): string {
 	return labels[status.state]()
 }
 
-const fmt = (iso: string) =>
-	new Intl.DateTimeFormat(undefined, {
-		dateStyle: 'medium',
-		timeStyle: 'short',
-	}).format(new Date(iso))
+const fmt = (iso: string) => formatDateTime(new Date(iso))
 </script>
 
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
