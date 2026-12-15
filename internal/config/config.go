@@ -30,7 +30,9 @@ import (
 
 // BlobConfig holds the blob store settings (§6.2), loaded from env vars.
 type BlobConfig struct {
-	// Backend is the blob store backend: "fs" or "s3".
+	// Backend is the blob store backend: "fs" or "s3". Empty means no
+	// blob store: files are off (SEALBOX_MAX_FILES=0) and no blob env var
+	// is set, so the server starts without one.
 	Backend string
 	// Dir is the root directory for the fs backend.
 	Dir string
@@ -412,6 +414,13 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := loadBlobConfig(getenv, &cfg.Blob); err != nil {
 		return Config{}, err
 	}
+	// Files off (SEALBOX_MAX_FILES=0) makes the blob backend optional: with
+	// no blob env var set the server starts without a store or a janitor
+	// instead of opening the default fs backend on the working directory.
+	if cfg.Secret.MaxFiles == 0 && !blobEnvSet(getenv) {
+		cfg.Blob.Backend = ""
+		cfg.Blob.JanitorInterval = 0
+	}
 	if err := loadAuditConfig(getenv, &cfg.Audit); err != nil {
 		return Config{}, err
 	}
@@ -550,6 +559,21 @@ func loadBlobConfig(getenv func(string) string, bc *BlobConfig) error {
 	return nil
 }
 
+// blobEnvSet reports whether the operator configured any blob store setting.
+// When files are off and none is set, the blob backend is not required.
+func blobEnvSet(getenv func(string) string) bool {
+	for _, name := range []string{
+		"SEALBOX_BLOB_BACKEND", "SEALBOX_BLOB_DIR", "SEALBOX_JANITOR_INTERVAL",
+		"SEALBOX_S3_ENDPOINT", "SEALBOX_S3_BUCKET", "SEALBOX_S3_REGION",
+		"SEALBOX_S3_ACCESS_KEY", "SEALBOX_S3_SECRET_KEY", "SEALBOX_S3_USE_SSL",
+	} {
+		if getenv(name) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // maxFileBytes is the hard max of SEALBOX_MAX_FILE_BYTES: the largest plaintext
 // file length whose declared padded size suite1.BlobSize accepts. One byte
 // more rounds the Padmé bucket to 1107296256, past the padding bound, so
@@ -646,8 +670,8 @@ func loadSecretLimits(getenv func(string) string, sc *secret.Config) error {
 		if err != nil {
 			return fmt.Errorf("SEALBOX_MAX_FILES %q: not an integer", v)
 		}
-		if n < 1 || n > store.MaxFiles {
-			return fmt.Errorf("SEALBOX_MAX_FILES %q: want 1 to %d", v, store.MaxFiles)
+		if n < 0 || n > store.MaxFiles {
+			return fmt.Errorf("SEALBOX_MAX_FILES %q: want 0 to %d", v, store.MaxFiles)
 		}
 		sc.MaxFiles = n
 	}

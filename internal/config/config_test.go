@@ -738,6 +738,11 @@ func TestLoadRequestConfig(t *testing.T) {
 			want: secret.RequestConfig{MaxTextBytes: 65536, MaxTTL: 240 * time.Hour, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 10},
 		},
 		{
+			name: "max files zero flows to response limits",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FILES": "0"},
+			want: secret.RequestConfig{MaxTextBytes: 65536, MaxTTL: 30 * 24 * time.Hour, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 0},
+		},
+		{
 			name:    "max ttl too short is invalid",
 			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_REQUEST_MAX_TTL": "500ms"},
 			wantErr: true,
@@ -785,6 +790,21 @@ func TestLoadSecretLimits(t *testing.T) {
 			name: "defaults",
 			env:  map[string]string{"SEALBOX_DEV": "true"},
 			want: secretDefaults,
+		},
+		{
+			name: "max files zero means text only",
+			env:  map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FILES": "0"},
+			want: secret.Config{MaxTextBytes: 65536, DefaultViews: 1, MaxViews: 100, DefaultExpiry: 24 * time.Hour, MaxExpiry: 7 * 24 * time.Hour, MaxFailedAttempts: 0, MaxFileBytes: 100 << 20, MaxUploadBytes: 128 << 20, MaxFiles: 0},
+		},
+		{
+			name:    "negative max files is invalid",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FILES": "-1"},
+			wantErr: true,
+		},
+		{
+			name:    "max files over hard max is invalid",
+			env:     map[string]string{"SEALBOX_DEV": "true", "SEALBOX_MAX_FILES": "51"},
+			wantErr: true,
 		},
 		{
 			name: "custom max text bytes",
@@ -1006,6 +1026,27 @@ func TestLoadBlobConfig(t *testing.T) {
 				}
 				if bc.JanitorInterval != 5*time.Minute {
 					t.Errorf("JanitorInterval = %v, want 5m", bc.JanitorInterval)
+				}
+			},
+		},
+		{
+			name: "text only needs no blob backend",
+			env:  map[string]string{"SEALBOX_MAX_FILES": "0"},
+			check: func(t *testing.T, bc BlobConfig) {
+				if bc.Backend != "" {
+					t.Errorf("Backend = %q, want disabled", bc.Backend)
+				}
+				if bc.JanitorInterval != 0 {
+					t.Errorf("JanitorInterval = %v, want 0", bc.JanitorInterval)
+				}
+			},
+		},
+		{
+			name: "text only keeps a configured blob backend",
+			env:  map[string]string{"SEALBOX_MAX_FILES": "0", "SEALBOX_BLOB_DIR": writableDir},
+			check: func(t *testing.T, bc BlobConfig) {
+				if bc.Backend != "fs" || bc.Dir != writableDir {
+					t.Errorf("Blob config = %+v, want fs at %q", bc, writableDir)
 				}
 			},
 		},

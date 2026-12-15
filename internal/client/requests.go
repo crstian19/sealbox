@@ -138,6 +138,10 @@ func (c *Client) Answer(ctx context.Context, privateLink string) (string, error)
 	}
 	envelope, err := c.readResponse(ctx, l.id, readToken)
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return "", newError(CodeNotFound, 0,
+				fmt.Errorf("%w, or nobody has answered yet: try again later", ErrNotFound))
+		}
 		return "", err
 	}
 	plaintext, err := suite2.Open(l.m, l.idBytes, envelope)

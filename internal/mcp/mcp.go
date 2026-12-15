@@ -9,6 +9,11 @@
 // open_secret and read_answer. They are off unless the operator starts the
 // server with --allow-read, because reading a secret is exactly what a model
 // should do only when a person asked for it.
+//
+// Two more tools keep content local: save_answer and save_secret are off
+// unless the operator starts the server with --files-dir DIR. They write files
+// through an os.Root on DIR, a dedicated directory that is not writable by
+// group or others, and no tool reads a local file back.
 package mcp
 
 import (
@@ -20,9 +25,11 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crstian19/sealbox/internal/client"
+	"github.com/crstian19/sealbox/internal/localfile"
 )
 
-// Instructions are the server instructions a client may show to the model.
+// instructions are the server instructions a client may show to the model when
+// the local file tools are off.
 const instructions = `sealbox shares one-time secrets: the content is encrypted in this process and the
 server only ever holds ciphertext and a burned-after-read record.
 
@@ -41,25 +48,64 @@ Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
 Without the read tools (open_secret, read_answer) you can create and answer
 secrets but never see their content.`
 
+// fileInstructions are the server instructions when --files-dir is set: the
+// private request link stays with the model and save_answer collects the answer
+// into the files directory without showing the content.
+const fileInstructions = `sealbox shares one-time secrets: the content is encrypted in this process and the
+server only ever holds ciphertext and a burned-after-read record.
+
+share_secret returns a link to give to the human, and its manage link. Nobody
+else, including this server, can read the secret: the key travels in the link
+fragment.
+create_request returns a public link for the human who already has a secret and
+a private link that stays with you.
+create_request's private link is yours: send only the public link to the human,
+keep the private link, and collect the answer with save_answer.
+secret_status reads the state, views and timestamps of a secret from its manage
+link, and burn_secret deletes the secret early with that same manage link. Neither
+ever returns the content.
+Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
+3d or 7d.
+Without the read tools (open_secret, read_answer) you can create and answer
+secrets but never see their content.
+
+The local file tools (save_answer, save_secret) work only inside the operator's
+dedicated files directory. They write the text to a new file and return only its
+path and byte count. Sealbox's tools cannot read saved files back, but a shell or
+another file tool can: delete the saved file when you are done with it. To share
+the text of a file you already have, use sealbox-cli share --text-file.`
+
 // Config is what the server needs to run.
 type Config struct {
 	// Client is the sealbox server this session is bound to.
 	Client *client.Client
 	// AllowRead registers open_secret and read_answer.
 	AllowRead bool
+	// FilesDir enables the write-only save_answer and save_secret tools inside
+	// this dedicated directory. Empty keeps every local file tool off.
+	FilesDir string
 	// Version is the version the server reports to clients.
 	Version string
 }
 
 // New builds the MCP server with its tools. The caller runs it over a
 // transport (stdio in the binary, in memory in the tests).
-func New(cfg Config) *sdkmcp.Server {
+func New(cfg Config) (*sdkmcp.Server, error) {
+	h := &handler{api: cfg.Client}
+	note := instructions
+	if cfg.FilesDir != "" {
+		files, err := localfile.Open(cfg.FilesDir)
+		if err != nil {
+			return nil, client.Usagef("--files-dir: %v", err)
+		}
+		h.files = files
+		note = fileInstructions
+	}
 	srv := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "sealbox",
 		Version: cfg.Version,
-	}, &sdkmcp.ServerOptions{Instructions: instructions})
+	}, &sdkmcp.ServerOptions{Instructions: note})
 
-	h := &handler{api: cfg.Client}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "share_secret",
 		Title:       "Share a secret",
@@ -67,13 +113,19 @@ func New(cfg Config) *sdkmcp.Server {
 		Description: "Seal a text secret and return a one-time link for the human. " +
 			"The secret is encrypted here; the server only stores ciphertext.",
 	}, h.shareSecret)
+	createDescription := "Create a request-a-secret link pair. Give the public link to the human " +
+		"who has the secret, and the private link to the human who asked for it: " +
+		"the private link is stored nowhere else and only it can open the answer."
+	if cfg.FilesDir != "" {
+		createDescription = "Create a request-a-secret link pair. Send only the public link to the " +
+			"human who has the secret and keep the private link: the private link is stored " +
+			"nowhere else, and you collect the answer with save_answer."
+	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "create_request",
 		Title:       "Create a request",
 		Annotations: annotations("Create a request", false, false, false),
-		Description: "Create a request-a-secret link pair. Give the public link to the human " +
-			"who has the secret, and the private link to the human who asked for it: " +
-			"the private link is stored nowhere else and only it can open the answer.",
+		Description: createDescription,
 	}, h.createRequest)
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "respond_request",
@@ -111,10 +163,15 @@ func New(cfg Config) *sdkmcp.Server {
 			Annotations: annotations("Read an answer", false, false, true),
 			Description: "Open the answer of a request from its private link and return its text. " +
 				"This burns the single view and puts the answer in your context and in the " +
-				"provider's logs: use it only when the human asked you to read the answer.",
+				"provider's logs: use it only when the human asked you to read the answer. " +
+				"If nobody has answered yet it answers not_found: poll politely, because " +
+				"reads are rate limited per minute.",
 		}, h.readAnswer)
 	}
-	return srv
+	if cfg.FilesDir != "" {
+		h.registerFileTools(srv)
+	}
+	return srv, nil
 }
 
 // annotations describes one tool to the client. Every tool has a title, and
@@ -133,12 +190,17 @@ func annotations(title string, readOnly, idempotent, destructive bool) *sdkmcp.T
 // Run serves the protocol over stdio until the client disconnects or the
 // context ends. The protocol owns stdout: nothing else may be written there.
 func Run(ctx context.Context, cfg Config) error {
-	return New(cfg).Run(ctx, &sdkmcp.StdioTransport{})
+	srv, err := New(cfg)
+	if err != nil {
+		return err
+	}
+	return srv.Run(ctx, &sdkmcp.StdioTransport{})
 }
 
-// handler carries the bound client for the tool functions.
+// handler carries the bound client and the optional files directory.
 type handler struct {
-	api *client.Client
+	api   *client.Client
+	files *localfile.Root
 }
 
 // toolError renders as the JSON error object of the agent contract on the wire,

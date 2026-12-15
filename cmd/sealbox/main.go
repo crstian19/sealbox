@@ -158,9 +158,12 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		rl = ratelimit.NewMemLimiter(realClock{}, cfg.RateLimitMaxKeys)
 	}
 
-	// Blob store (§6.2): use the configured backend.
+	// Blob store (§6.2): use the configured backend. Files off with no blob
+	// setting leaves Backend empty: no store, no janitor.
 	var blobStore blob.Store
 	switch cfg.Blob.Backend {
+	case "":
+		logger.Info("blob store: disabled (SEALBOX_MAX_FILES=0)")
 	case "fs":
 		blobStore = fsblob.New(cfg.Blob.Dir)
 	case "s3":
@@ -251,9 +254,14 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 
 	// janitor sweep (§6.2): starts with the errgroup, stops when the context
 	// is cancelled. Interval from SEALBOX_JANITOR_INTERVAL (default 5 min).
-	jan := janitor.New(blobStore, st, reqStore, cfg.Blob.JanitorInterval, logger)
-	jan.Start()
-	defer jan.Stop()
+	// With no blob backend (files off and nothing configured) there is
+	// nothing to sweep.
+	var jan *janitor.Janitor
+	if blobStore != nil {
+		jan = janitor.New(blobStore, st, reqStore, cfg.Blob.JanitorInterval, logger)
+		jan.Start()
+		defer jan.Stop()
+	}
 
 	for i, srv := range servers {
 		ln := listeners[i]
@@ -283,7 +291,9 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		// Stop the janitor before the client closes: a sweep in flight would
 		// otherwise fail every store and blob call against a closed client,
 		// and it would keep the pod terminating until its own timeout.
-		jan.Stop()
+		if jan != nil {
+			jan.Stop()
+		}
 		// Close the Valkey client only after the HTTP servers and the janitor
 		// stopped: a pending request may still reach the store while they
 		// serve.
