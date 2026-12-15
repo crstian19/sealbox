@@ -68,11 +68,11 @@ type RequestConfig struct {
 const DefaultRequestTTL = 7 * 24 * time.Hour
 
 // MaxResponseEnvelopeBytes returns the largest legal decoded response envelope
-// for a text of at most maxTextBytes (§4.3): the same payload bound a text
-// secret uses (see envelopeLen) plus the 1120-byte X-Wing encapsulation.
-// With the default 64 KiB text limit the cap is 402558 bytes.
-func MaxResponseEnvelopeBytes(maxTextBytes int) int {
-	return envelopeLen(maxTextBytes, requestEnvelopeOverhead)
+// (§4.3): the same payload bound a secret uses (see envelopeLen) plus the
+// 1120-byte X-Wing encapsulation. With the default limits (64 KiB of text, 10
+// files) the cap is 144510 bytes.
+func MaxResponseEnvelopeBytes(maxTextBytes, maxFiles int) int {
+	return envelopeLen(maxTextBytes, maxFiles, requestEnvelopeOverhead)
 }
 
 // validRequestPK reports whether pk is a well-formed X-Wing public key: the
@@ -180,6 +180,7 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 
 	res, err := h.st.ReserveRequest(ctx)
 	if err != nil {
+		releasePending(ctx, h.rl)
 		return nil, storeError(err)
 	}
 
@@ -188,7 +189,7 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 	out.Body.CreatorToken = b64uEnc(res.CreatorToken)
 	out.Body.Limits.DefaultTTLSeconds = int(DefaultRequestTTL.Seconds())
 	out.Body.Limits.MaxTTLSeconds = int(h.cfg.MaxTTL.Seconds())
-	out.Body.Limits.MaxResponseBytes = MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes)
+	out.Body.Limits.MaxResponseBytes = MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles)
 	out.Body.Limits.MaxTextBytes = h.cfg.MaxTextBytes
 	// §10: the request exists now; the event carries no id and no token.
 	h.emit(ctx, audit.EventRequestCreated, audit.OutcomeSuccess)
@@ -310,7 +311,7 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 	if err != nil {
 		return nil, huma.Error400BadRequest("envelope must be base64url")
 	}
-	if err := validRequestEnvelope(envelope, MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes)); err != nil {
+	if err := validRequestEnvelope(envelope, MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles)); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 
@@ -320,6 +321,10 @@ func (h *requestHandler) respond(ctx context.Context, in *requestRespondInput) (
 	// applied on the failure path only, so the right token always answers.
 	ipKey, idKey := failedKeys(ctx, id, "respond")
 	if err := checkClientFailed(ctx, h.rl, h.rlCfg, ipKey); err != nil {
+		return nil, err
+	}
+	// The envelope spends the sender's hourly byte budget, like a file (§9).
+	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(len(envelope))); err != nil {
 		return nil, err
 	}
 	if err := h.st.Respond(ctx, id, tok, envelope); err != nil {
@@ -439,16 +444,16 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	}
 
 	// Upload quota (§9): a response that declares files spends their padded
-	// bytes from the same per-client budget the secret flow uses, checked
+	// bytes and the largest envelope from the same per-client budget the secret
+	// flow uses, checked
 	// before the reservation claims the request. An exempt network skips it,
 	// and a failed attempt never spends it.
-	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
-		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
-		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
-			return nil, err
-		}
+	envelopeRoom := uint64(MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles)) //nolint:gosec // a positive length
+	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(total+envelopeRoom)); err != nil {   //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+		return nil, err
 	}
-	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.PendingTTL)
+
+	res, err := h.st.ReserveResponse(ctx, id, tok, files, envelopeRoom, store.PendingTTL)
 	if err != nil {
 		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
@@ -521,7 +526,7 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 	if err != nil {
 		return nil, huma.Error400BadRequest("envelope must be base64url")
 	}
-	if err := validRequestEnvelope(envelope, MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes)); err != nil {
+	if err := validRequestEnvelope(envelope, MaxResponseEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles)); err != nil {
 		return nil, huma.Error400BadRequest(err.Error())
 	}
 

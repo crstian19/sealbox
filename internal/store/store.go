@@ -117,6 +117,10 @@ type Reservation struct {
 	MaxFailedAttempts int
 	// Files declares the files and their padded sizes (§3.1 step 4).
 	Files []DeclaredFile
+	// EnvelopeBytes is the largest envelope the record may receive. The
+	// stored-bytes account holds it with the files from the reservation on, so
+	// completing a record never needs more room (§9).
+	EnvelopeBytes uint64
 }
 
 // Reserved is the output of Reserve. The tokens are returned exactly once;

@@ -98,7 +98,10 @@ type memRecord struct {
 	// declared is the total declared padded size of the files (§9). It never
 	// changes while the record lives.
 	declared uint64
-	bytes    uint64 // envelope bytes + declared padded sizes; shrunk on record removal
+	// stored is what the record holds in the stored-bytes account: declared plus
+	// the room for the envelope.
+	stored uint64
+	bytes  uint64 // envelope bytes + declared padded sizes; shrunk on record removal
 }
 
 // memFile is one declared file with its upload status (§6.1 files field).
@@ -179,6 +182,7 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		maxFailedAttempts: r.MaxFailedAttempts,
 		pendingUntil:      now.Add(PendingTTL),
 		declared:          declared,
+		stored:            declared + r.EnvelopeBytes,
 		bytes:             declared,
 	}
 
@@ -198,7 +202,7 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 	if rec.expiresAt.Before(deadline) {
 		deadline = rec.expiresAt
 	}
-	if !s.stored.take(secretStoredKey(idStr), declared, deadline, now) {
+	if !s.stored.take(secretStoredKey(idStr), rec.stored, deadline, now) {
 		return Reserved{}, ErrStoredBytesFull
 	}
 	s.bytesInUse += declared
@@ -264,7 +268,7 @@ func (s *MemStore) Complete(ctx context.Context, id ID, creatorToken []byte, c C
 	// built from rec.files by Meta(), never from client input; upload status
 	// comes from MarkFileUploaded only (§3.1 step 5).
 	ready := allUploaded(rec.files)
-	if ready && !s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt, rec.declared) {
+	if ready && !s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt, rec.stored) {
 		// The account no longer holds this record: its bytes are already back,
 		// so the record cannot grow its life to the expiry with them outside
 		// the counter. Answer the uniform not-found and write nothing.
@@ -338,7 +342,7 @@ func (s *MemStore) MarkFileUploaded(ctx context.Context, id ID, creatorToken []b
 	// record left pending. MarkFileUploaded alone must not make a
 	// record ready if Complete never ran.
 	ready := rec.completed && allUploadedOnce(rec.files, found)
-	if ready && !s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt, rec.declared) {
+	if ready && !s.stored.rescore(secretStoredKey(rec.id), rec.expiresAt, rec.stored) {
 		return ErrNotFound
 	}
 	rec.files[found].uploaded = true

@@ -385,7 +385,7 @@ func (sm *reqSM) seedClaim(rt *rapid.T, r *reqModel, upload bool) {
 		time.Minute, 5 * time.Minute, store.PendingTTL, time.Hour,
 	}).Draw(rt, "seed_window")
 	now := sm.clk.Now()
-	res, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, files, window)
+	res, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, files, 0, window)
 	if err != nil {
 		rt.Fatalf("seed claim: %v", err)
 	}
@@ -596,7 +596,7 @@ func (sm *reqSM) claimResponse(rt *rapid.T) {
 	}
 
 	now := sm.clk.Now()
-	res, err := sm.s.ReserveResponse(sm.ctx, r.id, token, files, window)
+	res, err := sm.s.ReserveResponse(sm.ctx, r.id, token, files, 0, window)
 
 	switch {
 	case badWindow || (duplicate && len(files) > 1):
@@ -986,7 +986,7 @@ func (sm *reqSM) checkBlockedWrites(rt *rapid.T, r *reqModel, now time.Time) {
 		// second claim are refused while the claim lives (§4.3).
 		sm.assertErr("text respond while a claim lives",
 			sm.s.Respond(sm.ctx, r.id, r.respondToken, probe), store.ErrNotFound)
-		_, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, probeFiles(), store.PendingTTL)
+		_, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, probeFiles(), 0, store.PendingTTL)
 		sm.assertErr("second claim of a claimed response", err, store.ErrNotFound)
 		// Every declared file needs a blob before the response can complete.
 		if !r.allUploaded() {
@@ -998,7 +998,7 @@ func (sm *reqSM) checkBlockedWrites(rt *rapid.T, r *reqModel, now time.Time) {
 		// text or files (§4.3).
 		sm.assertErr("text respond after a response landed",
 			sm.s.Respond(sm.ctx, r.id, r.respondToken, probe), store.ErrNotFound)
-		_, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, probeFiles(), store.PendingTTL)
+		_, err := sm.s.ReserveResponse(sm.ctx, r.id, r.respondToken, probeFiles(), 0, store.PendingTTL)
 		sm.assertErr("claim after a response landed", err, store.ErrNotFound)
 		// The reservation's upload token only re-acknowledges a committed
 		// file: it cannot complete the response a second time (§4.3).
