@@ -389,40 +389,30 @@ func (b *requestBackend) ResponseMeta(ctx context.Context, id store.ID, readToke
 	return meta, nil
 }
 
-// DeclaredResponseFilePaddedSize returns the declared size of one file of the
-// in-progress response (§4.3).
-func (b *requestBackend) DeclaredResponseFilePaddedSize(ctx context.Context, id store.ID, uploadToken []byte, fileID []byte) (uint64, error) {
+// PendingResponseUpload returns what the sender declared for one response file
+// and whether its blob is committed (§4.3). Single-key read: no script.
+func (b *requestBackend) PendingResponseUpload(ctx context.Context, id store.ID, uploadToken []byte, fileID []byte) (store.PendingUpload, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return store.PendingUpload{}, err
 	}
 	if len(id) != store.IDSize || len(fileID) != store.IDSize {
-		return 0, store.ErrNotFound
+		return store.PendingUpload{}, store.ErrNotFound
 	}
 	now := nowMs(b.clock)
-	fidB64 := base64.RawURLEncoding.EncodeToString(fileID)
 	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(requestKey(id)).Field(
-		"state", "uh", "respondingUntil", "expiresAt", "f:"+fidB64,
+		"state", "uh", "respondingUntil", "expiresAt", "f:"+base64.RawURLEncoding.EncodeToString(fileID),
 	).Build()).AsStrSlice()
 	if err != nil {
-		return 0, fmt.Errorf("valkeystore: declared response file: %w", err)
+		return store.PendingUpload{}, fmt.Errorf("valkeystore: pending response upload: %w", err)
 	}
-	if len(res) < 5 || res[0] == "" {
-		return 0, store.ErrNotFound
+	if len(res) < 5 || now >= atoi64(res[3]) || !hashHexEq(res[1], uploadToken) {
+		return store.PendingUpload{}, store.ErrNotFound
 	}
-	if now >= atoi64(res[3]) || now >= atoi64(res[2]) {
-		return 0, store.ErrNotFound
+	responding := res[0] == string(store.RequestStateResponding)
+	if responding && now >= atoi64(res[2]) {
+		return store.PendingUpload{}, store.ErrNotFound
 	}
-	if res[0] != string(store.RequestStateResponding) {
-		return 0, store.ErrNotFound
-	}
-	if !hashHexEq(res[1], uploadToken) {
-		return 0, store.ErrNotFound
-	}
-	sizeText, _, found := strings.Cut(res[4], ":")
-	if !found {
-		return 0, store.ErrNotFound
-	}
-	return parseUint64(sizeText), nil
+	return parsePendingUpload(res[4], responding)
 }
 
 // MarkResponseFileUploaded marks one declared response file uploaded (§4.3).

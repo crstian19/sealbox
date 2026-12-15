@@ -4,7 +4,7 @@
 // the bundle of the share pages — this module must not import it.
 
 import { decode, encode, tokenHash } from '#lib/crypto/index.ts'
-import { api, NotFound } from './sealbox'
+import { api, NotFound, throwIfRateLimited } from './sealbox'
 
 /** Request limits the reserve response carries (§4.3, §9). */
 export interface RequestLimits {
@@ -159,6 +159,7 @@ export async function uploadResponseFile(
 		referrerPolicy: 'no-referrer',
 		signal,
 	})
+	throwIfRateLimited(res)
 	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
 }
 

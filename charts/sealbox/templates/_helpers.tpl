@@ -50,7 +50,8 @@ persistentVolumeClaim:
 persistentVolumeClaim:
   claimName: {{ include "sealbox.claimName" (dict "root" . "name" "blobs") }}
 {{- else -}}
-emptyDir: {}
+emptyDir:
+  sizeLimit: {{ .Values.blob.fs.emptyDirSizeLimit }}
 {{- end -}}
 {{- end }}
 
@@ -65,6 +66,16 @@ persistentVolumeClaim:
 {{- else -}}
 emptyDir: {}
 {{- end -}}
+{{- end }}
+
+{{/* sealbox.quantityBytes turns a whole Kubernetes quantity ("10Gi") into
+bytes, so _validate.tpl can compare a volume with a byte limit. It renders
+nothing for a form it does not know. */}}
+{{- define "sealbox.quantityBytes" -}}
+{{- $units := dict "" 1 "k" 1000 "M" 1000000 "G" 1000000000 "T" 1000000000000 "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 }}
+{{- if regexMatch "^[0-9]+(Ki|Mi|Gi|Ti|k|M|G|T)?$" . }}
+{{- mul (int64 (regexFind "^[0-9]+" .)) (get $units (regexFind "[A-Za-z]*$" .)) }}
+{{- end }}
 {{- end }}
 
 {{/* sealbox.durationSeconds parses a Go duration ("24h", "5m", "1h30m") into

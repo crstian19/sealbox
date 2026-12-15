@@ -104,6 +104,29 @@ tests:
       - failedTemplate:
           errorPattern: "blob.backend=fs with replicas > 1 needs a shared Claim"
 
+  - it: rejects a stored-bytes cap above the ephemeral volume
+    set:
+      config.maxStoredBytes: 10737418241
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.maxStoredBytes \\(10737418241\\) is larger than the blob volume \\(10Gi\\)"
+
+  - it: rejects a stored-bytes cap above the chart-managed claim
+    set:
+      config.maxStoredBytes: 21474836481
+      blob.fs.persistence.enabled: true
+      blob.fs.persistence.size: 20Gi
+    asserts:
+      - failedTemplate:
+          errorPattern: "is larger than the blob volume \\(20Gi\\)"
+
+  - it: accepts a cap that fits, and any cap where the chart cannot know the volume
+    set:
+      config.maxStoredBytes: 107374182400
+      blob.fs.existingClaim: shared-blobs
+    asserts:
+      - notFailedTemplate: {}
+
   - it: rejects an existing claim together with a chart-managed one
     set:
       blob.fs.existingClaim: shared-blobs

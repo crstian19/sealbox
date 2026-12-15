@@ -70,7 +70,7 @@ tests:
     asserts:
       - equal:
           path: data.SEALBOX_MAX_STORED_BYTES
-          value: "107374182400"
+          value: "5368709120"
   - it: renders the stored-bytes cap when it is set
     set:
       config.maxStoredBytes: 4294967296

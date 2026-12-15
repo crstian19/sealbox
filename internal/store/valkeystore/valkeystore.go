@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -807,43 +806,40 @@ func (b *Backend) Exists(ctx context.Context, id store.ID) (bool, error) {
 	return liveRecord(res[0], atoi64(res[1]), atoi64(res[2]), nowMs(b.clock)), nil
 }
 
-// DeclaredFilePaddedSize returns the declared padded blob size of one file of
-// a pending secret, authorised by the creator token (§3.1 step 4). Unknown id,
-// wrong token, a record that is not pending and an unknown file id all return
-// ErrNotFound. Single-key read: no script.
-func (b *Backend) DeclaredFilePaddedSize(ctx context.Context, id store.ID, creatorToken []byte, fileID []byte) (uint64, error) {
+// PendingUpload returns what the creator declared for one file of a secret and
+// whether its blob is committed, authorised by the creator token (§3.1 step 4).
+// Single-key read: no script.
+func (b *Backend) PendingUpload(ctx context.Context, id store.ID, creatorToken []byte, fileID []byte) (store.PendingUpload, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return store.PendingUpload{}, err
 	}
 	if len(id) != store.IDSize || len(fileID) != store.IDSize {
-		return 0, store.ErrNotFound
+		return store.PendingUpload{}, store.ErrNotFound
 	}
 	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(recordKey(id)).Field(
 		"state", "expiresAt", "pendingUntil", "ch", "f:"+base64.RawURLEncoding.EncodeToString(fileID),
 	).Build()).AsStrSlice()
 	if err != nil {
-		return 0, fmt.Errorf("valkeystore: declaredFilePaddedSize: %w", err)
+		return store.PendingUpload{}, fmt.Errorf("valkeystore: pendingUpload: %w", err)
 	}
-	if len(res) < 5 || res[0] != string(store.StatePending) {
-		return 0, store.ErrNotFound
+	if len(res) < 5 || res[0] == "" || !hashHexEq(res[3], creatorToken) ||
+		!liveRecord(res[0], atoi64(res[1]), atoi64(res[2]), nowMs(b.clock)) {
+		return store.PendingUpload{}, store.ErrNotFound
 	}
-	if !liveRecord(res[0], atoi64(res[1]), atoi64(res[2]), nowMs(b.clock)) {
-		return 0, store.ErrNotFound
+	return parsePendingUpload(res[4], res[0] == string(store.StatePending))
+}
+
+// parsePendingUpload reads one declared file field, "<padded size>:<uploaded
+// flag>". A record that no longer takes uploads (open false) only answers for a
+// file it committed.
+func parsePendingUpload(field string, open bool) (store.PendingUpload, error) {
+	size, flag, ok := strings.Cut(field, ":")
+	n := parseUint64(size)
+	committed := flag == "1"
+	if !ok || n == 0 || (!open && !committed) {
+		return store.PendingUpload{}, store.ErrNotFound
 	}
-	want := hashHex(hashToken(creatorToken))
-	if subtle.ConstantTimeCompare([]byte(res[3]), []byte(want)) != 1 {
-		return 0, store.ErrNotFound
-	}
-	// The file field is "<padded size>:<uploaded flag>".
-	size, _, ok := strings.Cut(res[4], ":")
-	if !ok {
-		return 0, store.ErrNotFound
-	}
-	n, err := strconv.ParseUint(size, 10, 64)
-	if err != nil || n == 0 {
-		return 0, store.ErrNotFound
-	}
-	return n, nil
+	return store.PendingUpload{PaddedSize: n, Committed: committed}, nil
 }
 
 // ReclaimExpired frees the bytes of records whose deadline passed while no

@@ -77,9 +77,9 @@ type Config struct {
 	// TransferTimeout is the read+write deadline of one file transfer
 	// (§9, 0 means the default of 10 minutes).
 	TransferTimeout time.Duration
-	// FirstByteTimeout is how long an upload may wait for its first byte
-	// (§9, 0 means the default of 60 seconds).
-	FirstByteTimeout time.Duration
+	// StallTimeout is how long an upload may wait for its next uploadStep bytes
+	// (§9, 0 means the default of 30 seconds).
+	StallTimeout time.Duration
 	// Auditor records the content-free audit events of this surface (§10).
 	// Nil means the events are dropped (audit.Nop).
 	Auditor audit.Auditor
@@ -147,12 +147,9 @@ func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl rateli
 	// (MountFileRoutes) so they inherit the /api middleware stack.
 }
 
-// File transfer deadlines (§9): one transfer may take ten minutes end to end,
-// and an upload must send its first byte within a minute.
-const (
-	defaultTransferTimeout  = 10 * time.Minute
-	defaultFirstByteTimeout = 60 * time.Second
-)
+// defaultTransferTimeout bounds one file transfer end to end (§9). The default
+// 100 MiB file needs 175 KiB/s (1.4 Mbit/s) to make it.
+const defaultTransferTimeout = 10 * time.Minute
 
 // MountFileRoutes registers the raw file upload/download routes on the chi
 // router. It must be called after Register and after the /api middleware
@@ -160,7 +157,7 @@ const (
 // the uniform 404. The transfer deadlines follow §9.
 func MountFileRoutes(api chi.Router, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
 	cfg.TransferTimeout = cmp.Or(cfg.TransferTimeout, defaultTransferTimeout)
-	cfg.FirstByteTimeout = cmp.Or(cfg.FirstByteTimeout, defaultFirstByteTimeout)
+	cfg.StallTimeout = cmp.Or(cfg.StallTimeout, defaultStallTimeout)
 	h := &handler{st: st, bs: bs, cfg: cfg, aud: orNop(cfg.Auditor), rl: rl, rlCfg: rlCfg}
 	api.Put("/secrets/{id}/files/{file_id}", h.Upload)
 	api.Get("/secrets/{id}/files/{file_id}", h.Download)
@@ -451,14 +448,15 @@ const storedBytesRetryAfter = time.Minute
 // rateLimitError is the one 429 every limit returns, the same whether or
 // not the secret exists (§9). Retry-After is rounded up, never 0.
 func rateLimitError(retryAfter time.Duration) error {
-	secs := int((retryAfter + time.Second - 1) / time.Second)
-	if secs < 1 {
-		secs = 1
-	}
 	return huma.ErrorWithHeaders(
 		huma.Error429TooManyRequests("Too Many Requests"),
-		http.Header{"Retry-After": []string{strconv.Itoa(secs)}},
+		http.Header{"Retry-After": []string{retrySeconds(retryAfter)}},
 	)
+}
+
+// retrySeconds renders a Retry-After value: whole seconds, rounded up, never 0.
+func retrySeconds(d time.Duration) string {
+	return strconv.Itoa(max(1, int((d+time.Second-1)/time.Second)))
 }
 
 // createQuota counts one creation against the per-IP limit and claims one of
@@ -608,6 +606,13 @@ func writeUniform400(w http.ResponseWriter, detail string) {
 // writeUniform503 writes a uniform 503 JSON response for backend faults.
 func writeUniform503(w http.ResponseWriter) {
 	writeProblem(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
+}
+
+// writeUniform429 is rateLimitError for the raw file routes: the same bytes and
+// the same Retry-After.
+func writeUniform429(w http.ResponseWriter, retryAfter time.Duration) {
+	w.Header().Set("Retry-After", retrySeconds(retryAfter))
+	writeProblem(w, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests))
 }
 
 // fileStoreTimeout bounds each store call of the raw file routes. The store
@@ -1186,167 +1191,13 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 	return nil, nil
 }
 
-// blobUploader is the store side of one blob upload: the secret flow
-// authorises a blob with the creator token, the request flow with its upload
-// token, and the two differ in nothing else.
-type blobUploader interface {
-	// declaredSize returns the declared padded size of one file, checking the
-	// token and that the record still waits for it (§3.1, §4.3).
-	declaredSize(ctx context.Context, id store.ID, token, fileID []byte) (uint64, error)
-	// markUploaded commits the file once its blob is stored.
-	markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error
-}
-
-// secretBlobs adapts the secret store: creator token, pending record.
-type secretBlobs struct{ st store.Store }
-
-func (b secretBlobs) declaredSize(ctx context.Context, id store.ID, token, fileID []byte) (uint64, error) {
-	return b.st.DeclaredFilePaddedSize(ctx, id, token, fileID)
-}
-
-func (b secretBlobs) markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error {
-	return b.st.MarkFileUploaded(ctx, id, token, fileID)
-}
-
-// requestBlobs adapts the request store: response upload token.
-type requestBlobs struct{ st store.RequestStore }
-
-func (b requestBlobs) declaredSize(ctx context.Context, id store.ID, token, fileID []byte) (uint64, error) {
-	return b.st.DeclaredResponseFilePaddedSize(ctx, id, token, fileID)
-}
-
-func (b requestBlobs) markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error {
-	return b.st.MarkResponseFileUploaded(ctx, id, token, fileID)
-}
-
-// uploadBlob serves one PUT of a blob body. Both file flows run the same steps
-// in the same order (§3.1 steps 3-4, §4.3):
-//
-//  1. the two path ids and the token,
-//  2. the declared size, which also checks the token and the pending record,
-//  3. Content-Type: application/octet-stream and Content-Length == declared,
-//  4. blob.Put (stream the body) under the §9 deadlines,
-//  5. files.markUploaded; if that fails, delete the blob.
-//
-// label names the surface in the one backend-fault log line.
-func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files blobUploader, label string, transferTimeout, firstByteTimeout time.Duration) {
-	ctx := req.Context()
-
-	// Parse path ids.
-	sid, err := parseID(req.PathValue("id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	fid, err := parseID(req.PathValue("file_id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-
-	// Auth: the token of this flow.
-	tok, err := tokenFromRequest(req)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-
-	// (1) The declared size: checks the token, the pending state and the id.
-	checkCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
-	declaredSize, err := files.declaredSize(checkCtx, sid, tok, fid)
-	cancel()
-	if err != nil {
-		writeFileStoreError(w, label+": upload check failed", err)
-		return
-	}
-
-	// (2) Content-Type must be application/octet-stream.
-	if req.Header.Get("Content-Type") != "application/octet-stream" {
-		writeUniform400(w, "unsupported media type")
-		return
-	}
-
-	// Content-Length must match the declared size. A negative or missing
-	// Content-Length is rejected: chunked uploads of an exact-size blob are
-	// not supported (§9).
-	if req.ContentLength != int64(declaredSize) { //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
-		writeUniform400(w, "content-length mismatch")
-		return
-	}
-
-	// Key validation before reaching the blob store.
-	key, err := blob.NewKey(sid, fid)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-
-	// (4) Transfer deadlines (§9): 10-minute read+write deadline via
-	// http.ResponseController; first upload byte within 60 s. Both durations
-	// come from the config so tests run fast.
-	rc := http.NewResponseController(w)
-	var transferEnd time.Time
-	if transferTimeout > 0 {
-		transferEnd = time.Now().Add(transferTimeout)
-		_ = rc.SetReadDeadline(transferEnd)
-		_ = rc.SetWriteDeadline(transferEnd)
-	}
-	body := io.Reader(req.Body)
-	if firstByteTimeout > 0 {
-		// The first byte must arrive soon; after it, the whole-transfer
-		// deadline applies again. The short deadline must never outlive
-		// the first read, or every upload over a minute would be cut.
-		first := time.Now().Add(firstByteTimeout)
-		if transferEnd.IsZero() || first.Before(transferEnd) {
-			_ = rc.SetReadDeadline(first)
-			body = &firstByteReader{r: req.Body, onFirst: func() { _ = rc.SetReadDeadline(transferEnd) }}
-		}
-	}
-
-	// (3) Stream to blob store. A size mismatch does NOT delete an earlier
-	// good blob: Put is atomic per key and only writes on success, so the
-	// previous value is untouched (fix(api) item 5).
-	err = bs.Put(ctx, key.String(), body, int64(declaredSize)) //nolint:gosec // declaredSize is bounded by MaxUploadBytes (int64-safe)
-	if err != nil {
-		if errors.Is(err, blob.ErrSizeMismatch) {
-			writeUniform400(w, "size does not match the declared size")
-			return
-		}
-		if errors.Is(err, blob.ErrNotFound) || errors.Is(err, blob.ErrInvalid) {
-			writeUniform400(w, "invalid blob input")
-			return
-		}
-		// Backend fault: log once at error level with only the error type
-		// (no ids, no tokens), then a uniform 503.
-		slog.Error(label+": blob put failed", "error_type", fmt.Sprintf("%T", err))
-		writeUniform503(w)
-		return
-	}
-
-	// (5) Mark the file as uploaded. The store returns ErrNotFound for every
-	// refusal that depends on the record or its state, so nothing points at the
-	// blob: delete it and answer the uniform 404. A backend fault leaves the
-	// outcome unknown, because a lost reply can still have committed the mark,
-	// so the blob stays: deleting it could lose a committed file, and the
-	// janitor collects it when the record dies.
-	markCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
-	err = files.markUploaded(markCtx, sid, tok, fid)
-	cancel()
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			_ = bs.Delete(ctx, key.String())
-		}
-		writeFileStoreError(w, label+": mark uploaded failed", err)
-		return
-	}
-
-	w.WriteHeader(http.StatusNoContent)
-}
-
 // Upload handles PUT /api/secrets/{id}/files/{file_id}, with the creator token
 // of the pending secret.
 func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
-	uploadBlob(w, req, h.bs, secretBlobs{h.st}, "secret", h.cfg.TransferTimeout, h.cfg.FirstByteTimeout)
+	uploads{
+		label: "secret", bs: h.bs, files: secretBlobs{h.st}, rl: h.rl, rlCfg: h.rlCfg,
+		transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
+	}.serve(w, req)
 }
 
 // download handles GET /api/secrets/{id}/files/{file_id}.
@@ -1531,20 +1382,4 @@ func blobSize(ctx context.Context, bs blob.Store, key blob.Key) int64 {
 func writeRange416(w http.ResponseWriter, size int64) {
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 	w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-}
-
-// firstByteReader calls onFirst once, after the first read that returns data.
-type firstByteReader struct {
-	r       io.Reader
-	onFirst func()
-	done    bool
-}
-
-func (f *firstByteReader) Read(p []byte) (int, error) {
-	n, err := f.r.Read(p)
-	if n > 0 && !f.done {
-		f.done = true
-		f.onFirst()
-	}
-	return n, err
 }

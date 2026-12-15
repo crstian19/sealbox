@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { uploadResponseFile } from './requests'
 import {
 	api,
 	Backend,
@@ -53,6 +54,14 @@ describe('api error mapping', () => {
 				throw e
 			}),
 		).rejects.toBeInstanceOf(RateLimited)
+	})
+
+	it('maps a 429 on a file upload too, so the page can say how long to wait', async () => {
+		stubFetch(429, { 'Retry-After': '20' })
+		const token = new Uint8Array(32)
+		await expect(
+			uploadResponseFile('x', 'y', token, new Blob([])),
+		).rejects.toMatchObject({ retryAfter: 20 })
 	})
 
 	it('maps 5xx to Backend, a retryable fault and never a verdict', async () => {

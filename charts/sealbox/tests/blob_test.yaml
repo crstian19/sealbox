@@ -31,7 +31,8 @@ tests:
           path: spec.template.spec.volumes
           content:
             name: blobs
-            emptyDir: {}
+            emptyDir:
+              sizeLimit: 10Gi
         template: deployment.yaml
       - hasDocuments:
           count: 0

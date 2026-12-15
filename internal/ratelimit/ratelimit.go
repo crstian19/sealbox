@@ -51,6 +51,15 @@ type Limiter interface {
 	// spend leaves the budget untouched, so a failed reservation costs
 	// nothing. It is what the per-client upload quota uses (§9).
 	Spend(ctx context.Context, key string, amount, limit int64, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
+	// Hold takes or renews what holder has under key: weight units for ttl,
+	// when every other live holder plus weight stays at or under limit. The
+	// same call renews, so a holder that lost its place to an expiry gets it
+	// back only while there is room. A holder that stops renewing (a crashed
+	// replica) frees its units after ttl. A full backend still answers it,
+	// because downloads of existing secrets need it.
+	Hold(ctx context.Context, key, holder string, weight, limit int64, ttl time.Duration) (allowed bool, retryAfter time.Duration, err error)
+	// Drop frees what holder has under key, and nothing of anyone else.
+	Drop(ctx context.Context, key, holder string) error
 }
 
 // Clock injects time. Same shape as store.Clock, so one clock drives both.
@@ -68,6 +77,9 @@ const (
 	// ScopeUpload scopes the byte budget of the upload quota. It is a
 	// budget, not a request count, so it never shares a key with Allow.
 	ScopeUpload = "upload"
+	// ScopeUploading scopes what an upload in flight holds: the claim of one
+	// declared file, and one of the client's concurrent uploads.
+	ScopeUploading = "uploading"
 )
 
 // IDKey is the key part for a secret id: a hash, so a limiter key (in
@@ -126,6 +138,8 @@ type entry struct {
 	slots []time.Time
 	// Bytes spent in the window (Spend).
 	spent int64
+	// Units held right now (Hold, Drop), by holder.
+	holds map[string]hold
 }
 
 // NewMemLimiter returns an in-memory limiter. maxKeys <= 0 keeps

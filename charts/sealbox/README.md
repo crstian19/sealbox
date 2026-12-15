@@ -40,7 +40,7 @@ The following table lists the configurable parameters.
 | config.maxFileBytes | int | `104857600` | Maximum plaintext size of one file in bytes. |
 | config.maxUploadBytes | int | `134217728` | Maximum total declared padded size per secret in bytes. |
 | config.maxFiles | int | `10` | Maximum declared file count per secret. |
-| config.maxStoredBytes | int | `107374182400` | Global cap on the declared padded bytes the store holds across every client, secrets and request responses (0 turns it off). |
+| config.maxStoredBytes | int | `5368709120` | Global cap on the declared padded bytes the store holds across every client, secrets and request responses (0 turns it off). Keep it at about half the blob volume. |
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
 | config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
@@ -70,6 +70,7 @@ The following table lists the configurable parameters.
 | blob.backend | string | `fs` | Blob store backend: `fs` or `s3`. |
 | blob.dir | string | `/var/lib/sealbox/blobs` | Root directory of the `fs` backend. |
 | blob.janitorInterval | string | `5m` | Janitor sweep interval (0s disables the sweep). |
+| blob.fs.emptyDirSizeLimit | string | `10Gi` | Size limit of the `emptyDir` that holds the files when there is no claim. |
 | blob.fs.existingClaim | string | `""` | Existing PVC mounted at `blob.dir`. |
 | blob.fs.persistence.enabled | bool | `false` | Create a PVC for the blobs. |
 | blob.fs.persistence.size | string | `10Gi` | PVC storage request. |
@@ -169,7 +170,9 @@ The rate-limit and quota counters live in this Valkey too, so they are shared by
 
 ## Blob store
 
-The server keeps the encrypted files in a blob store. The chart mounts a writable volume at `blob.dir` for the `fs` backend, so the read-only root filesystem still accepts uploads. The volume is an `emptyDir` by default, which loses the files with the pod: enable `blob.fs.persistence` or point `blob.fs.existingClaim` at a PVC to keep them.
+The server keeps the encrypted files in a blob store. The chart mounts a writable volume at `blob.dir` for the `fs` backend, so the read-only root filesystem still accepts uploads. The volume is an `emptyDir` by default, which loses the files with the pod: enable `blob.fs.persistence` or point `blob.fs.existingClaim` at a PVC to keep them. The `emptyDir` has a size limit (`blob.fs.emptyDirSizeLimit`, 10Gi), so uploads cannot fill the disk of the node.
+
+Keep `config.maxStoredBytes` at about half the volume, as the defaults do (5 GiB of 10Gi). The cap counts a file until its record dies, and the file stays on disk for up to 15 minutes more, until its download grants end and the janitor sweeps. A volume that fills anyway refuses uploads with `503` on a PVC, but on an `emptyDir` the kubelet evicts the pod and the files are lost. The chart refuses a cap above the volume it manages, and the server logs a warning at start when the cap is above the size of the disk it sees. With an existing claim or S3 the chart cannot know the size: set the cap to what the storage may hold.
 
 With `blob.backend=s3` the files go to an S3-compatible bucket and no volume is mounted. The credentials come from `blob.s3.existingSecret`; leave it empty only for an anonymous bucket.
 

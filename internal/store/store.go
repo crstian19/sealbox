@@ -106,6 +106,16 @@ type DeclaredFile struct {
 	PaddedSize uint64
 }
 
+// PendingUpload is what an upload route needs to know about one declared file
+// before it reads the body.
+type PendingUpload struct {
+	// PaddedSize is the declared padded blob size of the file in bytes.
+	PaddedSize uint64
+	// Committed reports that the blob is stored and marked: there is nothing
+	// left to upload.
+	Committed bool
+}
+
 // Reservation is the input of Reserve.
 type Reservation struct {
 	// Views is the total view count (§9 default 1).
@@ -314,11 +324,13 @@ type Store interface {
 	// janitor uses it to decide whether a blob is still needed.
 	Exists(ctx context.Context, id ID) (bool, error)
 
-	// DeclaredFilePaddedSize returns the declared padded blob size for one
-	// file id of this secret, authorised by the creator token, while the
-	// record is pending (§3.1 step 4). Returns ErrNotFound for unknown id,
-	// wrong token, not pending or unknown file id.
-	DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error)
+	// PendingUpload returns what the creator declared for one file of this
+	// secret and whether its blob is already committed, authorised by the
+	// creator token (§3.1 step 4). A pending record answers for every declared
+	// file; a ready one only for a file it committed, so a retried upload
+	// learns that it has nothing left to send. Everything else (unknown id,
+	// wrong token, unknown file id) is ErrNotFound.
+	PendingUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error)
 }
 
 // ValidateReservation is the shared input validation used by every Reserve

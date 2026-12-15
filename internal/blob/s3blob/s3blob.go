@@ -21,6 +21,11 @@ import (
 	"github.com/crstian19/sealbox/internal/blob"
 )
 
+// partSize is what one upload above it buffers in memory: the smallest part S3
+// accepts, not the client's default of 16 MiB, because the server streams many
+// uploads at a time. Ten thousand parts of it still hold 48 GiB.
+const partSize = 5 << 20
+
 // Config holds the S3 connection parameters (§6.2). Never log keys or
 // credentials.
 type Config struct {
@@ -72,7 +77,7 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, size int64) er
 	}
 
 	limited := &exactReader{Reader: r, remaining: size}
-	_, err := s.client.PutObject(ctx, s.bucket, key, limited, size, minio.PutObjectOptions{})
+	_, err := s.client.PutObject(ctx, s.bucket, key, limited, size, minio.PutObjectOptions{PartSize: partSize})
 	if err != nil {
 		// A short source surfaces as ErrUnexpectedEOF from the exactReader;
 		// everything else is an S3 or network fault, never a size mismatch.

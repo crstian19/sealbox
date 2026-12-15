@@ -291,31 +291,23 @@ func (s *reqMemStore) ResponseMeta(ctx context.Context, id ID, readToken []byte)
 	return meta, nil
 }
 
-// DeclaredResponseFilePaddedSize returns the declared size of one file of the
-// in-progress response (§4.3).
-func (s *reqMemStore) DeclaredResponseFilePaddedSize(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (uint64, error) {
+// PendingResponseUpload returns what the sender declared for one response file
+// and whether its blob is committed (§4.3).
+func (s *reqMemStore) PendingResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return PendingUpload{}, err
 	}
 	if !validID(id) {
-		return 0, ErrNotFound
+		return PendingUpload{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != RequestStateResponding || !rec.hasUpload {
-		return 0, ErrNotFound
+	if rec == nil || !hashEq(uploadToken, rec.uploadHash) {
+		return PendingUpload{}, ErrNotFound
 	}
-	if !hashEq(uploadToken, rec.uploadHash) {
-		return 0, ErrNotFound
-	}
-	for i := range rec.files {
-		if equalBytes(rec.files[i].fileID, fileID) {
-			return rec.files[i].paddedSize, nil
-		}
-	}
-	return 0, ErrNotFound
+	return pendingUpload(rec.files, fileID, rec.state == RequestStateResponding)
 }
 
 // MarkResponseFileUploaded marks one declared response file uploaded (§4.3).

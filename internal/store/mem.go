@@ -615,31 +615,34 @@ func (s *MemStore) Exists(ctx context.Context, id ID) (bool, error) {
 	return s.live(string(id), s.clock.Now()) != nil, nil
 }
 
-// DeclaredFilePaddedSize returns the declared padded blob size for one file id
-// of this secret, authorised by the creator token, while pending (§3.1 step 4).
-func (s *MemStore) DeclaredFilePaddedSize(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (uint64, error) {
+// PendingUpload returns what the creator declared for one file and whether its
+// blob is committed (§3.1 step 4).
+func (s *MemStore) PendingUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return PendingUpload{}, err
 	}
 	if !validID(id) {
-		return 0, ErrNotFound
+		return PendingUpload{}, ErrNotFound
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireDue(s.clock.Now())
 	rec := s.live(string(id), s.clock.Now())
-	if rec == nil || rec.state != StatePending {
-		return 0, ErrNotFound
+	if rec == nil || !hashEq(creatorToken, rec.creatorHash) {
+		return PendingUpload{}, ErrNotFound
 	}
-	if !hashEq(creatorToken, rec.creatorHash) {
-		return 0, ErrNotFound
-	}
-	for i := range rec.files {
-		if equalBytes(rec.files[i].fileID, fileID) {
-			return rec.files[i].paddedSize, nil
+	return pendingUpload(rec.files, fileID, rec.state == StatePending)
+}
+
+// pendingUpload looks fileID up among the declared files. A record that no
+// longer takes uploads (open false) only answers for a file it committed.
+func pendingUpload(files []memFile, fileID []byte, open bool) (PendingUpload, error) {
+	for i := range files {
+		if equalBytes(files[i].fileID, fileID) && (open || files[i].uploaded) {
+			return PendingUpload{PaddedSize: files[i].paddedSize, Committed: files[i].uploaded}, nil
 		}
 	}
-	return 0, ErrNotFound
+	return PendingUpload{}, ErrNotFound
 }
 
 // ReclaimExpired frees the bytes of records whose deadline passed while no

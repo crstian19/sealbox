@@ -399,12 +399,12 @@ func (sm *reqSM) seedClaim(rt *rapid.T, r *reqModel, upload bool) {
 	}
 	for i := range r.files {
 		f := &r.files[i]
-		size, err := sm.s.DeclaredResponseFilePaddedSize(sm.ctx, r.id, r.upload, f.id)
+		size, err := sm.s.PendingResponseUpload(sm.ctx, r.id, r.upload, f.id)
 		if err != nil {
 			rt.Fatalf("seed declared size: %v", err)
 		}
-		if size != f.padded {
-			rt.Fatalf("seed declared size = %d, want %d", size, f.padded)
+		if size.PaddedSize != f.padded || size.Committed {
+			rt.Fatalf("seed declared size = %+v, want %d not committed", size, f.padded)
 		}
 		sm.assertErr("seed mark uploaded", sm.s.MarkResponseFileUploaded(sm.ctx, r.id, r.upload, f.id), nil)
 		f.uploaded = true
@@ -649,23 +649,26 @@ func (sm *reqSM) uploadResponseFile(rt *rapid.T) {
 	now := sm.clk.Now()
 	f := r.fileByID(fileID)
 	allowed := f != nil && !wrongToken
+	wasUploaded := f != nil && f.uploaded
 	claimLives := r.state == reqStateResponding && r.live(now)
-	size, sizeErr := sm.s.DeclaredResponseFilePaddedSize(sm.ctx, r.id, token, fileID)
+	size, sizeErr := sm.s.PendingResponseUpload(sm.ctx, r.id, token, fileID)
 	markErr := sm.s.MarkResponseFileUploaded(sm.ctx, r.id, token, fileID)
 
-	// The size lookup only answers while the claim accepts uploads (§4.3).
-	if !claimLives || !allowed {
+	committed := r.state == reqStateAnswered && r.live(now) && allowed && f.uploaded
+
+	// The size lookup answers while the claim accepts uploads, and afterwards
+	// only for a file the answered response committed (§4.3).
+	if (!claimLives || !allowed) && !committed {
 		sm.assertErr("declared size of an upload that is not allowed", sizeErr, store.ErrNotFound)
 	} else {
 		sm.assertErr("declared size", sizeErr, nil)
-		if size != f.padded {
-			rt.Fatalf("declared size = %d, want %d", size, f.padded)
+		if size.PaddedSize != f.padded || size.Committed != wasUploaded {
+			rt.Fatalf("declared upload = %+v, want %d committed=%v", size, f.padded, wasUploaded)
 		}
 	}
 
 	// The mark accepts the upload while the claim lives and answers again for
 	// a file an answered response committed, but for nothing else.
-	committed := r.state == reqStateAnswered && r.live(now) && allowed && f.uploaded
 	if (claimLives && allowed) || committed {
 		sm.assertErr("mark uploaded", markErr, nil)
 		f.uploaded = true

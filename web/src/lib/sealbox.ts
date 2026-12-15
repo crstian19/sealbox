@@ -69,6 +69,12 @@ export async function fetchLimits(): Promise<Limits> {
 	return api<Limits>('GET', '/limits')
 }
 
+/** throwIfRateLimited turns a 429 into RateLimited, with the server's wait. */
+export function throwIfRateLimited(res: Response): void {
+	if (res.status === 429)
+		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))
+}
+
 /** Low-level API call used by the secret and the request clients (§5). */
 export async function api<T>(
 	method: string,
@@ -91,8 +97,7 @@ export async function api<T>(
 	if (res.status === 401) throw new Unauthorized()
 	if (res.status === 403) throw new CreateRestricted()
 	if (res.status === 404) throw new NotFound()
-	if (res.status === 429)
-		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))
+	throwIfRateLimited(res)
 	if (res.status >= 500) throw new Backend()
 	if (!res.ok) throw new Error(`api ${method} ${res.status}`)
 	if (res.status === 204) return undefined as T
@@ -265,6 +270,7 @@ async function uploadFile(
 		referrerPolicy: 'no-referrer',
 		signal,
 	})
+	throwIfRateLimited(res)
 	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
 }
 

@@ -29,12 +29,12 @@ type checkFault struct {
 
 func (f *checkFault) ReclaimExpired(context.Context) error { return nil }
 
-func (f *checkFault) DeclaredFilePaddedSize(ctx context.Context, _ store.ID, _, _ []byte) (uint64, error) {
-	return 0, f.answer(ctx)
+func (f *checkFault) PendingUpload(ctx context.Context, _ store.ID, _, _ []byte) (store.PendingUpload, error) {
+	return store.PendingUpload{}, f.answer(ctx)
 }
 
-func (f *checkFault) DeclaredResponseFilePaddedSize(ctx context.Context, _ store.ID, _, _ []byte) (uint64, error) {
-	return 0, f.answer(ctx)
+func (f *checkFault) PendingResponseUpload(ctx context.Context, _ store.ID, _, _ []byte) (store.PendingUpload, error) {
+	return store.PendingUpload{}, f.answer(ctx)
 }
 
 func (f *checkFault) FileGrant(ctx context.Context, _ store.ID, _, _ []byte) error {

@@ -58,9 +58,9 @@ type RequestConfig struct {
 	// TransferTimeout is the read+write deadline of one file transfer
 	// (§9, 0 means the default of 10 minutes).
 	TransferTimeout time.Duration
-	// FirstByteTimeout is how long an upload may wait for its first byte
-	// (§9, 0 means the default of 60 seconds).
-	FirstByteTimeout time.Duration
+	// StallTimeout is how long an upload may wait for its next uploadStep bytes
+	// (§9, 0 means the default of 30 seconds).
+	StallTimeout time.Duration
 }
 
 // DefaultRequestTTL is the request lifetime when the client asks for none
@@ -545,7 +545,7 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 // returns.
 func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) {
 	cfg.TransferTimeout = cmp.Or(cfg.TransferTimeout, defaultTransferTimeout)
-	cfg.FirstByteTimeout = cmp.Or(cfg.FirstByteTimeout, defaultFirstByteTimeout)
+	cfg.StallTimeout = cmp.Or(cfg.StallTimeout, defaultStallTimeout)
 	h := &requestHandler{
 		st:    st,
 		bs:    bs,
@@ -562,7 +562,10 @@ func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store
 // response, exact declared size, authorised by the response upload token
 // (§4.3). The checks and the order are the secret upload route's.
 func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Request) {
-	uploadBlob(w, req, h.bs, requestBlobs{h.st}, "request", h.cfg.TransferTimeout, h.cfg.FirstByteTimeout)
+	uploads{
+		label: "request", bs: h.bs, files: requestBlobs{h.st}, rl: h.rl, rlCfg: h.rlCfg,
+		transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
+	}.serve(w, req)
 }
 
 // DownloadResponseFile handles GET
