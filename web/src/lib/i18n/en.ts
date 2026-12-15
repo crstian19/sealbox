@@ -133,7 +133,7 @@ export const en = {
 	revealTitle: 'Someone shared a secret with you',
 	revealLead:
 		'Someone sent you a secret through {name}. It can be opened {views}; opening it uses one view, so do it when you are ready to save it.',
-	revealOnceLeft: 'one more time',
+	revealOnceLeft: 'once',
 	revealTimesLeft: '{n} more times',
 	revealButton: 'Reveal secret',
 	tooLargeNoFSA:
@@ -142,7 +142,7 @@ export const en = {
 	passwordNeeded: 'This secret is protected with a password.',
 	passwordWrong: 'That password did not work. Check it and try again.',
 	keyNeeded:
-		'Enter the key you received separately. If you were sent one complete link through {name}, open it again from your message.',
+		'Enter the key you received separately. If you were sent one complete link, open it again from your message.',
 	reopenTitle: 'Open the link again',
 	reopenLead:
 		'This page no longer has the key that came with the link. Open the original link again from your message.',
@@ -271,7 +271,7 @@ export const en = {
 	introStore2:
 		'When the secret was created, opened and deleted, and how many views and files it has.',
 	introStore3:
-		'Your network address in rate-limit counters, and in the audit log if the operator turns address logging on.',
+		'Your IP address, to limit abuse, and in the audit log only if the operator turns that on.',
 	introNeverTitle: 'It never gets',
 	introNever1: 'The content or the key.',
 	introNever2: 'The password.',
@@ -290,9 +290,8 @@ export const en = {
 	introA4Link: 'Setup and configuration are in the README.',
 	introQ5: 'Can my agents use it?',
 	introA5Lead:
-		'Yes, a command-line client includes an MCP server for sharing secrets and checking their status.',
-	introA5Link:
-		'Reading secret content needs an explicit flag; usage is in the README.',
+		'Yes. Through an MCP server they can share and request secrets, and save an answer to a file without its content entering the conversation.',
+	introA5Link: 'Reading the content needs an explicit option; see the README.',
 
 	// Theme picker (Material You dynamic colour).
 	theme: 'Theme',

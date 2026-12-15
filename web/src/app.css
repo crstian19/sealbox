@@ -212,6 +212,11 @@ body {
 	outline-offset: 2px;
 	border-radius: 4px;
 }
+/* Headings take focus from script so a screen reader announces the new state.
+ * They are not controls: a ring around them would look like one. */
+:is(h1, h2)[tabindex="-1"]:focus-visible {
+	outline: none;
+}
 
 a {
 	color: var(--brand);

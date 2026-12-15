@@ -141,7 +141,7 @@ export const pt: Record<keyof typeof en, string> = {
 	revealTitle: 'Alguém partilhou um segredo consigo',
 	revealLead:
 		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso abra-o quando estiver pronto para o guardar.',
-	revealOnceLeft: 'mais uma vez',
+	revealOnceLeft: 'uma única vez',
 	revealTimesLeft: 'mais {n} vezes',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
@@ -151,7 +151,7 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Essa palavra-passe não funcionou. Verifique-a e tente novamente.',
 	keyNeeded:
-		'Introduza a chave que recebeu em separado. Se lhe enviaram uma única ligação completa através de {name}, abra-a de novo a partir da sua mensagem.',
+		'Introduza a chave que recebeu em separado. Se lhe enviaram uma única ligação completa, abra-a de novo a partir da sua mensagem.',
 	reopenTitle: 'Abra a ligação de novo',
 	reopenLead:
 		'Esta página já não tem a chave que vinha com a ligação. Abra de novo a ligação original a partir da sua mensagem.',
@@ -236,7 +236,7 @@ export const pt: Record<keyof typeof en, string> = {
 		'Esta ligação é a única forma de abrir a resposta mais tarde e não é guardada em lado nenhum. Guarde-a em local seguro.',
 	respondTitle: 'Alguém lhe pediu um segredo',
 	respondLead:
-		'{name} pediu-lhe um segredo. Ao enviá-lo, é cifrado neste navegador e só quem o pediu o pode abrir.',
+		'Alguém lhe pediu um segredo através de {name}. O que enviar é cifrado neste navegador, e só essa pessoa o pode abrir.',
 	respondButton: 'Enviar resposta',
 	respondFailed:
 		'Não foi possível enviar a resposta. Tente novamente daqui a pouco.',
@@ -280,7 +280,7 @@ export const pt: Record<keyof typeof en, string> = {
 	introStore2:
 		'Quando o segredo foi criado, aberto e eliminado, e quantas visualizações e ficheiros tem.',
 	introStore3:
-		'O seu endereço de rede nos limites de pedidos, e no registo de auditoria se quem administra ativar o registo de endereços.',
+		'O seu endereço IP, para limitar abusos, e no registo de auditoria só se quem administra o ativar.',
 	introNeverTitle: 'Nunca recebe',
 	introNever1: 'O conteúdo nem a chave.',
 	introNever2: 'A palavra-passe.',
@@ -299,9 +299,8 @@ export const pt: Record<keyof typeof en, string> = {
 	introA4Link: 'A instalação e a configuração estão no README.',
 	introQ5: 'Os meus agentes podem usá-lo?',
 	introA5Lead:
-		'Sim, o cliente de linha de comandos inclui um servidor MCP para partilhar segredos e consultar o seu estado.',
-	introA5Link:
-		'Ler o conteúdo de um segredo requer uma opção explícita; a utilização está no README.',
+		'Sim. Com um servidor MCP podem partilhar e pedir segredos, e guardar uma resposta num ficheiro sem que o conteúdo entre na conversa.',
+	introA5Link: 'Ler o conteúdo requer uma opção explícita; veja o README.',
 
 	theme: 'Tema',
 	themePresets: 'Cor',

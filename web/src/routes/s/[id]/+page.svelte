@@ -324,7 +324,7 @@ function onManualCopy() {
 	<form class="card flow appear" onsubmit={onKeyForm} aria-labelledby="key-title" novalidate>
 		<div class="head">
 			<h1 id="key-title">{t('revealTitle')}</h1>
-			<p class="lead">{t('keyNeeded', { name: brandingData.name })}</p>
+			<p class="lead">{t('keyNeeded')}</p>
 		</div>
 		<div>
 			<label class="field-label" for="key">{t('keyLabel')}</label>

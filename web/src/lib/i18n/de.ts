@@ -140,7 +140,7 @@ export const de: Record<keyof typeof en, string> = {
 	revealTitle: 'Jemand hat ein Geheimnis mit Ihnen geteilt',
 	revealLead:
 		'Jemand hat Ihnen über {name} ein Geheimnis geschickt. Es kann {views} geöffnet werden; jede Öffnung verbraucht einen Aufruf, also öffnen Sie es, wenn Sie bereit sind, es zu speichern.',
-	revealOnceLeft: 'noch einmal',
+	revealOnceLeft: 'nur einmal',
 	revealTimesLeft: 'noch {n} Mal',
 	revealButton: 'Geheimnis aufdecken',
 	tooLargeNoFSA:
@@ -150,7 +150,7 @@ export const de: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Dieses Passwort war falsch. Prüfen Sie es und versuchen Sie es noch einmal.',
 	keyNeeded:
-		'Geben Sie den separat erhaltenen Schlüssel ein. Haben Sie einen einzigen vollständigen Link über {name} erhalten, öffnen Sie ihn erneut aus Ihrer Nachricht.',
+		'Geben Sie den separat erhaltenen Schlüssel ein. Haben Sie einen einzigen vollständigen Link erhalten, öffnen Sie ihn erneut aus Ihrer Nachricht.',
 	reopenTitle: 'Öffnen Sie den Link erneut',
 	reopenLead:
 		'Diese Seite hat den Schlüssel aus dem Link nicht mehr. Öffnen Sie den ursprünglichen Link erneut aus Ihrer Nachricht.',
@@ -238,7 +238,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Nur mit diesem Link lässt sich die Antwort später öffnen, und er wird nirgends gespeichert. Bewahren Sie ihn sicher auf.',
 	respondTitle: 'Jemand hat Sie um ein Geheimnis gebeten',
 	respondLead:
-		'{name} hat Sie um ein Geheimnis gebeten. Beim Senden wird es in diesem Browser verschlüsselt, und nur die anfragende Person kann es öffnen.',
+		'Jemand hat Sie über {name} um ein Geheimnis gebeten. Was Sie senden, wird in diesem Browser verschlüsselt, und nur diese Person kann es öffnen.',
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
@@ -284,7 +284,7 @@ export const de: Record<keyof typeof en, string> = {
 	introStore2:
 		'Wann das Geheimnis erstellt, geöffnet und gelöscht wurde und wie viele Aufrufe und Dateien es hat.',
 	introStore3:
-		'Ihre Netzwerkadresse in den Zählern für die Anfragebegrenzung und im Prüfprotokoll, wenn der Betrieb die Adressprotokollierung einschaltet.',
+		'Ihre IP-Adresse, um Missbrauch zu begrenzen, und im Prüfprotokoll nur, wenn der Betreiber das einschaltet.',
 	introNeverTitle: 'Er bekommt nie',
 	introNever1: 'Den Inhalt und den Schlüssel.',
 	introNever2: 'Das Passwort.',
@@ -303,9 +303,9 @@ export const de: Record<keyof typeof en, string> = {
 	introA4Link: 'Einrichtung und Konfiguration stehen im README.',
 	introQ5: 'Können meine Agenten es nutzen?',
 	introA5Lead:
-		'Ja, der Befehlszeilen-Client enthält einen MCP-Server zum Teilen von Geheimnissen und zum Prüfen ihres Status.',
+		'Ja. Über einen MCP-Server können sie Geheimnisse teilen und anfordern und eine Antwort in einer Datei speichern, ohne dass ihr Inhalt in die Unterhaltung gelangt.',
 	introA5Link:
-		'Das Lesen von Geheimnisinhalten braucht eine ausdrückliche Option; die Nutzung steht im README.',
+		'Das Lesen des Inhalts muss ausdrücklich erlaubt werden; siehe README.',
 
 	theme: 'Design',
 	themePresets: 'Farbe',
