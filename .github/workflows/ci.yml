@@ -21,9 +21,8 @@ concurrency:
 permissions:
   contents: read
 
-# Jobs run on the self-hosted runners of self-hosted runners (label
-# self-hosted-sealbox): the repo is private
-# and GitHub-hosted minutes ran out. The day the repo goes public, move back
+# Jobs run on self-hosted runners (label self-hosted-sealbox): the repo is
+# private and GitHub-hosted minutes ran out. The day the repo goes public, move back
 # to ubuntu-latest: self-hosted runners on a public repo run fork PRs.
 jobs:
   go:
@@ -231,6 +230,15 @@ jobs:
           version: 2026.12.6
       # Only this branch's history: other branches have their own allowlists.
       - run: gitleaks git --redact --verbose --log-opts=HEAD
+      # A path under a home directory is a machine-local leftover (a
+      # screenshot folder, a vendored tarball) that breaks on any other
+      # machine and leaks a username.
+      - name: No home-directory paths
+        run: |
+          if git grep -nE '/home/[A-Za-z0-9_.-]+/' -- . ':!*.lock'; then
+            echo "remove the home-directory paths above" >&2
+            exit 1
+          fi
 
   dockerfile:
     runs-on: self-hosted-sealbox
