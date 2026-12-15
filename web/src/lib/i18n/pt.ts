@@ -10,6 +10,8 @@ export const pt: Record<keyof typeof en, string> = {
 	language: 'Idioma',
 	skipToContent: 'Pular para o conteúdo principal',
 	headerNav: 'Site',
+	leaveConfirm:
+		'Sair desta página? O que ela contém não está guardado em mais lado nenhum e será perdido.',
 
 	createTitle: 'Partilhar um segredo',
 	createLead:

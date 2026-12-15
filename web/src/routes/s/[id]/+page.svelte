@@ -1,7 +1,9 @@
 <script lang="ts">
 import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
+import { selectionTouches, writeConfirmed } from '#lib/clipboard.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -13,6 +15,7 @@ import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
+import { guardLeaving } from '#lib/leave-guard.ts'
 import {
 	Backend,
 	downloadFile,
@@ -104,6 +107,18 @@ const lineNumbers = $derived.by(() => {
 const tooLarge = $derived(
 	meta !== null &&
 		!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess()),
+)
+
+// What the reader already took with them. Once a secret with no views left is on
+// screen, this page is the only copy until all of it is taken.
+let copied = $state(false)
+const savedFiles = new SvelteSet<string>()
+guardLeaving(
+	() =>
+		phase === 'revealed' &&
+		viewsLeft === 0 &&
+		((secret !== '' && !copied) ||
+			revealedFiles.some((f) => !savedFiles.has(f.id))),
 )
 
 onMount(() => {
@@ -272,21 +287,33 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 	const root = rootKey
 	const secret = srv
 	if (!grant || !root || !secret) return false
-	return saveDecrypted(sanitiseFileName(file.name), file.size, () =>
-		downloadFile(id, file.id, grant, root, secret, file.size),
+	const saved = await saveDecrypted(
+		sanitiseFileName(file.name),
+		file.size,
+		() => downloadFile(id, file.id, grant, root, secret, file.size),
 	)
+	if (saved) savedFiles.add(file.id)
+	return saved
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
  * the clipboard API is absent, select the revealed text so the user can copy
  * by hand, like the original fallback did. The scramble layer cannot be
  * selected, so the selection is the real text whether it is drawn or not. */
-function onCopySecret() {
+async function onCopySecret() {
 	const el = codeView ? codeBox : secretBox
 	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
+	if (await writeConfirmed(secret)) copied = true
+}
+
+/** onManualCopy counts a selection copied by hand. */
+function onManualCopy() {
+	if (phase === 'revealed' && selectionTouches(codeView ? codeBox : secretBox))
+		copied = true
 }
 </script>
 
+<svelte:document oncopy={onManualCopy} />
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}

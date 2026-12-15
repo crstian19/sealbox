@@ -7,6 +7,8 @@ export const es: Record<keyof typeof en, string> = {
 	language: 'Idioma',
 	skipToContent: 'Saltar al contenido principal',
 	headerNav: 'Sitio',
+	leaveConfirm:
+		'¿Salir de esta página? Lo que contiene no está guardado en ningún otro sitio y se perderá.',
 
 	createTitle: 'Comparte un secreto',
 	createLead:

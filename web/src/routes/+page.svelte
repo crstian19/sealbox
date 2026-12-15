@@ -17,6 +17,7 @@ import { focusAfterRender } from '#lib/focus.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import { duration, formatDateTime, t } from '#lib/i18n.svelte.ts'
+import { confirmLeave, guardLeaving } from '#lib/leave-guard.ts'
 import QrShare from '#lib/QrShare.svelte'
 import { entryFromCreated, forget, remember } from '#lib/recent.ts'
 import SignIn from '#lib/SignIn.svelte'
@@ -69,6 +70,17 @@ let busy = $state(false)
 let error = $state('')
 let created = $state<Created | null>(null)
 let deleted = $state(false)
+// What the reader copied from the ready card.
+let copied = $state({ link: false, linkNoKey: false, key: false })
+// The secret is out of reach for good while its link, or the link and the
+// key apart, was never copied. The manage link is optional: without it the
+// secret still opens, so it does not hold the reader back.
+let linkAtRisk = $derived(
+	created !== null &&
+		!deleted &&
+		!copied.link &&
+		!(copied.linkNoKey && copied.key),
+)
 let deletedHeading = $state<HTMLHeadingElement>()
 // The ready card's heading: the create transition lands focus here so the new
 // screen is announced instead of dropping focus on the body (WCAG 2.4.3).
@@ -98,6 +110,12 @@ let maxText = $derived(limits?.max_text_bytes ?? DEFAULT_MAX_TEXT_BYTES)
 let tooLong = $derived(bytes > maxText)
 // Show what is left only near the limit, so the field stays quiet otherwise.
 let nearLimit = $derived(bytes > maxText * 0.8)
+
+guardLeaving(
+	() =>
+		linkAtRisk ||
+		(created === null && (text.trim() !== '' || files.length > 0)),
+)
 
 onMount(() => {
 	void loadLimits()
@@ -256,6 +274,8 @@ async function doBurn() {
 }
 
 function reset() {
+	if (linkAtRisk && !confirmLeave()) return
+	copied = { link: false, linkNoKey: false, key: false }
 	created = null
 	deleted = false
 	error = ''
@@ -290,11 +310,13 @@ function reset() {
 			</p>
 		</div>
 
-		<CopyField id="link" label={t('copyLink')} value={created.link} primary />
+		<CopyField id="link" label={t('copyLink')} value={created.link} primary oncopied={() => (copied.link = true)} />
 
 		<div class="share">
 			<QrShare text={created.link} id="qr-link" />
-			<a class="cta" href={mailto}><Icon name="mail" />{t('shareByEmail')}</a>
+			<!-- A new tab: a mail client that lives on the web would replace this
+				page, and with it the links that are shown only once. -->
+			<a class="cta" href={mailto} target="_blank" rel="noopener"><Icon name="mail" />{t('shareByEmail')}</a>
 		</div>
 		<p class="hint share-hint">{t('emailHint')}</p>
 
@@ -317,8 +339,8 @@ function reset() {
 			<summary><Icon name="key" />{t('splitTitle')}</summary>
 			<div class="flow inner">
 				<p class="hint">{t('splitLead')}</p>
-				<CopyField id="link-no-key" label={t('linkNoKey')} value={created.linkNoKey} />
-				<CopyField id="key-only" label={t('keyOnly')} value={created.key} />
+				<CopyField id="link-no-key" label={t('linkNoKey')} value={created.linkNoKey} oncopied={() => (copied.linkNoKey = true)} />
+				<CopyField id="key-only" label={t('keyOnly')} value={created.key} oncopied={() => (copied.key = true)} />
 			</div>
 		</details>
 

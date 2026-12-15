@@ -1,7 +1,9 @@
 <script lang="ts">
 import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
+import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
+import { selectionTouches, writeConfirmed } from '#lib/clipboard.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
 import {
@@ -15,6 +17,7 @@ import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import type { Key } from '#lib/i18n/en.ts'
 import { t } from '#lib/i18n.svelte.ts'
+import { guardLeaving } from '#lib/leave-guard.ts'
 import {
 	fetchResponseBlob,
 	fetchResponseMeta,
@@ -72,6 +75,17 @@ let answerHeading = $state<HTMLHeadingElement>()
 let tooLarge = $derived(
 	meta !== null &&
 		!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess()),
+)
+
+// What the reader already took with them. Once the answer is on
+// screen, this page is the only copy until all of it is taken.
+let copied = $state(false)
+const savedFiles = new SvelteSet<string>()
+guardLeaving(
+	() =>
+		phase === 'revealed' &&
+		((answer !== '' && !copied) ||
+			revealedFiles.some((f) => !savedFiles.has(f.id))),
 )
 
 onMount(() => {
@@ -187,17 +201,23 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 	const rid = requestIdBytes
 	if (!grant || !root || !rid) return false
 	const s2 = await loadSuite2()
-	return saveDecrypted(sanitiseFileName(file.name), file.size, async () => {
-		const blobStream = await fetchResponseBlob(id, file.id, grant)
-		// Chunk j is released only after it verifies (§3.6).
-		return s2.decryptRequestFile(
-			root,
-			rid,
-			decode(file.id),
-			file.size,
-			blobStream,
-		)
-	})
+	const saved = await saveDecrypted(
+		sanitiseFileName(file.name),
+		file.size,
+		async () => {
+			const blobStream = await fetchResponseBlob(id, file.id, grant)
+			// Chunk j is released only after it verifies (§3.6).
+			return s2.decryptRequestFile(
+				root,
+				rid,
+				decode(file.id),
+				file.size,
+				blobStream,
+			)
+		},
+	)
+	if (saved) savedFiles.add(file.id)
+	return saved
 }
 
 function reveal(e: SubmitEvent) {
@@ -215,12 +235,19 @@ async function runReveal(): Promise<boolean> {
  * When the clipboard API is absent, select the answer so the user can
  * copy by hand, like the original fallback did. The scramble layer cannot be
  * selected, so the selection is the real text whether it is drawn or not. */
-function onCopyAnswer() {
+async function onCopyAnswer() {
 	if (!navigator.clipboard && answerBox)
 		window.getSelection()?.selectAllChildren(answerBox)
+	if (await writeConfirmed(answer)) copied = true
+}
+
+/** onManualCopy counts a selection copied by hand. */
+function onManualCopy() {
+	if (phase === 'revealed' && selectionTouches(answerBox)) copied = true
 }
 </script>
 
+<svelte:document oncopy={onManualCopy} />
 <svelte:head><meta name="robots" content="noindex" /></svelte:head>
 
 {#if phase === 'checking'}

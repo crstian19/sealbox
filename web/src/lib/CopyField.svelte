@@ -1,5 +1,6 @@
 <script lang="ts">
 import { CopyButton } from '@crstian/aurora-ui'
+import { writeConfirmed } from './clipboard.ts'
 import { t } from './i18n.svelte'
 
 let {
@@ -7,7 +8,15 @@ let {
 	value,
 	primary = false,
 	id,
-}: { label: string; value: string; primary?: boolean; id: string } = $props()
+	oncopied,
+}: {
+	label: string
+	value: string
+	primary?: boolean
+	id: string
+	/** Runs once the value is really on the clipboard. */
+	oncopied?: () => void
+} = $props()
 let copied = $state(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -22,13 +31,20 @@ async function oncopy() {
 		const input = document.getElementById(id) as HTMLInputElement | null
 		input?.select()
 	}
+	if (oncopied && (await writeConfirmed(value))) oncopied()
+}
+
+/** onManualCopy counts Ctrl+C on the whole value like the copy key. */
+function onManualCopy(e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
+	const { selectionStart, selectionEnd } = e.currentTarget
+	if (selectionStart === 0 && selectionEnd === value.length) oncopied?.()
 }
 </script>
 
 <div class="field">
 	<label for={id}>{label}</label>
 	<div class="row" class:primary>
-		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} />
+		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} oncopy={onManualCopy} />
 		<CopyButton {value} showValue={false} label={t('copy')} copiedLabel={t('copied')} oncopy={oncopy} />
 	</div>
 	<span class="sr-only" role="status">{copied ? t('copied') : ''}</span>

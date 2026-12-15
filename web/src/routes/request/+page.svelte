@@ -8,6 +8,7 @@ import { failure } from '#lib/errors.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
+import { guardLeaving } from '#lib/leave-guard.ts'
 import QrShare from '#lib/QrShare.svelte'
 import {
 	completeRequest,
@@ -38,6 +39,9 @@ let ttlIndex = $state(0)
 const ttlOptions = $derived(choices.map(duration))
 let ttl = $derived(choices[ttlIndex] ?? 0)
 let links = $state<{ publicLink: string; privateLink: string } | null>(null)
+// The request is useless without either link, and both are shown only once.
+let copied = $state({ publicLink: false, privateLink: false })
+guardLeaving(() => links !== null && !(copied.publicLink && copied.privateLink))
 let busy = $state(false)
 let error = $state('')
 // The headings of the cards that replace the form: focus lands on them after
@@ -156,12 +160,12 @@ async function finish(): Promise<boolean> {
 			<p class="lead">{t('requestReadyLead')}</p>
 		</div>
 
-		<CopyField id="req-public" label={t('copyPublicLink')} value={links.publicLink} primary />
+		<CopyField id="req-public" label={t('copyPublicLink')} value={links.publicLink} primary oncopied={() => (copied.publicLink = true)} />
 		<p class="hint">{t('publicLinkLead')}</p>
 		<QrShare text={links.publicLink} id="qr-public" />
 
 		<div class="private">
-			<CopyField id="req-private" label={t('copyPrivateLink')} value={links.privateLink} />
+			<CopyField id="req-private" label={t('copyPrivateLink')} value={links.privateLink} oncopied={() => (copied.privateLink = true)} />
 			<p class="hint">{t('privateLinkLead')}</p>
 		</div>
 

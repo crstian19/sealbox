@@ -6,6 +6,8 @@ export const en = {
 	language: 'Language',
 	skipToContent: 'Skip to main content',
 	headerNav: 'Site',
+	leaveConfirm:
+		'Leave this page? What it holds is not saved anywhere else and will be lost.',
 
 	createTitle: 'Share a secret',
 	createLead:

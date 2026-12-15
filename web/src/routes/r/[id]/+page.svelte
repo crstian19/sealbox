@@ -7,6 +7,7 @@ import { type PickedFile, planFiles, readFileBytes } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
+import { guardLeaving } from '#lib/leave-guard.ts'
 import {
 	completeResponse,
 	declareResponseFiles,
@@ -80,6 +81,8 @@ let maxText = $derived(limits?.max_text_bytes ?? DEFAULT_MAX_TEXT_BYTES)
 let tooLong = $derived(bytes > maxText)
 // Show what is left only near the limit, so the field stays quiet otherwise.
 let nearLimit = $derived(bytes > maxText * 0.8)
+
+guardLeaving(() => text.trim() !== '' || pickedFiles.length > 0)
 
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment:
