@@ -12,8 +12,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"reflect"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -289,8 +292,11 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		if read1.ViewsLeft != 1 || !bytes.Equal(read1.Envelope, readTwice.envelope) {
 			t.Fatalf("first read at maxmemory: views_left=%d env=%v", read1.ViewsLeft, read1.Envelope)
 		}
-		if _, err := secrets.Envelope(ctx, readTwice.id, read1.EnvelopeGrant.Token); err != nil {
-			t.Fatalf("envelope grant at maxmemory: %v", err)
+		// The lean non-last read at maxmemory keeps no envelope copy in
+		// Valkey, so its returned envelope grant answers the uniform
+		// not-found; the record survives for another read.
+		if _, err := secrets.Envelope(ctx, readTwice.id, read1.EnvelopeGrant.Token); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("envelope grant of a lean non-last read = %v, want ErrNotFound", err)
 		}
 		if err := secrets.FileGrant(ctx, readTwice.id, fileA, read1.FileGrants[0].Grant.Token); err != nil {
 			t.Fatalf("file grant at maxmemory: %v", err)
@@ -308,6 +314,15 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		}
 		if read2.ViewsLeft != 0 {
 			t.Fatalf("last read views_left = %d, want 0", read2.ViewsLeft)
+		}
+		// The last view keeps the envelope copy in its grant (after freeing
+		// the record), so the re-fetch still works at maxmemory.
+		env2, err := secrets.Envelope(ctx, readTwice.id, read2.EnvelopeGrant.Token)
+		if err != nil {
+			t.Fatalf("envelope grant after the last view at maxmemory: %v", err)
+		}
+		if !bytes.Equal(env2.Envelope, readTwice.envelope) {
+			t.Fatal("envelope grant after the last view returned different bytes")
 		}
 		if got := storedCounterOf(ctx, t, client); got != beforeLast-256 {
 			t.Fatalf("counter after last read = %d, want %d", got, beforeLast-256)
@@ -509,6 +524,263 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		}
 		if got := storedCounterOf(ctx, t, client); got != 256 {
 			t.Fatalf("counter after expiry and reserve = %d, want 256", got)
+		}
+	})
+}
+
+// TestValkeyStoreFullReadMemoryBounded checks the lean maxmemory read does
+// not copy the envelope into a grant on each non-last view: 50 reads of a
+// 100-view max-size secret keep going past maxmemory but use only a small
+// amount of extra memory, and the last view still leaves a working grant.
+func TestValkeyStoreFullReadMemoryBounded(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	ctx := context.Background()
+	baseTime := clk.Now()
+
+	t.Run("50 non-last reads", func(t *testing.T) {
+		setMaxmemory(t, client, 0)
+		flushTestDB(t, client)
+		clk.now = baseTime
+		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
+
+		env := bytes.Repeat([]byte{0x5A}, 64<<10)
+		secret := newReadySecret(ctx, t, secrets, 100, 24*time.Hour, nil, env)
+		fillToMaxmemory(t, client)
+
+		before := usedMemory(t, client)
+		for i := range 50 {
+			res, err := secrets.Read(ctx, secret.id, secret.read)
+			if err != nil {
+				t.Fatalf("read %d at maxmemory: %v", i+1, err)
+			}
+			if res.ViewsLeft != 99-i {
+				t.Fatalf("read %d views_left = %d, want %d", i+1, res.ViewsLeft, 99-i)
+			}
+			if !bytes.Equal(res.Envelope, env) {
+				t.Fatalf("read %d returned a different envelope", i+1)
+			}
+		}
+		growth := usedMemory(t, client) - before
+		if growth > 100<<10 {
+			t.Fatalf("50 reads grew used_memory by %d bytes, want at most %d", growth, 100<<10)
+		}
+	})
+
+	t.Run("last view grant re-fetch", func(t *testing.T) {
+		setMaxmemory(t, client, 0)
+		flushTestDB(t, client)
+		clk.now = baseTime
+		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
+
+		env := bytes.Repeat([]byte{0x6B}, 64<<10)
+		secret := newReadySecret(ctx, t, secrets, 1, 24*time.Hour, nil, env)
+		fillToMaxmemory(t, client)
+
+		res, err := secrets.Read(ctx, secret.id, secret.read)
+		if err != nil {
+			t.Fatalf("last read at maxmemory: %v", err)
+		}
+		if res.ViewsLeft != 0 || !bytes.Equal(res.Envelope, env) {
+			t.Fatalf("last read at maxmemory: views_left=%d env_match=%v", res.ViewsLeft, bytes.Equal(res.Envelope, env))
+		}
+		got, err := secrets.Envelope(ctx, secret.id, res.EnvelopeGrant.Token)
+		if err != nil {
+			t.Fatalf("envelope grant after last view at maxmemory: %v", err)
+		}
+		if !bytes.Equal(got.Envelope, env) {
+			t.Fatal("envelope grant after last view returned different bytes")
+		}
+	})
+
+	t.Run("request response read", func(t *testing.T) {
+		setMaxmemory(t, client, 0)
+		flushTestDB(t, client)
+		clk.now = baseTime
+		requests := valkeystore.NewRequestsWithMaxStoredBytes(client, clk, 0)
+		req := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
+		file := store.DeclaredFile{FileID: fileID(0x52), PaddedSize: 512}
+		res, err := requests.ReserveResponse(ctx, req.id, req.respond, []store.DeclaredFile{file}, store.PendingTTL)
+		if err != nil {
+			t.Fatalf("reserve response: %v", err)
+		}
+		if err := requests.MarkResponseFileUploaded(ctx, req.id, res.UploadToken, file.FileID); err != nil {
+			t.Fatalf("mark response uploaded: %v", err)
+		}
+		env := bytes.Repeat([]byte{0x6C}, 64<<10)
+		if err := requests.CompleteResponse(ctx, req.id, res.UploadToken, env); err != nil {
+			t.Fatalf("complete response: %v", err)
+		}
+		fillToMaxmemory(t, client)
+
+		read, err := requests.ReadResponse(ctx, req.id, req.read)
+		if err != nil {
+			t.Fatalf("read response at maxmemory: %v", err)
+		}
+		if !bytes.Equal(read.Envelope, env) {
+			t.Fatal("read response at maxmemory returned a different envelope")
+		}
+		if len(read.FileGrants) != 1 {
+			t.Fatalf("response read grants = %d, want 1", len(read.FileGrants))
+		}
+		if err := requests.RequestFileGrant(ctx, req.id, file.FileID, read.FileGrants[0].Grant.Token); err != nil {
+			t.Fatalf("response file grant at maxmemory: %v", err)
+		}
+	})
+}
+
+// abortLeanClient intercepts the allow-oom lean retry (its last script argument
+// is the lean flag "1") and returns an error without running it, so a test can
+// prove the normal script's OOM refusal changed nothing before the fallback.
+type abortLeanClient struct {
+	valkey.Client
+	mu      sync.Mutex
+	aborted int
+}
+
+func (c *abortLeanClient) Do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
+	cmds := cmd.Commands()
+	if len(cmds) > 0 {
+		switch strings.ToUpper(cmds[0]) {
+		case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO":
+			if cmds[len(cmds)-1] == "1" {
+				c.mu.Lock()
+				c.aborted++
+				c.mu.Unlock()
+				return valkey.NewErrorResult(errors.New("test: aborted lean script"))
+			}
+		}
+	}
+	return c.Client.Do(ctx, cmd)
+}
+
+func (c *abortLeanClient) abortedCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.aborted
+}
+
+// keysWithPrefix returns every key under prefix in sorted order.
+func keysWithPrefix(t *testing.T, client valkey.Client, prefix string) []string {
+	t.Helper()
+	var keys []string
+	var cursor uint64
+	for {
+		scan, err := client.Do(t.Context(), client.B().Scan().Cursor(cursor).Match(prefix+"*").Count(100).Build()).AsScanEntry()
+		if err != nil {
+			t.Fatalf("scan %s*: %v", prefix, err)
+		}
+		keys = append(keys, scan.Elements...)
+		cursor = scan.Cursor
+		if cursor == 0 {
+			sort.Strings(keys)
+			return keys
+		}
+	}
+}
+
+// TestValkeyStoreFullReadFirstAttemptChangesNothing proves the normal (no
+// shebang) read scripts stop at their first write at maxmemory before changing
+// anything; the lean fallback is aborted here so only the refused first run
+// can have touched the store.
+func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	ctx := context.Background()
+	baseTime := clk.Now()
+
+	t.Run("secret read", func(t *testing.T) {
+		setMaxmemory(t, client, 0)
+		flushTestDB(t, client)
+		clk.now = baseTime
+		run := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
+		secret := newReadySecret(ctx, t, run, 2, 24*time.Hour, nil, bytes.Repeat([]byte{0x3C}, 16<<10))
+		fillToMaxmemory(t, client)
+
+		recKey := "sb:{" + secret.id.String() + "}:s"
+		rcptKey := "sb:{" + secret.id.String() + "}:r"
+		prefix := "sb:{" + secret.id.String() + "}:"
+		recBefore, err := client.Do(ctx, client.B().Hgetall().Key(recKey).Build()).AsStrMap()
+		if err != nil {
+			t.Fatalf("hgetall record: %v", err)
+		}
+		rcptBefore, err := client.Do(ctx, client.B().Hgetall().Key(rcptKey).Build()).AsStrMap()
+		if err != nil {
+			t.Fatalf("hgetall receipt: %v", err)
+		}
+		keysBefore := keysWithPrefix(t, client, prefix)
+
+		abort := &abortLeanClient{Client: client}
+		wrapped := valkeystore.NewWithMaxStoredBytes(abort, clk, 0)
+		if _, err := wrapped.Read(ctx, secret.id, secret.read); err == nil {
+			t.Fatal("read succeeded with the lean fallback aborted")
+		}
+		if abort.abortedCount() != 1 {
+			t.Fatalf("aborted lean scripts = %d, want 1", abort.abortedCount())
+		}
+
+		recAfter, err := client.Do(ctx, client.B().Hgetall().Key(recKey).Build()).AsStrMap()
+		if err != nil {
+			t.Fatalf("hgetall record after: %v", err)
+		}
+		rcptAfter, err := client.Do(ctx, client.B().Hgetall().Key(rcptKey).Build()).AsStrMap()
+		if err != nil {
+			t.Fatalf("hgetall receipt after: %v", err)
+		}
+		if !reflect.DeepEqual(recBefore, recAfter) {
+			t.Fatalf("the refused normal read changed the record:\nbefore %v\nafter  %v", recBefore, recAfter)
+		}
+		if !reflect.DeepEqual(rcptBefore, rcptAfter) {
+			t.Fatalf("the refused normal read changed the receipt:\nbefore %v\nafter  %v", rcptBefore, rcptAfter)
+		}
+		if keysAfter := keysWithPrefix(t, client, prefix); !reflect.DeepEqual(keysBefore, keysAfter) {
+			t.Fatalf("the refused normal read changed the keys:\nbefore %v\nafter  %v", keysBefore, keysAfter)
+		}
+	})
+
+	t.Run("request response read", func(t *testing.T) {
+		setMaxmemory(t, client, 0)
+		flushTestDB(t, client)
+		clk.now = baseTime
+		requests := valkeystore.NewRequestsWithMaxStoredBytes(client, clk, 0)
+		req := completeRequest(ctx, t, requests, newRequest(ctx, t, requests))
+		file := store.DeclaredFile{FileID: fileID(0x51), PaddedSize: 512}
+		res, err := requests.ReserveResponse(ctx, req.id, req.respond, []store.DeclaredFile{file}, store.PendingTTL)
+		if err != nil {
+			t.Fatalf("reserve response: %v", err)
+		}
+		if err := requests.MarkResponseFileUploaded(ctx, req.id, res.UploadToken, file.FileID); err != nil {
+			t.Fatalf("mark response uploaded: %v", err)
+		}
+		if err := requests.CompleteResponse(ctx, req.id, res.UploadToken, bytes.Repeat([]byte{0x3D}, 16<<10)); err != nil {
+			t.Fatalf("complete response: %v", err)
+		}
+		fillToMaxmemory(t, client)
+
+		recKey := "sb:{" + req.id.String() + "}:q"
+		prefix := "sb:{" + req.id.String() + "}:"
+		recBefore, err := client.Do(ctx, client.B().Hgetall().Key(recKey).Build()).AsStrMap()
+		if err != nil {
+			t.Fatalf("hgetall request: %v", err)
+		}
+		keysBefore := keysWithPrefix(t, client, prefix)
+
+		abort := &abortLeanClient{Client: client}
+		wrapped := valkeystore.NewRequestsWithMaxStoredBytes(abort, clk, 0)
+		if _, err := wrapped.ReadResponse(ctx, req.id, req.read); err == nil {
+			t.Fatal("read response succeeded with the lean fallback aborted")
+		}
+		if abort.abortedCount() != 1 {
+			t.Fatalf("aborted lean scripts = %d, want 1", abort.abortedCount())
+		}
+
+		recAfter, err := client.Do(ctx, client.B().Hgetall().Key(recKey).Build()).AsStrMap()
+		if err != nil {
+			t.Fatalf("hgetall request after: %v", err)
+		}
+		if !reflect.DeepEqual(recBefore, recAfter) {
+			t.Fatalf("the refused normal response read changed the record:\nbefore %v\nafter  %v", recBefore, recAfter)
+		}
+		if keysAfter := keysWithPrefix(t, client, prefix); !reflect.DeepEqual(keysBefore, keysAfter) {
+			t.Fatalf("the refused normal response read changed the keys:\nbefore %v\nafter  %v", keysBefore, keysAfter)
 		}
 	})
 }

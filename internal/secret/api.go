@@ -1026,6 +1026,11 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	out := &readOutput{}
 	out.Body.Envelope = b64uEnc(res.Envelope)
 	out.Body.Srv = b64uEnc(res.Srv)
+	// The envelope grant lets the browser re-fetch the envelope for ten
+	// minutes. A read that ran through the maxmemory fallback while views
+	// remained does not copy the envelope into a grant, so this token answers
+	// the uniform 404 on GET /envelope; the record survives and the client can
+	// read again. On the last view (and below maxmemory) the grant works.
 	out.Body.EnvelopeGrant = &grantOutput{
 		Token:     b64uEnc(res.EnvelopeGrant.Token),
 		ExpiresAt: res.EnvelopeGrant.ExpiresAt.UTC().Format(time.RFC3339),
@@ -1294,9 +1299,12 @@ func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files b
 	}
 
 	// (5) Mark the file as uploaded. If this fails, delete the blob so a
-	// ready record never points at a blob that was never committed. A missing
-	// or unauthorised record is the uniform 404; a backend fault (a full
-	// store refuses the mark, another fault fails it) is the uniform 503.
+	// ready record never points at a blob that was never committed. The store
+	// returns ErrNotFound for every refusal that depends on the record or its
+	// state (unknown id, wrong or expired state, wrong token, file not
+	// declared, file already committed under an unfinished record), so those
+	// keep the uniform 404; only a backend fault (a full store refuses the
+	// mark, a connection or script fault fails it) is the uniform 503.
 	if err := files.markUploaded(ctx, sid, tok, fid); err != nil {
 		_ = bs.Delete(ctx, key.String())
 		if errors.Is(err, store.ErrNotFound) {

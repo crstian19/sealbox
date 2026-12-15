@@ -513,8 +513,16 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 		for _, fg := range fileGrants {
 			args = append(args, base64.RawURLEncoding.EncodeToString(fg.FileID))
 		}
+		args = append(args, "0") // lean flag: "1" only for the allow-oom fallback
 
 		msg, err := readScript.Exec(ctx, b.client, keys, args).ToMessage()
+		if err != nil && isOOMError(err) {
+			// The normal script stopped at its first write before changing
+			// anything; retry the same source with the allow-oom shebang and
+			// the lean behaviour enabled.
+			args[len(args)-1] = "1"
+			msg, err = readLeanScript.Exec(ctx, b.client, keys, args).ToMessage()
+		}
 		if err != nil {
 			return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 		}

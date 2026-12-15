@@ -199,9 +199,15 @@ end
 return 1
 `
 
-const readResponseGrantsScriptSrc = allowOOMShebang + `
+// readResponseGrantsScriptSrc reads the single response view. The normal
+// script has no shebang, so at maxmemory it stops at its first grant write
+// before changing anything; the caller retries the allow-oom variant from the
+// same source with the lean flag, which deletes the record first so the
+// envelope is freed before the grants are added.
+const readResponseGrantsScriptSrc = `
 -- KEYS[1]=request record KEYS[2]=tombstone KEYS[3]=grant index KEYS[4..]=grant keys
 -- ARGV: nowMs readHashHex grantExpiryMs fileCount (grantHash fileIdB64)*
+--       lean ("1" only for the allow-oom fallback)
 -- Returns {} for ErrNotFound or {envelopeB64, freedMember}: the account entry
 -- of the response, which the caller releases (§9).
 local rec = KEYS[1]
@@ -210,12 +216,19 @@ local gidx = KEYS[3]
 local now = tonumber(ARGV[1])
 local grantExpiryMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[4])
+local lean = ARGV[5 + 2 * fileCount] == '1'
 
 local f = redis.call('HMGET', rec, 'state', 'rh', 'expiresAt', 'env', 'sm')
 if f[1] == false then return {} end
 if now >= tonumber(f[3] or '0') then return {} end
 if f[1] ~= 'answered' then return {} end
 if f[2] ~= ARGV[2] then return {} end
+
+-- The lean fallback frees the record (and its envelope) before adding the
+-- small grants, so peak growth stays inside the record's own bytes.
+if lean then
+  redis.call('DEL', rec)
+end
 
 for i = 1, fileCount do
   local fhash = ARGV[4 + 2 * i - 1]
@@ -236,19 +249,26 @@ end
 -- two concurrent readers cannot both win (§4.3). The declared bytes go back
 -- to the global account, which the response has held since its reservation
 -- (§9).
-redis.call('DEL', rec)
+if not lean then
+  redis.call('DEL', rec)
+end
 return {f[4], f[5] or ''}
 `
 
+// readResponseGrantsLeanScriptSrc is the same read script with the allow-oom
+// shebang, run only after the normal script was refused at maxmemory.
+const readResponseGrantsLeanScriptSrc = allowOOMShebang + readResponseGrantsScriptSrc
+
 var (
-	reserveRequestScript       = luaScript("reserveRequest", reserveRequestScriptSrc)
-	completeRequestScript      = luaScript("completeRequest", completeRequestScriptSrc)
-	respondRequestScript       = luaScript("respond", lapseRespondingPrelude+respondRequestScriptSrc)
-	reserveResponseScript      = luaScript("reserveResponse", lapseRespondingPrelude+reserveResponseScriptSrc)
-	completeResponseScript     = luaScript("completeResponse", completeResponseScriptSrc)
-	markResponseUploadedScript = luaScript("markResponseUploaded", markResponseUploadedScriptSrc)
-	readResponseGrantsScript   = luaScript("readResponseGrants", readResponseGrantsScriptSrc)
-	requestKeyScript           = luaScript("requestKey", allowOOMShebang+lapseRespondingPrelude+requestKeyScriptSrc)
+	reserveRequestScript         = luaScript("reserveRequest", reserveRequestScriptSrc)
+	completeRequestScript        = luaScript("completeRequest", completeRequestScriptSrc)
+	respondRequestScript         = luaScript("respond", lapseRespondingPrelude+respondRequestScriptSrc)
+	reserveResponseScript        = luaScript("reserveResponse", lapseRespondingPrelude+reserveResponseScriptSrc)
+	completeResponseScript       = luaScript("completeResponse", completeResponseScriptSrc)
+	markResponseUploadedScript   = luaScript("markResponseUploaded", markResponseUploadedScriptSrc)
+	readResponseGrantsScript     = luaScript("readResponseGrants", readResponseGrantsScriptSrc)
+	readResponseGrantsLeanScript = luaScript("readResponseGrantsLean", readResponseGrantsLeanScriptSrc)
+	requestKeyScript             = luaScript("requestKey", allowOOMShebang+lapseRespondingPrelude+requestKeyScriptSrc)
 )
 
 // lapseRespondingPrelude runs at the top of every request script that may
