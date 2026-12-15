@@ -253,8 +253,9 @@ valkey:
     # answers the uniform 503) instead of being OOM-killed and losing every
     # secret, because there is no persistence by default. One live text secret
     # takes from about 3 KiB of Valkey memory (a short text) to about 200 KB
-    # (64 KiB of text), so 192mb holds from about 1,000 of the largest to
-    # roughly 65,000 short ones. "0" keeps it unlimited.
+    # (64 KiB of text). New secrets stop at four fifths of this value, so that
+    # counters and grants always have room: 192mb holds from about 800 of the
+    # largest to at least 50,000 short ones. "0" keeps it unlimited.
     maxmemory: 192mb
     # -- Persist Valkey data on a PVC. When false Valkey runs with
     # --save "" --appendonly no (cache mode, data lost on restart).

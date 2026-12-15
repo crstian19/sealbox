@@ -76,7 +76,15 @@ Kubernetes users set these through the Helm chart values instead of the environm
 
 The store's Lua scripts use the `#!lua flags=...` shebang, which Redis OSS added in 7.0 and every
 Valkey release supports. Point `SEALBOX_VALKEY_URL` at Valkey or at Redis 7.0 or newer; older
-servers cannot parse the scripts. With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
+servers cannot parse the scripts.
+
+Set `maxmemory` on the Valkey server. When the memory in use passes 80% of it, creating a secret or a
+request and sending an answer get the uniform `503` until secrets are read, burned or expire; an
+upload that already started can still finish up to 90%. The rest stays free for rate-limit counters
+and download grants, so opening a secret never depends on how many others exist. There is no separate
+setting. Without `maxmemory` there is no such limit and the server logs a warning at startup.
+
+With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
 burn and the janitor keep working for existing records, while paths that create a record or upload
 bytes answer the uniform `503` until memory is freed. A full server also writes at most 20,000 file
 download grants every ten minutes; past that, opening a secret with files answers `503` without

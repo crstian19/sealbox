@@ -123,6 +123,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 			}
 			logger.Warn("store: Valkey may evict live secrets; SEALBOX_VALKEY_ALLOW_EVICTION is set", "maxmemory_policy", policy.MaxmemoryPolicy, "maxmemory", policy.Maxmemory)
 		}
+		if err == nil && policy.Maxmemory == 0 {
+			// Creation stops at a share of maxmemory (§9), so without one secrets
+			// can take all the memory the server has.
+			logger.Warn("store: Valkey has no maxmemory, so nothing stops secrets from filling its memory; set one")
+		}
 	} else {
 		// In-memory store: only allowed when SEALBOX_DEV=true (config.Load
 		// rejects the combination otherwise). Data is lost on restart.

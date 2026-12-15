@@ -183,7 +183,7 @@ return reclaimStored(tonumber(ARGV[1]))
 // reserveScriptSrc writes the record of a new secret, on the record's own
 // slot. Its bytes are already counted by reserveStoredSrc, and sm carries the
 // account member that gives them back (§9).
-const reserveScriptSrc = `
+const reserveScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=record
 -- ARGV: now views expiryMs pendingMs maxFailed ch mh srv fileCount (fidB64 size)*
 --       fileOrderStr declared storedMember
@@ -200,6 +200,8 @@ local fileCount = tonumber(ARGV[9])
 local fileOrderStr = ARGV[10 + 2 * fileCount]
 local declared = tonumber(ARGV[11 + 2 * fileCount])
 local member = ARGV[12 + 2 * fileCount]
+
+if nearlyFull(80) then return -4 end
 
 redis.call('HSET', rec,
   'state', 'pending',
@@ -223,11 +225,12 @@ redis.call('PEXPIRE', rec, pendingMs)
 return 1
 `
 
-const completeScriptSrc = `
+const completeScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=record KEYS[2]=receipt
 -- ARGV: now creatorHash lookupHash readHash kdfJSON envB64 indexReady
--- Returns 1 when applied, 0 for ErrNotFound and -3 when this call makes the
--- record ready and the caller has not moved the account entry yet (§6.1, §9).
+-- Returns 1 when applied, 0 for ErrNotFound, -4 when the server is nearly full
+-- and -3 when this call makes the record ready and the caller has not moved the
+-- account entry yet (§6.1, §9).
 local rec = KEYS[1]
 local rcpt = KEYS[2]
 local now = tonumber(ARGV[1])
@@ -258,6 +261,10 @@ if now >= expiresAt then return 0 end
 
 if recState ~= 'pending' then return 0 end
 if recCh ~= creatorHash then return 0 end
+
+-- Asked only before the account entry moves: refusing after it would leave the
+-- bytes counted until the expiry of a record that dies pending.
+if ARGV[7] ~= '1' and nearlyFull(90) then return -4 end
 
 -- Ready requires completed and every declared file uploaded (§3.1), and it
 -- grows the record's life from the pending window to the expiry. The account

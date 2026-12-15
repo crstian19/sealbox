@@ -12,12 +12,14 @@
 
 package valkeystore
 
-const reserveRequestScriptSrc = `
+const reserveRequestScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=request record
 -- ARGV: nowMs pendingMs creatorHashHex
 local rec = KEYS[1]
 local now = tonumber(ARGV[1])
 local pendingMs = tonumber(ARGV[2])
+
+if nearlyFull(80) then return -4 end
 
 redis.call('HSET', rec,
   'state', 'pending',
@@ -57,7 +59,7 @@ redis.call('PEXPIRE', rec, ARGV[6])
 return 1
 `
 
-const respondRequestScriptSrc = `
+const respondRequestScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=request record KEYS[2]=lapsed response files
 -- ARGV: nowMs respondHashHex envelopeB64 storedMember graceMs lapseHoldMs
 -- The envelope's bytes were counted before this script ran (reserveStoredSrc);
@@ -75,12 +77,13 @@ if now >= tonumber(f[3] or '0') then return {'0', lapsedMember} end
 -- check-and-write is one atomic script (§4.3).
 if f[1] ~= 'open' then return {'0', lapsedMember} end
 if f[2] ~= ARGV[2] then return {'0', lapsedMember} end
+if nearlyFull(80) then return {'-4', lapsedMember} end
 
 redis.call('HSET', rec, 'env', ARGV[3], 'state', 'answered', 'sm', ARGV[4])
 return {'1', lapsedMember}
 `
 
-const reserveResponseScriptSrc = `
+const reserveResponseScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=request record KEYS[2]=lapsed response files
 -- ARGV: nowMs respondHashHex windowMs uploadHashHex fileCount fileOrder
 --       (fidB64 size)* declared storedMember graceMs lapseHoldMs
@@ -107,6 +110,7 @@ if now >= expiresAt then return {'0', lapsedMember} end
 -- First write wins: only an open request accepts a response reservation.
 if state ~= 'open' then return {'0', lapsedMember} end
 if f[2] ~= ARGV[2] then return {'0', lapsedMember} end
+if nearlyFull(80) then return {'-4', lapsedMember} end
 
 local endMs = now + windowMs
 if expiresAt < endMs then endMs = expiresAt end
@@ -131,7 +135,7 @@ redis.call('PEXPIRE', rec, expiresAt - now)
 return {tostring(endMs), lapsedMember}
 `
 
-const completeResponseScriptSrc = `
+const completeResponseScriptSrc = nearlyFullHelperSrc + `
 -- KEYS[1]=request record
 -- ARGV: nowMs uploadHashHex envelopeB64 indexReady
 -- Returns 1 when the response is answered, 0 for ErrNotFound and -3 when the
@@ -148,6 +152,8 @@ if now >= tonumber(f[3] or '0') then return 0 end
 if f[1] ~= 'responding' then return 0 end
 if f[2] ~= ARGV[2] then return 0 end
 if tonumber(f[6] or '0') < tonumber(f[5] or '0') then return 0 end
+-- Asked only before the account entry moves, as in the secret's complete.
+if ARGV[4] ~= '1' and nearlyFull(90) then return -4 end
 
 -- The response now lives until the request expiry, which is later than the
 -- reservation window, so the account entry moves to it first (§6.1, §9).

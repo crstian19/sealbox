@@ -135,6 +135,9 @@ func (b *requestBackend) ReserveRequest(ctx context.Context) (store.RequestReser
 	if err != nil {
 		return store.RequestReserved{}, fmt.Errorf("valkeystore: reserve request: %w", err)
 	}
+	if res == scriptNearlyFull {
+		return store.RequestReserved{}, store.ErrFull
+	}
 	if res != 1 {
 		return store.RequestReserved{}, store.ErrNotFound
 	}
@@ -268,6 +271,9 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 	_ = releaseStored(ctx, b.client, arr[1])
 	if arr[0] != "1" {
 		_ = releaseStored(ctx, b.client, member)
+		if atoi64(arr[0]) == scriptNearlyFull {
+			return store.ErrFull
+		}
 		return store.ErrNotFound
 	}
 	return nil
@@ -342,6 +348,10 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 	// A lapse in this call gives the previous reservation's bytes back (§9).
 	_ = releaseStored(ctx, b.client, arr[1])
 	endMs := atoi64(arr[0])
+	if endMs == scriptNearlyFull {
+		_ = releaseStored(ctx, b.client, member)
+		return store.ResponseReserved{}, store.ErrFull
+	}
 	if endMs == 0 {
 		// The request refused the reservation: give its bytes back now.
 		_ = releaseStored(ctx, b.client, member)
@@ -515,6 +525,8 @@ func (b *requestBackend) CompleteResponse(ctx context.Context, id store.ID, uplo
 				return fmt.Errorf("valkeystore: complete response: %w", err)
 			}
 			indexReady = true
+		case res == scriptNearlyFull:
+			return store.ErrFull
 		default:
 			return store.ErrNotFound
 		}

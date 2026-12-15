@@ -218,6 +218,9 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 		if err != nil {
 			return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)
 		}
+		if res == scriptNearlyFull {
+			return store.Reserved{}, store.ErrFull
+		}
 		return store.Reserved{}, store.ErrNotFound
 	}
 
@@ -284,6 +287,8 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 				return fmt.Errorf("valkeystore: complete: %w", err)
 			}
 			indexReady = true
+		case res == scriptNearlyFull:
+			return store.ErrFull
 		default:
 			return store.ErrNotFound
 		}
