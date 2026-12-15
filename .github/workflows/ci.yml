@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
       # The self-hosted runner image has no C compiler, and `go test -race`
       # needs cgo. Install gcc only where it is missing.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
       # The self-hosted runner image has no C compiler, and `go test -race`
       # needs cgo. Install gcc only where it is missing.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
@@ -166,7 +166,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
       - run: just web-install
       - run: just web-lint
       - run: just web-test
@@ -190,7 +190,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
       # helm-unittest comes from the v1.3.0 release tarball, checked against
       # the sha256 pinned here: the release tag is mutable, this hash is not,
       # and this runner also runs PR code. The tarball content goes straight
@@ -227,7 +227,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
       # Only this branch's history: other branches have their own allowlists.
       - run: gitleaks git --redact --verbose --log-opts=HEAD
       # A path under a home directory is a machine-local leftover (a
@@ -296,7 +296,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          version: 2026.12.6
+          version: 2026.12.7
       - run: just web-install build
       - run: cd web && bunx playwright install --with-deps --only-shell chromium
       - run: just web-e2e
