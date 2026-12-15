@@ -96,7 +96,9 @@ The following table lists the configurable parameters.
 | valkey.bundled.image.tag | string | `9.2` | Valkey image tag. |
 | valkey.bundled.image.digest | string | `sha256:1789cb...` | Valkey image digest. |
 | valkey.bundled.replicas | int | `1` | Valkey replicas (single expected). |
-| valkey.bundled.password | string | `""` | Valkey password (generated on first install if empty). |
+| valkey.bundled.password | string | `""` | Valkey password (generated on first install if empty). Mutually exclusive with `valkey.bundled.existingSecret`. |
+| valkey.bundled.existingSecret | string | `""` | Existing Secret holding the bundled Valkey password; the chart then renders no password Secret. The password must be URL-safe. |
+| valkey.bundled.passwordKey | string | `password` | Key inside `valkey.bundled.existingSecret` holding the password. |
 | valkey.bundled.maxmemory | string | `192mb` | Maximum memory before the bundled Valkey refuses writes (bytes, kb, mb or gb; `0` keeps it unlimited). Keep it below the memory limit: 192mb is about 75% of the 256Mi limit. One live text secret takes about 3 KiB, so 192mb holds roughly 65k secrets. |
 | valkey.bundled.persistence.enabled | bool | `false` | Persist Valkey data on a PVC. |
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
@@ -160,6 +162,8 @@ The following table lists the configurable parameters.
 By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled=false` and provide an existing Secret with `valkey.existingSecret` to use an external Valkey instance.
 
 Set `valkey.bundled.password` to choose the bundled Valkey password; when empty, it is generated on first install and kept stable across upgrades using the `lookup` Helm function. The server requires that password and its probes authenticate with it. Changing the password on an existing release updates the Secret; restart the Valkey pod so it reloads the new value.
+
+GitOps renderers such as Argo CD and Flux render the chart without cluster access, so `lookup` returns nothing and an empty `valkey.bundled.password` would generate a different password on every sync. In that setup, point `valkey.bundled.existingSecret` at a Secret managed outside the release (with the password under `valkey.bundled.passwordKey`, default `password`), or set `valkey.bundled.password` explicitly. With `existingSecret` the chart renders no Valkey Secret and both pods read that Secret; keep the password URL-safe (for example `openssl rand -hex 24`) because the server receives it inside the Valkey connection URL.
 
 The bundled Valkey runs with `--maxmemory-policy noeviction`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
 

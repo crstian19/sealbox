@@ -242,8 +242,16 @@ valkey:
     # -- Password for the bundled Valkey. An explicit value is used as is;
     # when empty, one is generated into a Secret on first install and kept
     # stable across upgrades via the lookup strategy. Only used when bundled
-    # is enabled.
+    # is enabled. Mutually exclusive with existingSecret.
     password: ""
+    # -- Existing Secret holding the bundled Valkey password. When set, the
+    # chart does not render its own password Secret and both pods read this
+    # Secret. Use it when rendering without cluster access (GitOps), where
+    # lookup cannot keep a generated password stable. The password must be
+    # URL-safe because it is interpolated into the Valkey connection URL.
+    existingSecret: ""
+    # -- Key inside valkey.bundled.existingSecret holding the password.
+    passwordKey: password
     # -- Maximum memory the bundled Valkey may use before it refuses writes
     # (a Valkey size: bytes, kb, mb or gb, case-insensitive). Keep it below
     # resources.limits.memory: 192mb is about 75% of the 256Mi limit, leaving

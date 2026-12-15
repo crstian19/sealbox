@@ -148,3 +148,20 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "metrics.port and service.port must differ"
+
+  - it: rejects an existing bundled password Secret while the bundled Valkey is off
+    set:
+      valkey.bundled.enabled: false
+      valkey.existingSecret: external-valkey-url
+      valkey.bundled.existingSecret: external-valkey-password
+    asserts:
+      - failedTemplate:
+          errorPattern: "valkey.bundled.existingSecret is set but valkey.bundled.enabled is false"
+
+  - it: rejects an existing bundled password Secret together with an explicit password
+    set:
+      valkey.bundled.existingSecret: external-valkey-password
+      valkey.bundled.password: known-secret
+    asserts:
+      - failedTemplate:
+          errorPattern: "valkey.bundled.existingSecret and valkey.bundled.password are mutually exclusive"

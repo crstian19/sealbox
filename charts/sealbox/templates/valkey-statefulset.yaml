@@ -64,16 +64,16 @@ spec:
             - name: VALKEY_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "sealbox.valkey.name" . }}
-                  key: password
+                  name: {{ include "sealbox.valkey.passwordSecretName" . }}
+                  key: {{ include "sealbox.valkey.passwordSecretKey" . }}
             # The probes run valkey-cli, which reads its password from
             # VALKEYCLI_AUTH, so they authenticate without the password
             # appearing in the command line.
             - name: VALKEYCLI_AUTH
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "sealbox.valkey.name" . }}
-                  key: password
+                  name: {{ include "sealbox.valkey.passwordSecretName" . }}
+                  key: {{ include "sealbox.valkey.passwordSecretKey" . }}
           livenessProbe:
             exec:
               command:

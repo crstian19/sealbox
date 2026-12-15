@@ -181,6 +181,8 @@
             },
             "replicas": { "type": "integer", "minimum": 1 },
             "password": { "type": "string" },
+            "existingSecret": { "type": "string" },
+            "passwordKey": { "type": "string", "minLength": 1 },
             "maxmemory": { "type": "string", "pattern": "^(?i)[0-9]+(b|kb|mb|gb)?$" },
             "persistence": {
               "type": "object",
