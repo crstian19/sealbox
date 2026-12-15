@@ -181,6 +181,7 @@
             },
             "replicas": { "type": "integer", "minimum": 1 },
             "password": { "type": "string" },
+            "maxmemory": { "type": "string", "pattern": "^(?i)[0-9]+(b|kb|mb|gb)?$" },
             "persistence": {
               "type": "object",
               "additionalProperties": false,

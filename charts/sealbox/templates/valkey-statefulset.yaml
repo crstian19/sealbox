@@ -45,6 +45,11 @@ spec:
             # evicted burn marker makes a burned id readable again (§6.1).
             - "--maxmemory-policy"
             - "noeviction"
+            # Refuse writes before the container limit OOM-kills the pod:
+            # without persistence an OOM kill loses every secret, while the
+            # uniform 503 lets the client retry once space frees up.
+            - "--maxmemory"
+            - {{ .Values.valkey.bundled.maxmemory | quote }}
             {{- if not .Values.valkey.bundled.persistence.enabled }}
             - "--save"
             - ""
