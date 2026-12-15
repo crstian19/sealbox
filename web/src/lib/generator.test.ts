@@ -232,10 +232,14 @@ describe('uniformIndex', () => {
 					maxLength: 32,
 				}),
 				(size, bytes) => {
+					// The source ends in zeros, which every size accepts. Repeating
+					// the bytes instead would never end when all of them fall in
+					// the rejected tail, and a synchronous loop outlives the test
+					// timeout.
 					let i = 0
 					const source = (n: number) => {
 						const out = new Uint8Array(n)
-						for (let k = 0; k < n; k++) out[k] = bytes[i++ % bytes.length] ?? 0
+						for (let k = 0; k < n; k++) out[k] = bytes[i++] ?? 0
 						return out
 					}
 					const value = uniformIndex(size, source)
@@ -243,6 +247,8 @@ describe('uniformIndex', () => {
 					expect(value).toBeLessThan(size)
 				},
 			),
+			// Every draw lands on 65535, the one value size 257 rejects.
+			{ examples: [[257, new Array<number>(8).fill(255)]] },
 		)
 	})
 
