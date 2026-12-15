@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 )
 
@@ -103,4 +104,28 @@ func TestFileRoutesAnswerStoreFaults(t *testing.T) {
 			})
 		}
 	}
+}
+
+// hangingLimiter never answers a count, like a store that stopped replying.
+type hangingLimiter struct{ *ratelimit.MemLimiter }
+
+func (hangingLimiter) AllowRead(ctx context.Context, _ string, _ int, _ time.Duration) (bool, time.Duration, error) {
+	<-ctx.Done()
+	return false, 0, ctx.Err()
+}
+
+// TestCallsLimitAnswersAnOutage: the calls limit runs ahead of the routes, so
+// without a deadline of its own it holds the request theirs would have ended.
+func TestCallsLimitAnswersAnOutage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		h := LimitCalls(hangingLimiter{}, RateLimitConfig{CallsPerMinute: 300})(http.NotFoundHandler())
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/secrets/x/files/y", nil))
+		if took := time.Since(start); rec.Code != http.StatusServiceUnavailable || rec.Body.String() != uniform503 || took > fileStoreTimeout {
+			t.Fatalf("outage: %d %q after %s", rec.Code, rec.Body, took)
+		}
+	})
 }
