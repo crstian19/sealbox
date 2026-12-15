@@ -188,7 +188,9 @@ function onSubmit(e: SubmitEvent) {
 	void submit()
 }
 
-/** submit creates the secret; false puts the aurora key in its failure state. */
+/** submit creates the secret; false puts the aurora key in its failure state.
+ * It sends what the form holds now, so the fields are locked until it ends:
+ * anything typed in between would be cleared with the form. */
 async function submit(): Promise<boolean> {
 	if (!canSubmit || !limits) return false
 	busy = true
@@ -384,6 +386,7 @@ function reset() {
 					rows="5"
 					spellcheck="false"
 					autocomplete="off"
+					readonly={busy}
 					aria-invalid={tooLong}
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
@@ -396,14 +399,14 @@ function reset() {
 				{/if}
 				<!-- The value generator sits right under the field it fills: it draws
 					 the value in this page and writes it into the textarea. -->
-				<div class="generator"><Generator bind:value={text} /></div>
+				<div class="generator lockable" inert={busy}><Generator bind:value={text} /></div>
 			</div>
 
 			{#if limits}
-				<Attach bind:files {limits} />
+				<div class="lockable" inert={busy}><Attach bind:files {limits} /></div>
 			{/if}
 
-			<div class="options">
+			<div class="options lockable" inert={busy}>
 				<div class="option">
 					<span class="field-label">{t('expiresLabel')}</span>
 					<Select
@@ -447,7 +450,7 @@ function reset() {
 			</div>
 
 			{#if usePassword}
-			<div class="pw">
+			<div class="pw lockable" inert={busy}>
 				<PasswordField
 					label={t('passwordLabel')}
 					closedLabel={t('passwordLabel')}

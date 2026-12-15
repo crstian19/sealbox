@@ -395,7 +395,7 @@ async function retry(): Promise<boolean> {
 				rows="7"
 				spellcheck="false"
 				autocomplete="off"
-				readonly={claim !== null}
+				readonly={busy || claim !== null}
 				aria-invalid={tooLong}
 				aria-describedby={tooLong ? 'respond-error' : nearLimit ? 'respond-left' : undefined}
 				onkeydown={submitOnShortcut}
@@ -408,7 +408,7 @@ async function retry(): Promise<boolean> {
 			{/if}
 		</div>
 		{#if limits}
-			<div class="lockable" inert={claim !== null}>
+			<div class="lockable" inert={busy || claim !== null}>
 				<Attach limits={limits} bind:files={pickedFiles} />
 			</div>
 		{/if}
