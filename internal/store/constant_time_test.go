@@ -21,7 +21,7 @@ var hashHelpers = map[string]bool{
 	"TokenHash": true,
 }
 
-// TestTokenComparisonsAreConstantTime enforces the Mandatory rule "constant
+// TestTokenComparisonsAreConstantTime enforces the rule "constant
 // time comparison for every token" over the server sources: a token
 // or a token hash must never meet == , != , bytes.Equal or slices.Equal.
 //
