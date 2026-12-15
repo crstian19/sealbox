@@ -21,6 +21,8 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 	// The generated state machine runs every backend through Run.
 	runStateMachine(t, newStore)
 
+	runAdminBurn(t, newStore)
+
 	t.Run("uniform error for unknown id and wrong token", func(t *testing.T) {
 		s, clk := setup(t, newStore)
 		ctx := t.Context()
