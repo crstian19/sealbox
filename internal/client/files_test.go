@@ -112,6 +112,19 @@ func (e *filesEnv) wantDir(dir string, want map[string][]byte) {
 	}
 }
 
+// wantNoBlobs waits for the store to be empty. The server may still be leaving
+// the request of a cut upload, and it removes the partial file on its way out.
+func (e *filesEnv) wantNoBlobs() {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(e.storedBlobs()) != 0 {
+		if time.Now().After(deadline) {
+			e.t.Fatalf("blobs left behind: %q", e.storedBlobs())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // storedBlobs lists the blobs the server holds.
 func (e *filesEnv) storedBlobs() []string {
 	e.t.Helper()
@@ -394,9 +407,10 @@ func TestShareFailsWhenAFileChangesSize(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "changed size") || res.Link != "" {
 				t.Fatalf("share = %+v, %v; want a refusal", res, err)
 			}
-			if burns.Load() != 1 || completes.Load() != 0 || len(e.storedBlobs()) != 0 {
-				t.Fatalf("burns = %d, completes = %d, blobs = %q", burns.Load(), completes.Load(), e.storedBlobs())
+			if burns.Load() != 1 || completes.Load() != 0 {
+				t.Fatalf("burns = %d, completes = %d", burns.Load(), completes.Load())
 			}
+			e.wantNoBlobs()
 		})
 	}
 }
