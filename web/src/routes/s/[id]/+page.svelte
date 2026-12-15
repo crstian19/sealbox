@@ -534,7 +534,9 @@ function onManualCopy() {
 	 * minimal treatment as the plain view: one faint tint, no border, no divider. */
 	.code {
 		display: grid;
-		grid-template-columns: auto auto;
+		/* The text takes the free width, so short lines stay next to their
+		 * numbers. */
+		grid-template-columns: max-content 1fr;
 		max-height: 50vh;
 		overflow: auto;
 		border-radius: var(--radius);
