@@ -323,7 +323,7 @@ for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
 		for (const width of [320, 414, 660, 768, 1175, 1440]) {
 			await page.setViewportSize({ width, height: 1800 })
 			await page.goto(`${FULL_INTRO_URL}/`)
-			await expect(page.locator('.intro details')).toHaveCount(5)
+			await expect(page.locator('.intro details')).toHaveCount(4)
 			await expect(page.locator('.intro')).toBeVisible()
 			await checkLayout(page, `full intro ${lang} at ${width}px`)
 		}

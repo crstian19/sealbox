@@ -1,71 +1,100 @@
+<!-- What sealbox is, below the form: who sees what, then (full mode) the same
+     for an agent, and the questions people ask. -->
 <script lang="ts">
+import { CopyButton } from '@crstian/aurora-ui'
 import { t } from '#lib/i18n.svelte.ts'
 import type { IntroMode } from '#lib/intro.ts'
 
-const REPO_README = 'https://github.com/crstian19/sealbox'
+const README = 'https://github.com/crstian19/sealbox#use-with-ai-agents'
 
 let { mode }: { mode: IntroMode } = $props()
+
+// Sample values: what one secret looks like to each side.
+const SECRET = 'Xk9#vQ2!mPz7'
+const SEALED = 'q8Zt0fVb2KxWn3Lr7A'
+const SAVED = 'db-password.txt'
+
+/** config connects an agent to this very instance, ready to paste. */
+const config = $derived(
+	mode === 'full'
+		? JSON.stringify(
+				{
+					mcpServers: {
+						sealbox: {
+							command: 'sealbox-cli',
+							args: [
+								'mcp',
+								'--server',
+								location.origin,
+								'--files-dir',
+								'/path/to/private-folder',
+							],
+						},
+					},
+				},
+				null,
+				2,
+			)
+		: '',
+)
 </script>
 
 {#if mode !== 'off'}
-	<section class="intro" aria-labelledby="intro-how">
-		<div class="intro-section">
-			<h2 id="intro-how">{t('introHowTitle')}</h2>
-			<ol class="intro-steps">
-				<li>{t('introStep1')}</li>
-				<li>{t('introStep2')}</li>
-				<li>{t('introStep3')}</li>
-			</ol>
-		</div>
+	<section class="intro" aria-labelledby="intro-who">
+		<h2 id="intro-who">{t('introWhoTitle')}</h2>
+		<ol class="sides">
+			<li>
+				<h3>{t('introYou')}</h3>
+				<div class="sees mono">{SECRET}</div>
+				<p>{t('introYouText')}</p>
+			</li>
+			<li class="server">
+				<h3>{t('introServer')}</h3>
+				<div class="sees sealed mono">{SEALED}</div>
+				<p>{t('introServerText')}</p>
+			</li>
+			<li>
+				<h3>{t('introReader')}</h3>
+				<div class="sees mono">{SECRET}</div>
+				<p>{t('introReaderText')}</p>
+			</li>
+		</ol>
 
 		{#if mode === 'full'}
-			<div class="intro-section">
-				<h2>{t('introServerTitle')}</h2>
-				<div class="server-lists">
-					<div class="intro-list-block">
-						<h3>{t('introStoresTitle')}</h3>
-						<ul>
-							<li>{t('introStore1')}</li>
-							<li>{t('introStore2')}</li>
-							<li>{t('introStore3')}</li>
-						</ul>
-					</div>
-					<div class="intro-list-block">
-						<h3>{t('introNeverTitle')}</h3>
-						<ul>
-							<li>{t('introNever1')}</li>
-							<li>{t('introNever2')}</li>
-							<li>{t('introNever3')}</li>
-						</ul>
+			<div class="agent" id="agents">
+				<div class="pitch">
+					<h2>{t('introAgentTitle')}</h2>
+					<p>{t('introAgentText')}</p>
+					<div class="actions">
+						<CopyButton
+							value={config}
+							showValue={false}
+							label={t('introAgentCopy')}
+							copiedLabel={t('copied')}
+						/>
+						<a href={README} rel="noopener noreferrer">{t('introAgentLink')}</a>
 					</div>
 				</div>
+				<ol class="talk" aria-label={t('introAgentExample')}>
+					<li class="ask">{t('introAgentAsk')}</li>
+					<li><code>create_request</code><span>{t('introAgentStep1')}</span></li>
+					<li><code>save_answer</code><span>{t('introAgentStep2')}</span></li>
+					<li class="result">
+						<span>{t('introAgentSees')}</span>
+						<span class="sees sealed mono">{SAVED} · {SECRET.length} bytes</span>
+					</li>
+				</ol>
 			</div>
 
-			<div class="intro-questions">
-				<details>
-					<summary>{t('introQ1')}</summary>
-					<p>{t('introA1')}</p>
-				</details>
-				<details>
-					<summary>{t('introQ2')}</summary>
-					<p>{t('introA2')}</p>
-				</details>
-				<details>
-					<summary>{t('introQ3')}</summary>
-					<p>{t('introA3')}</p>
-				</details>
+			<div class="questions">
+				<details><summary>{t('introQ1')}</summary><p>{t('introA1')}</p></details>
+				<details><summary>{t('introQ2')}</summary><p>{t('introA2')}</p></details>
+				<details><summary>{t('introQ3')}</summary><p>{t('introA3')}</p></details>
 				<details>
 					<summary>{t('introQ4')}</summary>
 					<p>
 						{t('introA4Lead')}
-						<a href={REPO_README} rel="noopener noreferrer">{t('introA4Link')}</a>
-					</p>
-				</details>
-				<details>
-					<summary>{t('introQ5')}</summary>
-					<p>
-						{t('introA5Lead')}
-						<a href={REPO_README} rel="noopener noreferrer">{t('introA5Link')}</a>
+						<a href="https://github.com/crstian19/sealbox" rel="noopener noreferrer">{t('introA4Link')}</a>
 					</p>
 				</details>
 			</div>
@@ -76,126 +105,226 @@ let { mode }: { mode: IntroMode } = $props()
 <style>
 	.intro {
 		display: grid;
-		gap: var(--space-6);
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-5);
 		width: 100%;
-		max-width: 1080px;
 		min-width: 0;
-		padding: 0 var(--space-6);
-	}
-	.intro-section {
-		display: grid;
-		gap: var(--space-4);
-		min-width: 0;
+		padding: var(--space-6);
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
 	}
 	h2 {
 		font-size: var(--text-title);
 		line-height: 1.3;
 		font-weight: 600;
 		letter-spacing: -0.015em;
+		text-wrap: balance;
 	}
 	h3 {
-		font-size: var(--text-label);
+		font-size: var(--text-body);
 		line-height: 1.4;
 		font-weight: 600;
-		color: var(--text-muted);
 	}
-	.intro-steps {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: var(--space-5);
+	p {
+		max-width: 65ch;
+		font-size: var(--text-body);
+		line-height: 1.55;
+		color: var(--text-muted);
+		text-wrap: pretty;
+	}
+	ol {
 		margin: 0;
 		padding: 0;
 		list-style: none;
-		counter-reset: step;
 	}
-	.intro-steps li {
+
+	/* The middle column is the server: sunken, and it holds no readable text. */
+	.sides {
 		display: grid;
-		gap: var(--space-2);
-		counter-increment: step;
-		font-size: var(--text-body);
-		line-height: 1.55;
-		max-width: 65ch;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
-	.intro-steps li::before {
-		content: counter(step);
-		font-size: var(--text-caption);
-		line-height: 1.45;
-		font-weight: 600;
-		color: var(--text-muted);
-		font-variant-numeric: tabular-nums;
-	}
-	.server-lists {
+	.sides li {
 		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: var(--space-6);
-		align-items: start;
-	}
-	.intro-list-block {
-		display: grid;
-		gap: var(--space-2);
 		align-content: start;
-		align-items: start;
+		gap: var(--space-3);
+		min-width: 0;
+		padding: var(--space-5);
+	}
+	.sides li:first-child {
+		padding-inline-start: 0;
+	}
+	.sides li:last-child {
+		padding-inline-end: 0;
+	}
+	.server {
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
+	}
+	.sees {
+		display: block;
+		min-width: 0;
+		padding: var(--space-3) var(--space-4);
+		overflow: hidden;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--radius-sm);
+		font-size: var(--text-body);
+		line-height: 1.5;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.sealed {
+		border-style: dashed;
+		color: var(--brand-text);
+	}
+
+	.agent {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: var(--space-8);
+		align-items: center;
+		padding-top: var(--space-6);
+		border-top: 1px solid var(--line);
+		scroll-margin-top: var(--space-6);
+	}
+	.pitch {
+		display: grid;
+		gap: var(--space-3);
 		min-width: 0;
 	}
-	ul {
-		display: grid;
-		gap: var(--space-1);
-		margin: 0;
-		padding-inline-start: var(--space-5);
-		list-style: disc;
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-3) var(--space-5);
+		margin-top: var(--space-2);
 	}
-	li,
-	p {
+	.actions a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 2.75rem;
+		font-weight: 500;
+	}
+	.talk {
+		display: grid;
+		gap: var(--space-3);
+		min-width: 0;
+		padding: var(--space-5);
+		border-radius: var(--radius-sm);
+		background: var(--surface-sunken);
 		font-size: var(--text-body);
-		line-height: 1.55;
-		max-width: 65ch;
+		line-height: 1.5;
 	}
-	.intro-questions {
+	.talk li {
 		display: grid;
+		grid-template-columns: 9.5rem minmax(0, 1fr);
+		gap: var(--space-1) var(--space-3);
+		align-items: baseline;
+		color: var(--text-muted);
+	}
+	.talk code {
+		font-family: var(--font-mono);
+		font-size: var(--text-mono);
+		color: var(--text);
+	}
+	.talk .ask {
+		display: block;
+		font-weight: 500;
+		color: var(--text);
+	}
+	.talk .result {
+		align-items: center;
+		padding-top: var(--space-3);
+		border-top: 1px solid var(--line);
+		font-weight: 500;
+		color: var(--text);
+	}
+
+	.questions {
+		columns: 2;
+		column-gap: var(--space-10);
+		padding-top: var(--space-2);
 		border-top: 1px solid var(--line);
 	}
 	details {
+		break-inside: avoid;
 		border-bottom: 1px solid var(--line);
 	}
 	summary {
-		display: grid;
-		grid-template-columns: auto minmax(0, 1fr);
-		column-gap: var(--space-3);
-		align-items: start;
-		max-width: 65ch;
-		padding: var(--space-3) 0;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-4);
+		padding: var(--space-4) 0;
 		font-size: var(--text-body);
-		line-height: 1.55;
+		line-height: 1.4;
 		font-weight: 500;
-		cursor: pointer;
 		list-style: none;
+		cursor: pointer;
 	}
 	summary::-webkit-details-marker {
 		display: none;
 	}
-	summary::before {
-		content: '';
+	summary::after {
+		content: "";
+		flex: none;
 		width: 8px;
 		height: 8px;
-		margin-top: 0.5em;
-		border-right: 1.5px solid var(--text-faint);
-		border-bottom: 1.5px solid var(--text-faint);
-		transform: rotate(45deg);
-		transition: transform 0.2s ease;
+		margin-inline-end: 4px;
+		border: solid var(--text-muted);
+		border-width: 0 1.5px 1.5px 0;
+		transform: translateY(-2px) rotate(45deg);
+		transition: transform 0.18s ease-out;
 	}
-	details[open] summary::before {
-		transform: rotate(-135deg);
+	details[open] summary::after {
+		transform: translateY(2px) rotate(225deg);
 	}
 	details p {
-		margin: 0 0 var(--space-4);
-		color: var(--text-muted);
+		padding-bottom: var(--space-4);
 	}
+	@media (prefers-reduced-motion: reduce) {
+		summary::after {
+			transition: none;
+		}
+	}
+
+	/* Narrow halves: the file name needs the whole row. */
+	@media (max-width: 1079px) {
+		.talk .result {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 799px) {
+		.sides,
+		.agent {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.sides li,
+		.sides li:first-child,
+		.sides li:last-child {
+			padding: var(--space-4) 0;
+		}
+		.sides .server {
+			padding-inline: var(--space-4);
+		}
+		.agent {
+			gap: var(--space-5);
+		}
+		.questions {
+			columns: 1;
+		}
+	}
+	/* Phones: full width like the form's card. */
 	@media (max-width: 639px) {
 		.intro {
-			padding: 0 var(--space-4);
+			padding: var(--space-5) var(--space-4);
+			border-inline: 0;
+			border-radius: 0;
 		}
-		.intro-steps,
-		.server-lists {
+		.talk {
+			padding: var(--space-4);
+		}
+		.talk li {
 			grid-template-columns: minmax(0, 1fr);
 		}
 	}

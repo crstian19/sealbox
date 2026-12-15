@@ -264,23 +264,28 @@ export const fr: Record<keyof typeof en, string> = {
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',
 	answerTitle: 'Voici votre réponse',
 	copyAnswer: 'Copier la réponse',
-	introHowTitle: 'Comment ça marche',
-	introStep1: 'Collez-le. Il est chiffré dans ce navigateur avant de partir.',
-	introStep2:
-		'Envoyez le lien. La clé est dans le lien, le serveur ne l’a donc jamais.',
-	introStep3:
-		'Il est ouvert, puis supprimé. Ou il expire, selon ce qui arrive en premier.',
-	introServerTitle: 'Ce que le serveur peut voir',
-	introStoresTitle: 'Il conserve',
-	introStore1: 'Le contenu chiffré et sa taille approximative.',
-	introStore2:
-		'Quand le secret a été créé, ouvert et supprimé, et combien de vues et de fichiers il comporte.',
-	introStore3:
-		'Votre adresse IP, pour limiter les abus, et dans le journal d’audit seulement si l’exploitant l’active.',
-	introNeverTitle: 'Il ne reçoit jamais',
-	introNever1: 'Le contenu ni la clé.',
-	introNever2: 'Le mot de passe.',
-	introNever3: 'Les noms ni les types des fichiers.',
+	introWhoTitle: 'Qui voit quoi',
+	introYou: 'Vous',
+	introYouText:
+		'Vous collez le secret. Il est chiffré dans ce navigateur avant de partir.',
+	introServer: 'Le serveur',
+	introServerText:
+		'Il garde le texte chiffré, sa taille approximative, les dates et votre adresse IP pour limiter les abus. Jamais la clé, le mot de passe ni les noms des fichiers.',
+	introReader: 'La personne qui le reçoit',
+	introReaderText:
+		'Elle ouvre le lien, qui contient la clé. Il est ensuite supprimé, ou plus tôt s’il expire.',
+	introAgentTitle: 'Ou confiez-le à votre agent',
+	introAgentText:
+		'Connectez sealbox via MCP : votre agent peut envoyer un secret, en demander un à quelqu’un et utiliser la réponse sans la lire.',
+	introAgentCopy: 'Copier la configuration',
+	introAgentLink: 'Comment le connecter',
+	introAgentExample: 'Exemple d’un agent qui demande un mot de passe',
+	introAgentAsk:
+		'« Demande à Ana le mot de passe de la base de données et enregistre-le. »',
+	introAgentStep1: 'Crée un lien pour Ana',
+	introAgentStep2: 'Enregistre sa réponse dans un fichier',
+	introAgentSees: 'Ce que voit votre agent',
+	introAgentNav: 'L’utiliser depuis votre agent',
 	introQ1: 'Et si quelqu’un ouvre le lien avant la bonne personne ?',
 	introA1:
 		'La première personne qui l’ouvre consomme une vue et, sur un lien à usage unique, le secret est supprimé dès qu’il est révélé. Envoyez le lien et la clé par des canaux différents pour que seul le destinataire puisse l’ouvrir.',
@@ -293,10 +298,6 @@ export const fr: Record<keyof typeof en, string> = {
 	introQ4: 'Puis-je l’installer sur mon serveur ?',
 	introA4Lead: 'Oui, c’est un logiciel libre qui s’exécute dans un conteneur.',
 	introA4Link: 'L’installation et la configuration sont dans le README.',
-	introQ5: 'Mes agents peuvent-ils l’utiliser ?',
-	introA5Lead:
-		'Oui. Avec un serveur MCP, ils peuvent partager et demander des secrets, et enregistrer une réponse dans un fichier sans que son contenu entre dans la conversation.',
-	introA5Link: 'Lire le contenu demande une option explicite ; voir le README.',
 
 	theme: 'Thème',
 	themePresets: 'Couleur',

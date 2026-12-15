@@ -230,7 +230,7 @@ let canBurn = $derived(
 		font-weight: 500;
 	}
 	.badge[data-state='ready'] {
-		color: var(--brand);
+		color: var(--brand-text);
 		background: var(--brand-soft);
 		border-color: transparent;
 	}

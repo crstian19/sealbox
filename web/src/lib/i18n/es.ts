@@ -267,22 +267,26 @@ export const es: Record<keyof typeof en, string> = {
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
 	answerTitle: 'Aquí tienes tu respuesta',
 	copyAnswer: 'Copiar respuesta',
-	introHowTitle: 'Cómo funciona',
-	introStep1: 'Pégalo. Se cifra en este navegador antes de salir.',
-	introStep2:
-		'Envía el enlace. La clave va en el enlace, así que el servidor nunca la tiene.',
-	introStep3: 'Se abre y se borra. O caduca, lo que pase primero.',
-	introServerTitle: 'Qué puede ver el servidor',
-	introStoresTitle: 'Guarda',
-	introStore1: 'El contenido cifrado y su tamaño aproximado.',
-	introStore2:
-		'Cuándo se creó, se abrió y se borró el secreto, y cuántas vistas y archivos tiene.',
-	introStore3:
-		'Tu dirección IP, para limitar los abusos, y en el registro de auditoría solo si quien administra lo activa.',
-	introNeverTitle: 'Nunca recibe',
-	introNever1: 'El contenido ni la clave.',
-	introNever2: 'La contraseña.',
-	introNever3: 'Los nombres ni los tipos de los archivos.',
+	introWhoTitle: 'Quién ve qué',
+	introYou: 'Tú',
+	introYouText: 'Pegas el secreto. Se cifra en este navegador antes de salir.',
+	introServer: 'El servidor',
+	introServerText:
+		'Guarda el texto cifrado, su tamaño aproximado, las fechas y tu IP para limitar los abusos. Nunca la clave, la contraseña ni los nombres de los archivos.',
+	introReader: 'Quien lo recibe',
+	introReaderText:
+		'Abre el enlace, que lleva la clave. Después se borra, o antes si caduca.',
+	introAgentTitle: 'O que lo haga tu agente',
+	introAgentText:
+		'Conecta sealbox por MCP y tu agente podrá enviar un secreto, pedírselo a alguien y usar la respuesta sin leerla.',
+	introAgentCopy: 'Copiar la configuración',
+	introAgentLink: 'Cómo conectarlo',
+	introAgentExample: 'Ejemplo de un agente que pide una contraseña',
+	introAgentAsk: '«Pídele a Ana la contraseña de la base de datos y guárdala.»',
+	introAgentStep1: 'Crea un enlace para Ana',
+	introAgentStep2: 'Guarda su respuesta en un archivo',
+	introAgentSees: 'Lo que ve tu agente',
+	introAgentNav: 'Usarlo desde tu agente',
 	introQ1: '¿Y si alguien abre el enlace antes que la persona indicada?',
 	introA1:
 		'Quien lo abre primero gasta una vista y, en un enlace de un solo uso, el secreto se borra en cuanto se revela. Envía el enlace y la clave por canales distintos para que solo lo pueda abrir quien lo recibe.',
@@ -295,11 +299,6 @@ export const es: Record<keyof typeof en, string> = {
 	introQ4: '¿Puedo instalarlo en mi servidor?',
 	introA4Lead: 'Sí, es código abierto y funciona en un contenedor.',
 	introA4Link: 'La instalación y la configuración están en el README.',
-	introQ5: '¿Pueden usarlo mis agentes?',
-	introA5Lead:
-		'Sí. Con un servidor MCP pueden compartir y pedir secretos, y guardar una respuesta en un archivo sin que su contenido entre en la conversación.',
-	introA5Link:
-		'Para leer el contenido hay que activarlo expresamente; está en el README.',
 
 	theme: 'Tema',
 	themePresets: 'Color',

@@ -259,23 +259,27 @@ export const en = {
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
 	copyAnswer: 'Copy answer',
-	introHowTitle: 'How it works',
-	introStep1: 'Paste it. It is encrypted in this browser before it leaves.',
-	introStep2:
-		'Send the link. The key is in the link, so the server never has it.',
-	introStep3:
-		'It is opened, then deleted. Or it expires, whichever comes first.',
-	introServerTitle: 'What the server can see',
-	introStoresTitle: 'It stores',
-	introStore1: 'The encrypted content and its approximate size.',
-	introStore2:
-		'When the secret was created, opened and deleted, and how many views and files it has.',
-	introStore3:
-		'Your IP address, to limit abuse, and in the audit log only if the operator turns that on.',
-	introNeverTitle: 'It never gets',
-	introNever1: 'The content or the key.',
-	introNever2: 'The password.',
-	introNever3: 'File names or file types.',
+	introWhoTitle: 'Who sees what',
+	introYou: 'You',
+	introYouText:
+		'You paste the secret. It is encrypted in this browser before it leaves.',
+	introServer: 'The server',
+	introServerText:
+		'It stores the encrypted text, its approximate size, the dates and your IP address to limit abuse. Never the key, the password or the file names.',
+	introReader: 'The person you send it to',
+	introReaderText:
+		'They open the link, which carries the key. Then it is deleted, or earlier if it expires.',
+	introAgentTitle: 'Or let your agent do it',
+	introAgentText:
+		'Connect sealbox over MCP and your agent can send a secret, ask someone for one, and use the answer without reading it.',
+	introAgentCopy: 'Copy the configuration',
+	introAgentLink: 'How to connect it',
+	introAgentExample: 'Example of an agent asking for a password',
+	introAgentAsk: '“Ask Ana for the database password and save it.”',
+	introAgentStep1: 'Creates a link for Ana',
+	introAgentStep2: 'Saves her answer to a file',
+	introAgentSees: 'What your agent sees',
+	introAgentNav: 'Use it from your agent',
 	introQ1: 'What if someone opens the link before the right person?',
 	introA1:
 		'Whoever opens it first uses a view, and on a one-time link the secret is deleted as soon as it is revealed. Send the link and the key through different channels so only the recipient can open it.',
@@ -288,10 +292,6 @@ export const en = {
 	introQ4: 'Can I run it myself?',
 	introA4Lead: 'Yes, it is open source and runs from a container.',
 	introA4Link: 'Setup and configuration are in the README.',
-	introQ5: 'Can my agents use it?',
-	introA5Lead:
-		'Yes. Through an MCP server they can share and request secrets, and save an answer to a file without its content entering the conversation.',
-	introA5Link: 'Reading the content needs an explicit option; see the README.',
 
 	// Theme picker (Material You dynamic colour).
 	theme: 'Theme',

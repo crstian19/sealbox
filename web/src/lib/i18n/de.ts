@@ -271,24 +271,27 @@ export const de: Record<keyof typeof en, string> = {
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
 	copyAnswer: 'Antwort kopieren',
-	introHowTitle: 'So funktioniert es',
-	introStep1:
-		'Einfügen. Der Inhalt wird in diesem Browser verschlüsselt, bevor er ihn verlässt.',
-	introStep2:
-		'Link senden. Der Schlüssel steht im Link, der Server bekommt ihn also nie.',
-	introStep3:
-		'Öffnen und löschen. Oder ablaufen, je nachdem, was zuerst kommt.',
-	introServerTitle: 'Was der Server sehen kann',
-	introStoresTitle: 'Er speichert',
-	introStore1: 'Den verschlüsselten Inhalt und seine ungefähre Größe.',
-	introStore2:
-		'Wann das Geheimnis erstellt, geöffnet und gelöscht wurde und wie viele Aufrufe und Dateien es hat.',
-	introStore3:
-		'Ihre IP-Adresse, um Missbrauch zu begrenzen, und im Prüfprotokoll nur, wenn der Betreiber das einschaltet.',
-	introNeverTitle: 'Er bekommt nie',
-	introNever1: 'Den Inhalt und den Schlüssel.',
-	introNever2: 'Das Passwort.',
-	introNever3: 'Dateinamen und Dateitypen.',
+	introWhoTitle: 'Wer sieht was',
+	introYou: 'Sie',
+	introYouText:
+		'Sie fügen das Geheimnis ein. Es wird in diesem Browser verschlüsselt, bevor es ihn verlässt.',
+	introServer: 'Der Server',
+	introServerText:
+		'Er speichert den verschlüsselten Text, seine ungefähre Größe, die Zeitpunkte und Ihre IP-Adresse, um Missbrauch zu begrenzen. Nie den Schlüssel, das Passwort oder die Dateinamen.',
+	introReader: 'Wer es empfängt',
+	introReaderText:
+		'Öffnet den Link, der den Schlüssel enthält. Danach wird es gelöscht, oder früher, wenn es abläuft.',
+	introAgentTitle: 'Oder Ihr Agent übernimmt es',
+	introAgentText:
+		'Verbinden Sie sealbox über MCP: Ihr Agent kann ein Geheimnis senden, jemanden um eines bitten und die Antwort verwenden, ohne sie zu lesen.',
+	introAgentCopy: 'Konfiguration kopieren',
+	introAgentLink: 'So verbinden Sie ihn',
+	introAgentExample: 'Beispiel: Ein Agent bittet um ein Passwort',
+	introAgentAsk: '„Bitte Ana um das Datenbankpasswort und speichere es.“',
+	introAgentStep1: 'Erstellt einen Link für Ana',
+	introAgentStep2: 'Speichert ihre Antwort in einer Datei',
+	introAgentSees: 'Das sieht Ihr Agent',
+	introAgentNav: 'Mit Ihrem Agenten verwenden',
 	introQ1: 'Was, wenn jemand den Link vor der richtigen Person öffnet?',
 	introA1:
 		'Wer ihn zuerst öffnet, verbraucht einen Aufruf, und bei einem Einmal-Link wird das Geheimnis gelöscht, sobald es aufgedeckt ist. Senden Sie Link und Schlüssel über verschiedene Wege, damit nur die Empfängerin ihn öffnen kann.',
@@ -301,11 +304,6 @@ export const de: Record<keyof typeof en, string> = {
 	introQ4: 'Kann ich es selbst installieren?',
 	introA4Lead: 'Ja, es ist quelloffen und läuft in einem Container.',
 	introA4Link: 'Einrichtung und Konfiguration stehen im README.',
-	introQ5: 'Können meine Agenten es nutzen?',
-	introA5Lead:
-		'Ja. Über einen MCP-Server können sie Geheimnisse teilen und anfordern und eine Antwort in einer Datei speichern, ohne dass ihr Inhalt in die Unterhaltung gelangt.',
-	introA5Link:
-		'Das Lesen des Inhalts muss ausdrücklich erlaubt werden; siehe README.',
 
 	theme: 'Design',
 	themePresets: 'Farbe',

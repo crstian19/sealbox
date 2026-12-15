@@ -1,3 +1,4 @@
+import { BRAND_PRESET_SEEDS } from '../src/lib/theme/presets.ts'
 import { expect, type Page, test } from './fixtures.ts'
 
 // The visual half of the accessibility work: type scale, control borders and
@@ -397,4 +398,67 @@ test('CopyField keeps a visible focus outline and its value is 16 px', async ({
 	expect(
 		await computedContrast(page, style.border, style.background),
 	).toBeGreaterThanOrEqual(3)
+})
+
+test('brand-coloured words read at 4.5:1 on every surface in every preset', async ({
+	browser,
+	baseURL,
+	csp,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'colours do not depend on the viewport',
+	)
+	for (const colorScheme of ['light', 'dark'] as const) {
+		for (const [preset, seed] of Object.entries(BRAND_PRESET_SEEDS)) {
+			for (const style of ['neutral', 'material']) {
+				const context = await csp.context(browser, { colorScheme, baseURL })
+				await context.addInitScript(
+					(choice) => localStorage.setItem('sealbox.theme', choice),
+					JSON.stringify({ seed, mode: 'system', style }),
+				)
+				const page = await context.newPage()
+				await page.goto('/')
+				await applied(page)
+				const colours = await page.evaluate(() => {
+					const probe = document.body.appendChild(document.createElement('i'))
+					const resolve = (value: string) => {
+						probe.style.color = value
+						return getComputedStyle(probe).color
+					}
+					return {
+						text: resolve('var(--brand-text)'),
+						surfaces: [
+							'var(--bg)',
+							'var(--surface)',
+							'var(--surface-sunken)',
+							// The badge of the manage page.
+							'color-mix(in oklch, var(--brand) 10%, var(--surface))',
+						].map(resolve),
+					}
+				})
+				for (const surface of colours.surfaces) {
+					const ratio = await computedContrast(page, colours.text, surface)
+					expect(
+						ratio,
+						`${colorScheme} ${preset} ${style}: ${colours.text} on ${surface} is ${ratio.toFixed(2)}:1`,
+					).toBeGreaterThanOrEqual(4.5)
+				}
+				await context.close()
+			}
+		}
+	}
+})
+
+test('links use the readable brand colour', async ({ page }) => {
+	await page.goto('/')
+	const [link, token] = await page.evaluate(() => {
+		const a = document.createElement('a')
+		a.href = '#'
+		const probe = document.createElement('i')
+		probe.style.color = 'var(--brand-text)'
+		document.body.append(a, probe)
+		return [getComputedStyle(a).color, getComputedStyle(probe).color]
+	})
+	expect(link).toBe(token)
 })

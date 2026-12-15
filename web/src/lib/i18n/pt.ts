@@ -268,23 +268,26 @@ export const pt: Record<keyof typeof en, string> = {
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',
 	answerTitle: 'Aqui está a sua resposta',
 	copyAnswer: 'Copiar resposta',
-	introHowTitle: 'Como funciona',
-	introStep1: 'Cole-o. É cifrado neste navegador antes de sair.',
-	introStep2:
-		'Envie a ligação. A chave está na ligação, por isso o servidor nunca a tem.',
-	introStep3:
-		'É aberto e depois eliminado. Ou expira, o que acontecer primeiro.',
-	introServerTitle: 'O que o servidor consegue ver',
-	introStoresTitle: 'Guarda',
-	introStore1: 'O conteúdo cifrado e o respetivo tamanho aproximado.',
-	introStore2:
-		'Quando o segredo foi criado, aberto e eliminado, e quantas visualizações e ficheiros tem.',
-	introStore3:
-		'O seu endereço IP, para limitar abusos, e no registo de auditoria só se quem administra o ativar.',
-	introNeverTitle: 'Nunca recebe',
-	introNever1: 'O conteúdo nem a chave.',
-	introNever2: 'A palavra-passe.',
-	introNever3: 'Os nomes nem os tipos dos ficheiros.',
+	introWhoTitle: 'Quem vê o quê',
+	introYou: 'Quem envia',
+	introYouText: 'Cola o segredo. É cifrado neste navegador antes de sair.',
+	introServer: 'O servidor',
+	introServerText:
+		'Guarda o texto cifrado, o tamanho aproximado, as datas e o seu endereço IP para limitar abusos. Nunca a chave, a palavra-passe nem os nomes dos ficheiros.',
+	introReader: 'Quem recebe',
+	introReaderText:
+		'Abre a ligação, que leva a chave. Depois é eliminado, ou antes se expirar.',
+	introAgentTitle: 'Ou deixe que o seu agente o faça',
+	introAgentText:
+		'Ligue o sealbox por MCP e o seu agente pode enviar um segredo, pedir um a alguém e usar a resposta sem a ler.',
+	introAgentCopy: 'Copiar a configuração',
+	introAgentLink: 'Como ligá-lo',
+	introAgentExample: 'Exemplo de um agente que pede uma palavra-passe',
+	introAgentAsk: '«Pede à Ana a palavra-passe da base de dados e guarda-a.»',
+	introAgentStep1: 'Cria uma ligação para a Ana',
+	introAgentStep2: 'Guarda a resposta num ficheiro',
+	introAgentSees: 'O que o seu agente vê',
+	introAgentNav: 'Usar a partir do seu agente',
 	introQ1: 'E se alguém abrir a ligação antes da pessoa certa?',
 	introA1:
 		'Quem abre primeiro gasta uma visualização e, numa ligação de uso único, o segredo é eliminado logo que é revelado. Envie a ligação e a chave por canais diferentes para que só o destinatário a possa abrir.',
@@ -297,10 +300,6 @@ export const pt: Record<keyof typeof en, string> = {
 	introQ4: 'Posso instalá-lo no meu servidor?',
 	introA4Lead: 'Sim, é código aberto e é executado num contentor.',
 	introA4Link: 'A instalação e a configuração estão no README.',
-	introQ5: 'Os meus agentes podem usá-lo?',
-	introA5Lead:
-		'Sim. Com um servidor MCP podem partilhar e pedir segredos, e guardar uma resposta num ficheiro sem que o conteúdo entre na conversa.',
-	introA5Link: 'Ler o conteúdo requer uma opção explícita; veja o README.',
 
 	theme: 'Tema',
 	themePresets: 'Cor',

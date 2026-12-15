@@ -520,7 +520,12 @@ function reset() {
 					{t('shortcut', { keys: SHORTCUT_KEYS })}
 				</p>
 			{/if}
-			<a class="instead" href="/request">{t('requestInstead')}</a>
+			<p class="instead">
+				<a href="/request">{t('requestInstead')}</a>
+				{#if brandingData.intro === 'full'}
+					<a href="#agents">{t('introAgentNav')}</a>
+				{/if}
+			</p>
 		</div>
 	</form>
 	{#if brandingData.intro !== 'off'}
@@ -530,12 +535,11 @@ function reset() {
 {/if}
 
 <style>
-	/* The form keeps the card, then the explainer sits below it at the same
-	 * width without a box. */
+	/* The form keeps its card; the explainer is a second one below it. */
 	.page {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-8);
+		gap: var(--space-5);
 		width: 100%;
 		max-width: 1080px;
 		min-width: 0;
@@ -748,15 +752,19 @@ function reset() {
 		color: var(--text-muted);
 	}
 	.instead {
-		display: block;
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: 0 var(--space-5);
 		margin-top: calc(-1 * var(--space-2));
-		text-align: center;
+	}
+	.instead a {
 		font-size: var(--text-body);
 		color: var(--text-faint);
 		text-decoration: none;
 	}
 	@media (pointer: coarse), (max-width: 639px) {
-		.instead {
+		.instead a {
 			display: inline-flex;
 			align-items: center;
 			min-height: 2.75rem;
@@ -764,11 +772,11 @@ function reset() {
 	}
 	@media (min-width: 640px) {
 		.instead {
-			text-align: left;
+			justify-content: flex-start;
 		}
 	}
 	@media (hover: hover) {
-		.instead:hover {
+		.instead a:hover {
 			color: var(--text-muted);
 		}
 	}

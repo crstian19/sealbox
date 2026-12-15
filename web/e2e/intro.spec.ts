@@ -26,7 +26,7 @@ async function waitForMode(page: Page, mode: string): Promise<void> {
 	}
 	await expect(page.locator('.intro')).toBeVisible()
 	if (mode === 'full') {
-		await expect(page.locator('.intro details')).toHaveCount(5)
+		await expect(page.locator('.intro details')).toHaveCount(4)
 	} else {
 		await expect(page.locator('.intro details')).toHaveCount(0)
 	}
@@ -44,58 +44,64 @@ test('the create page explains the tool in the configured mode', async ({
 
 	if (mode === 'off') {
 		await expect(
-			page.getByRole('heading', { name: 'How it works' }),
+			page.getByRole('heading', { name: 'Who sees what' }),
 		).toHaveCount(0)
 		return
 	}
 
-	await expect(
-		page.getByRole('heading', { name: 'How it works' }),
-	).toBeVisible()
-	const steps = page.locator('.intro .intro-steps li')
-	await expect(steps).toHaveCount(3)
-	await expect(steps.nth(0)).toHaveText(
-		'Paste it. It is encrypted in this browser before it leaves.',
-	)
-	await expect(steps.nth(1)).toHaveText(
-		'Send the link. The key is in the link, so the server never has it.',
-	)
-	await expect(steps.nth(2)).toHaveText(
-		'It is opened, then deleted. Or it expires, whichever comes first.',
-	)
+	const sides = page.locator('.intro .sides li')
+	await expect(sides.locator('h3')).toHaveText([
+		'You',
+		'The server',
+		'The person you send it to',
+	])
+	// The drawing is the message: both ends read the same text, the server
+	// holds something else.
+	const [mine, stored, theirs] = await sides.locator('.sees').allTextContents()
+	expect(theirs).toBe(mine)
+	expect(stored).not.toBe(mine)
 
+	const agents = page.getByRole('heading', { name: 'Or let your agent do it' })
+	const nav = page.getByRole('link', { name: 'Use it from your agent' })
 	if (mode === 'short') {
-		await expect(
-			page.getByRole('heading', { name: 'What the server can see' }),
-		).toHaveCount(0)
-		await expect(page.locator('.intro details')).toHaveCount(0)
+		await expect(agents).toHaveCount(0)
+		await expect(nav).toHaveCount(0)
 		return
 	}
-
-	await expect(
-		page.getByRole('heading', { name: 'What the server can see' }),
-	).toBeVisible()
-	await expect(page.locator('.intro .server-lists ul')).toHaveCount(2)
-	const summaries = page.locator('.intro details summary')
-	await expect(summaries).toHaveCount(5)
-	const questions = [
+	await expect(agents).toBeVisible()
+	await expect(page.locator('.intro .talk')).not.toContainText(mine ?? '')
+	await expect(page.locator('.intro details summary')).toHaveText([
 		'What if someone opens the link before the right person?',
 		'Can I get it back?',
 		'What does the password add?',
 		'Can I run it myself?',
-		'Can my agents use it?',
-	]
-	for (const [i, question] of questions.entries()) {
-		await expect(summaries.nth(i)).toHaveText(question)
-	}
-	for (const i of [3, 4]) {
-		const link = page.locator('.intro details').nth(i).locator('a')
-		await expect(link).toHaveAttribute(
-			'href',
-			'https://github.com/crstian19/sealbox',
-		)
-		await expect(link).toContainText('README')
-	}
+	])
+	await nav.click()
+	await expect(agents).toBeInViewport()
+})
+
+test('the copied agent configuration points at this instance and parses', async ({
+	page,
+	context,
+	baseURL,
+}) => {
+	test.skip(
+		test.info().project.name !== 'intro-full',
+		'only the full instance offers the configuration',
+	)
+	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+	await page.goto('/')
+	await waitForMode(page, 'full')
+	await page.getByRole('button', { name: 'Copy the configuration' }).click()
+	await expect
+		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
+		.toContain('mcpServers')
+	const config = JSON.parse(
+		await page.evaluate(() => navigator.clipboard.readText()),
+	)
+	const { command, args } = config.mcpServers.sealbox
+	expect(command).toBe('sealbox-cli')
+	expect(args.slice(0, 4)).toEqual(['mcp', '--server', baseURL, '--files-dir'])
 })
 
 test('the explainer stays hidden once a link is created or sign-in replaces the form', async ({
@@ -224,7 +230,7 @@ test('the form stays first and the create button stays inside a 1440x900 viewpor
 	expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(900)
 })
 
-test('the steps stack in one column on a phone', async ({ page }) => {
+test('the three sides stack in one column on a phone', async ({ page }) => {
 	const mode = modeFor(test.info().project.name)
 	test.skip(mode === 'off', 'the explainer is hidden in off mode')
 	await page.setViewportSize({ width: 390, height: 844 })
@@ -233,69 +239,18 @@ test('the steps stack in one column on a phone', async ({ page }) => {
 		page.getByRole('heading', { name: 'Share a secret' }),
 	).toBeVisible()
 	await waitForMode(page, mode)
-	const boxes = await page
-		.locator('.intro .intro-steps li')
-		.evaluateAll((els) =>
-			els.map((el) => {
-				const r = el.getBoundingClientRect()
-				return { left: r.left, top: r.top, bottom: r.bottom }
-			}),
-		)
+	const boxes = await page.locator('.intro .sides li').evaluateAll((els) =>
+		els.map((el) => {
+			const r = el.getBoundingClientRect()
+			return { left: r.left, top: r.top, bottom: r.bottom }
+		}),
+	)
 	expect(boxes).toHaveLength(3)
 	for (const box of boxes) {
 		expect(Math.abs(box.left - (boxes[0]?.left ?? 0))).toBeLessThan(1)
 	}
 	expect(boxes[1]?.top ?? 0).toBeGreaterThanOrEqual(boxes[0]?.bottom ?? 0)
 	expect(boxes[2]?.top ?? 0).toBeGreaterThanOrEqual(boxes[1]?.bottom ?? 0)
-})
-
-test('the full mode aligns the server lists and keeps the disclosure text clear of its marker', async ({
-	page,
-}) => {
-	test.skip(
-		test.info().project.name !== 'intro-full',
-		'only the full instance renders these blocks',
-	)
-	await page.setViewportSize({ width: 1280, height: 900 })
-	await page.goto('/')
-	await expect(
-		page.getByRole('heading', { name: 'Share a secret' }),
-	).toBeVisible()
-	await waitForMode(page, 'full')
-
-	const bullets = await page
-		.locator('.intro .intro-list-block ul li:first-child')
-		.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top))
-	expect(bullets).toHaveLength(2)
-	expect(Math.abs((bullets[0] ?? 0) - (bullets[1] ?? 0))).toBeLessThan(1)
-
-	await page.setViewportSize({ width: 390, height: 844 })
-	const summary = await page
-		.locator('.intro details summary')
-		.first()
-		.evaluate((el) => {
-			const style = getComputedStyle(el)
-			const box = el.getBoundingClientRect()
-			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-			const node = walker.nextNode()
-			if (!node) return null
-			const range = document.createRange()
-			range.selectNodeContents(node)
-			const lines = [...range.getClientRects()]
-				.filter((r) => r.width > 1)
-				.map((r) => r.left)
-			return {
-				left: box.left,
-				lines,
-				columnGap: Number.parseFloat(style.columnGap),
-			}
-		})
-	expect(summary).not.toBeNull()
-	expect(summary?.columnGap ?? 0).toBeGreaterThanOrEqual(12)
-	for (const left of summary?.lines ?? []) {
-		expect(Math.abs(left - (summary?.lines[0] ?? 0))).toBeLessThan(1)
-		expect(left - (summary?.left ?? 0)).toBeGreaterThan(16)
-	}
 })
 
 test('axe finds no violations on the create page in full mode', async ({
