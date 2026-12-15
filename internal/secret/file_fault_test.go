@@ -30,6 +30,8 @@ type checkFault struct {
 
 func (f *checkFault) ReclaimExpired(context.Context) error { return nil }
 
+func (f *checkFault) AdminBurn(context.Context, store.ID) error { return nil }
+
 func (f *checkFault) PendingUpload(ctx context.Context, _ store.ID, _, _ []byte) (store.PendingUpload, error) {
 	return store.PendingUpload{}, f.answer(ctx)
 }

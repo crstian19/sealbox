@@ -55,6 +55,7 @@ func (f *fakeStore) Status(_ context.Context, _ store.ID, _ []byte) (store.Statu
 	return store.Status{}, nil
 }
 func (f *fakeStore) Burn(_ context.Context, _ store.ID, _ []byte) error                { return nil }
+func (f *fakeStore) AdminBurn(_ context.Context, _ store.ID) error                     { return nil }
 func (f *fakeStore) FileGrant(_ context.Context, _ store.ID, _ []byte, _ []byte) error { return nil }
 func (f *fakeStore) HasTombstone(_ context.Context, id store.ID) (bool, error) {
 	return f.tombstoneIDs[string(id)], nil

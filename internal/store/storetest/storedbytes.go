@@ -27,6 +27,7 @@ type NewStores func(t *testing.T, clock store.Clock, maxStoredBytes uint64) (sto
 // reservation and the janitor's sweep), a refused reservation that changes
 // nothing, and the race that must never let the total pass the cap.
 func RunStoredBytes(t *testing.T, newStores NewStores) {
+	runAdminBurnStoredBytes(t, newStores)
 	// unit is one declared file size. The cap is a whole number of them, so
 	// "at the cap" is exact.
 	const unit uint64 = 4096
