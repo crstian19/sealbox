@@ -356,9 +356,9 @@ func (h *requestHandler) read(ctx context.Context, in *readInput) (*requestReadO
 	// failed-attempt counter that only counts failures. Both keys use hashes,
 	// never raw ids or tokens.
 	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
-		if err := allowLimit(ctx, h.rl,
+		if err := allowReadLimit(ctx, h.rl,
 			ratelimit.ScopeKey(ratelimit.ScopeRead, ratelimit.TokenKey(tok), ratelimit.IPKey(ipFromCtx(ctx))),
-			h.rlCfg.ReadPerMinute, time.Minute); err != nil {
+			h.rlCfg.ReadPerMinute); err != nil {
 			return nil, err
 		}
 	}
@@ -472,7 +472,7 @@ type requestResponseMetaOutput struct {
 // only after the response is complete. It never burns and never returns the
 // envelope, a file name or a blob.
 func (h *requestHandler) responseMeta(ctx context.Context, in *readInput) (*requestResponseMetaOutput, error) {
-	if err := allowLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute, time.Minute); err != nil {
+	if err := allowReadLimit(ctx, h.rl, ratelimit.ScopeKey(ratelimit.ScopeMeta, ratelimit.IPKey(ipFromCtx(ctx))), h.rlCfg.MetaPerMinute); err != nil {
 		return nil, err
 	}
 	id, err := parseID(in.ID)

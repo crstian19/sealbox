@@ -64,10 +64,10 @@ export const en = {
 	uploadingFile: 'Uploading {name}…',
 	uploadProgress: 'Upload progress',
 	filesRevealed: 'Your files',
+	download: 'Download',
 	downloadFile: 'Download {name}',
 	downloading: 'Downloading…',
 	downloadDone: 'Downloaded',
-	downloadFailed: 'The download failed. Try again.',
 
 	hour: '1 hour',
 	hours: '{n} hours',
@@ -225,6 +225,7 @@ export const en = {
 	sentTitle: 'Sent',
 	sentLead:
 		'Only the person who asked can read it. It is deleted after they open it once.',
+	actionFailed: 'Failed',
 	tryAgain: 'Try again',
 	openTitle: 'Someone answered your request',
 	openLead: 'The answer can be opened once and is deleted right after.',

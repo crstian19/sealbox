@@ -74,6 +74,12 @@ Kubernetes users set these through the Helm chart values instead of the environm
 | `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer, the public URL and footer links, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
 | `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the declared padded bytes the store holds across every client, secrets and request responses. A reservation that would pass it answers `429` with `Retry-After`, the same bytes as every other limit, before anything is stored. The bytes come back when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. | `0` (off) to `1125899906842624` (1 PiB). |
 
+The store's Lua scripts use the `#!lua flags=...` shebang, which Redis OSS added in 7.0 and every
+Valkey release supports. Point `SEALBOX_VALKEY_URL` at Valkey or at Redis 7.0 or newer; older
+servers cannot parse the scripts. With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
+burn and the janitor keep working for existing records, while paths that create a record or upload
+bytes answer the uniform `503` until memory is freed.
+
 `SEALBOX_MAX_STORED_BYTES` is the store's own account, not a limiter counter: the count moves in the
 same Valkey script (or under the same mutex in memory) as the record it belongs to, so two
 reservations cannot both fit into room for one. The account also returns the bytes of records that

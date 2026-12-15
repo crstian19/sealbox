@@ -26,8 +26,14 @@ import (
 // concurrent use. Keys come from the helpers below.
 type Limiter interface {
 	// Allow counts one request for key and reports whether it is within
-	// limit per window. retryAfter is how long until the window frees up.
+	// limit per window. retryAfter is how long until the window frees up. It
+	// guards create-side buckets: a backend that cannot add bytes refuses it.
 	Allow(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
+	// AllowRead counts one request for a read-side bucket (reads, meta and
+	// status). It has the same semantics as Allow, but a backend that is full
+	// still answers it, so existing records stay readable while a full server
+	// keeps refusing creation.
+	AllowRead(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 	// Peek reports whether key is still under limit without counting.
 	// Used for failed reads: the per-(id, IP) counter is peeked before the
 	// store call and counted on failure; the per-id ceiling is peeked after
@@ -179,6 +185,12 @@ func (l *MemLimiter) Allow(_ context.Context, key string, limit int, window time
 	}
 	e.count++
 	return true, 0, nil
+}
+
+// AllowRead implements Limiter. The in-memory limiter has no memory refusal
+// to relax, so it counts exactly like Allow.
+func (l *MemLimiter) AllowRead(ctx context.Context, key string, limit int, window time.Duration) (bool, time.Duration, error) {
+	return l.Allow(ctx, key, limit, window)
 }
 
 // Peek implements Limiter.

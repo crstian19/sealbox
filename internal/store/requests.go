@@ -136,7 +136,9 @@ type RequestStore interface {
 	// authorised by the response upload token, while the response is being
 	// uploaded (§4.3). Once the response is answered, a file it already
 	// committed answers nil again, so a retried upload never looks
-	// uncommitted.
+	// uncommitted. Every refusal that depends on the record, its token or its
+	// state (unknown id, wrong token, file not declared, wrong state) returns
+	// ErrNotFound; only backend faults return another error.
 	MarkResponseFileUploaded(ctx context.Context, id ID, uploadToken []byte, fileID []byte) error
 
 	// CompleteResponse stores the response envelope and turns the record

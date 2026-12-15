@@ -175,10 +175,6 @@ async function generate(): Promise<boolean> {
 		align-items: flex-end;
 		gap: var(--space-3) var(--space-5);
 		min-width: 0;
-		/* An open list drops over the options row and the field below it, so
-		 * this block paints above the rest of the form. */
-		position: relative;
-		z-index: 2;
 	}
 	.row {
 		display: flex;
@@ -190,12 +186,7 @@ async function generate(): Promise<boolean> {
 	.opts {
 		gap: var(--space-2) var(--space-4);
 	}
-	/* An aurora Select isolates its own stacking context, so the element
-	 * around it carries the order: the open list drops over the key beside it
-	 * and over the options row below, instead of under them. */
 	.pick {
-		position: relative;
-		z-index: 1;
 		min-width: 0;
 	}
 	/* aurora measures its Select in pixels. On a phone a long translated

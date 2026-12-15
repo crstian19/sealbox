@@ -119,13 +119,17 @@ let auth = $derived.by(() => getMe())
 	.shell {
 		min-height: 100dvh;
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: auto 1fr auto;
 	}
 	header {
 		display: flex;
+		/* A long name or a signed-in header takes a second row: the two groups
+		 * never shrink into each other. */
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-4);
+		gap: var(--space-1) var(--space-4);
 		min-height: 4.5rem;
 		padding: var(--space-3) clamp(1rem, 3vw, 2rem);
 	}
@@ -134,6 +138,7 @@ let auth = $derived.by(() => getMe())
 		align-items: center;
 		gap: var(--space-3);
 		min-width: 0;
+		max-width: 100%;
 		min-height: 2.75rem;
 		font-weight: 650;
 		font-size: var(--text-body);
@@ -169,8 +174,10 @@ let auth = $derived.by(() => getMe())
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
+		flex: none;
+		max-width: 100%;
+		margin-inline-start: auto;
 		gap: var(--space-2);
-		min-width: 0;
 	}
 	.email {
 		font-size: var(--text-caption);
@@ -317,6 +324,13 @@ let auth = $derived.by(() => getMe())
 		box-shadow: var(--shadow-card);
 	}
 
+	/* The address is the first thing to go: "Sign out" already says that a
+	 * session is open. */
+	@media (max-width: 899px) {
+		.email {
+			display: none;
+		}
+	}
 	@media (max-width: 639px) {
 		header {
 			min-height: 0;
@@ -334,9 +348,6 @@ let auth = $derived.by(() => getMe())
 		main {
 			padding: 0 0 var(--space-5);
 		}
-		.email {
-			display: none;
-		}
 		footer {
 			padding: var(--space-3) var(--space-4) var(--space-4);
 		}
@@ -345,10 +356,6 @@ let auth = $derived.by(() => getMe())
 	/* Phones have two header rows: the brand above, the controls in a full
 	 * row below, each a 44 px target with room to breathe. */
 	@media (max-width: 519px) {
-		header {
-			flex-wrap: wrap;
-			row-gap: var(--space-1);
-		}
 		.controls {
 			flex: 1 1 100%;
 			flex-wrap: wrap;

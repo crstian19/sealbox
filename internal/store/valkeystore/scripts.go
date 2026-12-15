@@ -4,7 +4,11 @@
 // plain commands.
 package valkeystore
 
-import "github.com/valkey-io/valkey-go"
+import (
+	"strings"
+
+	"github.com/valkey-io/valkey-go"
+)
 
 // Multi-key operations use Lua scripts. Single-key reads (Meta, Envelope,
 // FileGrant) use plain commands — they don't need atomicity across keys.
@@ -33,6 +37,27 @@ import "github.com/valkey-io/valkey-go"
 // (§6.1). The account therefore moves in its own calls: the reserve
 // counts the bytes before the record exists, a record that dies reports the
 // account member it held, and the caller gives the bytes back.
+
+// allowOOMShebang lets a script run while Valkey is at maxmemory with
+// noeviction. Scripts without a flag shebang are stopped at the first write
+// that would allocate memory; the script would then fail midway, so only
+// scripts that read, spend or free an existing record carry this flag, and
+// every script that adds a record or bytes stays without it. Any shebang also
+// switches the script to Valkey's flagged-script defaults, which keep the
+// single-slot rule the store already follows (§6.1). Valkey and Redis OSS
+// have parsed script flags since 7.0.
+const allowOOMShebang = "#!lua flags=allow-oom\n"
+
+// isOOMError reports whether Valkey refused a script because maxmemory was
+// reached with noeviction. The read paths retry only that error with the
+// allow-oom variant; every other backend error stays a 503.
+func isOOMError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "OOM command not allowed") || strings.Contains(msg, "out of memory")
+}
 
 // storedHelpersSrc holds the account of declared padded bytes (§9
 // SEALBOX_MAX_STORED_BYTES): one string counter (KEYS[1]) and one sorted set
@@ -108,7 +133,7 @@ return 1
 // was still there subtracts, so the paths that free the same reservation twice
 // (an expiry the reclaim already collected and a burn, a lapse and the
 // janitor) can never subtract twice.
-const releaseStoredSrc = storedHelpersSrc + `
+const releaseStoredSrc = allowOOMShebang + storedHelpersSrc + `
 -- KEYS[1]=stored counter KEYS[2]=stored expiry index
 -- ARGV: member
 -- Returns 1 when this call freed the entry, 0 when it was already gone.
@@ -141,7 +166,7 @@ return 1
 // deadline passed. It is the janitor's sweep: the reserve reclaims the same
 // entries before it checks the cap, so a quiet instance only needs the sweep
 // to make the count visible, never to make it correct.
-const reclaimStoredSrc = storedHelpersSrc + `
+const reclaimStoredSrc = allowOOMShebang + storedHelpersSrc + `
 -- KEYS[1]=stored counter KEYS[2]=stored expiry index
 -- ARGV: nowMs
 -- Returns the number of entries this batch reclaimed, so the caller repeats
@@ -336,6 +361,13 @@ return 1
 // readScriptSrc consumes one view. When it deletes the record it reports the
 // account member that gives the bytes back: the account lives in another slot,
 // so the caller moves it with releaseStoredSrc (§9).
+//
+// The normal script has no shebang, so at maxmemory it stops at its first
+// memory-growing write (the envelope grant) before changing anything. The
+// caller then runs the allow-oom variant built from the same source with the
+// lean flag set: a non-last view skips the envelope copy (the record survives,
+// so the reader can read again), and a last view deletes the record before
+// copying the envelope into its grant, keeping peak growth one envelope.
 const readScriptSrc = `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
 -- KEYS[5]=envelopeGrantKey (fresh) KEYS[6..5+fileCount]=fileGrantKeys (fresh)
@@ -343,6 +375,7 @@ const readScriptSrc = `
 -- ARGV: [1]=now [2]=readHash [3]=grantExpiryMs [4]=fileCount
 --       [5]=envGrantHash [6..5+fileCount]=fileGrantHashes
 --       [6+fileCount..5+2*fileCount]=fileIds
+--       [6+2*fileCount]=lean ("1" only for the allow-oom fallback)
 -- Returns -1 to retry, {} for ErrNotFound, or
 -- {envB64, srvB64, viewsLeft, grantExpiryMs, fileOrder, freedMember}.
 local rec = KEYS[1]
@@ -353,6 +386,7 @@ local now = tonumber(ARGV[1])
 local readHash = ARGV[2]
 local grantExpiryMs = tonumber(ARGV[3])
 local fileCount = tonumber(ARGV[4])
+local lean = ARGV[6 + 2 * fileCount] == '1'
 
 local fields = redis.call('HMGET', rec,
   'state', 'rh', 'expiresAt', 'pendingUntil', 'views', 'fails', 'maxFailed', 'env', 'srv', 'fileOrder', 'sm')
@@ -403,11 +437,23 @@ if recRh ~= readHash then
 end
 
 if views <= 0 then return {} end
+views = views - 1
+local lastView = views == 0
 
--- Create the envelope grant (§6.1).
-redis.call('HSET', KEYS[5], 'env', recEnv, 'srv', recSrv, 'expiresAt', tostring(grantExpiryMs))
-redis.call('PEXPIRE', KEYS[5], grantExpiryMs - now)
-redis.call('SADD', gidx, 'e:' .. ARGV[5])
+-- In the lean fallback the last view frees the record's envelope before the
+-- grant copy exists, so the peak stays one envelope. A non-last lean read
+-- creates no envelope grant: the record is still there for a retry, and the
+-- returned grant may answer the uniform not-found on re-fetch.
+if lean and lastView then
+  redis.call('DEL', rec)
+end
+
+if (not lean) or lastView then
+  -- Create the envelope grant (§6.1).
+  redis.call('HSET', KEYS[5], 'env', recEnv, 'srv', recSrv, 'expiresAt', tostring(grantExpiryMs))
+  redis.call('PEXPIRE', KEYS[5], grantExpiryMs - now)
+  redis.call('SADD', gidx, 'e:' .. ARGV[5])
+end
 
 -- Create one grant per declared file (§6.1).
 for i = 1, fileCount do
@@ -419,9 +465,10 @@ for i = 1, fileCount do
 end
 redis.call('PEXPIRE', gidx, grantExpiryMs - now)
 
--- Spend the view (§6.1).
-views = views - 1
-redis.call('HSET', rec, 'views', tostring(views))
+-- Spend the view (§6.1). The lean last view already deleted the record.
+if not (lean and lastView) then
+  redis.call('HSET', rec, 'views', tostring(views))
+end
 
 -- Receipt update (§3.7). The receipt is only updated if it still exists.
 if redis.call('EXISTS', rcpt) == 1 then
@@ -440,14 +487,20 @@ if views == 0 then
   -- Last view: delete the record and keep a tombstone for the grant TTL. The
   -- declared bytes go back to the account, which the caller moves (§9).
   freed = recMember
-  redis.call('DEL', rec)
+  if not lean then
+    redis.call('DEL', rec)
+  end
   redis.call('SET', tomb, '1')
   redis.call('PEXPIRE', tomb, grantExpiryMs - now)
 end
 return {recEnv, recSrv, tostring(views), tostring(grantExpiryMs), recFileOrder or '', freed}
 `
 
-const burnScriptSrc = `
+// readLeanScriptSrc is the same read script with the allow-oom shebang, run
+// only after the normal script was refused at its first write under maxmemory.
+const readLeanScriptSrc = allowOOMShebang + readScriptSrc
+
+const burnScriptSrc = allowOOMShebang + `
 -- KEYS[1]=record KEYS[2]=receipt KEYS[3]=tombstone KEYS[4]=grantIndex
 -- KEYS[5..#KEYS]=every grant key the Go side read from the index, one per member
 -- ARGV: now tokenHash
@@ -532,7 +585,7 @@ end
 return {'1', freed}
 `
 
-const envelopeLookupSrc = `
+const envelopeLookupSrc = allowOOMShebang + `
 -- KEYS[1]=envelopeGrantKey
 -- ARGV: now
 -- Returns {} for ErrNotFound or {envB64, srvB64}
@@ -546,7 +599,7 @@ if now >= expiresAt then return {} end
 return {gmap.env, gmap.srv}
 `
 
-const fileGrantLookupSrc = `
+const fileGrantLookupSrc = allowOOMShebang + `
 -- KEYS[1]=fileGrantKey
 -- ARGV: now fileIdB64
 -- Returns {} for ErrNotFound or {fileIdB64}
@@ -561,7 +614,7 @@ if gmap.fileId ~= ARGV[2] then return {} end
 return {gmap.fileId}
 `
 
-const statusScriptSrc = `
+const statusScriptSrc = allowOOMShebang + `
 -- KEYS[1]=record KEYS[2]=receipt
 -- ARGV: now manageHash
 -- Returns {} for ErrNotFound or {state viewsLeft viewsTotal createdAt expiresAt firstReadAt burnedAt}
@@ -601,6 +654,7 @@ var (
 	completeScript      = luaScript("complete", completeScriptSrc)
 	markUploadedScript  = luaScript("markUploaded", markUploadedScriptSrc)
 	readScript          = luaScript("read", readScriptSrc)
+	readLeanScript      = luaScript("readLean", readLeanScriptSrc)
 	burnScript          = luaScript("burn", burnScriptSrc)
 	envelopeLookup      = luaScript("envelopeLookup", envelopeLookupSrc)
 	fileGrantLookup     = luaScript("fileGrantLookup", fileGrantLookupSrc)

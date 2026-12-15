@@ -137,7 +137,7 @@ test('a 503 on read keeps the page retryable and spends no view', async ({
 	).toHaveCount(0)
 
 	// The retry is a real read of the real secret: one view spent in total.
-	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
 	await expect(
 		page.getByRole('heading', { name: 'Here is your secret' }),
 	).toBeVisible({ timeout: 20000 })
