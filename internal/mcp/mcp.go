@@ -144,9 +144,10 @@ func New(cfg Config) (*sdkmcp.Server, error) {
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "burn_secret",
 		Title:       "Burn a secret",
-		Annotations: annotations("Burn a secret", false, false, true),
+		Annotations: annotations("Burn a secret", false, true, true),
 		Description: "Burn a secret with its manage link so it can no longer be opened. " +
-			"It deletes the secret early and cannot be undone.",
+			"It deletes the secret early and cannot be undone. Reports whether it had " +
+			"already been read before the burn.",
 	}, h.burnSecret)
 	if cfg.AllowRead {
 		sdkmcp.AddTool(srv, &sdkmcp.Tool{
@@ -381,14 +382,16 @@ type burnSecretInput struct {
 
 // burnSecretOutput is the output schema of burn_secret.
 type burnSecretOutput struct {
-	Burned bool `json:"burned" jsonschema:"true when the secret was burned"`
+	Burned      bool  `json:"burned" jsonschema:"true when the secret was burned"`
+	AlreadyRead *bool `json:"already_read,omitempty" jsonschema:"true when the secret had already been read before it was burned; missing when the server could not tell"`
 }
 
 func (h *handler) burnSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in burnSecretInput) (*sdkmcp.CallToolResult, burnSecretOutput, error) {
-	if err := h.api.Burn(ctx, in.ManageLink); err != nil {
+	res, err := h.api.Burn(ctx, in.ManageLink)
+	if err != nil {
 		return nil, burnSecretOutput{}, fail(err)
 	}
-	return nil, burnSecretOutput{Burned: true}, nil
+	return nil, burnSecretOutput{Burned: true, AlreadyRead: res.AlreadyRead}, nil
 }
 
 // openSecretInput is the input schema of open_secret.

@@ -35,9 +35,20 @@ arm64 on linux and macOS, next to a `checksums.txt`.
 
 ## Run locally with Docker Compose
 
+Create a local `.env` with a random Valkey password and its connection URL, then start the stack:
+
 ```bash
+umask 077
+password="$(openssl rand -hex 24)"
+printf 'VALKEY_PASSWORD=%s\nSEALBOX_VALKEY_URL=redis://:%s@valkey:6379/0\n' \
+  "$password" "$password" > .env
 docker compose up --build
 ```
+
+The password stays in the gitignored `.env` and reaches the containers as an environment file. Use
+a URL-safe value such as the hex string above: the password is embedded in the Valkey connection
+URL. Both services run read-only with all capabilities dropped and `no-new-privileges`; temporary
+directories are tmpfs mounts.
 
 The app answers on `http://localhost:8080`. The Dockerfile exists only for local development;
 release images come from ko (`.ko.yaml`).
@@ -179,7 +190,7 @@ and `SEALBOX_SESSION_KEY`.
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
 | `SEALBOX_AUTH` | `off` | Login mode for creating a secret. | `off`, `oidc` or `github`, any case. |
-| `SEALBOX_PUBLIC_URL` | empty | Public URL of the instance, the base of the OAuth redirect URI. | `https` URL (plain `http` only with `SEALBOX_DEV=true`). Required when login is on. |
+| `SEALBOX_PUBLIC_URL` | empty | Public URL of the instance, the base of the OAuth redirect URI. When it is an `https` URL and `SEALBOX_DEV` is off, every response carries `Strict-Transport-Security: max-age=31536000`. | `https` URL (plain `http` only with `SEALBOX_DEV=true`). Required when login is on. |
 | `SEALBOX_AUTH_ALLOWED_DOMAINS` | empty | Email domains allowed to log in. | Comma-separated, exact match, lowercase, no wildcards. Empty allows any domain the provider returns. |
 | `SEALBOX_SESSION_KEY` | empty | Base64 key that signs the session cookie. | At least 32 bytes after decoding. File variant: `SEALBOX_SESSION_KEY_FILE`. |
 | `SEALBOX_SESSION_KEY_FILE` | empty | Path to a file with the base64 session key. | Wins over `SEALBOX_SESSION_KEY`. The file holds the base64 text. |
@@ -345,7 +356,7 @@ The result of each command (`--json`):
 | `respond` | `sent` |
 | `answer` | `text`; with `--output`: `path`, `bytes` and no `text` |
 | `status` | `state`, `views_left`, `views_total`, `created_at`, `expires_at`, and `first_read_at` / `burned_at` when set |
-| `burn` | `burned` |
+| `burn` | `burned`, `already_read` |
 
 Exit codes and error codes:
 
@@ -393,17 +404,17 @@ stdout, so an MCP client (a coding agent or a desktop assistant) can call sealbo
 
 Tools: `share_secret` (text, views, expiry, optional password), `create_request` (ttl),
 `respond_request` (public link, text), `secret_status` (manage link: state, views and timestamps,
-never content) and `burn_secret` (manage link: `burned: true`; burns the secret early and cannot be
-undone). Without `--files-dir`, `create_request` returns the private link of the request for the
+never content) and `burn_secret` (manage link: `burned: true` and `already_read`; burns the secret
+early and cannot be undone). Without `--files-dir`, `create_request` returns the private link of the request for the
 human who asked for it: the model should hand it over and only open it when asked to. With
 `--files-dir`, the model keeps the private link, sends only the public link to the human who has
 the secret, and collects the answer with `save_answer`. Expiry and ttl take the same whole-day
 syntax as the CLI (`3d`, `7d`).
 
-Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent;
-`share_secret`, `create_request` and `respond_request` are not destructive; `burn_secret`,
-`open_secret`, `read_answer`, `save_answer` and `save_secret` are destructive because they spend or
-delete; all of them are open world because they talk to a server.
+Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent and
+`burn_secret` is idempotent; `share_secret`, `create_request` and `respond_request` are not
+destructive; `burn_secret`, `open_secret`, `read_answer`, `save_answer` and `save_secret` are
+destructive because they spend or delete; all of them are open world because they talk to a server.
 
 Two more tools put a secret in the model's context **and in the provider's logs**: `open_secret`
 (link, optional password) and `read_answer` (private link). They are off by default and only appear

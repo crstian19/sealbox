@@ -241,6 +241,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		Auth:            authCfg,
 		CreateAllowed:   cfg.Networks.CreateAllowed,
 		Auditor:         auditor,
+		PublicURL:       cfg.Auth.PublicURL,
+		Dev:             cfg.Dev,
 	})
 
 	servers := []*http.Server{

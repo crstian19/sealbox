@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -83,6 +84,13 @@ type Deps struct {
 	// clients inside those ranges (SEALBOX_CREATE_ALLOWED_CIDRS, §5). Reads,
 	// responses, management and every other route stay open to everyone.
 	CreateAllowed []netip.Prefix
+	// PublicURL is the configured public URL of the instance
+	// (SEALBOX_PUBLIC_URL). With Dev false and an https URL, every response
+	// carries HSTS.
+	PublicURL string
+	// Dev disables the HSTS header, because the local instance may be served
+	// over plain http.
+	Dev bool
 	// Auditor records the content-free audit events (§10). Nil records
 	// nothing; the Prometheus counter still counts every event.
 	Auditor audit.Auditor
@@ -127,11 +135,13 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 	ready := &atomic.Bool{}
 	ready.Store(true)
 
+	hsts := useHSTS(dep.PublicURL, dep.Dev)
+
 	r := chi.NewRouter()
 	r.Use(requestID)
 	r.Use(observe(logger, m))
 	r.Use(middleware.Recoverer)
-	r.Use(securityHeaders)
+	r.Use(securityHeaders(hsts))
 
 	r.Get("/healthz", ok)
 	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -299,20 +309,37 @@ func ok(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
+// useHSTS reports whether responses should carry Strict-Transport-Security:
+// only when the instance knows its public URL is https and it is not in dev.
+func useHSTS(publicURL string, dev bool) bool {
+	if dev || publicURL == "" {
+		return false
+	}
+	u, err := url.Parse(publicURL)
+	return err == nil && u.Scheme == "https"
+}
+
 // securityHeaders sets the baseline of the security baseline on every response.
 // API responses are never cached; Cache-Control is set
-// per-route under /api instead.
-func securityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		h.Set("Cross-Origin-Resource-Policy", "same-origin")
-		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
-		next.ServeHTTP(w, r)
-	})
+// per-route under /api instead. HSTS is set only on an https instance outside
+// dev; includeSubDomains and preload are left out because the operator owns
+// the other subdomains.
+func securityHeaders(hsts bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			if hsts {
+				h.Set("Strict-Transport-Security", "max-age=31536000")
+			}
+			h.Set("Referrer-Policy", "no-referrer")
+			h.Set("X-Content-Type-Options", "nosniff")
+			h.Set("X-Frame-Options", "DENY")
+			h.Set("Cross-Origin-Opener-Policy", "same-origin")
+			h.Set("Cross-Origin-Resource-Policy", "same-origin")
+			h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // requestID gives every request a fresh random correlation id, stored where

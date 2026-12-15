@@ -49,11 +49,24 @@ spec:
             - configMapRef:
                 name: {{ include "sealbox.fullname" . }}
           env:
+            {{- if and .Values.valkey.bundled.enabled .Values.valkey.bundled.existingSecret }}
+            # The bundled Valkey password comes from an existing Secret, so
+            # there is no chart Secret with a prebuilt URL to read. The URL is
+            # assembled from the password env var at container start.
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.valkey.bundled.existingSecret }}
+                  key: {{ .Values.valkey.bundled.passwordKey | quote }}
+            - name: SEALBOX_VALKEY_URL
+              value: {{ printf "redis://:$(VALKEY_PASSWORD)@%s:6379/0" (include "sealbox.valkey.name" .) | quote }}
+            {{- else }}
             - name: SEALBOX_VALKEY_URL
               valueFrom:
                 secretKeyRef:
                   name: {{ include "sealbox.valkey.secretName" . }}
                   key: {{ include "sealbox.valkey.urlKey" . }}
+            {{- end }}
             {{- if ne .Values.auth.mode "off" }}
             - name: SEALBOX_SESSION_KEY
               valueFrom:

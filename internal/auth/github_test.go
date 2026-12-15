@@ -99,7 +99,7 @@ func TestVerifyGitHubTable(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fake := fakeGitHubAPI(t, fakeGitHubAPIOptions{userBody: userBody, emailsBody: tt.emailsBody})
-			a := &Auth{GitHubAPIURL: fake.URL}
+			a := &Auth{GitHubAPIURL: fake.URL, Dev: true}
 
 			email, verified, id, login, err := a.VerifyGitHub(context.Background(), "gh-token-1")
 			if err != nil {
@@ -133,7 +133,7 @@ func TestVerifyGitHubSendsBearerAndUserAgent(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 
-	a := &Auth{GitHubAPIURL: fake.URL}
+	a := &Auth{GitHubAPIURL: fake.URL, Dev: true}
 	if _, _, _, _, err := a.VerifyGitHub(context.Background(), "gh-token-1"); err != nil {
 		t.Fatalf("VerifyGitHub() error = %v", err)
 	}
@@ -177,7 +177,7 @@ func TestVerifyGitHubRejectsNon2xx(t *testing.T) {
 				userStatus:   tt.userStatus,
 				emailsStatus: tt.emailsStatus,
 			})
-			a := &Auth{GitHubAPIURL: fake.URL}
+			a := &Auth{GitHubAPIURL: fake.URL, Dev: true}
 
 			email, verified, id, login, err := a.VerifyGitHub(context.Background(), "tok")
 			if err == nil {
@@ -201,7 +201,7 @@ func orOK(status int) int {
 
 func TestVerifyGitHubBrokenUserJSON(t *testing.T) {
 	fake := fakeGitHubAPI(t, fakeGitHubAPIOptions{userBody: "not json", emailsBody: `[]`})
-	a := &Auth{GitHubAPIURL: fake.URL}
+	a := &Auth{GitHubAPIURL: fake.URL, Dev: true}
 	if _, _, _, _, err := a.VerifyGitHub(context.Background(), "tok"); err == nil {
 		t.Error("VerifyGitHub() with an invalid /user body: error = nil, want an error")
 	}
@@ -209,7 +209,7 @@ func TestVerifyGitHubBrokenUserJSON(t *testing.T) {
 
 func TestVerifyGitHubBrokenEmailsJSON(t *testing.T) {
 	fake := fakeGitHubAPI(t, fakeGitHubAPIOptions{userBody: `{"login":"ghuser","id":1001}`, emailsBody: "{ broken"})
-	a := &Auth{GitHubAPIURL: fake.URL}
+	a := &Auth{GitHubAPIURL: fake.URL, Dev: true}
 	if _, _, _, _, err := a.VerifyGitHub(context.Background(), "tok"); err == nil {
 		t.Error("VerifyGitHub() with an invalid /user/emails body: error = nil, want an error")
 	}
@@ -243,7 +243,7 @@ func TestIsGitHubOrgMemberTable(t *testing.T) {
 			fake := fakeGitHubAPI(t, fakeGitHubAPIOptions{
 				membership: func(_ string) (status int, body string) { return tt.status, tt.body },
 			})
-			a := &Auth{GitHubAPIURL: fake.URL, GitHubOrgs: tt.orgs}
+			a := &Auth{GitHubAPIURL: fake.URL, GitHubOrgs: tt.orgs, Dev: true}
 
 			// A timeout keeps a hung fake from blocking the suite.
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -267,7 +267,7 @@ func TestIsGitHubOrgMemberActiveOrgList(t *testing.T) {
 			return http.StatusNotFound, `{}`
 		},
 	})
-	a := &Auth{GitHubAPIURL: fake.URL, GitHubOrgs: "acme,bravo"}
+	a := &Auth{GitHubAPIURL: fake.URL, GitHubOrgs: "acme,bravo", Dev: true}
 
 	if got := a.isGitHubOrgMember(context.Background(), "tok"); !got {
 		t.Error("isGitHubOrgMember() = false for a member of the second allowed org, want true")

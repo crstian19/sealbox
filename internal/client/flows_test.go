@@ -3,8 +3,10 @@ package client
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -119,7 +121,8 @@ func TestRefusesLinksOfAnotherHost(t *testing.T) {
 			return err
 		},
 		"burn": func() error {
-			return c.Burn(ctx, manageLink)
+			_, err := c.Burn(ctx, manageLink)
+			return err
 		},
 		"respond": func() error {
 			return c.Respond(ctx, publicLink, "answer")
@@ -162,7 +165,7 @@ func TestBurnWithManageLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("share: %v", err)
 	}
-	if err := c.Burn(ctx, shared.ManageLink); err != nil {
+	if _, err := c.Burn(ctx, shared.ManageLink); err != nil {
 		t.Fatalf("burn: %v", err)
 	}
 	if _, err := c.Open(ctx, OpenOptions{Link: shared.Link}); !errors.Is(err, ErrNotFound) {
@@ -196,7 +199,7 @@ func TestBurnUnknownOrWrongTokenIsUniformNotFound(t *testing.T) {
 	}
 	for name, link := range cases {
 		t.Run(name, func(t *testing.T) {
-			if err := c.Burn(ctx, link); !errors.Is(err, ErrNotFound) {
+			if _, err := c.Burn(ctx, link); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("burn = %v, want the uniform not found", err)
 			}
 		})
@@ -225,5 +228,42 @@ func TestAnswerUnansweredMentionsTheWait(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "or nobody has answered yet: try again later") {
 		t.Fatalf("message = %q, want the unanswered hint", err)
+	}
+}
+
+// TestBurnReportsSuccessWhenTheReceiptCannotBeRead keeps a failed look at the
+// receipt from reading as a failed burn: the secret is gone, and only the
+// question of who read it stays open.
+func TestBurnReportsSuccessWhenTheReceiptCannotBeRead(t *testing.T) {
+	inner := clienttest.NewHandler()
+	var burned atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if burned.Load() && r.Method == http.MethodGet {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		inner.ServeHTTP(w, r)
+		if r.Method == http.MethodDelete {
+			burned.Store(true)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	c, err := New(ts.URL, nil)
+	if err != nil {
+		t.Fatalf("new client: %v", err)
+	}
+	shared, err := c.Share(t.Context(), ShareOptions{Text: "x", Manage: true})
+	if err != nil {
+		t.Fatalf("share: %v", err)
+	}
+	res, err := c.Burn(t.Context(), shared.ManageLink)
+	if err != nil {
+		t.Fatalf("burn: %v, want success", err)
+	}
+	if res.AlreadyRead != nil {
+		t.Fatalf("already read = %v, want unknown", *res.AlreadyRead)
+	}
+	if !burned.Load() {
+		t.Fatal("the server never saw the burn")
 	}
 }

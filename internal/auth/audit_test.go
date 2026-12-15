@@ -58,6 +58,7 @@ func auditTestHandlers(t *testing.T, fake *httptest.Server, events *[]audit.Even
 	}
 	return NewHandlers(&Auth{
 		Mode:         "github",
+		Dev:          true,
 		GitHubID:     "gh-id",
 		GitHubSecret: "gh-secret",
 		GitHubURL:    fake.URL,

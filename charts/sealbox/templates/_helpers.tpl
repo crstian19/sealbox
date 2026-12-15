@@ -133,9 +133,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 {{- end }}
 
+{{/* Name of the Secret holding the bundled Valkey password: the existing
+Secret when configured, otherwise the chart-managed one. */}}
+{{- define "sealbox.valkey.passwordSecretName" -}}
+{{- if .Values.valkey.bundled.existingSecret -}}
+{{- .Values.valkey.bundled.existingSecret -}}
+{{- else -}}
+{{- include "sealbox.valkey.name" . -}}
+{{- end -}}
+{{- end }}
+
+{{/* Key inside the bundled Valkey password Secret. */}}
+{{- define "sealbox.valkey.passwordSecretKey" -}}
+{{- if .Values.valkey.bundled.existingSecret -}}
+{{- .Values.valkey.bundled.passwordKey | quote -}}
+{{- else -}}
+{{- "password" | quote -}}
+{{- end -}}
+{{- end }}
+
 {{/* Valkey password (plaintext). An explicit valkey.bundled.password wins.
 Otherwise lookup reads the existing Secret back so the password is stable across
-upgrades, and randAlphaNum generates one on first install. */}}
+upgrades, and randAlphaNum generates one on first install. Not rendered when
+valkey.bundled.existingSecret points at an existing Secret. */}}
 {{- define "sealbox.valkey.password" -}}
 {{- if .Values.valkey.bundled.password -}}
 {{- .Values.valkey.bundled.password -}}

@@ -19,9 +19,58 @@ import (
 // maxResponseSize is the limit for provider response bodies (1 MiB).
 const maxResponseSize = 1 * 1024 * 1024
 
-// httpClient is a shared HTTP client with a 10s timeout for all provider calls.
-var httpClient = &http.Client{
-	Timeout: 10 * time.Second,
+// Provider HTTP client policy: a login may follow at most three redirects,
+// never downgrade to plain http outside dev, and never move credentials to
+// another host.
+const (
+	loginHTTPTimeout  = 10 * time.Second
+	maxLoginRedirects = 3
+)
+
+// loginHTTPClient is the HTTP client for OIDC discovery, JWKS, token exchange
+// and GitHub API calls. The transport refuses plain http outside dev, and the
+// redirect policy refuses a fourth redirect, a downgrade to http, and any hop
+// to another host so credentials in headers or a POST body never leave the
+// provider's host.
+func loginHTTPClient(dev bool) *http.Client {
+	return &http.Client{
+		Timeout:   loginHTTPTimeout,
+		Transport: loginTransport{next: http.DefaultTransport, dev: dev},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) > maxLoginRedirects {
+				return fmt.Errorf("provider refused: more than %d redirects", maxLoginRedirects)
+			}
+			if !dev && req.URL.Scheme != "https" {
+				return fmt.Errorf("provider refused: redirect to non-https URL")
+			}
+			if req.URL.Host != via[0].URL.Host {
+				return fmt.Errorf("provider refused: redirect from %s to another host %s", via[0].URL.Host, req.URL.Host)
+			}
+			return nil
+		},
+	}
+}
+
+// loginTransport enforces https on every provider request outside dev,
+// including the first one.
+type loginTransport struct {
+	next http.RoundTripper
+	dev  bool
+}
+
+func (t loginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if !t.dev && req.URL.Scheme != "https" {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, fmt.Errorf("provider request to %s is not https", req.URL.Host)
+	}
+	return t.next.RoundTrip(req)
+}
+
+// httpClient returns the provider HTTP client for this Auth configuration.
+func (a *Auth) httpClient() *http.Client {
+	return loginHTTPClient(a.Dev)
 }
 
 // Handlers registers the auth routes on the given mux. It must be called
@@ -168,6 +217,7 @@ func (h *Handlers) callbackOIDC(ctx context.Context, r *http.Request, fs *flowSt
 		return "", "", fmt.Errorf("oidc: missing code")
 	}
 
+	ctx = oidc.ClientContext(ctx, h.auth.httpClient())
 	tok, err := cfg.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", fs.Verifier))
 	if err != nil {
 		return "", "", fmt.Errorf("oidc: exchange: %w", err)
@@ -250,7 +300,7 @@ func (h *Handlers) exchangeGitHubCode(ctx context.Context, code, codeVerifier st
 	// The provider client (and its timeout) comes through the context, as it
 	// does for OIDC; the verifier is the one the flow cookie kept.
 	tok, err := h.auth.GitHubConfig().Exchange(
-		context.WithValue(ctx, oauth2.HTTPClient, httpClient),
+		context.WithValue(ctx, oauth2.HTTPClient, h.auth.httpClient()),
 		code, oauth2.VerifierOption(codeVerifier))
 	if err != nil {
 		return "", err
@@ -427,7 +477,7 @@ func (h *Handlers) oidcProvider(ctx context.Context) (*oidc.Provider, error) {
 	if h.auth.oidcProv != nil {
 		return h.auth.oidcProv, nil
 	}
-	prov, err := oidc.NewProvider(ctx, h.auth.OidcIssuer)
+	prov, err := oidc.NewProvider(oidc.ClientContext(ctx, h.auth.httpClient()), h.auth.OidcIssuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc: discover issuer: %w", err)
 	}

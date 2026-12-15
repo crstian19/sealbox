@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -154,7 +155,7 @@ func TestToolAnnotations(t *testing.T) {
 		"create_request":  {"Create a request", false, false, false, true},
 		"respond_request": {"Respond to a request", false, false, false, true},
 		"secret_status":   {"Read secret status", true, true, false, true},
-		"burn_secret":     {"Burn a secret", false, false, true, true},
+		"burn_secret":     {"Burn a secret", false, true, true, true},
 		"open_secret":     {"Open a secret", false, false, true, true},
 		"read_answer":     {"Read an answer", false, false, true, true},
 		"save_answer":     {"Save an answer", false, false, true, true},
@@ -316,8 +317,8 @@ func TestBurnSecret(t *testing.T) {
 	link, _ := shared["link"].(string)
 	manage, _ := shared["manage_link"].(string)
 
-	if out := s.ok("burn_secret", map[string]any{"manage_link": manage}); out["burned"] != true {
-		t.Fatalf("burned = %v, want true", out["burned"])
+	if out := s.ok("burn_secret", map[string]any{"manage_link": manage}); out["burned"] != true || out["already_read"] != false {
+		t.Fatalf("burn result = %v, want burned true and already_read false", out)
 	}
 	status := s.ok("secret_status", map[string]any{"manage_link": manage})
 	if status["state"] != "burned" || status["burned_at"] == "" {
@@ -327,6 +328,24 @@ func TestBurnSecret(t *testing.T) {
 
 	wrong := strings.SplitN(manage, "#1.", 2)[0] + "#1." + strings.Repeat("A", 43)
 	s.fails("burn_secret", map[string]any{"manage_link": wrong}, client.CodeNotFound)
+}
+
+// TestBurnSecretAlreadyRead covers a secret burned after the last read and
+// one burned with views left after a read.
+func TestBurnSecretAlreadyRead(t *testing.T) {
+	for _, views := range []int{1, 2} {
+		t.Run(fmt.Sprintf("views=%d", views), func(t *testing.T) {
+			s := connect(t, true)
+			shared := s.ok("share_secret", map[string]any{"text": "read then burn", "views": views})
+			link, _ := shared["link"].(string)
+			manage, _ := shared["manage_link"].(string)
+			s.ok("open_secret", map[string]any{"link": link})
+			out := s.ok("burn_secret", map[string]any{"manage_link": manage})
+			if out["burned"] != true || out["already_read"] != true {
+				t.Fatalf("burn result = %v, want burned true and already_read true", out)
+			}
+		})
+	}
 }
 
 // TestRequestRespondAnswer runs the request flow end to end through the tools.

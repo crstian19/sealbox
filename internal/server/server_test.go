@@ -154,6 +154,42 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+// TestHSTS checks the Strict-Transport-Security header: present only when the
+// instance knows its public URL is https and dev is off, without
+// includeSubDomains or preload.
+func TestHSTS(t *testing.T) {
+	tests := []struct {
+		name      string
+		publicURL string
+		dev       bool
+		want      string
+	}{
+		{name: "https public url outside dev", publicURL: "https://sealbox.example", dev: false, want: "max-age=31536000"},
+		{name: "https public url in dev", publicURL: "https://sealbox.example", dev: true, want: ""},
+		{name: "http public url in dev", publicURL: "http://127.0.0.1:8080", dev: true, want: ""},
+		{name: "http public url outside dev", publicURL: "http://sealbox.example", dev: false, want: ""},
+		{name: "no public url", publicURL: "", dev: false, want: ""},
+	}
+	paths := []string{"/healthz", "/api/openapi.json", "/api/nope", "/s/abc", "/branding.json"}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := New(Deps{
+				Logger:    slog.New(slog.NewJSONHandler(io.Discard, nil)),
+				SPA:       spaStub,
+				Store:     store.NewMemory(storetestClock{}),
+				PublicURL: tt.publicURL,
+				Dev:       tt.dev,
+			})
+			for _, path := range paths {
+				got := get(t, h.Public, path).Header().Get("Strict-Transport-Security")
+				if got != tt.want {
+					t.Errorf("%s: Strict-Transport-Security = %q, want %q", path, got, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestRequestLogUsesRoutePattern(t *testing.T) {
 	h, logs := newTestHandler(t)
 	get(t, h, "/s/c2VjcmV0LWlk")

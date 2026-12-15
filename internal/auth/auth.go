@@ -726,7 +726,7 @@ func (a *Auth) isGitHubMember(ctx context.Context, token, org string) bool {
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "sealbox")
-	resp, err := httpClient.Do(req)
+	resp, err := a.httpClient().Do(req)
 	if err != nil {
 		return false
 	}
@@ -770,7 +770,7 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "sealbox")
-	resp, err := httpClient.Do(req)
+	resp, err := a.httpClient().Do(req)
 	if err != nil {
 		return "", false, 0, "", fmt.Errorf("github: user: %w", err)
 	}
@@ -790,7 +790,7 @@ func (a *Auth) VerifyGitHub(ctx context.Context, token string) (email string, em
 	}
 	emailsReq.Header.Set("Authorization", "Bearer "+token)
 	emailsReq.Header.Set("User-Agent", "sealbox")
-	emailsResp, err := httpClient.Do(emailsReq)
+	emailsResp, err := a.httpClient().Do(emailsReq)
 	if err != nil {
 		return "", false, 0, "", fmt.Errorf("github: emails: %w", err)
 	}

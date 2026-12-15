@@ -27,6 +27,19 @@ tests:
             name: SEALBOX_SESSION_KEY
         template: deployment.yaml
 
+  - it: renders the public URL even with auth off so HSTS is enabled
+    set:
+      auth.publicURL: https://seal.example.com
+    asserts:
+      - equal:
+          path: data.SEALBOX_AUTH
+          value: "off"
+        template: configmap.yaml
+      - equal:
+          path: data.SEALBOX_PUBLIC_URL
+          value: https://seal.example.com
+        template: configmap.yaml
+
   - it: renders the OIDC settings that are not secret
     set:
       auth.mode: oidc

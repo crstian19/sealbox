@@ -10,6 +10,12 @@ combination fails the render instead of crash-looping the pod on startup.
 {{- if and .Values.valkey.bundled.enabled .Values.valkey.existingSecret }}
 {{- fail "valkey.existingSecret is set and valkey.bundled.enabled is true: pick one source for the Valkey URL (existing secret OR bundled Valkey), not both" }}
 {{- end }}
+{{- if and .Values.valkey.bundled.existingSecret (not .Values.valkey.bundled.enabled) }}
+{{- fail "valkey.bundled.existingSecret is set but valkey.bundled.enabled is false: enable the bundled Valkey or remove the reference" }}
+{{- end }}
+{{- if and .Values.valkey.bundled.existingSecret .Values.valkey.bundled.password }}
+{{- fail "valkey.bundled.existingSecret and valkey.bundled.password are mutually exclusive: pick the existing Secret OR an explicit password" }}
+{{- end }}
 {{- if eq (int .Values.metrics.port) (int .Values.service.port) }}
 {{- fail "metrics.port and service.port must differ" }}
 {{- end }}
