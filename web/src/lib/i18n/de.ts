@@ -115,8 +115,7 @@ export const de: Record<keyof typeof en, string> = {
 	emailSubject: 'Ein Geheimnis für Sie',
 	emailIntro:
 		'Ich habe ein Geheimnis mit Ihnen geteilt. Öffnen Sie diesen Link, um es zu lesen:',
-	emailNote:
-		'Der Link funktioniert so oft, wie ich es gewählt habe. Ist er heikel, fragen Sie mich nach dem Schlüssel über einen anderen Weg.',
+	emailNote: 'Der Link funktioniert so oft, wie ich es gewählt habe.',
 	emailHint:
 		'Ihr E-Mail-Anbieter sieht diesen Link. Senden Sie bei einem heiklen Geheimnis Link und Schlüssel getrennt.',
 	rememberLabel: 'Auf diesem Gerät merken',

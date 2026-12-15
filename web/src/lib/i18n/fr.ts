@@ -111,8 +111,7 @@ export const fr: Record<keyof typeof en, string> = {
 	shareByEmail: 'Envoyer par e-mail',
 	emailSubject: 'Un secret pour vous',
 	emailIntro: 'Je vous ai partagé un secret. Ouvrez ce lien pour le lire :',
-	emailNote:
-		'Le lien fonctionne pour le nombre de vues que j’ai choisi. S’il est sensible, demandez-moi la clé par un autre canal.',
+	emailNote: 'Le lien fonctionne pour le nombre de vues que j’ai choisi.',
 	emailHint:
 		'Votre fournisseur de messagerie verra ce lien. Pour un secret sensible, envoyez le lien et la clé séparément.',
 	rememberLabel: 'Mémoriser sur cet appareil',

@@ -109,8 +109,7 @@ export const en = {
 	shareByEmail: 'Send by email',
 	emailSubject: 'A secret for you',
 	emailIntro: 'I shared a secret with you. Open this link to read it:',
-	emailNote:
-		'The link works for the number of views I chose. If it is sensitive, ask me for the key another way.',
+	emailNote: 'The link works for the number of views I chose.',
 	emailHint:
 		'Your email provider sees this link. For a sensitive secret, send the link and the key separately.',
 	rememberLabel: 'Remember on this device',
