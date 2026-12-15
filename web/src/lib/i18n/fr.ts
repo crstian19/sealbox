@@ -146,7 +146,13 @@ export const fr: Record<keyof typeof en, string> = {
 	passwordNeeded: 'Ce secret est protégé par un mot de passe.',
 	passwordWrong:
 		'Ce mot de passe n’a pas fonctionné. Vérifiez-le et réessayez.',
-	keyNeeded: 'Saisissez la clé reçue séparément pour ouvrir ce secret.',
+	keyNeeded:
+		'Saisissez la clé reçue séparément. Si vous avez reçu un seul lien complet, rouvrez-le depuis votre message.',
+	reopenTitle: 'Ouvrez à nouveau le lien',
+	reopenLead:
+		'Cette page n’a plus la clé fournie avec le lien. Rouvrez le lien d’origine depuis votre message.',
+	reopenPrivateLead:
+		'Cette page n’a plus la clé fournie avec le lien. Rouvrez-le depuis l’endroit où vous l’avez conservé.',
 	keyLabel: 'Clé',
 	keyPlaceholder: '43 caractères',
 	keyContinue: 'Continuer',
@@ -230,6 +236,7 @@ export const fr: Record<keyof typeof en, string> = {
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',
+	respondGoneTitle: 'Cette demande n’est pas disponible',
 	respondGoneLead:
 		'Elle a peut-être déjà reçu une réponse, elle a expiré ou le lien est incomplet. Demandez-en un nouveau à la personne qui vous l’a envoyé.',
 	respondLocked:

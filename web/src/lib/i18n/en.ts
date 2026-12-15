@@ -142,7 +142,13 @@ export const en = {
 	revealing: 'Decrypting…',
 	passwordNeeded: 'This secret is protected with a password.',
 	passwordWrong: 'That password did not work. Check it and try again.',
-	keyNeeded: 'Enter the key you received separately to open this secret.',
+	keyNeeded:
+		'Enter the key you received separately. If you were sent one complete link, open it again from your message.',
+	reopenTitle: 'Open the link again',
+	reopenLead:
+		'This page no longer has the key that came with the link. Open the original link again from your message.',
+	reopenPrivateLead:
+		'This page no longer has the key that came with the link. Open it again from where you saved it.',
 	keyLabel: 'Key',
 	keyPlaceholder: '43 characters',
 	keyContinue: 'Continue',
@@ -226,6 +232,7 @@ export const en = {
 		'Write what they need below, with files if they asked for them. Only the person who asked can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
+	respondGoneTitle: 'This request is not available',
 	respondGoneLead:
 		'It may have been answered already, have expired, or the link may be incomplete. Ask the person who sent it for a new one.',
 	respondLocked:

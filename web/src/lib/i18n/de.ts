@@ -151,7 +151,12 @@ export const de: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Dieses Passwort war falsch. Prüfen Sie es und versuchen Sie es noch einmal.',
 	keyNeeded:
-		'Geben Sie den separat erhaltenen Schlüssel ein, um dieses Geheimnis zu öffnen.',
+		'Geben Sie den separat erhaltenen Schlüssel ein. Haben Sie einen einzigen vollständigen Link erhalten, öffnen Sie ihn erneut aus Ihrer Nachricht.',
+	reopenTitle: 'Öffnen Sie den Link erneut',
+	reopenLead:
+		'Diese Seite hat den Schlüssel aus dem Link nicht mehr. Öffnen Sie den ursprünglichen Link erneut aus Ihrer Nachricht.',
+	reopenPrivateLead:
+		'Diese Seite hat den Schlüssel aus dem Link nicht mehr. Öffnen Sie ihn erneut von dort, wo Sie ihn aufbewahrt haben.',
 	keyLabel: 'Schlüssel',
 	keyPlaceholder: '43 Zeichen',
 	keyContinue: 'Weiter',
@@ -238,6 +243,7 @@ export const de: Record<keyof typeof en, string> = {
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
+	respondGoneTitle: 'Diese Anforderung ist nicht verfügbar',
 	respondGoneLead:
 		'Vielleicht wurde sie bereits beantwortet, ist abgelaufen, oder der Link ist unvollständig. Bitten Sie die absendende Person um einen neuen.',
 	respondLocked:

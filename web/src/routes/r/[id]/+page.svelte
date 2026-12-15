@@ -31,7 +31,14 @@ import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
 import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
-type Phase = 'checking' | 'ready' | 'retry' | 'sent' | 'mismatch' | 'gone'
+type Phase =
+	| 'checking'
+	| 'reopen'
+	| 'ready'
+	| 'retry'
+	| 'sent'
+	| 'mismatch'
+	| 'gone'
 
 const id = page.params.id ?? ''
 
@@ -102,8 +109,10 @@ $effect(() => {
 			: phase === 'mismatch'
 				? t('keyMismatchTitle')
 				: phase === 'gone'
-					? t('goneTitle')
-					: t('respondTitle'),
+					? t('respondGoneTitle')
+					: phase === 'reopen'
+						? t('reopenTitle')
+						: t('respondTitle'),
 	)
 })
 
@@ -121,6 +130,11 @@ async function loadLimits() {
  * pulls the key. Parsing never touches the API, the fetch does. */
 async function readLink() {
 	if (!fragment) fragment = takeFragment()
+	if (!fragment) {
+		// A reload: the key left the address bar with the first visit.
+		phase = 'reopen'
+		return
+	}
 	try {
 		// Lazy import: the HPKE library stays out of the share pages.
 		const s2 = await loadSuite2()
@@ -128,7 +142,7 @@ async function readLink() {
 		r = parsed.r
 		hpk = parsed.hpk
 	} catch (err) {
-		// A broken or missing link is the same state as the reveal page.
+		// A broken link looks like an unknown request.
 		if (!offerRetry(err)) phase = 'gone'
 		return
 	}
@@ -451,6 +465,13 @@ async function retry(): Promise<boolean> {
 			<p class="lead">{t('sentLead')}</p>
 		</div>
 	</section>
+{:else if phase === 'reopen'}
+	<section class="card flow appear" aria-labelledby="reopen-title">
+		<div>
+			<h1 id="reopen-title">{t('reopenTitle')}</h1>
+			<p class="lead">{t('reopenLead')}</p>
+		</div>
+	</section>
 {:else if phase === 'mismatch'}
 	<section class="card flow appear" aria-labelledby="mismatch-title">
 		<div>
@@ -461,8 +482,8 @@ async function retry(): Promise<boolean> {
 {:else}
 	<section class="card flow appear" aria-labelledby="gone-title">
 		<div>
-			<h1 id="gone-title">{t('goneTitle')}</h1>
-			<p class="lead">{t('goneLead')}</p>
+			<h1 id="gone-title">{t('respondGoneTitle')}</h1>
+			<p class="lead">{t('respondGoneLead')}</p>
 		</div>
 		<a class="cta" href="/">{t('createTitle')}</a>
 	</section>

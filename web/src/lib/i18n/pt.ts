@@ -152,7 +152,12 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Essa palavra-passe não funcionou. Verifique-a e tente novamente.',
 	keyNeeded:
-		'Introduza a chave que recebeu em separado para abrir este segredo.',
+		'Introduza a chave que recebeu em separado. Se lhe enviaram uma única ligação completa, abra-a de novo a partir da sua mensagem.',
+	reopenTitle: 'Abra a ligação de novo',
+	reopenLead:
+		'Esta página já não tem a chave que vinha com a ligação. Abra de novo a ligação original a partir da sua mensagem.',
+	reopenPrivateLead:
+		'Esta página já não tem a chave que vinha com a ligação. Abra-a de novo a partir do local onde a guardou.',
 	keyLabel: 'Chave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -236,6 +241,7 @@ export const pt: Record<keyof typeof en, string> = {
 	respondButton: 'Enviar resposta',
 	respondFailed:
 		'Não foi possível enviar a resposta. Tente novamente daqui a pouco.',
+	respondGoneTitle: 'Este pedido não está disponível',
 	respondGoneLead:
 		'Pode já ter sido respondido, ter expirado, ou a ligação pode estar incompleta. Peça uma nova a quem a enviou.',
 	respondLocked:

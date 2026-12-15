@@ -148,7 +148,12 @@ export const es: Record<keyof typeof en, string> = {
 	passwordNeeded: 'Este secreto está protegido con contraseña.',
 	passwordWrong: 'Esa contraseña no ha funcionado. Revísala y vuelve a probar.',
 	keyNeeded:
-		'Escribe la clave que te han enviado por separado para abrir este secreto.',
+		'Escribe la clave que te han enviado por separado. Si te enviaron un único enlace completo, ábrelo de nuevo desde tu mensaje.',
+	reopenTitle: 'Abre el enlace de nuevo',
+	reopenLead:
+		'Esta página ya no tiene la clave que venía con el enlace. Abre de nuevo el enlace original desde tu mensaje.',
+	reopenPrivateLead:
+		'Esta página ya no tiene la clave que venía con el enlace. Ábrelo de nuevo desde donde lo guardaste.',
 	keyLabel: 'Clave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -235,6 +240,7 @@ export const es: Record<keyof typeof en, string> = {
 	respondButton: 'Enviar respuesta',
 	respondFailed:
 		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',
+	respondGoneTitle: 'Esta petición no está disponible',
 	respondGoneLead:
 		'Puede que ya la hayan respondido, que haya caducado o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
 	respondLocked:

@@ -38,6 +38,7 @@ import { page } from '$app/state'
 
 type Phase =
 	| 'checking'
+	| 'reopen'
 	| 'ready'
 	| 'retry'
 	| 'revealing'
@@ -106,7 +107,9 @@ $effect(() => {
 				? t('openGoneTitle')
 				: phase === 'broken'
 					? t('brokenTitle')
-					: t('openTitle'),
+					: phase === 'reopen'
+						? t('reopenTitle')
+						: t('openTitle'),
 	)
 })
 
@@ -115,6 +118,11 @@ $effect(() => {
  * kept at creation can open the answer. */
 async function readLink() {
 	if (!fragment) fragment = takeFragment()
+	if (!fragment) {
+		// A reload: the key left the address bar with the first visit.
+		phase = 'reopen'
+		return
+	}
 	try {
 		// Lazy import: the HPKE library stays out of the share pages.
 		const s2 = await loadSuite2()
@@ -325,6 +333,13 @@ function onManualCopy() {
 				</ul>
 			</div>
 		{/if}
+	</section>
+{:else if phase === 'reopen'}
+	<section class="card flow appear" aria-labelledby="reopen-title">
+		<div>
+			<h1 id="reopen-title">{t('reopenTitle')}</h1>
+			<p class="lead">{t('reopenPrivateLead')}</p>
+		</div>
 	</section>
 {:else if phase === 'gone'}
 	<section class="card flow appear" aria-labelledby="open-gone-title">
