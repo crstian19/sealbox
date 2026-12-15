@@ -223,6 +223,14 @@ export const en = {
 		'Write what they need below, with files if they asked for them. Only the person who asked can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
+	respondGoneLead:
+		'It may have been answered already, have expired, or the link may be incomplete. Ask the person who sent it for a new one.',
+	respondLocked:
+		'Part of your answer is already uploaded, so it cannot change now. Try again to finish sending it.',
+	respondMaybeSent:
+		'Your answer may have arrived already. Ask the person who requested it before you send it again.',
+	respondHeld:
+		'An earlier try still holds this request. Wait 15 minutes and try again.',
 	keyMismatchTitle: 'This link does not match the request',
 	keyMismatchLead:
 		'Something changed the link on its way here. Nothing was sent. Do not use it: ask for a new link.',

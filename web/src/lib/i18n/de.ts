@@ -235,6 +235,14 @@ export const de: Record<keyof typeof en, string> = {
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
+	respondGoneLead:
+		'Vielleicht wurde sie bereits beantwortet, ist abgelaufen, oder der Link ist unvollständig. Bitten Sie die absendende Person um einen neuen.',
+	respondLocked:
+		'Ein Teil Ihrer Antwort ist schon hochgeladen und lässt sich jetzt nicht mehr ändern. Versuchen Sie es erneut, um sie fertig zu senden.',
+	respondMaybeSent:
+		'Ihre Antwort ist vielleicht schon angekommen. Fragen Sie die anfragende Person, bevor Sie sie noch einmal senden.',
+	respondHeld:
+		'Ein früherer Versuch hält diese Anforderung noch. Warten Sie 15 Minuten und versuchen Sie es erneut.',
 	keyMismatchTitle: 'Dieser Link passt nicht zur Anforderung',
 	keyMismatchLead:
 		'Unterwegs wurde der Link verändert. Es wurde nichts gesendet. Verwenden Sie ihn nicht: Bitten Sie um einen neuen Link.',

@@ -3,7 +3,7 @@ import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { decode, marshal } from '#lib/crypto/index.ts'
-import { type PickedFile, readFileBytes } from '#lib/files.ts'
+import { type PickedFile, planFiles, readFileBytes } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
@@ -55,6 +55,23 @@ let sentHeading = $state<HTMLHeadingElement>()
 let pickedFiles = $state<PickedFile[]>([])
 let limits = $state<Limits | null>(null)
 let progress = $state('')
+
+/** Claim is one claimed response with files (§4.3): what was sealed for it
+ * and how far it got. All of it stays in memory. */
+interface Claim {
+	uploadToken: Uint8Array
+	root: Uint8Array
+	envelope: Uint8Array
+	files: PickedFile[]
+	/** File ids the server confirmed. */
+	uploaded: Set<string>
+}
+// While a claim is held the draft cannot change: the envelope is sealed and
+// its key encrypts exactly one message (§3.5, §4.3).
+let claim = $state.raw<Claim | null>(null)
+// The last write that got no clear reply, so a 404 after it is explained by
+// what we may have done ourselves.
+let unsure = $state<'' | 'claim' | 'answer'>('')
 
 let bytes = $derived(textBytes(text))
 // The text limit is the server's max_text_bytes (§9); the default only shapes
@@ -156,9 +173,128 @@ async function fetchKey() {
 	}
 }
 
-async function attemptSend() {
+/** seal builds the envelope of the draft under a fresh HPKE context. Every
+ * key of the response derives from that context (§4.3), so a new one is the
+ * only way to encrypt other content. */
+async function seal(files: PickedFile[]) {
+	if (!pk || !r) throw new Error('no request key')
+	const s2 = await loadSuite2()
+	const requestId = decode(id)
+	const sender = await s2.senderContext(pk, r, requestId)
+	const manifest = files.map((f) => ({
+		id: f.fileId,
+		name: f.file.name,
+		type: f.file.type,
+		size: f.file.size,
+	}))
+	const envelope = await s2.sealWithSender(
+		sender,
+		requestId,
+		marshal(
+			files.length > 0
+				? { kind: 'files', text, files: manifest }
+				: { kind: 'text', text },
+		),
+	)
+	return { root: sender.root, envelope }
+}
+
+/** claimResponse seals the draft and claims the request for it (§4.3). The
+ * file ids are fresh on every claim: a late upload of a lapsed claim must
+ * never touch a blob of this one. */
+async function claimResponse(token: Uint8Array): Promise<Claim> {
+	pickedFiles = planFiles(pickedFiles.map((f) => f.file))
 	const files = pickedFiles
-	const hasFiles = files.length > 0
+	// A file that cannot be read any more has to fail here, while the draft
+	// can still change.
+	for (const f of files) await f.file.slice(0, 1).arrayBuffer()
+	const sealed = await seal(files)
+	const reservation = await declareResponseFiles(
+		id,
+		token,
+		files.map((f) => ({ fileId: f.fileId, paddedSize: f.paddedSize })),
+	)
+	return { ...sealed, ...reservation, files, uploaded: new Set() }
+}
+
+/** finishClaim uploads what is missing and completes the response. A file
+ * sent again gets a fresh nonce and with it a fresh key (§4.3); the envelope
+ * is always the one sealed for this claim, byte for byte. */
+async function finishClaim(c: Claim): Promise<void> {
+	const s2 = await loadSuite2()
+	for (const f of c.files) {
+		if (c.uploaded.has(f.fileId)) continue
+		progress = t('uploadingFile', { name: f.file.name })
+		let data: Uint8Array
+		try {
+			data = await readFileBytes(f.file)
+		} catch (err) {
+			// The file changed or went away on disk, so this claim can never
+			// finish: let the draft change and wait for the claim to lapse.
+			claim = null
+			unsure = 'claim'
+			throw err
+		}
+		// The upload route requires an exact Content-Length (§4.3): the
+		// encrypted blob goes in one piece, as on the create page.
+		const blob = new Blob([
+			(await s2.encryptRequestFile(
+				c.root,
+				decode(id),
+				decode(f.fileId),
+				data,
+			)) as BlobPart,
+		])
+		await uploadResponseFile(id, f.fileId, c.uploadToken, blob)
+		c.uploaded.add(f.fileId)
+		progress = t('fileDone', {
+			name: f.file.name,
+			done: String(c.uploaded.size),
+			total: String(c.files.length),
+		})
+	}
+	await lastWrite(() => completeResponse(id, c.uploadToken, c.envelope))
+}
+
+/** lastWrite runs the call that delivers the answer. Without a clear reply
+ * it may have arrived, and a later 404 must not be read as a refusal. */
+async function lastWrite(call: () => Promise<void>): Promise<void> {
+	try {
+		await call()
+	} catch (err) {
+		if (noReply(err)) unsure = 'answer'
+		throw err
+	}
+}
+
+const noReply = (err: unknown) =>
+	err instanceof Network || err instanceof Backend
+
+/** sendFiles sends a response with files. A claim that is still held goes on
+ * where it stopped: the server takes no second one while it lives. */
+async function sendFiles(token: Uint8Array): Promise<void> {
+	if (claim) {
+		try {
+			return await finishClaim(claim)
+		} catch (err) {
+			// The claim lapsed on the server: the request is open again,
+			// unless the answer arrived, which the new claim will tell.
+			if (!(err instanceof NotFound)) throw err
+		}
+	}
+	claim = null
+	try {
+		claim = await claimResponse(token)
+	} catch (err) {
+		if (noReply(err) && unsure === '') unsure = 'claim'
+		throw err
+	}
+	unsure = ''
+	await finishClaim(claim)
+}
+
+async function attemptSend() {
+	const hasFiles = pickedFiles.length > 0
 	if (
 		busy ||
 		(!text.trim() && !hasFiles) ||
@@ -171,86 +307,42 @@ async function attemptSend() {
 	busy = true
 	error = ''
 	progress = ''
+	const token = respondToken
 	try {
-		const s2 = await loadSuite2()
-		const requestId = decode(id)
-		// One HPKE context per response: the envelope and every file key
-		// derive from the same root (§4.3).
-		const sender = await s2.senderContext(pk, r, requestId)
-		const manifest = files.map((f) => ({
-			id: f.fileId,
-			name: f.file.name,
-			type: f.file.type,
-			size: f.file.size,
-		}))
-		const envelope = await s2.sealWithSender(
-			sender,
-			requestId,
-			marshal(
-				hasFiles
-					? { kind: 'files', text, files: manifest }
-					: { kind: 'text', text },
-			),
-		)
-		if (!hasFiles) {
-			await sendResponse(id, respondToken, envelope)
+		if (hasFiles) {
+			await sendFiles(token)
 		} else {
-			// Declare first, so this sender owns the response (§4.3).
-			const reservation = await declareResponseFiles(
-				id,
-				respondToken,
-				files.map((f) => ({
-					fileId: f.fileId,
-					paddedSize: f.paddedSize,
-				})),
-			)
-			let done = 0
-			for (const f of files) {
-				progress = t('uploadingFile', { name: f.file.name })
-				const data = await readFileBytes(f.file)
-				// The upload route requires an exact Content-Length (§4.3): the
-				// encrypted blob goes in one piece, as on the create page.
-				const blob = new Blob([
-					(await s2.encryptRequestFile(
-						sender.root,
-						requestId,
-						decode(f.fileId),
-						data,
-					)) as BlobPart,
-				])
-				await uploadResponseFile(id, f.fileId, reservation.uploadToken, blob)
-				done++
-				progress = t('fileDone', {
-					name: f.file.name,
-					done: String(done),
-					total: String(files.length),
-				})
-			}
-			await completeResponse(id, reservation.uploadToken, envelope)
+			const { envelope } = await seal([])
+			await lastWrite(() => sendResponse(id, token, envelope))
 		}
 		text = ''
 		pickedFiles = []
-		progress = ''
+		claim = null
 		phase = 'sent'
 		void focusAfterRender(() => sentHeading)
 	} catch (err) {
-		progress = ''
+		// The form stays with the draft in it whatever happened: it is the
+		// only copy.
 		if (err instanceof NotFound) {
-			// Already answered, expired or the link broken: first write
-			// wins (§4.3).
-			phase = 'gone'
+			// First write wins (§4.3), and the first may have been ours.
+			error = t(
+				unsure === 'answer'
+					? 'respondMaybeSent'
+					: unsure === 'claim'
+						? 'respondHeld'
+						: 'respondGoneLead',
+			)
 		} else if (err instanceof RateLimited) {
 			error = t('tooMany', { s: err.retryAfter })
-			phase = 'retry'
 		} else if (err instanceof Backend) {
-			// A temporary backend fault: the response was not necessarily
-			// sent; the retry card re-runs the send.
 			error = t('backendDown')
-			phase = 'retry'
+		} else if (err instanceof Network) {
+			error = t('networkDown')
 		} else {
 			error = t('respondFailed')
 		}
 	} finally {
+		progress = ''
 		busy = false
 	}
 }
@@ -266,12 +358,9 @@ async function runSend(): Promise<boolean> {
 	return error === ''
 }
 
-/** retry repeats the step that was rate limited: the key fetch or the send.
- * False marks the failure so the aurora key shows its retry state. */
+/** retry repeats the load of the request that got no usable answer. False marks the failure so the aurora key shows its retry state. */
 async function retry(): Promise<boolean> {
-	if (pk && r && respondToken) {
-		await attemptSend()
-	} else if (r) {
+	if (r) {
 		await fetchKey()
 	} else {
 		error = ''
@@ -303,6 +392,7 @@ async function retry(): Promise<boolean> {
 				rows="7"
 				spellcheck="false"
 				autocomplete="off"
+				readonly={claim !== null}
 				aria-invalid={tooLong}
 				aria-describedby={tooLong ? 'respond-error' : nearLimit ? 'respond-left' : undefined}
 				onkeydown={submitOnShortcut}
@@ -315,10 +405,13 @@ async function retry(): Promise<boolean> {
 			{/if}
 		</div>
 		{#if limits}
-			<Attach limits={limits} bind:files={pickedFiles} />
+			<div class="lockable" inert={claim !== null}>
+				<Attach limits={limits} bind:files={pickedFiles} />
+			</div>
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
+		{#if claim && !busy}<p class="hint">{t('respondLocked')}</p>{/if}
 		<div class="key-wrap" data-testid="send-submit">
 			<ActionKey
 				label={t('respondButton')}

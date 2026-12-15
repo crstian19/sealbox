@@ -232,6 +232,14 @@ export const es: Record<keyof typeof en, string> = {
 	respondButton: 'Enviar respuesta',
 	respondFailed:
 		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',
+	respondGoneLead:
+		'Puede que ya la hayan respondido, que haya caducado o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
+	respondLocked:
+		'Parte de tu respuesta ya está subida, así que ahora no se puede cambiar. Inténtalo de nuevo para terminar de enviarla.',
+	respondMaybeSent:
+		'Puede que tu respuesta ya haya llegado. Pregunta a quien la pidió antes de enviarla otra vez.',
+	respondHeld:
+		'Un intento anterior aún retiene esta petición. Espera 15 minutos e inténtalo de nuevo.',
 	keyMismatchTitle: 'Este enlace no coincide con la petición',
 	keyMismatchLead:
 		'Algo ha modificado el enlace al llegar aquí. No se ha enviado nada. No lo uses: pide uno nuevo.',

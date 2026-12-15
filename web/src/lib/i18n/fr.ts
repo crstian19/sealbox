@@ -227,6 +227,14 @@ export const fr: Record<keyof typeof en, string> = {
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',
+	respondGoneLead:
+		'Elle a peut-être déjà reçu une réponse, elle a expiré ou le lien est incomplet. Demandez-en un nouveau à la personne qui vous l’a envoyé.',
+	respondLocked:
+		'Une partie de votre réponse est déjà envoyée, elle ne peut donc plus changer. Réessayez pour terminer l’envoi.',
+	respondMaybeSent:
+		'Votre réponse est peut-être déjà arrivée. Demandez à la personne concernée avant de la renvoyer.',
+	respondHeld:
+		'Un essai précédent bloque encore cette demande. Attendez 15 minutes et réessayez.',
 	keyMismatchTitle: 'Ce lien ne correspond pas à la demande',
 	keyMismatchLead:
 		'Quelque chose a modifié le lien en chemin. Rien n’a été envoyé. Ne l’utilisez pas : demandez un nouveau lien.',

@@ -475,3 +475,9 @@ textarea {
 		font-size: var(--text-body);
 	}
 }
+
+/* Controls that cannot change the draft right now: they keep their place and
+ * step back, so the key that matters stands out. */
+.lockable[inert] {
+	opacity: 0.55;
+}
