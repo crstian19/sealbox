@@ -85,39 +85,95 @@ async function checkLists(page: Page, where: string): Promise<void> {
 	}
 }
 
-/** checkControls asserts that no two controls at rest share space. */
-async function checkControls(page: Page, where: string): Promise<void> {
-	await settle(page)
-	const clashes = await page.evaluate(() => {
+/** layoutFaults lists what shares space, leaves its card or is cut off: the
+ * controls and their frames against each other, every line of text against
+ * every other line and every control, and all of it against the page. */
+function layoutFaults(page: Page): Promise<string[]> {
+	return page.evaluate(() => {
+		type Box = { left: number; right: number; top: number; bottom: number }
+		const faults = new Set<string>()
+		const rect = (el: Element) => el.getBoundingClientRect()
+		const hidden =
+			'.sr-only, .sr, .measure, .skip-link, .code-box, [aria-hidden="true"]:not(.st, .ch, .l)'
+		const visible = (el: Element) =>
+			el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+			!el.closest(hidden)
+		const group = (el: Element) =>
+			el.closest('.px, button, a, label, summary') ?? el
+		const name = (el: Element) =>
+			`<${el.tagName.toLowerCase()}> "${(group(el).getAttribute('aria-label') ?? group(el).textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)}"`
+		const meet = (a: Box, b: Box) =>
+			Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 &&
+			Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2
+
 		const controls = [
-			...document.querySelectorAll<HTMLElement>(
-				'button, a[href], input, select, textarea, summary',
+			...document.querySelectorAll(
+				'.px > .tray, button, a[href], input, select, textarea, summary, .alert',
 			),
-		].filter(
-			(el) =>
-				el.checkVisibility({
-					opacityProperty: true,
-					visibilityProperty: true,
-				}) &&
-				el.getBoundingClientRect().width > 1 &&
-				!el.closest('.sr-only, [aria-hidden="true"], [inert]'),
-		)
-		const found: string[] = []
-		const name = (el: HTMLElement) =>
-			`${el.tagName.toLowerCase()} "${(el.getAttribute('aria-label') ?? el.textContent ?? el.id).trim().slice(0, 30)}"`
+		].filter((el) => visible(el) && rect(el).width > 2)
 		controls.forEach((a, i) => {
-			const ra = a.getBoundingClientRect()
 			for (const b of controls.slice(i + 1)) {
-				if (a.contains(b) || b.contains(a)) continue
-				const rb = b.getBoundingClientRect()
-				const w = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left)
-				const h = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top)
-				if (w > 1 && h > 1) found.push(`${name(a)} and ${name(b)}`)
+				if (a.contains(b) || b.contains(a) || group(a) === group(b)) continue
+				if (meet(rect(a), rect(b))) faults.add(`${name(a)} overlaps ${name(b)}`)
+			}
+			const card = a.closest('.card')
+			if (!card) return
+			if (
+				rect(a).right > rect(card).right + 1 ||
+				rect(a).left < rect(card).left - 1
+			)
+				faults.add(`${name(a)} leaves its card`)
+		})
+
+		const lines: { el: Element; box: Box }[] = []
+		const walker = document.createTreeWalker(
+			document.body,
+			NodeFilter.SHOW_TEXT,
+		)
+		while (walker.nextNode()) {
+			const el = walker.currentNode.parentElement
+			if (!el || !walker.currentNode.textContent?.trim()) continue
+			if (!visible(el) || el.closest('script, style, textarea, option'))
+				continue
+			const range = document.createRange()
+			range.selectNodeContents(walker.currentNode)
+			// An ellipsis cuts the text on purpose: only the painted part counts.
+			const cut = getComputedStyle(el).textOverflow === 'ellipsis'
+			for (const line of range.getClientRects()) {
+				const box = {
+					left: cut ? Math.max(line.left, rect(el).left) : line.left,
+					right: cut ? Math.min(line.right, rect(el).right) : line.right,
+					top: line.top,
+					bottom: line.bottom,
+				}
+				if (box.right - box.left > 1) lines.push({ el, box })
+			}
+		}
+		lines.forEach((a, i) => {
+			if (a.box.left < -1 || a.box.right > window.innerWidth + 1)
+				faults.add(`${name(a.el)} runs off the page`)
+			for (const b of lines.slice(i + 1)) {
+				if (group(a.el) !== group(b.el) && meet(a.box, b.box))
+					faults.add(`${name(a.el)} overlaps ${name(b.el)}`)
+			}
+			for (const control of controls) {
+				if (control.contains(a.el) || group(a.el) === group(control)) continue
+				if (group(a.el).contains(control)) continue
+				if (meet(a.box, rect(control)))
+					faults.add(`${name(a.el)} overlaps ${name(control)}`)
 			}
 		})
-		return found
+		const page = document.scrollingElement
+		if (page && page.scrollWidth > window.innerWidth)
+			faults.add(`the page scrolls sideways: ${page.scrollWidth}px`)
+		return [...faults]
 	})
-	expect(clashes, `${where}: controls that share space`).toEqual([])
+}
+
+/** checkLayout asserts that nothing at rest shares space or overflows. */
+async function checkLayout(page: Page, where: string): Promise<void> {
+	await settle(page)
+	expect(await layoutFaults(page), `${where}: layout faults`).toEqual([])
 }
 
 for (const width of WIDTHS) {
@@ -130,7 +186,7 @@ for (const width of WIDTHS) {
 		await expect(
 			page.getByRole('heading', { name: 'Share a secret' }),
 		).toBeVisible()
-		await checkControls(page, 'create')
+		await checkLayout(page, 'create')
 		await checkLists(page, 'create')
 
 		// Each kind of generated value shows its own controls.
@@ -138,24 +194,102 @@ for (const width of WIDTHS) {
 			await touchTap(page.getByRole('button', { name: /^Value type/ }))
 			await touchTap(page.getByRole('option', { name: kind }))
 			await expect(page.getByRole('listbox')).toHaveCount(0)
-			await checkControls(page, `create, ${kind}`)
+			await checkLayout(page, `create, ${kind}`)
 			await checkLists(page, `create, ${kind}`)
 		}
 
 		await touchTap(page.locator('.password-toggle input'))
 		await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
-		await checkControls(page, 'create, password open')
+		await checkLayout(page, 'create, password open')
 		await checkLists(page, 'create, password open')
 
 		await page.goto('/request')
-		await checkControls(page, 'request')
+		await checkLayout(page, 'request')
 		await touchTap(page.getByRole('button', { name: 'Create request' }))
 		await expect(
 			page.getByRole('heading', {
 				name: 'How long should the request stay open?',
 			}),
 		).toBeVisible()
-		await checkControls(page, 'request expiry')
+		await checkLayout(page, 'request expiry')
 		await checkLists(page, 'request expiry')
+	})
+}
+
+const LONG_FILE =
+	'a-very-long-file-name-that-keeps-going-quarterly-report-final-v2.pdf'
+
+// The translations with the longest words, where a key that fits in English
+// does not.
+for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+	test(`long content and errors stay inside the page in ${lang}`, async ({
+		page,
+	}) => {
+		test.setTimeout(90_000)
+		await page.addInitScript(
+			(code) => localStorage.setItem('sealbox.lang', code),
+			lang,
+		)
+		const eachWidth = async (where: string) => {
+			for (const width of [320, 414, 660, 768, 1175]) {
+				await page.setViewportSize({ width, height: 1800 })
+				await checkLayout(page, `${where} at ${width}px`)
+			}
+		}
+		const submit = page.locator('[data-testid="create-submit"] button').first()
+		const attach = () =>
+			page.locator('input[type="file"]').setInputFiles([
+				{
+					name: LONG_FILE,
+					mimeType: 'application/pdf',
+					buffer: Buffer.alloc(4000),
+				},
+				{ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.alloc(10) },
+			])
+
+		// A failed create: the message belongs in the alert, not in the key.
+		await page.route('**/api/secrets', (route) =>
+			route.fulfill({ status: 503, json: { status: 503 } }),
+		)
+		await page.goto('/')
+		await attach()
+		await expect(page.locator('.file')).toHaveCount(2)
+		await eachWidth('files attached')
+		await touchTap(submit)
+		await expect(page.locator('form [role="alert"]')).toBeVisible()
+		await expect(page.locator('.key.retry')).toBeVisible()
+		await eachWidth('create failed')
+		await page.unroute('**/api/secrets')
+
+		await page.goto('/')
+		await attach()
+		await touchTap(submit)
+		const link = await page.locator('#link').inputValue()
+		await eachWidth('created')
+		await page.goto(link)
+		await touchTap(page.locator('[data-testid="reveal-submit"] button').first())
+		await expect(page.locator('.file')).toHaveCount(2)
+		await eachWidth('files revealed')
+
+		// The header with the most in it: a long brand name, a long address.
+		await page.route('**/branding.json', async (route) => {
+			const branding = await (await route.fetch()).json()
+			await route.fulfill({
+				json: { ...branding, name: 'Example Engineering Company Worldwide' },
+			})
+		})
+		await page.route('**/api/v1/me', (route) =>
+			route.fulfill({
+				json: {
+					authMode: 'oidc',
+					authenticated: true,
+					email: 'a.rather.long.address@engineering.company.example',
+				},
+			}),
+		)
+		await page.goto('/')
+		await expect(page.locator('header .brand')).toContainText('Example')
+		await expect(page.locator('header .email')).toHaveCount(1)
+		await eachWidth('signed in')
 	})
 }

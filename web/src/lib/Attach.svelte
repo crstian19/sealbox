@@ -144,6 +144,9 @@ function remove(index: number) {
 <style>
 	.attach {
 		display: grid;
+		/* A track may shrink below its content, so a long file name is cut with
+		 * an ellipsis instead of widening the card. */
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
 	.drop {
@@ -172,6 +175,7 @@ function remove(index: number) {
 	}
 	.filelist {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-2);
 		margin: 0;
 		padding: 0;

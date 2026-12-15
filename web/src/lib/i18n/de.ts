@@ -69,11 +69,10 @@ export const de: Record<keyof typeof en, string> = {
 	uploadProgress: 'Hochladefortschritt',
 	uploadingFile: '{name} wird hochgeladen …',
 	filesRevealed: 'Ihre Dateien',
+	download: 'Herunterladen',
 	downloadFile: '{name} herunterladen',
 	downloading: 'Wird heruntergeladen …',
 	downloadDone: 'Heruntergeladen',
-	downloadFailed:
-		'Der Download ist fehlgeschlagen. Versuchen Sie es noch einmal.',
 
 	hour: '1 Stunde',
 	hours: '{n} Stunden',
@@ -192,7 +191,7 @@ export const de: Record<keyof typeof en, string> = {
 	deleteFailed:
 		'Das Geheimnis konnte nicht gelöscht werden. Versuchen Sie es gleich noch einmal.',
 	cancel: 'Abbrechen',
-	holdToDelete: 'Zum endgültigen Löschen gedrückt halten',
+	holdToDelete: 'Zum Löschen gedrückt halten',
 	holdHint: 'Leertaste oder Eingabe gedrückt halten.',
 	deleted: 'Das Geheimnis wurde gelöscht.',
 	titleDeleted: 'Geheimnis gelöscht',
@@ -238,6 +237,7 @@ export const de: Record<keyof typeof en, string> = {
 	sentTitle: 'Gesendet',
 	sentLead:
 		'Nur die anfragende Person kann es lesen. Es wird nach dem ersten Öffnen gelöscht.',
+	actionFailed: 'Fehler',
 	tryAgain: 'Erneut versuchen',
 	openTitle: 'Jemand hat auf Ihre Anforderung geantwortet',
 	openLead:

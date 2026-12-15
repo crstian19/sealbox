@@ -479,7 +479,8 @@ const fmtWhen = (d: Date) =>
 					<ActionKey
 						label={t('createButton')}
 						savingLabel={t('creating')}
-						failedLabel={t('createFailed')}
+						failedLabel={t('actionFailed')}
+						retryLabel={t('tryAgain')}
 						onrun={submit}
 						variant="primary"
 						disabled={!canSubmit}

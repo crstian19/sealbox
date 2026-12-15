@@ -256,7 +256,7 @@ function onCopyAnswer() {
 			<ActionKey
 				label={t('openButton')}
 				savingLabel={t('revealing')}
-				failedLabel={t('openButton')}
+				failedLabel={t('actionFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={runReveal}
 				variant="primary"
@@ -273,7 +273,7 @@ function onCopyAnswer() {
 		<ActionKey
 			label={t('tryAgain')}
 			savingLabel={t('checking')}
-			failedLabel={t('respondFailed')}
+			failedLabel={t('actionFailed')}
 			onrun={attemptReveal}
 		/>
 	</section>
@@ -300,10 +300,11 @@ function onCopyAnswer() {
 							<span class="fname">{sanitiseFileName(file.name)}</span>
 							<span class="fsize tabular">{formatBytes(file.size)}</span>
 							<ActionKey
-								label={t('downloadFile', { name: sanitiseFileName(file.name) })}
+								label={t('download')}
+								ariaLabel={t('downloadFile', { name: sanitiseFileName(file.name) })}
 								savingLabel={t('downloading')}
 								savedLabel={t('downloadDone')}
-								failedLabel={t('downloadFailed')}
+								failedLabel={t('actionFailed')}
 								retryLabel={t('tryAgain')}
 								onrun={() => downloadOne(file)}
 							/>
@@ -369,6 +370,7 @@ function onCopyAnswer() {
 	}
 	.filelist {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
 		margin: 0;
 		padding: 0;

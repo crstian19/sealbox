@@ -162,10 +162,7 @@ test('a failed key retry marks the respond key as failed, then recovers', async 
 	// The second failure puts the key in its failure state, not "saved".
 	const failed = page.locator('button.key.err')
 	await expect(failed).toBeVisible()
-	await expect(failed).toHaveAttribute(
-		'aria-label',
-		'The response could not be sent. Try again in a moment.',
-	)
+	await expect(failed).toHaveAttribute('aria-label', 'Failed')
 
 	// The same key can retry again and now reaches the respond form.
 	await touchTap(failed)

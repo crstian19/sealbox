@@ -30,6 +30,8 @@ let {
 	ariaDescribedBy?: string
 	savingLabel?: string
 	savedLabel?: string
+	/** One or two words: the key cannot wrap and the retry key sits beside it,
+	 * so the explanation goes in an alert, never here. */
 	failedLabel?: string
 	retryLabel?: string
 	/** Runs the action; resolve false to show the failure and the retry. */
