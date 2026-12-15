@@ -858,11 +858,13 @@ func (s *MemStore) newGrant(kind grantKind, id string, fileID, envelope, srv []b
 	raw := randomBytes(TokenSize)
 	h := hash(raw)
 	s.grants[h] = &memGrant{
-		kind:      kind,
-		id:        id,
-		fileID:    bytes.Clone(fileID),
-		envelope:  bytes.Clone(envelope),
-		srv:       bytes.Clone(srv),
+		kind:   kind,
+		id:     id,
+		fileID: bytes.Clone(fileID),
+		// Every grant shares the record's bytes, which nothing writes to: one
+		// copy of the envelope however many views are read.
+		envelope:  envelope,
+		srv:       srv,
 		expiresAt: expiry,
 	}
 	// Register in the per-secret index (§6.1 sb:{<id>}:gi).

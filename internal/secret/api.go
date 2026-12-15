@@ -999,7 +999,7 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 	out.Body.Srv = b64uEnc(res.Srv)
 	// The envelope grant lets the browser re-fetch the envelope for ten
 	// minutes. A read that ran through the maxmemory fallback while views
-	// remained does not copy the envelope into a grant, so this token answers
+	// remained does not write its envelope grant, so this token answers
 	// the uniform 404 on GET /envelope; the record survives and the client can
 	// read again. On the last view (and below maxmemory) the grant works.
 	out.Body.EnvelopeGrant = &grantOutput{
