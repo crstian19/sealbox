@@ -66,6 +66,19 @@ tests:
           path: data.SEALBOX_MAX_FILES
           value: "3"
 
+  - it: renders maxFiles zero for a text-only instance
+    set:
+      config.maxFiles: 0
+    asserts:
+      - equal:
+          path: data.SEALBOX_MAX_FILES
+          value: "0"
+  - it: rejects a negative maxFiles
+    set:
+      config.maxFiles: -1
+    asserts:
+      - failedTemplate: {}
+
   - it: renders the global stored-bytes cap
     asserts:
       - equal:

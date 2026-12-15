@@ -84,6 +84,8 @@ test('typography is rem-based, no visible text drops below 14 px and controls us
 	await expect(
 		page.getByRole('heading', { name: 'Share a secret' }),
 	).toBeVisible()
+	// The file hint it measures appears once the limits have loaded.
+	await expect(page.locator('.hint').first()).toBeVisible()
 	await applied(page)
 	await settle(page)
 

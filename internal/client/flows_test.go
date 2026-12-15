@@ -202,3 +202,28 @@ func TestBurnUnknownOrWrongTokenIsUniformNotFound(t *testing.T) {
 		})
 	}
 }
+
+// TestAnswerUnansweredMentionsTheWait keeps the client message useful when the
+// server answers the uniform 404 because nobody has answered yet: same code and
+// exit, plus a hint to try again later.
+func TestAnswerUnansweredMentionsTheWait(t *testing.T) {
+	ctx := context.Background()
+	c := newTestClient(t)
+	req, err := c.Request(ctx, 0)
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	_, err = c.Answer(ctx, req.PrivateLink)
+	if err == nil {
+		t.Fatal("answer before anyone responded succeeded")
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("error = %v, want it to match the uniform not found", err)
+	}
+	if code, exit := Classify(err); code != CodeNotFound || exit != ExitNotFound {
+		t.Fatalf("classify = %s/%d, want %s/%d", code, exit, CodeNotFound, ExitNotFound)
+	}
+	if !strings.Contains(err.Error(), "or nobody has answered yet: try again later") {
+		t.Fatalf("message = %q, want the unanswered hint", err)
+	}
+}

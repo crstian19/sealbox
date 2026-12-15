@@ -50,7 +50,8 @@ config:
   # Maximum total declared padded size per secret in bytes (default 128 MiB,
   # hard max 2 GiB). Bounds a request response too.
   maxUploadBytes: 134217728
-  # Maximum declared file count per secret (1 to 50).
+  # Maximum declared file count per secret (0 to 50). 0 means text only:
+  # the server refuses declared files and the web UI hides attachments.
   maxFiles: 10
   # Global cap on the declared padded bytes the store holds across every
   # client, secrets and request responses, in bytes (0 turns it off). Keep it

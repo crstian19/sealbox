@@ -36,7 +36,7 @@
         "maxFileBytes": { "type": "integer", "minimum": 1, "maximum": 1073741823 },
         "maxUploadBytes": { "type": "integer", "minimum": 1, "maximum": 2147483648 },
         "maxStoredBytes": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 },
-        "maxFiles": { "type": "integer", "minimum": 1, "maximum": 50 },
+        "maxFiles": { "type": "integer", "minimum": 0, "maximum": 50 },
         "trustedProxies": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "createAllowedCIDRs": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "rateLimitExemptCIDRs": { "type": "array", "items": { "type": "string", "minLength": 1 } },

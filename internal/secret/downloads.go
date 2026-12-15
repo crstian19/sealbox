@@ -45,6 +45,12 @@ type downloads struct {
 // serve streams one blob, whole or from the chunk a Range names (§3.6). The
 // security headers are the ones the /api middleware stack set.
 func (d downloads) serve(w http.ResponseWriter, req *http.Request) {
+	if d.bs == nil {
+		// Files are off and no blob backend was configured: the route stays
+		// mounted so every failure keeps the uniform 404.
+		WriteNotFound(w)
+		return
+	}
 	ctx := req.Context()
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {

@@ -106,6 +106,12 @@ type uploads struct {
 //  5. blob.Put (stream the body) under the §9 deadlines,
 //  6. files.markUploaded.
 func (u uploads) serve(w http.ResponseWriter, req *http.Request) {
+	if u.bs == nil {
+		// Files are off and no blob backend was configured: the route stays
+		// mounted so every failure keeps the uniform 404.
+		WriteNotFound(w)
+		return
+	}
 	sid, err := parseID(req.PathValue("id"))
 	if err != nil {
 		WriteNotFound(w)
