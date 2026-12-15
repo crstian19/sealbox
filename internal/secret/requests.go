@@ -106,6 +106,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Put(api, "/requests/{id}", h.complete, func(o *huma.Operation) {
 		o.OperationID = "completeRequest"
 		o.Summary = "Complete a pending request with the public key"
+		o.MaxBodyBytes = smallBody
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Get(api, "/requests/{id}", h.key, func(o *huma.Operation) {
 		o.OperationID = "requestKey"
@@ -114,6 +116,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Put(api, "/requests/{id}/response", h.respond, func(o *huma.Operation) {
 		o.OperationID = "respondRequest"
 		o.Summary = "Upload the first response (first write wins)"
+		o.MaxBodyBytes = envelopeBody(MaxResponseEnvelopeBytes(cfg.MaxTextBytes))
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Post(api, "/requests/{id}/read", h.read, func(o *huma.Operation) {
 		o.OperationID = "readRequestResponse"
@@ -125,6 +129,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Post(api, "/requests/{id}/response", h.reserveResponse, func(o *huma.Operation) {
 		o.OperationID = "reserveRequestResponse"
 		o.Summary = "Declare the files of a response and claim it"
+		o.MaxBodyBytes = smallBody
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Get(api, "/requests/{id}/response/meta", h.responseMeta, func(o *huma.Operation) {
 		o.OperationID = "requestResponseMeta"
@@ -133,6 +139,8 @@ func RegisterRequests(api huma.API, st store.RequestStore, cfg RequestConfig, rl
 	huma.Put(api, "/requests/{id}/response/complete", h.completeResponse, func(o *huma.Operation) {
 		o.OperationID = "completeRequestResponse"
 		o.Summary = "Complete a file response"
+		o.MaxBodyBytes = envelopeBody(MaxResponseEnvelopeBytes(cfg.MaxTextBytes))
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 }
 

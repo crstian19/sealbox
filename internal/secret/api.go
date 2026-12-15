@@ -113,11 +113,14 @@ func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl rateli
 	huma.Post(api, "/secrets", h.reserve, func(o *huma.Operation) {
 		o.OperationID = "reserveSecret"
 		o.Summary = "Reserve a secret record"
-		o.Middlewares = requireJSONMediaType(api)
+		o.MaxBodyBytes = smallBody
+		o.Middlewares = append(requireJSONMediaType(api), guardBody(api, rl, rlCfg, false))
 	})
 	huma.Put(api, "/secrets/{id}", h.complete, func(o *huma.Operation) {
 		o.OperationID = "completeSecret"
 		o.Summary = "Complete a pending secret with the envelope"
+		o.MaxBodyBytes = envelopeBody(maxEnvelopeLen(cfg.MaxTextBytes))
+		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Get(api, "/secrets/{id}/meta", h.meta, func(o *huma.Operation) {
 		o.OperationID = "secretMeta"

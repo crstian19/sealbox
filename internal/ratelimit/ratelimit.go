@@ -82,6 +82,8 @@ const (
 	ScopeUploading = "uploading"
 	// ScopeDeclared scopes the bytes a client declared and has not uploaded.
 	ScopeDeclared = "declared"
+	// ScopeBody scopes the count of JSON bodies, before they are buffered.
+	ScopeBody = "body"
 )
 
 // IDKey is the key part for a secret id: a hash, so a limiter key (in
