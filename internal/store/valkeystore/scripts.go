@@ -48,6 +48,11 @@ import (
 // have parsed script flags since 7.0.
 const allowOOMShebang = "#!lua flags=allow-oom\n"
 
+// readOnlyShebang is for the scripts that never write. allow-oom alone makes
+// Valkey treat a script as a writer and refuse it before it starts when a
+// background save failed (MISCONF); no-writes keeps it running there too.
+const readOnlyShebang = "#!lua flags=no-writes,allow-oom\n"
+
 // isOOMError reports whether Valkey refused a script because maxmemory was
 // reached with noeviction. The read paths retry only that error with the
 // allow-oom variant; every other backend error stays a 503.
@@ -585,7 +590,7 @@ end
 return {'1', freed}
 `
 
-const envelopeLookupSrc = allowOOMShebang + `
+const envelopeLookupSrc = readOnlyShebang + `
 -- KEYS[1]=envelopeGrantKey
 -- ARGV: now
 -- Returns {} for ErrNotFound or {envB64, srvB64}
@@ -599,7 +604,7 @@ if now >= expiresAt then return {} end
 return {gmap.env, gmap.srv}
 `
 
-const fileGrantLookupSrc = allowOOMShebang + `
+const fileGrantLookupSrc = readOnlyShebang + `
 -- KEYS[1]=fileGrantKey
 -- ARGV: now fileIdB64
 -- Returns {} for ErrNotFound or {fileIdB64}
@@ -614,7 +619,7 @@ if gmap.fileId ~= ARGV[2] then return {} end
 return {gmap.fileId}
 `
 
-const statusScriptSrc = allowOOMShebang + `
+const statusScriptSrc = readOnlyShebang + `
 -- KEYS[1]=record KEYS[2]=receipt
 -- ARGV: now manageHash
 -- Returns {} for ErrNotFound or {state viewsLeft viewsTotal createdAt expiresAt firstReadAt burnedAt}
@@ -636,6 +641,21 @@ local state = rcptMap.state
 
 return {state, rcptMap.viewsLeft, rcptMap.viewsTotal, rcptMap.createdAt,
         rcptMap.expiresAt, rcptMap.firstReadAt, rcptMap.burnedAt}
+`
+
+// fullGrantsSrc takes file grants from the budget of a full server: a fixed
+// number per grant lifetime. The lean reads run past maxmemory and write one key
+// per file, and a secret with many views and files can be read over and over, so
+// without a bound one client could grow a full server until it is killed.
+const fullGrantsSrc = allowOOMShebang + `
+-- KEYS[1]=grants written on a full server in this window
+-- ARGV: grants budget windowMs
+-- Returns 1 when they fit (and counts them), 0 when they do not.
+local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+if used + tonumber(ARGV[1]) > tonumber(ARGV[2]) then return 0 end
+redis.call('INCRBY', KEYS[1], ARGV[1])
+if used == 0 then redis.call('PEXPIRE', KEYS[1], ARGV[3]) end
+return 1
 `
 
 // scriptSources is the body of every script that runs, keyed by the name the
@@ -663,4 +683,5 @@ var (
 	releaseStoredScript = luaScript("releaseStored", releaseStoredSrc)
 	rescoreStoredScript = luaScript("rescoreStored", rescoreStoredSrc)
 	reclaimStoredScript = luaScript("reclaimStored", reclaimStoredSrc)
+	fullGrantsScript    = luaScript("fullGrants", fullGrantsSrc)
 )

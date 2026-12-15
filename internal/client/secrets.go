@@ -275,13 +275,6 @@ type SecretStatus struct {
 	BurnedAt time.Time
 }
 
-// AlreadyRead reports whether the receipt says the secret was read at least
-// once. It covers both the read state after the last view and a burned state
-// whose first_read_at was set before an early burn.
-func (s SecretStatus) AlreadyRead() bool {
-	return !s.FirstReadAt.IsZero() || s.State == "read"
-}
-
 // Status reads the status of a secret from its manage link (§3.7). The manage
 // token authorises status and burn only: this can never read the content.
 func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, error) {
@@ -316,19 +309,36 @@ func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, e
 	return out, nil
 }
 
+// BurnResult is what a burn can say about the secret it ended.
+type BurnResult struct {
+	// AlreadyRead reports whether somebody had read the secret before the burn.
+	// It is nil when the server could not tell: the secret is gone either way.
+	AlreadyRead *bool
+}
+
 // Burn burns a secret with its manage link (§3.7): the record, its grants and
 // its tombstone are deleted at once, and the receipt keeps the burned state
 // until the original expiry. It never returns the content. The server answers
-// the uniform 404 for an unknown id, a wrong token or an expired receipt.
-func (c *Client) Burn(ctx context.Context, manageLink string) error {
+// the uniform 404 for an unknown id, a wrong token or an expired receipt. Once
+// the secret is burned it never returns an error: a failed look at the receipt
+// must not read as a failed burn.
+func (c *Client) Burn(ctx context.Context, manageLink string) (BurnResult, error) {
 	l, err := parseManageLink(manageLink)
 	if err != nil {
-		return err
+		return BurnResult{}, err
 	}
 	if l.origin != c.base {
-		return ErrWrongHost
+		return BurnResult{}, ErrWrongHost
 	}
-	return c.burn(ctx, l.id, l.manage)
+	if err := c.burn(ctx, l.id, l.manage); err != nil {
+		return BurnResult{}, err
+	}
+	st, err := c.Status(ctx, manageLink)
+	if err != nil {
+		return BurnResult{}, nil //nolint:nilerr // the burn itself succeeded
+	}
+	read := !st.FirstReadAt.IsZero() || st.State == "read"
+	return BurnResult{AlreadyRead: &read}, nil
 }
 
 // TimeText renders a timestamp of the API contract: RFC 3339 in UTC, or "" for

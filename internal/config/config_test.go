@@ -48,6 +48,7 @@ var authDefaults = AuthConfig{
 }
 
 var rateLimitDefaults = secret.RateLimitConfig{
+	CallsPerMinute:            300,
 	CreatePerIP:               30,
 	PendingPerIP:              5,
 	ReadPerMinute:             10,
@@ -97,6 +98,12 @@ func TestLoadRateLimits(t *testing.T) {
 				t.Errorf("CreatePerIP = %d", rl.CreatePerIP)
 			}
 		}},
+		{"calls per minute", map[string]string{"SEALBOX_CALLS_PER_MINUTE": "900"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
+			if rl.CallsPerMinute != 900 {
+				t.Errorf("CallsPerMinute = %d", rl.CallsPerMinute)
+			}
+		}},
+		{"calls cannot be turned off", map[string]string{"SEALBOX_CALLS_PER_MINUTE": "0"}, true, nil},
 		{"zero is rejected", map[string]string{"SEALBOX_META_PER_MINUTE": "0"}, true, nil},
 		{"above max is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "101"}, true, nil},
 		{"failed reads per id derives from per-IP", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "8"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
@@ -128,6 +135,7 @@ func TestLoadRateLimits(t *testing.T) {
 			}
 		}},
 		{"upload quota above max is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1099511627777"}, true, nil},
+		{"upload quota below one text secret is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "143389"}, true, nil},
 		{"upload quota negative is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "-1"}, true, nil},
 		{"upload quota not a number", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1GiB"}, true, nil},
 	}
@@ -892,6 +900,8 @@ func TestLoadStoreLimits(t *testing.T) {
 		{"exact", map[string]string{"SEALBOX_MAX_STORED_BYTES": "1073741824"}, 1 << 30, false},
 		{"ceiling", map[string]string{"SEALBOX_MAX_STORED_BYTES": "1125899906842624"}, StoredBytesCeiling, false},
 		{"above the ceiling", map[string]string{"SEALBOX_MAX_STORED_BYTES": "1125899906842625"}, 0, true},
+		{"below one text secret", map[string]string{"SEALBOX_MAX_STORED_BYTES": "143389"}, 0, true},
+		{"one text secret", map[string]string{"SEALBOX_MAX_STORED_BYTES": "143390"}, 143390, false},
 		{"negative", map[string]string{"SEALBOX_MAX_STORED_BYTES": "-1"}, 0, true},
 		{"not a number", map[string]string{"SEALBOX_MAX_STORED_BYTES": "100GiB"}, 0, true},
 	}

@@ -8,8 +8,10 @@ package valkeystore_test
 // API always pairs an account script with the record it belongs to.
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -186,5 +188,60 @@ func TestValkeyStoredAccountUniqueMembers(t *testing.T) {
 	second := valkeystore.NewStoredMemberForTest(recKey, 4096)
 	if first == second {
 		t.Fatalf("two reservations of one record share the member %q", first)
+	}
+}
+
+// leavingClient cancels the caller's context before the script call number
+// leaveAt, like a client that closes the connection halfway through a request.
+type leavingClient struct {
+	valkey.Client
+	cancel  context.CancelFunc
+	leaveAt int
+	scripts int
+}
+
+func (c *leavingClient) Do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
+	if cmds := cmd.Commands(); len(cmds) > 0 && strings.HasPrefix(cmds[0], "EVAL") {
+		c.scripts++
+		if c.scripts == c.leaveAt {
+			c.cancel()
+		}
+	}
+	return c.Client.Do(ctx, cmd)
+}
+
+// TestValkeyRespondAbandonedGivesBytesBack checks that a sender who leaves
+// between the account and the record leaves no bytes counted: the entry would
+// otherwise stay until the request expires, up to a month later, and a client
+// that repeats it would fill the account with nothing stored.
+func TestValkeyRespondAbandonedGivesBytesBack(t *testing.T) {
+	client, _, clk := newTestValkey(t)
+	reqs := valkeystore.NewRequests(client, clk)
+	envelope := bytes.Repeat([]byte{0x01}, 1000)
+
+	// Load the scripts, so each one is a single call below.
+	warm := completeRequest(t.Context(), t, reqs, newRequest(t.Context(), t, reqs))
+	if err := reqs.Respond(t.Context(), warm.id, warm.respond, envelope); err != nil {
+		t.Fatalf("respond: %v", err)
+	}
+	before := storedCounterOf(t.Context(), t, client)
+
+	for leaveAt := 1; leaveAt <= 2; leaveAt++ {
+		rec := completeRequest(t.Context(), t, reqs, newRequest(t.Context(), t, reqs))
+		ctx, cancel := context.WithCancel(t.Context())
+		leaving := valkeystore.NewRequests(&leavingClient{Client: client, cancel: cancel, leaveAt: leaveAt}, clk)
+		if err := leaving.Respond(ctx, rec.id, rec.respond, envelope); err == nil {
+			t.Fatalf("respond with the sender gone at script %d succeeded", leaveAt)
+		}
+		if got := storedCounterOf(t.Context(), t, client); got != before {
+			t.Fatalf("sender gone at script %d: counter = %d, want %d", leaveAt, got, before)
+		}
+		// The request is still open for the sender who comes back.
+		if err := reqs.Respond(t.Context(), rec.id, rec.respond, envelope); err != nil {
+			t.Fatalf("respond again: %v", err)
+		}
+		if _, err := reqs.ReadResponse(t.Context(), rec.id, rec.read); err != nil {
+			t.Fatalf("read response: %v", err)
+		}
 	}
 }

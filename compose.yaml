@@ -24,7 +24,9 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp
-      - /var/lib/sealbox/blobs
+      # In memory and lost on restart, like the secrets: mount a volume to keep
+      # files, and raise SEALBOX_MAX_STORED_BYTES with it.
+      - /var/lib/sealbox/blobs:size=1g
     environment:
       SEALBOX_ADDR: ":8080"
       SEALBOX_METRICS_ADDR: ":9090"
@@ -37,6 +39,7 @@ services:
       # filesystem is read-only, so uploads need a writable directory.
       SEALBOX_BLOB_BACKEND: "fs"
       SEALBOX_BLOB_DIR: "/var/lib/sealbox/blobs"
+      SEALBOX_MAX_STORED_BYTES: "536870912"
     restart: unless-stopped
 
   valkey:

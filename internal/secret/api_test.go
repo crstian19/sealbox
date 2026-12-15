@@ -1002,24 +1002,48 @@ func TestStoreInterface(t *testing.T) {
 	}
 }
 
-// TestEnvelopeExactBound verifies the computed envelope bound matches
-// PaddedLen of the worst-case JSON payload (6*MaxTextBytes+25).
-func TestEnvelopeExactBound(t *testing.T) {
-	for _, mtb := range []int{256, 1024, 65536, 87377} {
-		want := maxEnvelopeLen(mtb)
-		maxPayload := 6*mtb + 25
-		padded, err := suite1.PaddedLen(maxPayload)
-		if err != nil {
-			t.Fatalf("mtb=%d: %v", mtb, err)
+// TestEnvelopeFitsFullTextAndManifest seals the largest payloads a person can
+// make, a full text of characters JSON escapes in two bytes next to the largest
+// manifest, and checks they fit; and that the cap stays near what they need.
+func TestEnvelopeFitsFullTextAndManifest(t *testing.T) {
+	id := randomID()
+	for _, limits := range []struct{ text, files int }{{65536, 10}, {87377, 50}, {1024, 1}, {1, 0}} {
+		maxBytes := MaxEnvelopeBytes(limits.text, limits.files)
+		files := make([]suite1.FileEntry, limits.files)
+		for i := range files {
+			files[i] = suite1.FileEntry{
+				ID:   encode(randomID()),
+				Name: strings.Repeat("\u6f22", 255), // 255 characters of 3 bytes
+				Type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				Size: 1<<30 - 1,
+			}
 		}
-		if want != 30+padded {
-			t.Errorf("maxEnvelopeLen(%d) = %d, want 30+%d", mtb, want, padded)
+		for _, text := range []string{"x", "\"", "\n", "<", "&", "\\"} {
+			p := suite1.Payload{Kind: suite1.KindFiles, Text: strings.Repeat(text, limits.text), Files: files}
+			if limits.files == 0 {
+				p.Kind = suite1.KindText
+			}
+			payload, err := suite1.MarshalPayload(p)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			env, err := suite1.Seal(make([]byte, suite1.KeySize), id, suite1.KDFDesc{}, payload)
+			if err != nil {
+				t.Fatalf("seal: %v", err)
+			}
+			if len(env) > maxBytes {
+				t.Errorf("%d bytes of %q with %d files: envelope of %d bytes, cap %d", limits.text, text, limits.files, len(env), maxBytes)
+			}
 		}
+	}
+	// 401,438 bytes before: the cap assumed six bytes for every byte of text.
+	if got := MaxEnvelopeBytes(65536, 10); got != 143390 {
+		t.Errorf("default cap = %d, want 143390", got)
 	}
 }
 
 // TestEnvelopeMaxTextBytesAtBound verifies that an envelope of exactly
-// maxEnvelopeLen(…) succeeds while one byte over returns 400.
+// MaxEnvelopeBytes succeeds while one byte over returns 400.
 func TestEnvelopeMaxTextBytesAtBound(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	_, h := testServer(t, clk, defaultTestConfig)
@@ -1035,7 +1059,7 @@ func TestEnvelopeMaxTextBytesAtBound(t *testing.T) {
 	creatorToken := "Sealbox " + reserveBody.CreatorToken
 
 	// Compute exact envelope bound for MaxTextBytes=65536.
-	bound := maxEnvelopeLen(defaultTestConfig.MaxTextBytes)
+	bound := MaxEnvelopeBytes(defaultTestConfig.MaxTextBytes, defaultTestConfig.MaxFiles)
 
 	// Build a valid envelope at exactly bound.
 	envelope := make([]byte, bound)

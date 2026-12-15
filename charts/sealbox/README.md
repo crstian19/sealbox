@@ -40,11 +40,11 @@ The following table lists the configurable parameters.
 | config.maxFileBytes | int | `104857600` | Maximum plaintext size of one file in bytes. |
 | config.maxUploadBytes | int | `134217728` | Maximum total declared padded size per secret in bytes. |
 | config.maxFiles | int | `10` | Maximum declared file count per secret (0 means text only, no file attachments). |
-| config.maxStoredBytes | int | `107374182400` | Global cap on the declared padded bytes the store holds across every client, secrets and request responses (0 turns it off). |
+| config.maxStoredBytes | int | `107374182400` | Global cap on the bytes (files and envelopes) the store holds across every client, secrets and request responses (0 turns it off). |
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
 | config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
-| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
+| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `callsPerMinute` limits the calls that name a secret or a request per client (default 300). `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
 | extraEnv | list | `[]` | Extra environment variables for the container. |
 | auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
 | auth.publicURL | string | `""` | Public https URL of the instance (required when auth is on). |
@@ -99,7 +99,7 @@ The following table lists the configurable parameters.
 | valkey.bundled.password | string | `""` | Valkey password (generated on first install if empty). Mutually exclusive with `valkey.bundled.existingSecret`. |
 | valkey.bundled.existingSecret | string | `""` | Existing Secret holding the bundled Valkey password; the chart then renders no password Secret. The password must be URL-safe. |
 | valkey.bundled.passwordKey | string | `password` | Key inside `valkey.bundled.existingSecret` holding the password. |
-| valkey.bundled.maxmemory | string | `192mb` | Maximum memory before the bundled Valkey refuses writes (bytes, kb, mb or gb; `0` keeps it unlimited). Keep it below the memory limit: 192mb is about 75% of the 256Mi limit. One live text secret takes about 3 KiB, so 192mb holds roughly 65k secrets. |
+| valkey.bundled.maxmemory | string | `192mb` | Maximum memory before the bundled Valkey refuses writes (bytes, kb, mb or gb; `0` keeps it unlimited). Keep it below the memory limit: 192mb is about 75% of the 256Mi limit. It holds from about 1,000 secrets of the largest text to roughly 65,000 short ones. |
 | valkey.bundled.persistence.enabled | bool | `false` | Persist Valkey data on a PVC. |
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
@@ -167,7 +167,7 @@ GitOps renderers such as Argo CD and Flux render the chart without cluster acces
 
 The bundled Valkey runs with `--maxmemory-policy noeviction`, because sealbox sets a TTL on every key: any other policy can drop a live secret, a grant or the marker that keeps a burned id dead. An external Valkey must be configured the same way; the server reads `CONFIG GET maxmemory-policy maxmemory` at startup and refuses to run on another policy unless `valkey.allowEviction=true`. A managed Valkey that blocks `CONFIG` only logs a warning, so check the policy yourself there.
 
-The bundled Valkey also runs with `--maxmemory` set from `valkey.bundled.maxmemory`, 192mb by default, about 75% of the 256Mi memory limit. The headroom covers Valkey overhead and the fork of a background save, and a full server refuses writes instead of being OOM-killed: with persistence off by default, an OOM kill loses every secret, while a refused write answers the uniform 503. One live text secret takes about 3 KiB of Valkey memory, so 192mb holds roughly 65k secrets (the old 256Mi limit filled at about 85k). Raise it only together with `valkey.bundled.resources.limits.memory`, keeping the same ratio; `0` keeps it unlimited, as before.
+The bundled Valkey also runs with `--maxmemory` set from `valkey.bundled.maxmemory`, 192mb by default, about 75% of the 256Mi memory limit. The headroom covers Valkey overhead and the fork of a background save, and a full server refuses writes instead of being OOM-killed: with persistence off by default, an OOM kill loses every secret, while a refused write answers the uniform 503. One live text secret takes from about 3 KiB of Valkey memory for a short text to about 200 KB for the largest one (64 KiB of text), so 192mb holds from about 1,000 of the largest to roughly 65,000 short ones. Every client may create 30 an hour, so size it for the texts you expect and for how public the instance is. Raise it only together with `valkey.bundled.resources.limits.memory`, keeping the same ratio; `0` keeps it unlimited, as before.
 
 The rate-limit and quota counters live in this Valkey too, so they are shared by every replica and each counter key carries a TTL: the limits do not grow with `replicas`. A limit check that cannot reach Valkey answers `503`, the same as a store failure, instead of letting the request through.
 
@@ -208,7 +208,7 @@ When `networkPolicy.enabled=true`, the policy allows egress to Valkey and DNS on
 
 `config.rateLimit.uploadBytesPerIPPerHour` caps the declared padded bytes one client may reserve per hour across the secret and request flows. The reservation count limits alone let one client upload up to `config.maxUploadBytes` per reservation as fast as it may create. A reservation that does not fit gets `429` with `Retry-After` before anything is stored; `0` turns the budget off.
 
-`config.maxStoredBytes` is the instance-wide counterpart: one account of declared padded bytes shared by the secret store and the request store. It bounds what many clients together can fill, where the hourly budget only bounds one. A reservation that would pass it gets the same `429` with `Retry-After`, before anything is stored, and the bytes return when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. `0` turns the cap off.
+`config.maxStoredBytes` is the instance-wide counterpart: one account of bytes, files and envelopes, shared by the secret store and the request store. It bounds what many clients together can fill, where the hourly budget only bounds one. A reservation that would pass it gets the same `429` with `Retry-After`, before anything is stored, and the bytes return when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. `0` turns the cap off.
 
 Both lists use the client address the rate limits use, so `config.trustedProxies` also decides here whether `X-Forwarded-For` counts. Without it every client shares the ingress controller's address, and an allow-list would either refuse everyone or admit everyone.
 

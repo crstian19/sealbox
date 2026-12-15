@@ -382,19 +382,16 @@ type burnSecretInput struct {
 
 // burnSecretOutput is the output schema of burn_secret.
 type burnSecretOutput struct {
-	Burned      bool `json:"burned" jsonschema:"true when the secret was burned"`
-	AlreadyRead bool `json:"already_read" jsonschema:"true when the secret had already been read before it was burned"`
+	Burned      bool  `json:"burned" jsonschema:"true when the secret was burned"`
+	AlreadyRead *bool `json:"already_read,omitempty" jsonschema:"true when the secret had already been read before it was burned; missing when the server could not tell"`
 }
 
 func (h *handler) burnSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in burnSecretInput) (*sdkmcp.CallToolResult, burnSecretOutput, error) {
-	if err := h.api.Burn(ctx, in.ManageLink); err != nil {
-		return nil, burnSecretOutput{}, fail(err)
-	}
-	st, err := h.api.Status(ctx, in.ManageLink)
+	res, err := h.api.Burn(ctx, in.ManageLink)
 	if err != nil {
 		return nil, burnSecretOutput{}, fail(err)
 	}
-	return nil, burnSecretOutput{Burned: true, AlreadyRead: st.AlreadyRead()}, nil
+	return nil, burnSecretOutput{Burned: true, AlreadyRead: res.AlreadyRead}, nil
 }
 
 // openSecretInput is the input schema of open_secret.

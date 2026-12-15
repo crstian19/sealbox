@@ -29,17 +29,19 @@ type Limiter interface {
 	// limit per window. retryAfter is how long until the window frees up. It
 	// guards create-side buckets: a backend that cannot add bytes refuses it.
 	Allow(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
-	// AllowRead counts one request for a read-side bucket (reads, meta and
-	// status). It has the same semantics as Allow, but a backend that is full
-	// still answers it, so existing records stay readable while a full server
-	// keeps refusing creation.
+	// AllowRead counts one request for a read-side bucket (calls, reads, meta
+	// and status). It has the same semantics as Allow, but a backend that is
+	// full still answers it, so existing records stay readable while a full
+	// server keeps refusing creation. A full backend creates a bounded number
+	// of new keys; past it a key it does not hold is allowed without counting.
 	AllowRead(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 	// Peek reports whether key is still under limit without counting.
 	// Used for failed reads: the per-(id, IP) counter is peeked before the
 	// store call and counted on failure; the per-id ceiling is peeked after
 	// that count, so it bounds guesses and never a reader.
 	Peek(ctx context.Context, key string, limit int, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
-	// Hit counts one event for key without checking a limit.
+	// Hit counts one event for key without checking a limit. A full backend
+	// with no room for one more key returns an error, never a silent skip.
 	Hit(ctx context.Context, key string, window time.Duration) error
 	// Acquire takes one of limit slots for key, each held for ttl or until
 	// Release. Used for concurrent pending reservations per IP.
@@ -60,6 +62,9 @@ type Clock interface {
 
 // Key scopes keep the limits independent of each other.
 const (
+	// ScopeCalls counts every call that names a secret or a request, by
+	// client address only.
+	ScopeCalls   = "calls"
 	ScopeCreate  = "create"
 	ScopePending = "pending"
 	ScopeRead    = "read"
@@ -91,6 +96,18 @@ func IPKey(ip string) string {
 		return "ip6:" + p.String()
 	}
 	return "ip4:" + addr.String()
+}
+
+// WideIPKey is the key part for the /48 around an IPv6 address, and "" for
+// IPv4. One customer can hold a whole /48, which is 65,536 of the /64 buckets
+// of IPKey, so the per-address limits also count this coarser bucket.
+func WideIPKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil || !addr.Unmap().Is6() {
+		return ""
+	}
+	p, _ := addr.Prefix(48)
+	return "ip6:" + p.String()
 }
 
 // ScopeKey joins a scope and key parts.
@@ -297,7 +314,9 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 	if len(trusted) == 0 || !Contains(trusted, peer) {
 		return peer
 	}
-	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	// A proxy may add its own header line instead of appending to the client's,
+	// and the lines are one list in order (RFC 9110 §5.3).
+	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(parts) - 1; i >= 0; i-- {
 		s := strings.TrimSpace(parts[i])
 		if s == "" {
