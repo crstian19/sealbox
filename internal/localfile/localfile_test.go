@@ -250,3 +250,94 @@ func TestCreatePathIsExclusive(t *testing.T) {
 		t.Fatalf("file = %q, %v", got, err)
 	}
 }
+
+func TestReserveClaimsRoomAndCommitTruncates(t *testing.T) {
+	dir := t.TempDir()
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	draft, err := root.Create("reserved.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := draft.Reserve(); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+	st, err := os.Stat(draft.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Size() != MaxTextBytes {
+		t.Fatalf("reserved size = %d, want %d", st.Size(), MaxTextBytes)
+	}
+	const content = "short content"
+	n, err := draft.Commit(content)
+	if err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+	if n != len(content) {
+		t.Fatalf("bytes = %d, want %d", n, len(content))
+	}
+	got, err := os.ReadFile(draft.Path()) //nolint:gosec // test reads the file it created
+	if err != nil || string(got) != content {
+		t.Fatalf("file = %q, %v; want %q", got, err, content)
+	}
+	st, err = os.Stat(draft.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Size() != int64(len(content)) {
+		t.Fatalf("final size = %d, want %d: padding stayed behind", st.Size(), len(content))
+	}
+}
+
+func TestReserveFailureRemovesFile(t *testing.T) {
+	dir := t.TempDir()
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	draft, err := root.Create("nospace.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft.write = func([]byte) error { return errors.New("injected disk full") }
+	if err := draft.Reserve(); err == nil || !strings.Contains(err.Error(), "injected disk full") {
+		t.Fatalf("Reserve error = %v, want the injected write failure", err)
+	}
+	if _, err := os.Stat(draft.Path()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("reserve failure left %q behind: %v", draft.Path(), err)
+	}
+	if err := draft.Abort(); err != nil {
+		t.Fatalf("Abort after a failed Reserve: %v", err)
+	}
+}
+
+func TestCommitFailureAfterReserveRemovesFile(t *testing.T) {
+	dir := t.TempDir()
+	root, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+
+	draft, err := root.Create("broken-after-reserve.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := draft.Reserve(); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+	draft.writeAt = func([]byte) error { return errors.New("injected disk full on commit") }
+	if _, err := draft.Commit("secret content"); err == nil || !strings.Contains(err.Error(), "injected disk full") {
+		t.Fatalf("Commit error = %v, want the injected write failure", err)
+	}
+	if _, err := os.Stat(draft.Path()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("failed commit left %q behind: %v", draft.Path(), err)
+	}
+}

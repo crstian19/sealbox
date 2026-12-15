@@ -19,7 +19,8 @@ func (h *handler) registerFileTools(srv *sdkmcp.Server) {
 		Annotations: annotations("Save an answer", false, false, true),
 		Description: "Open the answer of a request from its private link, write it to a new file " +
 			"in the files directory and return only the path and byte count. This burns the " +
-			"single view and never puts the content in your context.",
+			"single view and never puts the content in your context. If nobody has answered yet " +
+			"it answers not_found: poll politely, because reads are rate limited per minute.",
 	}, h.saveAnswer)
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "save_secret",
@@ -59,6 +60,9 @@ func (h *handler) saveAnswer(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 	if err != nil {
 		return nil, saveOutput{}, fail(client.Usagef("%v", err))
 	}
+	if err := draft.Reserve(); err != nil {
+		return nil, saveOutput{}, fail(client.Errorf(client.CodeError, "cannot prepare the file %q: %v", draft.Path(), err))
+	}
 	text, err := h.api.Answer(ctx, in.PrivateLink)
 	if err != nil {
 		_ = draft.Abort()
@@ -83,6 +87,9 @@ func (h *handler) saveSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 	draft, err := h.files.Create(in.Name)
 	if err != nil {
 		return nil, saveOutput{}, fail(client.Usagef("%v", err))
+	}
+	if err := draft.Reserve(); err != nil {
+		return nil, saveOutput{}, fail(client.Errorf(client.CodeError, "cannot prepare the file %q: %v", draft.Path(), err))
 	}
 	res, err := h.api.Open(ctx, client.OpenOptions{Link: in.Link, Password: passwordFunc(in.Password)})
 	if err != nil {

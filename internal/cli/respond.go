@@ -85,7 +85,9 @@ func (a *app) answerCmd() *cobra.Command {
 		Short: "Open the answer of your request, from its private link",
 		Long: `answer reads the response of your request, decrypts it and prints the text on
 stdout. Reading burns the response: it has a single view, and the private link
-is the only key that opens it.
+is the only key that opens it. If nobody has answered yet it fails with not
+found, the same as a wrong link: try again later, politely, because reads are
+rate limited per minute.
 
 With --output FILE the answer is written to a new file (mode 0600) instead of
 stdout. The target is created before the view is spent and is never overwritten;
@@ -126,6 +128,9 @@ func (a *app) answer(cmd *cobra.Command, raw, output string) error {
 	draft, err := localfile.CreatePath(output)
 	if err != nil {
 		return client.Usagef("%v", err)
+	}
+	if err := draft.Reserve(); err != nil {
+		return client.Errorf(client.CodeError, "cannot prepare the output file %q: %v", draft.Path(), err)
 	}
 	text, err := svc.Answer(cmd.Context(), raw)
 	if err != nil {

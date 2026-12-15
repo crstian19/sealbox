@@ -95,6 +95,9 @@ func (a *app) open(cmd *cobra.Command, raw, passwordFile, output string) error {
 	if err != nil {
 		return client.Usagef("%v", err)
 	}
+	if err := draft.Reserve(); err != nil {
+		return client.Errorf(client.CodeError, "cannot prepare the output file %q: %v", draft.Path(), err)
+	}
 	res, err := svc.Open(cmd.Context(), client.OpenOptions{
 		Link:     raw,
 		Password: pw,

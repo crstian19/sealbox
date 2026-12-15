@@ -28,7 +28,8 @@ import (
 	"github.com/crstian19/sealbox/internal/localfile"
 )
 
-// Instructions are the server instructions a client may show to the model.
+// instructions are the server instructions a client may show to the model when
+// the local file tools are off.
 const instructions = `sealbox shares one-time secrets: the content is encrypted in this process and the
 server only ever holds ciphertext and a burned-after-read record.
 
@@ -47,9 +48,26 @@ Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
 Without the read tools (open_secret, read_answer) you can create and answer
 secrets but never see their content.`
 
-// fileInstructions is appended when --files-dir is set: the local file tools
-// exist, and the model has to know they only see paths.
-const fileInstructions = `
+// fileInstructions are the server instructions when --files-dir is set: the
+// private request link stays with the model and save_answer collects the answer
+// into the files directory without showing the content.
+const fileInstructions = `sealbox shares one-time secrets: the content is encrypted in this process and the
+server only ever holds ciphertext and a burned-after-read record.
+
+share_secret returns a link to give to the human, and its manage link. Nobody
+else, including this server, can read the secret: the key travels in the link
+fragment.
+create_request returns a public link for the human who already has a secret and
+a private link that stays with you.
+create_request's private link is yours: send only the public link to the human,
+keep the private link, and collect the answer with save_answer.
+secret_status reads the state, views and timestamps of a secret from its manage
+link, and burn_secret deletes the secret early with that same manage link. Neither
+ever returns the content.
+Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
+3d or 7d.
+Without the read tools (open_secret, read_answer) you can create and answer
+secrets but never see their content.
 
 The local file tools (save_answer, save_secret, share_file) work only inside the
 operator's dedicated files directory. save_answer and save_secret write the text
@@ -81,7 +99,7 @@ func New(cfg Config) (*sdkmcp.Server, error) {
 			return nil, client.Usagef("--files-dir: %v", err)
 		}
 		h.files = files
-		note += fileInstructions
+		note = fileInstructions
 	}
 	srv := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "sealbox",
@@ -95,13 +113,19 @@ func New(cfg Config) (*sdkmcp.Server, error) {
 		Description: "Seal a text secret and return a one-time link for the human. " +
 			"The secret is encrypted here; the server only stores ciphertext.",
 	}, h.shareSecret)
+	createDescription := "Create a request-a-secret link pair. Give the public link to the human " +
+		"who has the secret, and the private link to the human who asked for it: " +
+		"the private link is stored nowhere else and only it can open the answer."
+	if cfg.FilesDir != "" {
+		createDescription = "Create a request-a-secret link pair. Send only the public link to the " +
+			"human who has the secret and keep the private link: the private link is stored " +
+			"nowhere else, and you collect the answer with save_answer."
+	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "create_request",
 		Title:       "Create a request",
 		Annotations: annotations("Create a request", false, false, false),
-		Description: "Create a request-a-secret link pair. Give the public link to the human " +
-			"who has the secret, and the private link to the human who asked for it: " +
-			"the private link is stored nowhere else and only it can open the answer.",
+		Description: createDescription,
 	}, h.createRequest)
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "respond_request",
@@ -139,7 +163,9 @@ func New(cfg Config) (*sdkmcp.Server, error) {
 			Annotations: annotations("Read an answer", false, false, true),
 			Description: "Open the answer of a request from its private link and return its text. " +
 				"This burns the single view and puts the answer in your context and in the " +
-				"provider's logs: use it only when the human asked you to read the answer.",
+				"provider's logs: use it only when the human asked you to read the answer. " +
+				"If nobody has answered yet it answers not_found: poll politely, because " +
+				"reads are rate limited per minute.",
 		}, h.readAnswer)
 	}
 	if cfg.FilesDir != "" {

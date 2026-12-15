@@ -294,8 +294,10 @@ Exit codes and error codes:
 
 Codes and fields are added, never renamed or repurposed. `open --output FILE` and
 `answer --output FILE` create a new file with mode `0600` and `O_EXCL` before spending a view, so
-they never overwrite an existing file or follow a symlink; the file is removed if the read or the
-write fails. The result carries the path and byte count instead of the text.
+they never overwrite an existing file or follow a symlink. Before the read they reserve room for the
+maximum text size (zeros, fsynced), then overwrite it and truncate to the content length; the file
+is removed if the reservation, the read or the write fails. The result carries the path and byte
+count instead of the text.
 
 Two rules keep an agent from hanging or leaking:
 
@@ -326,9 +328,11 @@ stdout, so an MCP client (a coding agent or a desktop assistant) can call sealbo
 Tools: `share_secret` (text, views, expiry, optional password), `create_request` (ttl),
 `respond_request` (public link, text), `secret_status` (manage link: state, views and timestamps,
 never content) and `burn_secret` (manage link: `burned: true`; burns the secret early and cannot be
-undone). `create_request` returns the private link of the request: the model should give it to the
-human and only open it when asked to. Expiry and ttl take the same whole-day syntax as the CLI
-(`3d`, `7d`).
+undone). Without `--files-dir`, `create_request` returns the private link of the request for the
+human who asked for it: the model should hand it over and only open it when asked to. With
+`--files-dir`, the model keeps the private link, sends only the public link to the human who has
+the secret, and collects the answer with `save_answer`. Expiry and ttl take the same whole-day
+syntax as the CLI (`3d`, `7d`).
 
 Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent;
 `share_secret`, `create_request`, `respond_request` and `share_file` are not destructive;
@@ -367,15 +371,18 @@ prompt must not be able to point it at anything else. DIR must exist and must no
 group or others (`chmod 700 DIR`), and the server refuses to start otherwise. Every file access goes
 through an `os.Root` on DIR; absolute names, `..` and symlinks that leave DIR are refused. New files
 are created with mode `0600` and `O_EXCL`: an existing file or symlink is never overwritten or
-followed. The target is created before the view is spent, and the empty file is removed if the
-read or the write fails.
+followed. The target is created before the view is spent, and room for the maximum text size is
+reserved (written as zeros, fsynced) before the read; after the read the content overwrites it and
+the file is truncated to its length. Any failure removes the file, so a padded zero file is never
+left behind.
 
 The recommended flow for a model that needs a credential:
 
-1. `create_request` and give the private link to the human who asked for it (or take a secret link
-   from them).
+1. `create_request`; send only the public link to the human who has the credential and keep the
+   private link (or take a secret link from them).
 2. The human answers through the public link, or shares the secret link.
-3. `save_answer` or `save_secret` writes the text into DIR and returns only the path.
+3. `save_answer(private_link, name)` or `save_secret(link, name)` writes the text into DIR and
+   returns only the path.
 4. The model uses the file with its own tools, for example as a credentials file or an environment
    file, without its content entering the conversation.
 5. The model deletes the file when it is done.

@@ -134,13 +134,17 @@ func (r *Root) ReadText(name string) ([]byte, error) {
 	return b, nil
 }
 
-// Draft is a newly created empty file waiting for its content. Either Commit
-// writes and keeps it, or Abort removes it.
+// Draft is a newly created empty file waiting for its content. Reserve claims
+// room for the largest text before a view is spent, Commit writes and keeps
+// the content, and Abort removes the file.
 type Draft struct {
 	path   string
 	file   *os.File
 	remove func() error
 	done   bool
+	// write and writeAt are replaceable in tests to inject a failing write.
+	write   func([]byte) error
+	writeAt func([]byte) error
 }
 
 // Path is the absolute path of the file.
@@ -157,30 +161,67 @@ func (d *Draft) Abort() error {
 	return errors.Join(closeErr, removeErr)
 }
 
-// Commit writes content, fsyncs and closes the file, and keeps it. On any
-// failure it removes the file it created and returns the error; it never
-// includes content in the error.
+// Reserve claims room for the largest text the server can hold before any
+// view is spent: it writes MaxTextBytes zeros and fsyncs them. A later Commit
+// overwrites the start and truncates the file to the content length, so the
+// zeros never stay behind on success, and any failure removes the file.
+func (d *Draft) Reserve() error {
+	if d.done {
+		return errors.New("the file draft is already finished")
+	}
+	zeros := make([]byte, MaxTextBytes)
+	if err := d.writeSeq(zeros); err != nil {
+		return d.fail(fmt.Errorf("reserve %d bytes in %q: %w", MaxTextBytes, d.path, err))
+	}
+	if err := d.file.Sync(); err != nil {
+		return d.fail(fmt.Errorf("sync the reserved file %q: %w", d.path, err))
+	}
+	return nil
+}
+
+// Commit writes content at offset 0, truncates the reservation to its length,
+// fsyncs and closes the file, and keeps it. On any failure it removes the file
+// it created and returns the error; it never includes content in the error.
 func (d *Draft) Commit(content string) (int, error) {
 	if d.done {
 		return 0, errors.New("the file draft is already finished")
 	}
 	data := []byte(content)
-	if err := writeAll(d.file, data); err != nil {
-		return 0, d.fail(fmt.Errorf("write %d bytes: %w", len(data), err))
+	if err := d.writeContent(data); err != nil {
+		return 0, d.fail(fmt.Errorf("write %d bytes to %q: %w", len(data), d.path, err))
+	}
+	if err := d.file.Truncate(int64(len(data))); err != nil {
+		return 0, d.fail(fmt.Errorf("truncate %q: %w", d.path, err))
 	}
 	if err := d.file.Sync(); err != nil {
-		return 0, d.fail(fmt.Errorf("sync the file: %w", err))
+		return 0, d.fail(fmt.Errorf("sync the file %q: %w", d.path, err))
 	}
 	if err := d.file.Close(); err != nil {
 		d.done = true
 		removeErr := d.remove()
-		return 0, errors.Join(fmt.Errorf("close the file: %w", err), removeErr)
+		return 0, errors.Join(fmt.Errorf("close the file %q: %w", d.path, err), removeErr)
 	}
 	d.done = true
 	return len(data), nil
 }
 
-// fail closes and removes the file after a failed write or sync.
+// writeSeq writes data at the current offset.
+func (d *Draft) writeSeq(data []byte) error {
+	if d.write != nil {
+		return d.write(data)
+	}
+	return writeAll(d.file, data)
+}
+
+// writeContent writes data at offset 0.
+func (d *Draft) writeContent(data []byte) error {
+	if d.writeAt != nil {
+		return d.writeAt(data)
+	}
+	return writeAllAt(d.file, data)
+}
+
+// fail closes and removes the file after a failed write, sync or truncate.
 func (d *Draft) fail(cause error) error {
 	d.done = true
 	closeErr := d.file.Close()
@@ -199,6 +240,23 @@ func writeAll(f *os.File, data []byte) error {
 			return io.ErrShortWrite
 		}
 		data = data[n:]
+	}
+	return nil
+}
+
+// writeAllAt writes every byte of data to f starting at offset 0.
+func writeAllAt(f *os.File, data []byte) error {
+	offset := int64(0)
+	for len(data) > 0 {
+		n, err := f.WriteAt(data, offset)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		data = data[n:]
+		offset += int64(n)
 	}
 	return nil
 }
