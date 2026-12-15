@@ -17,9 +17,12 @@ import type { Limits } from '#lib/sealbox.ts'
 let {
 	limits,
 	files = $bindable([] as PickedFile[]),
+	locked = false,
 }: {
 	limits: Limits
 	files?: PickedFile[]
+	/** True while the files are being sent: the list cannot change. */
+	locked?: boolean
 } = $props()
 
 let violation = $derived(checkLimits(files, limits))
@@ -83,7 +86,7 @@ function remove(index: number) {
 
 <!-- Files off (max_files = 0): no control and no hint. -->
 {#if limits.max_files > 0}
-<div class="attach">
+<div class="attach lockable" inert={locked}>
 	<!-- The group label is plain text: the file input is not a control of its
 	     own (it is hidden and never focused), so a <label for> would announce
 	     a second, focusable "Attach files" button (WCAG 2.4.7, 4.1.2). -->

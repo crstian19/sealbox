@@ -3,7 +3,7 @@ import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
-import { selectionTouches, writeConfirmed } from '#lib/clipboard.ts'
+import { selectionHolds, writeConfirmed } from '#lib/clipboard.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -306,10 +306,9 @@ async function onCopySecret() {
 	if (await writeConfirmed(secret)) copied = true
 }
 
-/** onManualCopy counts a selection copied by hand. */
+/** onManualCopy counts the whole text copied by hand. */
 function onManualCopy() {
-	if (phase === 'revealed' && selectionTouches(codeView ? codeBox : secretBox))
-		copied = true
+	if (phase === 'revealed' && selectionHolds(secret)) copied = true
 }
 </script>
 

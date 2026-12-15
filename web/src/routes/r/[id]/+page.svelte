@@ -427,9 +427,7 @@ async function retry(): Promise<boolean> {
 			{/if}
 		</div>
 		{#if limits}
-			<div class="lockable" inert={busy || claim !== null}>
-				<Attach limits={limits} bind:files={pickedFiles} />
-			</div>
+			<Attach limits={limits} bind:files={pickedFiles} locked={busy || claim !== null} />
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}

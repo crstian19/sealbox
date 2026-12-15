@@ -104,12 +104,18 @@ test('a copy the browser refused does not count', async ({ page }) => {
 	await goHome(page)
 	await expect.poll(() => log.seen).toEqual(['confirm'])
 
-	// Selecting the text and copying it by hand does.
+	// Neither does one word of it copied by hand.
+	await page.locator('.secret-box .real').dblclick({ position: { x: 8, y: 8 } })
+	await page.keyboard.press('ControlOrMeta+c')
+	await goHome(page)
+	await expect.poll(() => log.seen).toEqual(['confirm', 'confirm'])
+
+	// The whole text copied by hand does.
 	await page.locator('.secret-box .real').selectText()
 	await page.keyboard.press('ControlOrMeta+c')
 	await goHome(page)
 	await expect(heading(page, 'Share a secret')).toBeVisible()
-	expect(log.seen).toHaveLength(1)
+	expect(log.seen).toHaveLength(2)
 })
 
 test('a secret with views left never asks', async ({ page }) => {

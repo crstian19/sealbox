@@ -15,13 +15,12 @@ export async function writeConfirmed(value: string): Promise<boolean> {
 	}
 }
 
-/** selectionTouches reports whether a manual copy takes text from el. */
-export function selectionTouches(el: Node | undefined): boolean {
-	const selection = window.getSelection()
-	return (
-		el !== undefined &&
-		selection !== null &&
-		!selection.isCollapsed &&
-		selection.containsNode(el, true)
-	)
+/**
+ * selectionHolds reports whether the selection takes all of text. Part of it
+ * is not enough: the rest would still be lost. Whitespace does not count,
+ * because a selection across blocks brings line breaks of its own.
+ */
+export function selectionHolds(text: string): boolean {
+	const bare = (s: string) => s.replace(/\s+/g, '')
+	return bare(window.getSelection()?.toString() ?? '').includes(bare(text))
 }

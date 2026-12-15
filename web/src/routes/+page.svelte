@@ -408,7 +408,7 @@ function reset() {
 			</div>
 
 			{#if limits}
-				<div class="lockable" inert={busy}><Attach bind:files {limits} /></div>
+				<Attach bind:files {limits} locked={busy} />
 			{/if}
 
 			<div class="options lockable" inert={busy}>
