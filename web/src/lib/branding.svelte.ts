@@ -2,6 +2,7 @@
 // Falls back to defaults when the server is unreachable.
 
 import { applyDefaultLang, isLang } from './i18n.svelte'
+import { type IntroMode, parseIntro } from './intro.ts'
 import { type BrandPreset, parseBrandPreset } from './theme/presets'
 import { parseThemeStyle, type ThemeStyle } from './theme/styles'
 import { applyInstanceBranding } from './theme/theme.svelte'
@@ -24,6 +25,9 @@ export interface BrandConfig {
 	/** themeStyle is the instance default style (SEALBOX_THEME_STYLE):
 	 * neutral or material. It is the default until a person picks another. */
 	themeStyle: ThemeStyle
+	/** intro is how much the create page explains below the form
+	 * (SEALBOX_INTRO): full, short or off. */
+	intro: IntroMode
 }
 
 /** DEFAULT_BRAND_NAME is the name an instance has with no branding
@@ -43,6 +47,7 @@ export const brandingData = $state<BrandConfig>({
 	hasBrandCSS: false,
 	themePicker: true,
 	themeStyle: 'neutral',
+	intro: 'short',
 })
 
 /** Fetch /branding.json and update brandingData. Fire-and-forget. */
@@ -66,6 +71,7 @@ export async function loadBranding(): Promise<void> {
 		brandingData.hasBrandCSS = Boolean(data.hasBrandCSS)
 		brandingData.themePicker = data.themePicker !== false
 		brandingData.themeStyle = parseThemeStyle(data.themeStyle)
+		brandingData.intro = parseIntro(data.intro)
 		applyInstanceBranding({
 			preset: brandingData.brandPreset,
 			hasBrandCSS: brandingData.hasBrandCSS,

@@ -2,6 +2,7 @@
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
+import { brandingData } from '#lib/branding.svelte.ts'
 import { decode, marshal } from '#lib/crypto/index.ts'
 import { type PickedFile, readFileBytes } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
@@ -288,7 +289,7 @@ async function retry(): Promise<boolean> {
 	<form class="card flow appear" onsubmit={send} aria-labelledby="respond-title" novalidate>
 		<div>
 			<h1 id="respond-title">{t('respondTitle')}</h1>
-			<p class="lead">{t('respondLead')}</p>
+			<p class="lead">{t('respondLead', { name: brandingData.name })}</p>
 		</div>
 		<div>
 			<label class="field-label" for="respond-text">{t('secretLabel')}</label>

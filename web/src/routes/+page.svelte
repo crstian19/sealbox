@@ -10,12 +10,14 @@ import { MediaQuery } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { getMe } from '#lib/auth.svelte.ts'
+import { brandingData } from '#lib/branding.svelte.ts'
 import CopyField from '#lib/CopyField.svelte'
 import { deleteFailure, failure } from '#lib/errors.ts'
 import { checkLimits, type PickedFile } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
+import Intro from '#lib/Intro.svelte'
 import { duration, formatDateTime, t } from '#lib/i18n.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
 import { entryFromCreated, forget, remember } from '#lib/recent.ts'
@@ -345,6 +347,7 @@ function reset() {
 {:else if authMode && !sessionExpired && !meState?.authenticated}
 	<SignIn authMode={authMode} returnTo="/" />
 {:else}
+	<div class="page">
 	<form class="card flow appear" onsubmit={onSubmit} aria-labelledby="create-title" novalidate>
 		<div class="head">
 			<h1 id="create-title">{t('createTitle')}</h1>
@@ -488,9 +491,23 @@ function reset() {
 			<a class="instead" href="/request">{t('requestInstead')}</a>
 		</div>
 	</form>
+	{#if brandingData.intro !== 'off'}
+		<Intro mode={brandingData.intro} />
+	{/if}
+	</div>
 {/if}
 
 <style>
+	/* The form keeps the card, then the explainer sits below it at the same
+	 * width without a box. */
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+		width: 100%;
+		max-width: 1080px;
+		min-width: 0;
+	}
 	/* The card's own rhythm: what the page says, then the form itself. */
 	.head {
 		display: grid;

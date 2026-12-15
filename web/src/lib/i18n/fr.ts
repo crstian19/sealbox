@@ -130,7 +130,7 @@ export const fr: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Quelqu’un vous a partagé un secret',
 	revealLead:
-		'Il peut être ouvert {views}. Une fois révélé, il peut disparaître pour de bon : copiez-le dans un endroit sûr.',
+		'Quelqu’un vous a envoyé un secret via {name}. Il peut être ouvert {views} ; chaque ouverture consomme une vue, faites-le donc quand vous êtes prêt à l’enregistrer.',
 	revealOnceLeft: 'une fois de plus',
 	revealTimesLeft: '{n} fois de plus',
 	revealButton: 'Révéler le secret',
@@ -140,7 +140,8 @@ export const fr: Record<keyof typeof en, string> = {
 	passwordNeeded: 'Ce secret est protégé par un mot de passe.',
 	passwordWrong:
 		'Ce mot de passe n’a pas fonctionné. Vérifiez-le et réessayez.',
-	keyNeeded: 'Saisissez la clé reçue séparément pour ouvrir ce secret.',
+	keyNeeded:
+		'Quelqu’un vous a envoyé un secret via {name}, et la clé n’est pas dans le lien. Saisissez la clé reçue séparément pour continuer ; le secret ne s’ouvre qu’en appuyant sur Révéler.',
 	keyLabel: 'Clé',
 	keyPlaceholder: '43 caractères',
 	keyContinue: 'Continuer',
@@ -220,7 +221,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Ce lien est le seul moyen d’ouvrir la réponse plus tard, et il n’est stocké nulle part. Conservez-le en lieu sûr.',
 	respondTitle: 'Quelqu’un vous a demandé un secret',
 	respondLead:
-		'Écrivez ci-dessous ce dont cette personne a besoin, avec des fichiers si elle en a demandé. Seule la personne qui a fait la demande peut l’ouvrir.',
+		'{name} vous a demandé un secret. L’envoyer le chiffre dans ce navigateur, et seule la personne qui l’a demandé peut l’ouvrir.',
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',
@@ -244,6 +245,41 @@ export const fr: Record<keyof typeof en, string> = {
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',
 	answerTitle: 'Voici votre réponse',
 	copyAnswer: 'Copier la réponse',
+	introHowTitle: 'Comment ça marche',
+	introStep1: 'Collez-le. Il est chiffré dans ce navigateur avant de partir.',
+	introStep2:
+		'Envoyez le lien. La clé est dans le lien, le serveur ne l’a donc jamais.',
+	introStep3:
+		'Il est ouvert, puis supprimé. Ou il expire, selon ce qui arrive en premier.',
+	introServerTitle: 'Ce que le serveur peut voir',
+	introStoresTitle: 'Il conserve',
+	introStore1: 'Le contenu chiffré et sa taille avec remplissage.',
+	introStore2:
+		'Quand le secret a été créé, ouvert et supprimé, et combien de vues et de fichiers il comporte.',
+	introStore3:
+		'Votre adresse réseau dans les compteurs de limitation, et dans le journal d’audit si l’exploitant active l’enregistrement des adresses.',
+	introNeverTitle: 'Il ne reçoit jamais',
+	introNever1: 'Le contenu ni la clé.',
+	introNever2: 'Le mot de passe.',
+	introNever3: 'Les noms ni les types des fichiers.',
+	introQ1: 'Et si quelqu’un ouvre le lien avant la bonne personne ?',
+	introA1:
+		'La première personne qui l’ouvre consomme une vue et, sur un lien à usage unique, le secret est supprimé dès qu’il est révélé. Envoyez le lien et la clé par des canaux différents pour que seul le destinataire puisse l’ouvrir.',
+	introQ2: 'Puis-je le récupérer ?',
+	introA2:
+		'Non : le serveur ne garde que du contenu chiffré et n’a jamais la clé, donc un secret ouvert, expiré ou supprimé ne peut pas être récupéré. Créez un nouveau lien et envoyez-le à nouveau.',
+	introQ3: 'Qu’apporte le mot de passe ?',
+	introA3:
+		'Il est combiné à la clé dans votre navigateur, le lien seul n’ouvre donc pas le secret. Envoyez-le par un autre canal ; une mauvaise tentative compte seulement comme un échec et ne supprime pas le secret.',
+	introQ4: 'Puis-je l’héberger moi-même ?',
+	introA4Lead: 'Oui, c’est un logiciel libre qui s’exécute dans un conteneur.',
+	introA4Link: 'L’installation et la configuration sont dans le README.',
+	introQ5: 'Mes agents peuvent-ils l’utiliser ?',
+	introA5Lead:
+		'Oui, le client en ligne de commande inclut un serveur MCP pour partager des secrets et consulter leur état.',
+	introA5Link:
+		'Lire le contenu d’un secret demande une option explicite ; l’usage est dans le README.',
+
 	theme: 'Thème',
 	themePresets: 'Couleur',
 	themeTerminal: 'Terminal',

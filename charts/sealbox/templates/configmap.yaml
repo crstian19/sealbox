@@ -95,6 +95,7 @@ data:
   SEALBOX_BRAND_PRESET: {{ .Values.brand.preset | quote }}
   SEALBOX_THEME_PICKER: {{ .Values.brand.themePicker | quote }}
   SEALBOX_THEME_STYLE: {{ .Values.brand.themeStyle | quote }}
+  SEALBOX_INTRO: {{ .Values.brand.intro | quote }}
   {{- with .Values.brand.name }}
   SEALBOX_BRAND_NAME: {{ . | quote }}
   {{- end }}

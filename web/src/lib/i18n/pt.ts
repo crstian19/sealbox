@@ -134,7 +134,7 @@ export const pt: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Alguém partilhou um segredo consigo',
 	revealLead:
-		'Pode ser aberto {views}. Depois de revelado, pode desaparecer para sempre, por isso copie-o para um local seguro.',
+		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso faça-o quando estiver pronto para o guardar.',
 	revealOnceLeft: 'mais uma vez',
 	revealTimesLeft: 'mais {n} vezes',
 	revealButton: 'Revelar segredo',
@@ -145,7 +145,7 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Essa palavra-passe não funcionou. Verifique-a e tente novamente.',
 	keyNeeded:
-		'Introduza a chave que recebeu em separado para abrir este segredo.',
+		'Alguém lhe enviou um segredo através de {name} e a chave não está na ligação. Introduza a chave que recebeu em separado para continuar; o segredo só se abre ao premir Revelar.',
 	keyLabel: 'Chave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -225,7 +225,7 @@ export const pt: Record<keyof typeof en, string> = {
 		'Esta ligação é a única forma de abrir a resposta mais tarde e não é guardada em lado nenhum. Guarde-a em local seguro.',
 	respondTitle: 'Alguém lhe pediu um segredo',
 	respondLead:
-		'Escreva abaixo o que é preciso, com ficheiros se os tiverem pedido. Só quem pediu o pode abrir.',
+		'{name} pediu-lhe um segredo. Ao enviá-lo, é cifrado neste navegador e só quem o pediu o pode abrir.',
 	respondButton: 'Enviar resposta',
 	respondFailed:
 		'Não foi possível enviar a resposta. Tente novamente daqui a pouco.',
@@ -248,6 +248,40 @@ export const pt: Record<keyof typeof en, string> = {
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',
 	answerTitle: 'Aqui está a sua resposta',
 	copyAnswer: 'Copiar resposta',
+	introHowTitle: 'Como funciona',
+	introStep1: 'Cole-o. É cifrado neste navegador antes de sair.',
+	introStep2:
+		'Envie a ligação. A chave está na ligação, por isso o servidor nunca a tem.',
+	introStep3: 'É aberto e eliminado. Ou expira, o que acontecer primeiro.',
+	introServerTitle: 'O que o servidor consegue ver',
+	introStoresTitle: 'Guarda',
+	introStore1: 'O conteúdo cifrado e o respetivo tamanho com preenchimento.',
+	introStore2:
+		'Quando o segredo foi criado, aberto e eliminado, e quantas visualizações e ficheiros tem.',
+	introStore3:
+		'O seu endereço de rede nos contadores de limite de pedidos, e no registo de auditoria se quem administra ativar o registo de endereços.',
+	introNeverTitle: 'Nunca recebe',
+	introNever1: 'O conteúdo nem a chave.',
+	introNever2: 'A palavra-passe.',
+	introNever3: 'Os nomes nem os tipos dos ficheiros.',
+	introQ1: 'E se alguém abrir a ligação antes da pessoa certa?',
+	introA1:
+		'Quem abre primeiro gasta uma visualização e, numa ligação de uso único, o segredo é eliminado logo que é revelado. Envie a ligação e a chave por canais diferentes para que só o destinatário a possa abrir.',
+	introQ2: 'Posso recuperá-lo?',
+	introA2:
+		'Não: o servidor só guarda conteúdo cifrado e nunca tem a chave, por isso um segredo aberto, expirado ou eliminado não pode ser recuperado. Crie uma ligação nova e envie-a outra vez.',
+	introQ3: 'O que acrescenta a palavra-passe?',
+	introA3:
+		'É combinada com a chave no seu navegador, por isso a ligação sozinha não abre o segredo. Envie-a por outro meio; uma tentativa falhada conta apenas como tentativa falhada e não elimina o segredo.',
+	introQ4: 'Posso executá-lo eu?',
+	introA4Lead: 'Sim, é código aberto e é executado num contentor.',
+	introA4Link: 'A instalação e a configuração estão no README.',
+	introQ5: 'Os meus agentes podem usá-lo?',
+	introA5Lead:
+		'Sim, o cliente de linha de comandos inclui um servidor MCP para partilhar segredos e consultar o seu estado.',
+	introA5Link:
+		'Ler o conteúdo de um segredo requer uma opção explícita; a utilização está no README.',
+
 	theme: 'Tema',
 	themePresets: 'Cor',
 	themeTerminal: 'Terminal',

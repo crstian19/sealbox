@@ -29,6 +29,10 @@ const styleEnvPort = port + 8
 /** presetPort is an unbranded instance with the lacre preset and the picker
  * on, so a mode-only change can prove it keeps following the preset. */
 const presetPort = port + 9
+/** introFullPort and introOffPort serve the create page with SEALBOX_INTRO=full
+ * and SEALBOX_INTRO=off; the default instance covers short. */
+const introFullPort = port + 10
+const introOffPort = port + 11
 /** Metrics ride their own ports, one per instance. */
 const metricsAddr = (servicePort: number) => `127.0.0.1:${servicePort + 1000}`
 
@@ -134,6 +138,24 @@ export default defineConfig({
 				baseURL: `http://127.0.0.1:${presetPort}`,
 			},
 			testMatch: 'theme-preset.spec.ts',
+		},
+		{
+			// An instance whose explainer is the full mode.
+			name: 'intro-full',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${introFullPort}`,
+			},
+			testMatch: 'intro.spec.ts',
+		},
+		{
+			// An instance with the explainer turned off.
+			name: 'intro-off',
+			use: {
+				...devices['Desktop Chrome'],
+				baseURL: `http://127.0.0.1:${introOffPort}`,
+			},
+			testMatch: 'intro.spec.ts',
 		},
 	],
 	// webServer accepts an array: the fake OIDC provider, the fake GitHub
@@ -262,6 +284,40 @@ export default defineConfig({
 				SEALBOX_PENDING_PER_IP: '100',
 				SEALBOX_META_PER_MINUTE: '10000',
 				SEALBOX_BRAND_PRESET: 'lacre',
+			},
+		},
+		{
+			// The instance that shows the full explainer below the create form.
+			command: '../bin/sealbox',
+			url: `http://127.0.0.1:${introFullPort}/healthz`,
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: `127.0.0.1:${introFullPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(introFullPort),
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_INTRO: 'full',
+			},
+		},
+		{
+			// The instance with the explainer turned off.
+			command: '../bin/sealbox',
+			url: `http://127.0.0.1:${introOffPort}/healthz`,
+			reuseExistingServer: !process.env.CI,
+			env: {
+				SEALBOX_DEV: 'true',
+				SEALBOX_ADDR: `127.0.0.1:${introOffPort}`,
+				SEALBOX_METRICS_ADDR: metricsAddr(introOffPort),
+				SEALBOX_SHUTDOWN_DRAIN: '0s',
+				SEALBOX_BLOB_DIR: blobDir,
+				SEALBOX_CREATE_PER_IP: '1000',
+				SEALBOX_PENDING_PER_IP: '100',
+				SEALBOX_META_PER_MINUTE: '10000',
+				SEALBOX_INTRO: 'off',
 			},
 		},
 		{

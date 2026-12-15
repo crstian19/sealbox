@@ -131,7 +131,7 @@ export const es: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Alguien ha compartido un secreto contigo',
 	revealLead:
-		'Se puede abrir {views}. Al revelarlo puede desaparecer para siempre, así que cópialo en un lugar seguro.',
+		'Alguien te ha enviado un secreto a través de {name}. Se puede abrir {views}; cada apertura gasta una vista, así que hazlo cuando estés listo para guardarlo.',
 	revealOnceLeft: 'una vez más',
 	revealTimesLeft: '{n} veces más',
 	revealButton: 'Revelar secreto',
@@ -141,7 +141,7 @@ export const es: Record<keyof typeof en, string> = {
 	passwordNeeded: 'Este secreto está protegido con contraseña.',
 	passwordWrong: 'Esa contraseña no ha funcionado. Revísala y vuelve a probar.',
 	keyNeeded:
-		'Escribe la clave que te han enviado por separado para abrir este secreto.',
+		'Alguien te ha enviado un secreto a través de {name} y la clave no está en el enlace. Escribe la clave que recibiste por separado para continuar; el secreto solo se abre al pulsar Revelar.',
 	keyLabel: 'Clave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -224,7 +224,7 @@ export const es: Record<keyof typeof en, string> = {
 		'Este enlace es la única forma de abrir la respuesta más tarde y no se guarda en ningún sitio. Guárdalo en un lugar seguro.',
 	respondTitle: 'Alguien te ha pedido un secreto',
 	respondLead:
-		'Escribe abajo lo que necesita. Solo la persona que lo pidió puede abrirlo.',
+		'{name} te ha pedido un secreto. Al enviarlo se cifra en este navegador y solo lo puede abrir quien te lo pidió.',
 	respondButton: 'Enviar respuesta',
 	respondFailed:
 		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',
@@ -247,6 +247,40 @@ export const es: Record<keyof typeof en, string> = {
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
 	answerTitle: 'Aquí tienes tu respuesta',
 	copyAnswer: 'Copiar respuesta',
+	introHowTitle: 'Cómo funciona',
+	introStep1: 'Pégalo. Se cifra en este navegador antes de salir.',
+	introStep2:
+		'Envía el enlace. La clave va en el enlace, así que el servidor nunca la tiene.',
+	introStep3: 'Se abre y se borra. O caduca, lo que pase primero.',
+	introServerTitle: 'Qué puede ver el servidor',
+	introStoresTitle: 'Guarda',
+	introStore1: 'El contenido cifrado y su tamaño con relleno.',
+	introStore2:
+		'Cuándo se creó, se abrió y se borró el secreto, y cuántas vistas y archivos tiene.',
+	introStore3:
+		'Tu dirección de red en los contadores de límite de peticiones, y en el registro de auditoría si quien administra activa el registro de direcciones.',
+	introNeverTitle: 'Nunca recibe',
+	introNever1: 'El contenido ni la clave.',
+	introNever2: 'La contraseña.',
+	introNever3: 'Los nombres ni los tipos de los archivos.',
+	introQ1: '¿Y si alguien abre el enlace antes que la persona indicada?',
+	introA1:
+		'Quien lo abre primero gasta una vista y, en un enlace de un solo uso, el secreto se borra en cuanto se revela. Envía el enlace y la clave por canales distintos para que solo lo pueda abrir quien lo recibe.',
+	introQ2: '¿Puedo recuperarlo?',
+	introA2:
+		'No: el servidor solo guarda contenido cifrado y nunca tiene la clave, así que un secreto abierto, caducado o borrado no se puede recuperar. Crea un enlace nuevo y vuelve a enviarlo.',
+	introQ3: '¿Qué añade la contraseña?',
+	introA3:
+		'Se combina con la clave en tu navegador, así que el enlace por sí solo no abre el secreto. Envíala por otra vía; un intento fallido solo cuenta como intento fallido y no borra el secreto.',
+	introQ4: '¿Puedo ejecutarlo yo?',
+	introA4Lead: 'Sí, es código abierto y se ejecuta desde un contenedor.',
+	introA4Link: 'La instalación y la configuración están en el README.',
+	introQ5: '¿Pueden usarlo mis agentes?',
+	introA5Lead:
+		'Sí, el cliente de línea de comandos incluye un servidor MCP para compartir secretos y consultar su estado.',
+	introA5Link:
+		'Leer el contenido de un secreto requiere una opción explícita; el uso está en el README.',
+
 	theme: 'Tema',
 	themePresets: 'Color',
 	themeTerminal: 'Terminal',

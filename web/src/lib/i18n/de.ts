@@ -133,7 +133,7 @@ export const de: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Jemand hat ein Geheimnis mit Ihnen geteilt',
 	revealLead:
-		'Es kann {views} geöffnet werden. Nach dem Aufdecken ist es womöglich endgültig weg, also kopieren Sie es an einen sicheren Ort.',
+		'Jemand hat Ihnen über {name} ein Geheimnis geschickt. Es kann {views} geöffnet werden; jede Öffnung verbraucht einen Aufruf, also öffnen Sie es, wenn Sie bereit sind, es zu speichern.',
 	revealOnceLeft: 'noch einmal',
 	revealTimesLeft: 'noch {n} Mal',
 	revealButton: 'Geheimnis aufdecken',
@@ -144,7 +144,7 @@ export const de: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Dieses Passwort war falsch. Prüfen Sie es und versuchen Sie es noch einmal.',
 	keyNeeded:
-		'Geben Sie den separat erhaltenen Schlüssel ein, um dieses Geheimnis zu öffnen.',
+		'Jemand hat Ihnen über {name} ein Geheimnis geschickt, und der Schlüssel steht nicht im Link. Geben Sie den separat erhaltenen Schlüssel ein, um weiterzumachen; das Geheimnis öffnet sich erst, wenn Sie auf Aufdecken drücken.',
 	keyLabel: 'Schlüssel',
 	keyPlaceholder: '43 Zeichen',
 	keyContinue: 'Weiter',
@@ -227,7 +227,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Nur mit diesem Link lässt sich die Antwort später öffnen, und er wird nirgends gespeichert. Bewahren Sie ihn sicher auf.',
 	respondTitle: 'Jemand hat Sie um ein Geheimnis gebeten',
 	respondLead:
-		'Schreiben Sie unten, was gebraucht wird, mit Dateien, wenn danach gefragt wurde. Nur die anfragende Person kann es öffnen.',
+		'{name} hat Sie um ein Geheimnis gebeten. Beim Senden wird es in diesem Browser verschlüsselt, und nur die anfragende Person kann es öffnen.',
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
@@ -251,6 +251,42 @@ export const de: Record<keyof typeof en, string> = {
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
 	copyAnswer: 'Antwort kopieren',
+	introHowTitle: 'So funktioniert es',
+	introStep1:
+		'Einfügen. Der Inhalt wird in diesem Browser verschlüsselt, bevor er ihn verlässt.',
+	introStep2:
+		'Link senden. Der Schlüssel steht im Link, der Server bekommt ihn also nie.',
+	introStep3:
+		'Öffnen und löschen. Oder ablaufen, je nachdem, was zuerst kommt.',
+	introServerTitle: 'Was der Server sehen kann',
+	introStoresTitle: 'Er speichert',
+	introStore1: 'Den verschlüsselten Inhalt und seine aufgefüllte Größe.',
+	introStore2:
+		'Wann das Geheimnis erstellt, geöffnet und gelöscht wurde und wie viele Aufrufe und Dateien es hat.',
+	introStore3:
+		'Ihre Netzwerkadresse in den Zählern der Ratenbegrenzung und im Prüfprotokoll, wenn die Betreiberin die Adressprotokollierung einschaltet.',
+	introNeverTitle: 'Er bekommt nie',
+	introNever1: 'Den Inhalt und den Schlüssel.',
+	introNever2: 'Das Passwort.',
+	introNever3: 'Dateinamen und Dateitypen.',
+	introQ1: 'Was, wenn jemand den Link vor der richtigen Person öffnet?',
+	introA1:
+		'Wer ihn zuerst öffnet, verbraucht einen Aufruf, und bei einem Einmal-Link wird das Geheimnis gelöscht, sobald es aufgedeckt ist. Senden Sie Link und Schlüssel über verschiedene Wege, damit nur die Empfängerin ihn öffnen kann.',
+	introQ2: 'Kann ich es zurückholen?',
+	introA2:
+		'Nein: Der Server speichert nur verschlüsselten Inhalt und hat den Schlüssel nie, ein geöffnetes, abgelaufenes oder gelöschtes Geheimnis lässt sich also nicht wiederherstellen. Erstellen Sie einen neuen Link und senden Sie ihn erneut.',
+	introQ3: 'Was bringt das Passwort?',
+	introA3:
+		'Es wird in Ihrem Browser mit dem Schlüssel verbunden, der Link allein öffnet das Geheimnis also nicht. Senden Sie es über einen anderen Weg; ein falscher Versuch zählt nur als Fehlversuch und löscht das Geheimnis nicht.',
+	introQ4: 'Kann ich es selbst betreiben?',
+	introA4Lead: 'Ja, es ist quelloffen und läuft in einem Container.',
+	introA4Link: 'Einrichtung und Konfiguration stehen im README.',
+	introQ5: 'Können meine Agenten es nutzen?',
+	introA5Lead:
+		'Ja, der Befehlszeilen-Client enthält einen MCP-Server zum Teilen von Geheimnissen und zum Prüfen ihres Status.',
+	introA5Link:
+		'Das Lesen von Geheimnisinhalten braucht eine ausdrückliche Option; die Nutzung steht im README.',
+
 	theme: 'Design',
 	themePresets: 'Farbe',
 	themeTerminal: 'Terminal',

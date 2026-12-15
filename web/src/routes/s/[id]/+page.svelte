@@ -2,6 +2,7 @@
 import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
+import { brandingData } from '#lib/branding.svelte.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -288,7 +289,7 @@ function onCopySecret() {
 	<form class="card flow appear" onsubmit={onKeyForm} aria-labelledby="key-title" novalidate>
 		<div class="head">
 			<h1 id="key-title">{t('revealTitle')}</h1>
-			<p class="lead">{t('keyNeeded')}</p>
+			<p class="lead">{t('keyNeeded', { name: brandingData.name })}</p>
 		</div>
 		<div>
 			<label class="field-label" for="key">{t('keyLabel')}</label>
@@ -320,7 +321,10 @@ function onCopySecret() {
 			<h1 id="reveal-title" tabindex="-1" bind:this={revealHeading}>{t('revealTitle')}</h1>
 			{#if meta}
 				<p class="lead">
-					{t('revealLead', { views: meta.viewsLeft === 1 ? t('revealOnceLeft') : t('revealTimesLeft', { n: meta.viewsLeft }) })}
+					{t('revealLead', {
+						name: brandingData.name,
+						views: meta.viewsLeft === 1 ? t('revealOnceLeft') : t('revealTimesLeft', { n: meta.viewsLeft }),
+					})}
 				</p>
 			{/if}
 		</div>

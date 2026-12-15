@@ -126,7 +126,7 @@ export const en = {
 
 	revealTitle: 'Someone shared a secret with you',
 	revealLead:
-		'It can be opened {views}. Once revealed, it may be gone for good, so copy it somewhere safe.',
+		'Someone sent you a secret through {name}. It can be opened {views}; opening it uses one view, so do it when you are ready to save it.',
 	revealOnceLeft: 'one more time',
 	revealTimesLeft: '{n} more times',
 	revealButton: 'Reveal secret',
@@ -135,7 +135,8 @@ export const en = {
 	revealing: 'Decrypting…',
 	passwordNeeded: 'This secret is protected with a password.',
 	passwordWrong: 'That password did not work. Check it and try again.',
-	keyNeeded: 'Enter the key you received separately to open this secret.',
+	keyNeeded:
+		'Someone sent you a secret through {name}, and the key is not in the link. Enter the key you received separately to continue; the secret opens only when you press Reveal.',
 	keyLabel: 'Key',
 	keyPlaceholder: '43 characters',
 	keyContinue: 'Continue',
@@ -216,7 +217,7 @@ export const en = {
 		'This link is the only way to open the answer later, and it is not stored anywhere. Keep it somewhere safe.',
 	respondTitle: 'Someone asked you for a secret',
 	respondLead:
-		'Write what they need below, with files if they asked for them. Only the person who asked can open it.',
+		'{name} asked you for a secret. Sending it encrypts it in this browser, and only the person who asked can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
 	keyMismatchTitle: 'This link does not match the request',
@@ -238,6 +239,41 @@ export const en = {
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
 	copyAnswer: 'Copy answer',
+	introHowTitle: 'How it works',
+	introStep1: 'Paste it. It is encrypted in this browser before it leaves.',
+	introStep2:
+		'Send the link. The key is in the link, so the server never has it.',
+	introStep3:
+		'It is opened, then deleted. Or it expires, whichever comes first.',
+	introServerTitle: 'What the server can see',
+	introStoresTitle: 'It stores',
+	introStore1: 'The encrypted content and its padded size.',
+	introStore2:
+		'When the secret was created, opened and deleted, and how many views and files it has.',
+	introStore3:
+		'Your network address in rate-limit counters, and in the audit log if the operator turns address logging on.',
+	introNeverTitle: 'It never gets',
+	introNever1: 'The content or the key.',
+	introNever2: 'The password.',
+	introNever3: 'File names or file types.',
+	introQ1: 'What if someone opens the link before the right person?',
+	introA1:
+		'Whoever opens it first uses a view, and on a one-time link the secret is deleted as soon as it is revealed. Send the link and the key through different channels so only the recipient can open it.',
+	introQ2: 'Can I get it back?',
+	introA2:
+		'No: the server only holds encrypted content and never has the key, so a secret that was opened, expired or deleted cannot be recovered. Create a new link and send it again.',
+	introQ3: 'What does the password add?',
+	introA3:
+		'It is mixed with the key in your browser, so the link alone does not open the secret. Send it another way; a wrong guess only counts as a failed attempt and does not delete the secret.',
+	introQ4: 'Can I run it myself?',
+	introA4Lead: 'Yes, it is open source and runs from a container.',
+	introA4Link: 'Setup and configuration are in the README.',
+	introQ5: 'Can my agents use it?',
+	introA5Lead:
+		'Yes, a command-line client includes an MCP server for sharing secrets and checking their status.',
+	introA5Link:
+		'Reading secret content needs an explicit flag; usage is in the README.',
+
 	// Theme picker (Material You dynamic colour).
 	theme: 'Theme',
 	themePresets: 'Colour',

@@ -154,6 +154,7 @@
         "preset": { "type": "string", "enum": ["terminal", "lacre", "ciruela"] },
         "themePicker": { "type": "boolean" },
         "themeStyle": { "type": "string", "enum": ["neutral", "material"] },
+        "intro": { "type": "string", "enum": ["full", "short", "off"] },
         "footerLinks": { "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[^|]+\\|https://.+" } },
         "existingConfigMap": { "type": "string" },
         "logoKey": { "type": "string" },
