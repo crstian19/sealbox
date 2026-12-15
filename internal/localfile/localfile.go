@@ -1,7 +1,8 @@
-// Package localfile writes and reads local files with the rules the CLI and
-// the MCP server share: new files are 0600 and created with O_EXCL, a failed
-// write removes the file it created, and the MCP file tools are confined to one
-// dedicated directory through an os.Root.
+// Package localfile writes local files with the rules the CLI and the MCP
+// server share: new files are 0600 and created with O_EXCL, room is reserved
+// before a read spends a view, and a failed write removes the file it created.
+// The MCP file tools are confined to one dedicated directory through an
+// os.Root and never read local files.
 package localfile
 
 import (
@@ -15,8 +16,9 @@ import (
 	"strings"
 )
 
-// MaxTextBytes bounds a text file the file tools read, before any server limit
-// applies. It matches the cap the CLI applies to stdin and --text-file.
+// MaxTextBytes is the largest text the file tools can save. It matches the cap
+// the CLI applies to stdin and --text-file and is the room a draft reserves
+// before a view is spent.
 const MaxTextBytes = 1 << 20
 
 // Root is a directory the file tools may touch. Every operation goes through
@@ -103,35 +105,6 @@ func (r *Root) Create(name string) (*Draft, error) {
 		file:   f,
 		remove: func() error { return r.root.Remove(name) },
 	}, nil
-}
-
-// ReadText reads the text file name from the directory, through the os.Root.
-// It refuses anything larger than MaxTextBytes and refuses non-regular files.
-func (r *Root) ReadText(name string) ([]byte, error) {
-	path, err := r.Path(name)
-	if err != nil {
-		return nil, err
-	}
-	st, err := r.root.Stat(name)
-	if err != nil {
-		return nil, fmt.Errorf("read the file %q: %w", path, err)
-	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("the file %q is not a regular file", path)
-	}
-	f, err := r.root.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("read the file %q: %w", path, err)
-	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, MaxTextBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read the file %q: %w", path, err)
-	}
-	if len(b) > MaxTextBytes {
-		return nil, fmt.Errorf("the file %q is larger than %d bytes", path, MaxTextBytes)
-	}
-	return b, nil
 }
 
 // Draft is a newly created empty file waiting for its content. Reserve claims

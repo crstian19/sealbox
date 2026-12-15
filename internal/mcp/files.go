@@ -2,16 +2,15 @@ package mcp
 
 import (
 	"context"
-	"errors"
-	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crstian19/sealbox/internal/client"
 )
 
-// registerFileTools adds the local file tools. They exist only when the
-// operator started the server with --files-dir.
+// registerFileTools adds the two write-only local file tools. They exist only
+// when the operator started the server with --files-dir, and no tool reads a
+// local file.
 func (h *handler) registerFileTools(srv *sdkmcp.Server) {
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "save_answer",
@@ -30,14 +29,6 @@ func (h *handler) registerFileTools(srv *sdkmcp.Server) {
 			"and return only the path and byte count. This burns a view and never puts the " +
 			"content in your context.",
 	}, h.saveSecret)
-	sdkmcp.AddTool(srv, &sdkmcp.Tool{
-		Name:        "share_file",
-		Title:       "Share a file",
-		Annotations: annotations("Share a file", false, false, false),
-		Description: "Seal the text content of a file in the files directory and return a " +
-			"one-time link for the human, without showing the content to you. The file must " +
-			"be UTF-8 text within the server text limit.",
-	}, h.shareFile)
 }
 
 // saveOutput is the output of save_answer and save_secret: the path and byte
@@ -102,48 +93,4 @@ func (h *handler) saveSecret(ctx context.Context, _ *sdkmcp.CallToolRequest, in 
 			"the secret was read and spent, but saving it to %q failed: %v", draft.Path(), err))
 	}
 	return nil, saveOutput{Path: draft.Path(), Bytes: n}, nil
-}
-
-// shareFileInput is the input schema of share_file.
-type shareFileInput struct {
-	Name     string `json:"name" jsonschema:"relative file name inside the files directory whose UTF-8 text is sealed"`
-	Views    int    `json:"views,omitempty" jsonschema:"how many times the link can be opened (default: the server default, 1)"`
-	Expiry   string `json:"expiry,omitempty" jsonschema:"how long the link stays valid, as a Go duration such as 24h or whole days such as 7d (default: the server default)"`
-	Password string `json:"password,omitempty" jsonschema:"optional password the human will have to type to open it; tell the human out of band, never in the same channel as the link"`
-}
-
-func (h *handler) shareFile(ctx context.Context, _ *sdkmcp.CallToolRequest, in shareFileInput) (*sdkmcp.CallToolResult, shareOutput, error) {
-	expiry, err := duration("expiry", in.Expiry)
-	if err != nil {
-		return nil, shareOutput{}, fail(err)
-	}
-	data, err := h.files.ReadText(in.Name)
-	if err != nil {
-		return nil, shareOutput{}, fail(client.Usagef("%v", err))
-	}
-	if !utf8.Valid(data) {
-		return nil, shareOutput{}, fail(client.Usagef(
-			"the file %q is not valid UTF-8 text: share_file only seals text", in.Name))
-	}
-	res, err := h.api.Share(ctx, client.ShareOptions{
-		Text:     string(data),
-		Views:    in.Views,
-		Expiry:   expiry,
-		Protect:  in.Password != "",
-		Password: passwordFunc(in.Password),
-		Manage:   true,
-	})
-	if err != nil {
-		if errors.Is(err, client.ErrEmptySecret) {
-			err = client.Usagef("the file %q is empty: share_file needs secret text", in.Name)
-		}
-		return nil, shareOutput{}, fail(err)
-	}
-	out := shareOutput{
-		Link:       res.Link,
-		ManageLink: res.ManageLink,
-		ExpiresAt:  client.TimeText(res.ExpiresAt),
-		Views:      res.Views,
-	}
-	return nil, out, nil
 }

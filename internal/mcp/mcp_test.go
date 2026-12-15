@@ -159,7 +159,6 @@ func TestToolAnnotations(t *testing.T) {
 		"read_answer":     {"Read an answer", false, false, true, true},
 		"save_answer":     {"Save an answer", false, false, true, true},
 		"save_secret":     {"Save a secret", false, false, true, true},
-		"share_file":      {"Share a file", false, false, false, true},
 	}
 	s := connectFiles(t, true, t.TempDir())
 	have := s.tools()
@@ -579,4 +578,36 @@ func TestAnswerToolsMentionPolitePolling(t *testing.T) {
 			t.Fatal("save_answer to an unanswered request left a file behind")
 		}
 	})
+}
+
+// TestExactToolListForTheFourCombinations pins the exact tool set for each
+// combination of --files-dir and --allow-read. --files-dir adds only the
+// write-only save tools; no sealbox tool reads a local file.
+func TestExactToolListForTheFourCombinations(t *testing.T) {
+	base := []string{"burn_secret", "create_request", "respond_request", "secret_status", "share_secret"}
+	read := []string{"open_secret", "read_answer"}
+	save := []string{"save_answer", "save_secret"}
+	tests := []struct {
+		name      string
+		filesDir  string
+		allowRead bool
+		want      []string
+	}{
+		{"neither flag", "", false, base},
+		{"allow-read only", "", true, append(append([]string{}, base...), read...)},
+		{"files-dir only", t.TempDir(), false, append(append([]string{}, base...), save...)},
+		{"both flags", t.TempDir(), true, append(append(append([]string{}, base...), read...), save...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := connectFiles(t, tt.allowRead, tt.filesDir)
+			have := s.tools()
+			got := keys(have)
+			want := slices.Clone(tt.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("tools = %v, want exactly %v", got, want)
+			}
+		})
+	}
 }

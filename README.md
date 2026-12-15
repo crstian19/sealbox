@@ -335,9 +335,9 @@ the secret, and collects the answer with `save_answer`. Expiry and ttl take the 
 syntax as the CLI (`3d`, `7d`).
 
 Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent;
-`share_secret`, `create_request`, `respond_request` and `share_file` are not destructive;
-`burn_secret`, `open_secret`, `read_answer`, `save_answer` and `save_secret` are destructive because
-they spend or delete; all of them are open world because they talk to a server.
+`share_secret`, `create_request` and `respond_request` are not destructive; `burn_secret`,
+`open_secret`, `read_answer`, `save_answer` and `save_secret` are destructive because they spend or
+delete; all of them are open world because they talk to a server.
 
 Two more tools put a secret in the model's context **and in the provider's logs**: `open_secret`
 (link, optional password) and `read_answer` (private link). They are off by default and only appear
@@ -352,37 +352,36 @@ Enable them only when the person running the client wants the model to read secr
 
 #### Use a secret without reading it
 
-Three local file tools appear only when the operator starts the server with `--files-dir DIR`:
+Two local file tools appear only when the operator starts the server with `--files-dir DIR`:
 
 - `save_answer(private_link, name)` opens the answer once and writes it to `DIR/name`; it returns
   only `path` and `bytes`, never the content or a hash of it.
 - `save_secret(link, optional password, name)` does the same for a secret link.
-- `share_file(name, views, expiry, password)` seals the UTF-8 text of `DIR/name` without showing
-  it to the model. Non-UTF-8 content and content over the server text limit fail with a usage
-  error.
 
 ```json
 "args": ["mcp", "--server", "https://sealbox.example", "--files-dir", "/run/user/1000/sealbox-files"]
 ```
 
-DIR must be a dedicated directory that holds only what the model may see and use, **never your
-home directory or a repository**: `share_file` can upload any text file inside it, so an injected
-prompt must not be able to point it at anything else. DIR must exist and must not be writable by
-group or others (`chmod 700 DIR`), and the server refuses to start otherwise. Every file access goes
-through an `os.Root` on DIR; absolute names, `..` and symlinks that leave DIR are refused. New files
-are created with mode `0600` and `O_EXCL`: an existing file or symlink is never overwritten or
-followed. The target is created before the view is spent, and room for the maximum text size is
-reserved (written as zeros, fsynced) before the read; after the read the content overwrites it and
-the file is truncated to its length. Any failure removes the file, so a padded zero file is never
-left behind.
+MCP file access is write-only: no sealbox tool reads a local file. DIR must be a dedicated, private
+directory that holds only saved secrets, **never your home directory or a repository**. DIR must
+exist and must not be writable by group or others (`chmod 700 DIR`), and the server refuses to start
+otherwise. Every file access goes through an `os.Root` on DIR; absolute names, `..` and symlinks
+that leave DIR are refused. New files are created with mode `0600` and `O_EXCL`: an existing file or
+symlink is never overwritten or followed. The target is created before the view is spent, and room
+for the maximum text size is reserved (written as zeros, fsynced) before the read; after the read
+the content overwrites it and the file is truncated to its length. Any failure removes the file, so
+a padded zero file is never left behind.
+
+Sealbox's tools cannot read saved files back, but a shell or another file tool can, so delete the
+saved file after use. To share the text of a file you already have, use
+`sealbox-cli share --text-file FILE`.
 
 The recommended flow for a model that needs a credential:
 
 1. `create_request`; send only the public link to the human who has the credential and keep the
-   private link (or take a secret link from them).
-2. The human answers through the public link, or shares the secret link.
-3. `save_answer(private_link, name)` or `save_secret(link, name)` writes the text into DIR and
-   returns only the path.
+   private link.
+2. The human answers through the public link.
+3. `save_answer(private_link, name)` writes the text into DIR and returns only the path.
 4. The model uses the file with its own tools, for example as a credentials file or an environment
    file, without its content entering the conversation.
 5. The model deletes the file when it is done.

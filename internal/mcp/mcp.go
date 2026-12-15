@@ -10,10 +10,10 @@
 // server with --allow-read, because reading a secret is exactly what a model
 // should do only when a person asked for it.
 //
-// Three more tools keep content local: save_answer, save_secret and share_file
-// are off unless the operator starts the server with --files-dir DIR. All their
-// access goes through an os.Root on DIR, a dedicated directory that is not
-// writable by group or others.
+// Two more tools keep content local: save_answer and save_secret are off
+// unless the operator starts the server with --files-dir DIR. They write files
+// through an os.Root on DIR, a dedicated directory that is not writable by
+// group or others, and no tool reads a local file back.
 package mcp
 
 import (
@@ -69,11 +69,11 @@ Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such as
 Without the read tools (open_secret, read_answer) you can create and answer
 secrets but never see their content.
 
-The local file tools (save_answer, save_secret, share_file) work only inside the
-operator's dedicated files directory. save_answer and save_secret write the text
-to a new file and return only its path and byte count; share_file seals the text
-of a file there without showing it to you. Delete a saved file when you are done
-with it.`
+The local file tools (save_answer, save_secret) work only inside the operator's
+dedicated files directory. They write the text to a new file and return only its
+path and byte count. Sealbox's tools cannot read saved files back, but a shell or
+another file tool can: delete the saved file when you are done with it. To share
+the text of a file you already have, use sealbox-cli share --text-file.`
 
 // Config is what the server needs to run.
 type Config struct {
@@ -81,8 +81,8 @@ type Config struct {
 	Client *client.Client
 	// AllowRead registers open_secret and read_answer.
 	AllowRead bool
-	// FilesDir enables save_answer, save_secret and share_file inside this
-	// dedicated directory. Empty keeps every local file tool off.
+	// FilesDir enables the write-only save_answer and save_secret tools inside
+	// this dedicated directory. Empty keeps every local file tool off.
 	FilesDir string
 	// Version is the version the server reports to clients.
 	Version string

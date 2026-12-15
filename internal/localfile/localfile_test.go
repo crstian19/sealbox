@@ -191,48 +191,6 @@ func TestCommitFailureRemovesItsFile(t *testing.T) {
 	}
 }
 
-func TestReadTextStaysInsideRootAndCapsSize(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink permissions differ on windows")
-	}
-	dir := t.TempDir()
-	root, err := Open(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = root.Close() }()
-
-	if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hello"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := root.ReadText("note.txt")
-	if err != nil || string(got) != "hello" {
-		t.Fatalf("ReadText = %q, %v", got, err)
-	}
-
-	outside := filepath.Join(t.TempDir(), "outside")
-	if err := os.WriteFile(outside, []byte("outside"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(dir, "escape")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := root.ReadText("escape"); err == nil {
-		t.Fatal("ReadText followed a symlink out of the root")
-	}
-
-	big := make([]byte, MaxTextBytes+1)
-	for i := range big {
-		big[i] = 'a'
-	}
-	if err := os.WriteFile(filepath.Join(dir, "big.txt"), big, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := root.ReadText("big.txt"); err == nil || !strings.Contains(err.Error(), "larger than") {
-		t.Fatalf("ReadText of an oversized file = %v, want a size error", err)
-	}
-}
-
 func TestCreatePathIsExclusive(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.txt")

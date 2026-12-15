@@ -40,17 +40,18 @@ logs, so they are off by default:
 Enable them with --allow-read, only when the human who runs the client wants
 the model to be able to read secrets.
 
-Three local file tools are off by default and appear only with --files-dir DIR:
+Two local file tools are off by default and appear only with --files-dir DIR:
 
   save_answer       open an answer and write it to DIR/<name>, returning path and bytes
   save_secret       open a secret and write it to DIR/<name>, returning path and bytes
-  share_file        seal the text of DIR/<name> without showing it to the model
 
-DIR must be a dedicated directory that holds only what the model may read and
-write, never your home directory or a repository: share_file can upload any
-text file inside it. DIR must exist and must not be writable by group or
-others (chmod 700 DIR). All file access is confined to DIR; absolute names,
-".." and symlinks that leave DIR are refused.`,
+DIR must be a dedicated, private directory that holds only saved secrets, never
+your home directory or a repository. It must exist and must not be writable by
+group or others (chmod 700 DIR). All writes are confined to DIR; absolute
+names, ".." and symlinks that leave DIR are refused. Sealbox's tools cannot read
+saved files back, but a shell or another file tool can: delete a saved file when
+you are done. To share the text of a file you already have, use
+` + "sealbox-cli share --text-file FILE" + `.`,
 		Example: `  sealbox-cli mcp --server https://sealbox.example
   sealbox-cli mcp --server https://sealbox.example --allow-read
   sealbox-cli mcp --server https://sealbox.example --files-dir /run/user/1000/sealbox-files`,
@@ -73,6 +74,6 @@ others (chmod 700 DIR). All file access is confined to DIR; absolute names,
 	cmd.Flags().BoolVar(&allowRead, "allow-read", false,
 		"also expose open_secret and read_answer, which put secret content in the model's context")
 	cmd.Flags().StringVar(&filesDir, "files-dir", "",
-		"enable save_answer, save_secret and share_file inside DIR (a dedicated directory, mode 700, never a home or a repository)")
+		"enable the write-only save_answer and save_secret tools inside DIR (a dedicated directory, mode 700, never a home or a repository)")
 	return cmd
 }
