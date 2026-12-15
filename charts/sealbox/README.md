@@ -192,7 +192,7 @@ kubectl create secret generic seal-auth \
   --from-literal=oidc-client-secret=...   # or github-client-secret for GitHub
 ```
 
-`auth.publicURL` is required when auth is on: it is the base of the OAuth redirect URI, so it must match the URL the provider is configured with. The pod reads the Secret at startup, so rotate the values and restart the pod to pick a new one.
+`auth.publicURL` is required when auth is on: it is the base of the OAuth redirect URI, so it must match the URL the provider is configured with. The pod reads the Secret at startup, so rotate the values and restart the pod to pick a new one. Set it also when auth is off and the instance is served over https: the server then sends `Strict-Transport-Security: max-age=31536000` on every response (without `includeSubDomains` or `preload`, because the other subdomains belong to the operator).
 
 When `networkPolicy.enabled=true`, the policy allows egress to Valkey and DNS only: add `networkPolicy.extraEgress` rules for the OIDC issuer (discovery and token endpoints) or GitHub.
 

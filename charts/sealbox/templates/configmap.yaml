@@ -44,8 +44,10 @@ data:
   # Auth: only the non-secret settings. The session key and the client
   # secret come from auth.existingSecret (deployment.yaml).
   SEALBOX_AUTH: {{ .Values.auth.mode | quote }}
+  {{- with .Values.auth.publicURL }}
+  SEALBOX_PUBLIC_URL: {{ . | quote }}
+  {{- end }}
   {{- if ne .Values.auth.mode "off" }}
-  SEALBOX_PUBLIC_URL: {{ .Values.auth.publicURL | quote }}
   SEALBOX_SESSION_TTL: {{ .Values.auth.sessionTTL | quote }}
   {{- with .Values.auth.allowedDomains }}
   SEALBOX_AUTH_ALLOWED_DOMAINS: {{ . | quote }}

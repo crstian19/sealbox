@@ -162,7 +162,7 @@ and `SEALBOX_SESSION_KEY`.
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
 | `SEALBOX_AUTH` | `off` | Login mode for creating a secret. | `off`, `oidc` or `github`, any case. |
-| `SEALBOX_PUBLIC_URL` | empty | Public URL of the instance, the base of the OAuth redirect URI. | `https` URL (plain `http` only with `SEALBOX_DEV=true`). Required when login is on. |
+| `SEALBOX_PUBLIC_URL` | empty | Public URL of the instance, the base of the OAuth redirect URI. When it is an `https` URL and `SEALBOX_DEV` is off, every response carries `Strict-Transport-Security: max-age=31536000`. | `https` URL (plain `http` only with `SEALBOX_DEV=true`). Required when login is on. |
 | `SEALBOX_AUTH_ALLOWED_DOMAINS` | empty | Email domains allowed to log in. | Comma-separated, exact match, lowercase, no wildcards. Empty allows any domain the provider returns. |
 | `SEALBOX_SESSION_KEY` | empty | Base64 key that signs the session cookie. | At least 32 bytes after decoding. File variant: `SEALBOX_SESSION_KEY_FILE`. |
 | `SEALBOX_SESSION_KEY_FILE` | empty | Path to a file with the base64 session key. | Wins over `SEALBOX_SESSION_KEY`. The file holds the base64 text. |
