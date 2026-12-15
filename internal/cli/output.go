@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -29,7 +30,19 @@ type jsonEnvelope struct {
 type jsonFailureEnvelope struct {
 	OK    bool             `json:"ok"`
 	Error client.JSONError `json:"error"`
+	// Result is what a command finished before it failed. Only
+	// `open --output-dir` has one: its view is spent, so the caller has to know
+	// which files exist.
+	Result any `json:"result,omitempty"`
 }
+
+// partialError is a failure that still has a result to report.
+type partialError struct {
+	error
+	result any
+}
+
+func (e partialError) Unwrap() error { return e.error }
 
 // wantsJSON looks for --json before cobra parses anything, so even a parse
 // error is reported as JSON to a caller that asked for it. pflag accepts
@@ -101,7 +114,12 @@ func (a *app) errorHandler(jsonMode bool) fang.ErrorHandler {
 // failureFor builds the failure object of the contract.
 func failureFor(err error) jsonFailureEnvelope {
 	code, _ := classify(err)
-	return jsonFailureEnvelope{Error: client.JSONErrorOf(code, err)}
+	out := jsonFailureEnvelope{Error: client.JSONErrorOf(code, err)}
+	var partial partialError
+	if errors.As(err, &partial) {
+		out.Result = partial.result
+	}
+	return out
 }
 
 // result prints the success of a command: the JSON envelope with --json, the

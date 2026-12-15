@@ -23,8 +23,11 @@ type PasswordFunc func() (string, error)
 
 // ShareOptions is one share request.
 type ShareOptions struct {
-	// Text is the secret, verbatim (§3.1).
+	// Text is the secret, verbatim (§3.1). With Files it is the note next to
+	// them and may be empty.
 	Text string
+	// Files are the attachments. The caller opens and closes them.
+	Files []ShareFile
 	// Views is how many times the link can be opened; 0 means the server
 	// default.
 	Views int
@@ -53,11 +56,12 @@ type ShareResult struct {
 	Views int
 }
 
-// Share reserves a record, encrypts the text with a fresh key and uploads only
-// ciphertext (§3.1).
+// Share reserves a record, encrypts the text and the files with a fresh key
+// and uploads only ciphertext (§3.1). When a file fails the record is burned and
+// there is no link.
 func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error) {
 	text := o.Text
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" && len(o.Files) == 0 {
 		return ShareResult{}, ErrEmptySecret
 	}
 	lim, err := c.serverLimits(ctx)
@@ -73,6 +77,18 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	}
 	if lim.MaxTextBytes > 0 && len(text) > lim.MaxTextBytes {
 		return ShareResult{}, Usagef("the text is %d bytes and this server accepts at most %d", len(text), lim.MaxTextBytes)
+	}
+	declared, err := declareFiles(o.Files, lim)
+	if err != nil {
+		return ShareResult{}, err
+	}
+	content := suite1.Payload{Kind: suite1.KindText, Text: text}
+	if len(o.Files) > 0 {
+		content.Kind, content.Files = suite1.KindFiles, manifest(o.Files, declared)
+	}
+	payload, err := suite1.MarshalPayload(content)
+	if err != nil {
+		return ShareResult{}, fmt.Errorf("encode the payload: %w", err)
 	}
 
 	// A password is mixed into the root key (§3.3), so a wrong password is
@@ -96,9 +112,19 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 		desc = suite1.DefaultKDF(suite1.RandomBytes(suite1.SaltSize))
 	}
 
-	res, err := c.reserveSecret(ctx, o.Views, expirySeconds)
+	res, err := c.reserveSecret(ctx, reserveBody{Views: o.Views, ExpirySeconds: expirySeconds, Files: declared})
 	if err != nil {
 		return ShareResult{}, err
+	}
+	// The server counts the expiry from the reservation, and uploads take time.
+	expiresAt := effectiveExpiry(o.Expiry, lim)
+	shared := false
+	if len(o.Files) > 0 {
+		defer func() {
+			if !shared {
+				c.discard(ctx, res)
+			}
+		}()
 	}
 	id, err := decodeSized(res.ID, store.IDSize, "id")
 	if err != nil {
@@ -113,13 +139,24 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("derive the keys: %w", err)
 	}
-	payload, err := suite1.MarshalPayload(suite1.Payload{Kind: suite1.KindText, Text: text})
-	if err != nil {
-		return ShareResult{}, fmt.Errorf("encode the payload: %w", err)
-	}
 	envelope, err := suite1.Seal(keys.EncKey, id, desc, payload)
 	if err != nil {
 		return ShareResult{}, fmt.Errorf("encrypt the secret: %w", err)
+	}
+
+	// The files go first and the envelope last, so a file that fails leaves a
+	// record nobody can open.
+	if len(o.Files) > 0 {
+		srv, err := decodeSized(res.Srv, store.TokenSize, "server key share")
+		if err != nil {
+			return ShareResult{}, fmt.Errorf("the server sent a bad key share: %w", err)
+		}
+		up := upload{idText: res.ID, id: id, token: creatorToken, root: keys.Root, srv: srv}
+		for i, f := range o.Files {
+			if err := c.uploadFile(ctx, up, f, declared[i]); err != nil {
+				return ShareResult{}, fmt.Errorf("nothing was shared: %q: %w", f.Name, err)
+			}
+		}
 	}
 
 	lookupHash := suite1.TokenHash(keys.LookupToken)
@@ -141,9 +178,10 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 		return ShareResult{}, err
 	}
 
+	shared = true
 	out := ShareResult{
 		Link:      secretLinkURL(c.base, res.ID, k),
-		ExpiresAt: effectiveExpiry(o.Expiry, lim),
+		ExpiresAt: expiresAt,
 		Views:     effectiveViews(o.Views, lim),
 	}
 	if o.Manage {
@@ -188,72 +226,109 @@ type OpenResult struct {
 	ViewsLeft int
 }
 
-// Open reads a secret link once and decrypts it (§3.2, §6.1).
+// Open reads a secret link once and decrypts it (§3.2, §6.1). It returns text
+// only: a secret with files is ErrHasFiles before a view is spent (§3.6), and
+// OpenToDir is what saves them.
 func (c *Client) Open(ctx context.Context, o OpenOptions) (OpenResult, error) {
-	l, err := parseSecretLink(o.Link)
+	t, err := c.openTarget(ctx, o.Link)
 	if err != nil {
 		return OpenResult{}, err
 	}
-	if l.origin != c.base {
-		return OpenResult{}, ErrWrongHost
+	if len(t.files) > 0 {
+		return OpenResult{}, ErrHasFiles
 	}
+	keys, err := t.unlock(o.Password)
+	if err != nil {
+		return OpenResult{}, err
+	}
+	payload, read, err := c.spendView(ctx, t, keys)
+	if err != nil {
+		return OpenResult{}, err
+	}
+	if payload.Kind != suite1.KindText {
+		return OpenResult{}, ErrHasFiles
+	}
+	return OpenResult{Text: payload.Text, ViewsLeft: read.viewsLeft}, nil
+}
 
-	// The lookup token depends only on K, so the metadata (and the decision to
-	// ask for a password) costs no view (§3.3).
+// openTarget is a secret link with its public metadata: everything known
+// before a view is spent.
+type openTarget struct {
+	link link
+	desc suite1.KDFDesc
+	// files are the declared padded blob sizes, in the server's words.
+	files []int64
+}
+
+// openTarget parses the link and reads the metadata. The lookup token depends
+// only on K, so this (and the decision to ask for a password) costs no view
+// (§3.3).
+func (c *Client) openTarget(ctx context.Context, link string) (openTarget, error) {
+	l, err := parseSecretLink(link)
+	if err != nil {
+		return openTarget{}, err
+	}
+	if l.origin != c.base {
+		return openTarget{}, ErrWrongHost
+	}
 	lookup, err := suite1.LookupToken(l.key, l.idBytes)
 	if err != nil {
-		return OpenResult{}, fmt.Errorf("derive the lookup token: %w", err)
+		return openTarget{}, fmt.Errorf("derive the lookup token: %w", err)
 	}
 	meta, err := c.secretMeta(ctx, l.id, lookup)
 	if err != nil {
-		return OpenResult{}, err
+		return openTarget{}, err
 	}
 	desc, err := meta.kdfDesc()
 	if err != nil {
-		return OpenResult{}, err
+		return openTarget{}, err
 	}
-	// Text secrets only: attachments need a file sink this client does not
-	// have, and refusing before `read` spends no view (§3.6).
-	if len(meta.Files) > 0 {
-		return OpenResult{}, Errorf(CodeRefused,
-			"this secret has file attachments: open the link in a web browser")
+	t := openTarget{link: l, desc: desc, files: make([]int64, len(meta.Files))}
+	for i, f := range meta.Files {
+		t.files[i] = f.PaddedSize
 	}
+	return t, nil
+}
+
+// unlock derives the keys, asking for the password when the secret has one.
+func (t openTarget) unlock(password PasswordFunc) (suite1.Keys, error) {
 	var pw []byte
-	if desc.Set() {
-		if o.Password == nil {
-			return OpenResult{}, ErrNoPrompt
+	if t.desc.Set() {
+		if password == nil {
+			return suite1.Keys{}, ErrNoPrompt
 		}
-		pass, passErr := o.Password()
-		if passErr != nil {
-			return OpenResult{}, passErr
+		pass, err := password()
+		if err != nil {
+			return suite1.Keys{}, err
 		}
 		if pass == "" {
-			return OpenResult{}, Usagef("the password cannot be empty")
+			return suite1.Keys{}, Usagef("the password cannot be empty")
 		}
 		pw = []byte(pass)
 	}
-	keys, err := suite1.DeriveKeys(l.key, l.idBytes, pw, desc)
+	keys, err := suite1.DeriveKeys(t.link.key, t.link.idBytes, pw, t.desc)
 	if err != nil {
-		return OpenResult{}, fmt.Errorf("derive the keys: %w", err)
+		return suite1.Keys{}, fmt.Errorf("derive the keys: %w", err)
 	}
-	read, err := c.readSecret(ctx, l.id, keys.ReadToken)
+	return keys, nil
+}
+
+// spendView reads the secret, which costs one view, and decrypts its payload.
+func (c *Client) spendView(ctx context.Context, t openTarget, keys suite1.Keys) (suite1.Payload, secretRead, error) {
+	read, err := c.readSecret(ctx, t.link.id, keys.ReadToken)
 	if err != nil {
-		return OpenResult{}, err
+		return suite1.Payload{}, secretRead{}, err
 	}
-	plaintext, err := suite1.Open(keys.EncKey, l.idBytes, desc, read.envelope)
+	plaintext, err := suite1.Open(keys.EncKey, t.link.idBytes, t.desc, read.envelope)
 	if err != nil {
-		return OpenResult{}, errors.New("the secret could not be decrypted: " +
+		return suite1.Payload{}, secretRead{}, errors.New("the secret could not be decrypted: " +
 			"the key is wrong or the ciphertext was tampered with")
 	}
 	payload, err := suite1.UnmarshalPayload(plaintext)
 	if err != nil {
-		return OpenResult{}, errors.New("the decrypted secret is malformed")
+		return suite1.Payload{}, secretRead{}, errors.New("the decrypted secret is malformed")
 	}
-	if payload.Kind != suite1.KindText {
-		return OpenResult{}, Errorf(CodeRefused,
-			"this secret has file attachments: open the link in a web browser")
-	}
-	return OpenResult{Text: payload.Text, ViewsLeft: read.viewsLeft}, nil
+	return payload, read, nil
 }
 
 // SecretStatus is the receipt of a secret (§3.7): state, views and timestamps. It

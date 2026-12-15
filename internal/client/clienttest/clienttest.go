@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/blob/fsblob"
 	"github.com/crstian19/sealbox/internal/secret"
 	"github.com/crstian19/sealbox/internal/server"
 	"github.com/crstian19/sealbox/internal/store"
@@ -27,6 +29,16 @@ var spaStub = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
 // NewHandler returns the whole sealbox API with the in-memory stores and the
 // limits the existing tests use (64 KiB of text, 100 views, 7 days).
 func NewHandler() http.Handler {
+	return newHandler(nil, secret.Config{})
+}
+
+// NewFilesHandler is NewHandler on a server that accepts files, with the blobs
+// in dir. Only the three file limits of files are used.
+func NewFilesHandler(dir string, files secret.Config) http.Handler {
+	return newHandler(fsblob.New(dir), files)
+}
+
+func newHandler(blobs blob.Store, files secret.Config) http.Handler {
 	c := clock{}
 	h := server.New(server.Deps{
 		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
@@ -38,7 +50,12 @@ func NewHandler() http.Handler {
 			MaxViews:      100,
 			DefaultExpiry: 24 * time.Hour,
 			MaxExpiry:     7 * 24 * time.Hour,
+
+			MaxFiles:       files.MaxFiles,
+			MaxFileBytes:   files.MaxFileBytes,
+			MaxUploadBytes: files.MaxUploadBytes,
 		},
+		BlobStore:    blobs,
 		RequestStore: store.NewRequestMemory(c),
 		RequestConfig: &secret.RequestConfig{
 			MaxTextBytes: 65536,

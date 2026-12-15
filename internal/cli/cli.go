@@ -135,8 +135,8 @@ func (a *app) rootCmd() *cobra.Command {
 		Long: `sealbox-cli talks to a sealbox server (the protocol spec) without trusting the
 JavaScript it serves: every key is derived here, in Go.
 
-  share     seal a text secret and print its one-time link
-  open      open a secret link once and print the text
+  share     seal a text secret or files and print the one-time link
+  open      open a secret link once and print the text, or save its files
   request   create a request-a-secret link so someone can send you a secret
   respond   answer a request with a secret, from its public link
   answer    open the answer of your request, from its private link
@@ -263,16 +263,17 @@ func writeText(w io.Writer, text string) error {
 // readText returns the text of a command: the --text value when the flag was
 // given, the --text-file content when that one was, else everything on stdin,
 // verbatim (a trailing newline is part of the secret, so nothing is trimmed).
+// --text-file - is stdin too.
 func (a *app) readText(cmd *cobra.Command, value, file string) (string, error) {
 	switch {
 	case cmd.Flags().Changed("text") && file != "":
 		return "", client.Usagef("--text and --text-file are exclusive: pass one of them")
 	case cmd.Flags().Changed("text"):
 		return value, nil
-	case file != "":
+	case file != "" && file != "-":
 		return readTextFile(file)
 	}
-	b, err := io.ReadAll(io.LimitReader(a.opts.Stdin, maxTextInput+1))
+	b, err := readAll(cmd.Context(), io.LimitReader(a.opts.Stdin, maxTextInput+1))
 	if err != nil {
 		return "", fmt.Errorf("read the text from stdin: %w", err)
 	}
@@ -280,6 +281,27 @@ func (a *app) readText(cmd *cobra.Command, value, file string) (string, error) {
 		return "", client.Usagef("the text is larger than %d bytes", maxTextInput)
 	}
 	return string(b), nil
+}
+
+// readAll is io.ReadAll that gives up when ctx ends: a read of a terminal or of
+// a pipe nobody closes does not notice a Ctrl+C. The abandoned read ends with
+// the process.
+func readAll(ctx context.Context, r io.Reader) ([]byte, error) {
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(r)
+		done <- result{data, err}
+	}()
+	select {
+	case res := <-done:
+		return res.data, res.err
+	case <-ctx.Done():
+		return nil, client.ErrInterrupted
+	}
 }
 
 // readTextFile reads a file named by --text-file, verbatim, with the same cap

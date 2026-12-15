@@ -11,6 +11,10 @@ import (
 	"testing"
 )
 
+// belowReservation is under the 1 MiB a draft reserves, and over what the test
+// binary writes to its own log while the limit is on.
+const belowReservation = 512 << 10
+
 // withFileSizeLimit lowers RLIMIT_FSIZE so the draft reservation fails with a
 // disk-full-like error before any view is spent. It returns a restore function.
 func withFileSizeLimit(t *testing.T, limit uint64) func() {
@@ -43,7 +47,7 @@ func TestOpenOutputReserveFailureBeforeTheView(t *testing.T) {
 	const text = "reserved before read"
 	link := e.share(text, "--views", "2")
 	path := filepath.Join(t.TempDir(), "out.txt")
-	restore := withFileSizeLimit(t, 4096)
+	restore := withFileSizeLimit(t, belowReservation)
 	res := e.run("", "open", link, "--output", path, "--json")
 	restore()
 	if res.err == nil {
@@ -67,7 +71,7 @@ func TestAnswerOutputReserveFailureBeforeTheView(t *testing.T) {
 	public, private, _ := e.requestLinks()
 	e.runOK("", "respond", public, "--text", answer)
 	path := filepath.Join(t.TempDir(), "answer.txt")
-	restore := withFileSizeLimit(t, 4096)
+	restore := withFileSizeLimit(t, belowReservation)
 	res := e.run("", "answer", private, "--output", path, "--json")
 	restore()
 	if res.err == nil {
@@ -78,5 +82,37 @@ func TestAnswerOutputReserveFailureBeforeTheView(t *testing.T) {
 	}
 	if out := e.resultOf(e.runOK("", "answer", private, "--json")); out["text"] != answer {
 		t.Fatalf("answer after a failed reservation = %v, want the answer intact", out)
+	}
+}
+
+// A disk without room for the declared sizes costs no view.
+func TestOpenOutputDirReserveFailureBeforeTheView(t *testing.T) {
+	e := newFilesEnv(t)
+	link := strings.TrimSpace(e.runOK("", "share", "--file", source(t, "a.txt", "alpha")).stdout)
+	dir := t.TempDir()
+	restore := withFileSizeLimit(t, belowReservation)
+	res := e.run("", "open", link, "--output-dir", dir, "--json")
+	restore()
+	fail := e.failureOf(res, "error")
+	if msg, _ := fail["message"].(string); !strings.Contains(msg, "no view was spent") {
+		t.Fatalf("message = %q", msg)
+	}
+	if list, err := os.ReadDir(dir); err != nil || len(list) != 0 {
+		t.Fatalf("directory = %v, %v; want it empty", list, err)
+	}
+	e.runOK("", "open", link, "--output-dir", dir)
+	wantFile(t, filepath.Join(dir, "a.txt"), "alpha")
+}
+
+// A named pipe would block the open until somebody writes to it.
+func TestShareFileRefusesANamedPipe(t *testing.T) {
+	e := newFilesEnv(t)
+	path := filepath.Join(t.TempDir(), "pipe")
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	if _, err := e.runWithin(t.Context(), strings.NewReader(""), "share", "--file", path); err == nil ||
+		!strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("error = %v, want a refusal", err)
 	}
 }

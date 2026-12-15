@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { expect, type Page, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
@@ -44,6 +46,11 @@ function run(args: string[], input = ''): { stdout: string; stderr: string } {
 /** createInBrowser shares a text secret through the UI and returns its link. */
 async function createInBrowser(page: Page, text: string): Promise<string> {
 	await page.goto('/')
+	return createFromForm(page, text)
+}
+
+/** createFromForm is createInBrowser on a form that may hold files already. */
+async function createFromForm(page: Page, text: string): Promise<string> {
 	await page.getByLabel('Secret', { exact: true }).fill(text)
 	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	await expect(
@@ -70,6 +77,70 @@ test('a secret shared in the browser opens with the CLI', async ({ page }) => {
 	// Nothing but the secret on stdout, byte for byte.
 	const { stdout } = run(['open', link])
 	expect(stdout).toBe(secret)
+})
+
+// More than one 1 MiB chunk, so both stream implementations meet on a middle
+// chunk and on the last one.
+const twoChunks = () => randomBytes(1024 * 1024 + 4321)
+
+test('files shared by the CLI download in the browser', async ({ page }) => {
+	const dir = test.info().outputPath('send')
+	mkdirSync(dir)
+	const big = twoChunks()
+	writeFileSync(join(dir, 'big.bin'), big)
+	writeFileSync(join(dir, 'empty.txt'), '')
+	const { stdout } = run([
+		'share',
+		'--server',
+		server,
+		'--file',
+		join(dir, 'big.bin'),
+		'--file',
+		join(dir, 'empty.txt'),
+		'--text',
+		'two files from a terminal',
+	])
+
+	await page.goto(stdout.trim())
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('.secret-box .real')).toHaveText(
+		'two files from a terminal',
+	)
+	for (const [name, want] of [
+		['big.bin', big],
+		['empty.txt', Buffer.alloc(0)],
+	] as const) {
+		const download = page.waitForEvent('download')
+		await touchTap(page.getByRole('button', { name: `Download ${name}` }))
+		const got = readFileSync(await (await download).path())
+		expect(got.equals(want)).toBe(true)
+	}
+})
+
+test('files shared in the browser are saved by the CLI', async ({ page }) => {
+	const big = twoChunks()
+	await page.goto('/')
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
+	await page.locator('#attach-input').setInputFiles([
+		{ name: 'big.bin', mimeType: 'application/octet-stream', buffer: big },
+		{ name: 'ñandú 🦭.txt', mimeType: 'text/plain', buffer: Buffer.from('x') },
+	])
+	const link = await createFromForm(page, 'two files from a browser')
+
+	const dir = test.info().outputPath('received')
+	mkdirSync(dir, { mode: 0o700 })
+	const { stdout } = run(['open', '--output-dir', dir, link])
+	expect(stdout).toBe('')
+	expect(readdirSync(dir).sort()).toEqual([
+		'big.bin',
+		'note.txt',
+		'ñandú 🦭.txt',
+	])
+	expect(readFileSync(join(dir, 'big.bin')).equals(big)).toBe(true)
+	expect(readFileSync(join(dir, 'ñandú 🦭.txt'), 'utf8')).toBe('x')
+	expect(readFileSync(join(dir, 'note.txt'), 'utf8')).toBe(
+		'two files from a browser',
+	)
 })
 
 test('a request from the browser is answered by the CLI', async ({ page }) => {
