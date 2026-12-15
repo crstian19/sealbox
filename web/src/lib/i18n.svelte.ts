@@ -92,6 +92,23 @@ export function applyDefaultLang(fallback: string): void {
 	if (typeof document !== 'undefined') document.documentElement.lang = lang
 }
 
+/**
+ * dateLocale is the locale dates are written in: the language of the UI, with
+ * the regional habits of the browser (en-GB, es-MX) when both speak the same
+ * language.
+ */
+export function dateLocale(lang: Lang, browser: string): string {
+	return browser.toLowerCase().split('-')[0] === lang ? browser : lang
+}
+
+/** formatDateTime writes a date and time in the current language. */
+export function formatDateTime(date: Date): string {
+	return new Intl.DateTimeFormat(dateLocale(i18n.lang, browserLang()), {
+		dateStyle: 'medium',
+		timeStyle: 'short',
+	}).format(date)
+}
+
 /** t returns the string for key in the current language, filling {name} slots. */
 export function t(
 	key: Key,
