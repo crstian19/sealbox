@@ -89,10 +89,11 @@ func TestScriptKeyCountAdminBurn(t *testing.T) {
 
 // TestScriptKeyCountRead verifies the grant-index protocol of readScript: of
 // the keys it receives, the record, the receipt, the tombstone, the grant
-// index, the fresh envelope grant and one fresh file grant per file are fixed,
-// and every further key is an outstanding grant listed by the index.
+// index, the fresh envelope grant, the moved record and one fresh file grant per
+// file are fixed, and every further key is an outstanding grant listed by the
+// index.
 func TestScriptKeyCountRead(t *testing.T) {
-	if !strings.Contains(readScriptSrc, "#members ~= (#KEYS - 5 - fileCount)") {
+	if !strings.Contains(readScriptSrc, "#members ~= (#KEYS - 6 - fileCount)") {
 		t.Fatal("readScript missing grant index mismatch check")
 	}
 }
@@ -201,7 +202,7 @@ func TestScriptKeysShareOneSlot(t *testing.T) {
 	readKeys := make([]string, 0, 8)
 	readKeys = append(readKeys,
 		recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id),
-		envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash),
+		envelopeGrantKey(id, grantHash), movedRecordKey(id), fileGrantKey(id, grantHash),
 		envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash),
 	)
 
@@ -223,7 +224,7 @@ func TestScriptKeysShareOneSlot(t *testing.T) {
 		{"markUploaded", []string{recordKey(id), receiptKey(id)}},
 		{"read", readKeys}, {"burn", []string{recordKey(id), receiptKey(id), tombstoneKey(id), grantIndexKey(id),
 			envelopeGrantKey(id, grantHash), fileGrantKey(id, grantHash)}},
-		{"envelopeGrant", []string{envelopeGrantKey(id, grantHash)}},
+		{"envelopeGrant", []string{envelopeGrantKey(id, grantHash), recordKey(id), movedRecordKey(id)}},
 		{"fileGrant", []string{fileGrantKey(id, grantHash)}},
 		{"status", []string{recordKey(id), receiptKey(id)}},
 		{"reserveRequest", []string{requestKey(id)}},

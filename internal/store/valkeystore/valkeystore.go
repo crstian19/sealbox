@@ -54,6 +54,11 @@ func envelopeGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:e:" + grantHash
 }
 
+// movedRecordKey holds the envelope and the share of a secret whose last view
+// was read, for the grants still alive. It is named and indexed like an envelope
+// grant ("e:last"), so a burn finds it without knowing about it.
+func movedRecordKey(id store.ID) string { return envelopeGrantKey(id, "last") }
+
 func fileGrantKey(id store.ID, grantHash string) string {
 	return "sb:{" + id.String() + "}:g:" + grantHash
 }
@@ -213,6 +218,9 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 		if err != nil {
 			return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)
 		}
+		if res == scriptNearlyFull {
+			return store.Reserved{}, store.ErrFull
+		}
 		return store.Reserved{}, store.ErrNotFound
 	}
 
@@ -279,6 +287,8 @@ func (b *Backend) Complete(ctx context.Context, id store.ID, creatorToken []byte
 				return fmt.Errorf("valkeystore: complete: %w", err)
 			}
 			indexReady = true
+		case res == scriptNearlyFull:
+			return store.ErrFull
 		default:
 			return store.ErrNotFound
 		}
@@ -477,14 +487,15 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 			return store.ReadResult{}, fmt.Errorf("valkeystore: read: smembers: %w", err)
 		}
 
-		// Keys: record, receipt, tombstone, grantIndex, the fresh grants for
-		// this read, then every existing grant key from the grant index.
+		// Keys: record, receipt, tombstone, grantIndex, the fresh envelope
+		// grant, the moved record, the fresh file grants for this read, then every existing grant key from the grant index.
 		keys := []string{
 			recKey,
 			receiptKey(id),
 			tombstoneKey(id),
 			grantIndexKey(id),
 			envelopeGrantKey(id, envGrantHash),
+			movedRecordKey(id),
 		}
 		for _, h := range fileGrantHashes {
 			keys = append(keys, fileGrantKey(id, h))
@@ -605,7 +616,7 @@ func (b *Backend) Envelope(ctx context.Context, id store.ID, grant []byte) (stor
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{envelopeGrantKey(id, hashHex(hashToken(grant)))}
+	keys := []string{envelopeGrantKey(id, hashHex(hashToken(grant))), recordKey(id), movedRecordKey(id)}
 	args := []string{strconv.FormatInt(now, 10)}
 
 	res, err := envelopeLookup.Exec(ctx, b.client, keys, args).ToArray()

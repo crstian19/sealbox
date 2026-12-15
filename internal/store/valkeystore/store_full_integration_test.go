@@ -472,7 +472,8 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		clk.now = baseTime
 		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
 
-		burnMe := newReadySecret(ctx, t, secrets, 1, 24*time.Hour, nil, bytes.Repeat([]byte{0x44}, 16<<10))
+		// Large enough that losing it takes the server under four fifths.
+		burnMe := newReadySecret(ctx, t, secrets, 1, 24*time.Hour, nil, bytes.Repeat([]byte{0x44}, 1<<20))
 		fillToMaxmemory(t, client)
 		if err := secrets.Burn(ctx, burnMe.id, burnMe.manage); err != nil {
 			t.Fatalf("burn at maxmemory: %v", err)
@@ -513,7 +514,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 		clk.now = baseTime
 		oldFile := fileID(0x66)
 		newReadySecret(ctx, t, secrets, 1, time.Second,
-			[]store.DeclaredFile{{FileID: oldFile, PaddedSize: 256}}, bytes.Repeat([]byte{0x33}, 16<<10))
+			[]store.DeclaredFile{{FileID: oldFile, PaddedSize: 256}}, bytes.Repeat([]byte{0x33}, 1<<20))
 		fillToMaxmemory(t, client)
 		time.Sleep(1500 * time.Millisecond)
 		clk.Advance(2 * time.Second)
