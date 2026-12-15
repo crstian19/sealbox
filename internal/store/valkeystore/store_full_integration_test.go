@@ -785,3 +785,47 @@ func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
 		}
 	})
 }
+
+// TestValkeyStoreFullBoundsFileGrants reads a secret with many views and files
+// over and over on a full server. Each read writes one key per file past
+// maxmemory, so past the budget it is refused without spending a view, while a
+// secret without files stays readable and a wrong token learns nothing.
+func TestValkeyStoreFullBoundsFileGrants(t *testing.T) {
+	client, st, _ := newTestValkey(t)
+	ctx := t.Context()
+	const budget, files = 20_000, store.MaxFiles
+
+	declared := make([]store.DeclaredFile, files)
+	for i := range declared {
+		declared[i] = store.DeclaredFile{FileID: fileID(byte(i + 1)), PaddedSize: 288}
+	}
+	many := newReadySecret(ctx, t, st, 1000, 24*time.Hour, declared, []byte{0x01})
+	text := newReadySecret(ctx, t, st, 1, 24*time.Hour, nil, []byte{0x02})
+	fillToMaxmemory(t, client)
+	before := usedMemory(t, client)
+
+	for i := range budget / files {
+		if _, err := st.Read(ctx, many.id, many.read); err != nil {
+			t.Fatalf("read %d within the budget: %v", i, err)
+		}
+	}
+	if _, err := st.Read(ctx, many.id, many.read); !errors.Is(err, store.ErrFull) {
+		t.Fatalf("read past the budget = %v, want ErrFull", err)
+	}
+	growth := usedMemory(t, client) - before
+	t.Logf("growth past maxmemory: %d bytes for %d grants (%d each)", growth, budget, growth/budget)
+	if 2*growth > 16<<20 {
+		t.Fatalf("two windows of grants would take %d bytes, more than a quarter of the 64 MiB headroom", 2*growth)
+	}
+
+	status, err := st.Status(ctx, many.id, many.manage)
+	if err != nil || status.ViewsLeft != 1000-budget/files {
+		t.Fatalf("status after the refusal = %+v, %v: the refused read spent a view", status, err)
+	}
+	if _, err := st.Read(ctx, many.id, tokenFor(many.id, "wrong")); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("wrong token past the budget = %v, want ErrNotFound", err)
+	}
+	if _, err := st.Read(ctx, text.id, text.read); err != nil {
+		t.Fatalf("read of a text secret past the budget: %v", err)
+	}
+}

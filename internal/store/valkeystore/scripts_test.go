@@ -136,7 +136,7 @@ var accountScripts = map[string]bool{
 func TestScriptOneSlot(t *testing.T) {
 	// Every script the store registers must be classified below; a new one
 	// fails here until someone decides which slot it belongs to.
-	const wantRegistered = 22
+	const wantRegistered = 23
 	if got := len(scriptSources); got != wantRegistered {
 		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
 	}
@@ -220,6 +220,7 @@ func TestScriptKeysShareOneSlot(t *testing.T) {
 		{"releaseStored", storedKeys()},
 		{"rescoreStored", storedKeys()},
 		{"reclaimStored", storedKeys()},
+		{"fullGrants", []string{fullGrantsKey}},
 	}
 
 	// The members the grant index carries must also be keys of the record's
@@ -297,6 +298,7 @@ var scriptShebang = map[string]string{
 	"releaseStored":          allowOOMShebang,
 	"rescoreStored":          "",
 	"reclaimStored":          allowOOMShebang,
+	"fullGrants":             allowOOMShebang,
 	"reserveRequest":         "",
 	"completeRequest":        "",
 	"respond":                "",

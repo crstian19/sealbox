@@ -643,6 +643,21 @@ return {state, rcptMap.viewsLeft, rcptMap.viewsTotal, rcptMap.createdAt,
         rcptMap.expiresAt, rcptMap.firstReadAt, rcptMap.burnedAt}
 `
 
+// fullGrantsSrc takes file grants from the budget of a full server: a fixed
+// number per grant lifetime. The lean reads run past maxmemory and write one key
+// per file, and a secret with many views and files can be read over and over, so
+// without a bound one client could grow a full server until it is killed.
+const fullGrantsSrc = allowOOMShebang + `
+-- KEYS[1]=grants written on a full server in this window
+-- ARGV: grants budget windowMs
+-- Returns 1 when they fit (and counts them), 0 when they do not.
+local used = tonumber(redis.call('GET', KEYS[1]) or '0')
+if used + tonumber(ARGV[1]) > tonumber(ARGV[2]) then return 0 end
+redis.call('INCRBY', KEYS[1], ARGV[1])
+if used == 0 then redis.call('PEXPIRE', KEYS[1], ARGV[3]) end
+return 1
+`
+
 // scriptSources is the body of every script that runs, keyed by the name the
 // tests use. luaScript registers each one as it wraps it, so the one-slot rule
 // of §6.1 is checked on exactly what the store executes.
@@ -668,4 +683,5 @@ var (
 	releaseStoredScript = luaScript("releaseStored", releaseStoredSrc)
 	rescoreStoredScript = luaScript("rescoreStored", rescoreStoredSrc)
 	reclaimStoredScript = luaScript("reclaimStored", reclaimStoredSrc)
+	fullGrantsScript    = luaScript("fullGrants", fullGrantsSrc)
 )

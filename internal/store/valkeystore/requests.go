@@ -538,12 +538,12 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 	// The file order and the expiry are read first so the script receives
 	// every grant key through KEYS, never building a key name itself.
 	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field(
-		"expiresAt", "fileOrder",
+		"expiresAt", "fileOrder", "rh",
 	).Build()).AsStrSlice()
 	if err != nil {
 		return store.ResponseRead{}, fmt.Errorf("valkeystore: read response: %w", err)
 	}
-	if len(res) < 2 {
+	if len(res) < 3 {
 		return store.ResponseRead{}, store.ErrNotFound
 	}
 	expiresAt := atoi64(res[0])
@@ -595,6 +595,11 @@ func (b *requestBackend) ReadResponse(ctx context.Context, id store.ID, readToke
 		// The normal script stopped at its first write before changing
 		// anything; retry the same source with the allow-oom shebang and
 		// the lean behaviour enabled.
+		if hashHexEq(res[2], readToken) {
+			if err := allowFullGrants(ctx, b.client, len(grantKeys)); err != nil {
+				return store.ResponseRead{}, err
+			}
+		}
 		args[len(args)-1] = "1"
 		msg, err = readResponseGrantsLeanScript.Exec(ctx, b.client, keys, args).ToMessage()
 	}

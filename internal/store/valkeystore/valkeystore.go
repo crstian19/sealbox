@@ -425,13 +425,13 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	// fields; the read still generates grants and runs the script once, so a
 	// missing id and a wrong token cost the same work (§5 uniform failures).
 	recKey := recordKey(id)
-	recRes, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field("expiresAt", "fileOrder").Build()).AsStrSlice()
+	recRes, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field("expiresAt", "fileOrder", "rh").Build()).AsStrSlice()
 	if err != nil {
 		return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 	}
 	// A short result is treated as a missing record: empty fields.
-	if len(recRes) < 2 {
-		recRes = []string{"", ""}
+	if len(recRes) < 3 {
+		recRes = []string{"", "", ""}
 	}
 
 	// Clamp grant expiry to the record's expiry (mem.go semantics). A missing
@@ -520,6 +520,11 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 			// The normal script stopped at its first write before changing
 			// anything; retry the same source with the allow-oom shebang and
 			// the lean behaviour enabled.
+			if hashHexEq(recRes[2], readToken) {
+				if err := allowFullGrants(ctx, b.client, len(fileGrants)); err != nil {
+					return store.ReadResult{}, err
+				}
+			}
 			args[len(args)-1] = "1"
 			msg, err = readLeanScript.Exec(ctx, b.client, keys, args).ToMessage()
 		}

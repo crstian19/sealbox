@@ -78,7 +78,9 @@ The store's Lua scripts use the `#!lua flags=...` shebang, which Redis OSS added
 Valkey release supports. Point `SEALBOX_VALKEY_URL` at Valkey or at Redis 7.0 or newer; older
 servers cannot parse the scripts. With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
 burn and the janitor keep working for existing records, while paths that create a record or upload
-bytes answer the uniform `503` until memory is freed.
+bytes answer the uniform `503` until memory is freed. A full server also writes at most 20,000 file
+download grants every ten minutes; past that, opening a secret with files answers `503` without
+spending a view.
 
 `SEALBOX_MAX_STORED_BYTES` is the store's own account, not a limiter counter: the count moves in the
 same Valkey script (or under the same mutex in memory) as the record it belongs to, so two
