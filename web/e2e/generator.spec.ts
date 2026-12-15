@@ -149,3 +149,95 @@ test('the generator works from the keyboard', async ({ page }) => {
 	await page.keyboard.press('Enter')
 	await expect(field).not.toHaveValue('')
 })
+
+test('Generate offers Undo for text the person wrote and restores it exactly', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	const undo = page.getByRole('button', { name: 'Undo' })
+	const draft = 'my own draft\nwith two lines and symbols !@#'
+	await field.fill(draft)
+	await expect(undo).toHaveCount(0)
+
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await expect(field).not.toHaveValue(draft)
+	await expect(undo).toBeVisible()
+
+	// The old text never reaches storage or the address bar.
+	const snapshot = await page.evaluate(() => ({
+		local: Object.entries(localStorage),
+		session: Object.entries(sessionStorage),
+		url: location.href,
+	}))
+	expect(JSON.stringify(snapshot)).not.toContain('my own draft')
+	expect(JSON.stringify(snapshot)).not.toContain('with two lines')
+
+	await touchTap(undo)
+	await expect(field).toHaveValue(draft)
+	await expect(undo).toHaveCount(0)
+	await expect(field).toBeFocused()
+	await expect(page.locator('.gen [role="status"]')).toContainText(
+		'Previous text restored.',
+	)
+})
+
+test('several Generate presses keep the last text the person wrote', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	const undo = page.getByRole('button', { name: 'Undo' })
+	await field.fill('the text I typed')
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	const first = await field.inputValue()
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await expect(field).not.toHaveValue(first)
+	await expect(undo).toBeVisible()
+	await touchTap(undo)
+	await expect(field).toHaveValue('the text I typed')
+})
+
+test('there is no Undo for an empty field', async ({ page }) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	await expect(field).toHaveValue('')
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await expect(field).not.toHaveValue('')
+	await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0)
+})
+
+test('editing the field removes the Undo key', async ({ page }) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	const undo = page.getByRole('button', { name: 'Undo' })
+	await field.fill('first draft')
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await expect(undo).toBeVisible()
+	await field.fill('edited by hand')
+	await expect(undo).toHaveCount(0)
+})
+
+test('creating a secret and resetting the form drop the Undo key', async ({
+	page,
+}) => {
+	test.setTimeout(60_000)
+	page.on('dialog', (dialog) => dialog.accept())
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	const undo = page.getByRole('button', { name: 'Undo' })
+	await field.fill('draft before generate')
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await expect(undo).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible({ timeout: 20000 })
+	await expect(undo).toHaveCount(0)
+	await touchTap(page.getByRole('button', { name: 'Share another secret' }))
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await expect(undo).toHaveCount(0)
+	await expect(page.getByLabel('Secret', { exact: true })).toHaveValue('')
+})

@@ -58,6 +58,8 @@ const viewOptions = $derived(
 )
 
 let text = $state('')
+let secretField = $state<HTMLTextAreaElement>()
+let generator = $state<ReturnType<typeof Generator>>()
 // The two choice controls keep only the index of their choice; the values
 // (seconds, view count) derive from it, so the state stays in one place.
 let expiryIndex = $state(2)
@@ -390,6 +392,8 @@ function reset() {
 					id="secret"
 					class="textarea mono secret"
 					bind:value={text}
+					bind:this={secretField}
+					oninput={(e) => generator?.edited(e.currentTarget.value)}
 					placeholder={t('secretPlaceholder')}
 					rows="5"
 					spellcheck="false"
@@ -407,7 +411,7 @@ function reset() {
 				{/if}
 				<!-- The value generator sits right under the field it fills: it draws
 					 the value in this page and writes it into the textarea. -->
-				<div class="generator lockable" inert={busy}><Generator bind:value={text} /></div>
+				<div class="generator lockable" inert={busy}><Generator bind:value={text} bind:this={generator} focusTarget={() => secretField} /></div>
 			</div>
 
 			{#if limits}

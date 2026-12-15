@@ -266,6 +266,45 @@ test('the document language follows the UI language from the first render', asyn
 	await context.close()
 })
 
+test('axe finds no violations on the undo states', async ({ page }) => {
+	const violations = async (scan: Page) =>
+		(
+			await new AxeBuilder({ page: scan })
+				.disableRules('color-contrast')
+				.analyze()
+		).violations
+
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	await field.waitFor({ state: 'visible' })
+	await field.fill('a draft')
+	const keys = page.locator('.gen .row').first().locator('button')
+	await touchTap(keys.nth(1))
+	await expect(keys.nth(2)).toBeVisible()
+	expect(await violations(page)).toEqual([])
+
+	await page.evaluate(() => {
+		const id = (n: number) => n.toString(36).padStart(22, '0')
+		const token = (n: number) => n.toString(36).padStart(43, 'c')
+		localStorage.setItem(
+			'sealbox.recent',
+			JSON.stringify([
+				{
+					created_at: new Date(Date.UTC(2026, 3, 1)).toISOString(),
+					expires_at: new Date(Date.UTC(2027, 0, 1)).toISOString(),
+					views: 1,
+					manage_link: `/s/${id(1)}/manage#1.${token(1)}`,
+				},
+			]),
+		)
+	})
+	await page.goto('/recent')
+	await expect(page.locator('li.row')).toHaveCount(1)
+	await touchTap(page.locator('li.row .actions button').first())
+	await expect(page.locator('.undo-bar button')).toBeVisible()
+	expect(await violations(page)).toEqual([])
+})
+
 test('axe finds no violations on the main pages', async ({ page }) => {
 	// The automated sweep: the violations axe can see on the routes and
 	// states this work touched. Colour contrast is measured and owned by the
