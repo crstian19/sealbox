@@ -85,12 +85,13 @@ func (b requestBlobs) markUploaded(ctx context.Context, id store.ID, token, file
 // uploads serves the PUT of a blob body for one of the two file flows. label
 // names the surface in the log lines.
 type uploads struct {
-	label           string
-	bs              blob.Store
-	files           blobUploader
-	rl              ratelimit.Limiter
-	rlCfg           RateLimitConfig
-	maxUploadBytes  int64
+	label string
+	bs    blob.Store
+	files blobUploader
+	rl    ratelimit.Limiter
+	rlCfg RateLimitConfig
+	// maxRecordBytes is the most one creation of this flow may declare.
+	maxRecordBytes  int64
 	transferTimeout time.Duration
 	stallTimeout    time.Duration
 }
@@ -171,7 +172,7 @@ func (u uploads) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	keep := func(ctx context.Context) error {
-		return holdDeclared(ctx, u.rl, u.rlCfg, u.maxUploadBytes, sid, declared.Declared)
+		return holdDeclared(ctx, u.rl, u.rlCfg, u.maxRecordBytes, sid, declared.Declared)
 	}
 	if err := keep(req.Context()); err != nil {
 		writeHoldError(w, u.label+": declared bytes limit failed", err)

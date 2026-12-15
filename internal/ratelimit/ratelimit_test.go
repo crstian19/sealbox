@@ -115,7 +115,7 @@ func TestClientIP(t *testing.T) {
 	tests := []struct {
 		name    string
 		peer    string
-		xff     string
+		xff     string // one header line per "\n"
 		trusted []netip.Prefix
 		want    string
 	}{
@@ -127,6 +127,9 @@ func TestClientIP(t *testing.T) {
 		{"garbage in the chain falls back to the peer", "10.0.0.5:4000", "198.51.100.9, not-an-ip", proxies, "10.0.0.5"},
 		{"all hops trusted: peer", "10.0.0.5:4000", "10.9.9.9", proxies, "10.0.0.5"},
 		{"no XFF from trusted proxy: peer", "10.0.0.5:4000", "", proxies, "10.0.0.5"},
+		{"a second header line is the one the proxy wrote", "10.0.0.5:4000", "6.6.6.6\n198.51.100.9", proxies, "198.51.100.9"},
+		{"two lines through a chain of trusted proxies", "10.0.0.5:4000", "6.6.6.6, 198.51.100.9\n10.1.1.1, 10.2.2.2", proxies, "198.51.100.9"},
+		{"garbage in an earlier line falls back to the peer", "10.0.0.5:4000", "not-an-ip\n10.1.1.1", proxies, "10.0.0.5"},
 		{"IPv6 trusted proxy", "[2001:db8:ffff::1]:4000", "2001:db8:1::5", proxies, "2001:db8:1::5"},
 	}
 	for _, tt := range tests {
@@ -134,7 +137,9 @@ func TestClientIP(t *testing.T) {
 			r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 			r.RemoteAddr = tt.peer
 			if tt.xff != "" {
-				r.Header.Set("X-Forwarded-For", tt.xff)
+				for line := range strings.SplitSeq(tt.xff, "\n") {
+					r.Header.Add("X-Forwarded-For", line)
+				}
 			}
 			if got := ClientIP(r, tt.trusted); got != tt.want {
 				t.Fatalf("ClientIP = %q, want %q", got, tt.want)

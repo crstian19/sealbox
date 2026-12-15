@@ -32,6 +32,13 @@ var paddedUnit = func() int {
 	return int(n)
 }()
 
+// quotaUnit is what one reservation of one paddedUnit file spends: the file and
+// the room for its envelope.
+var quotaUnit = int64(paddedUnit + MaxEnvelopeBytes(fileConfig().MaxTextBytes, fileConfig().MaxFiles))
+
+// responseUnit is quotaUnit for a response, whose envelope is a little larger.
+var responseUnit = int64(paddedUnit + MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes, defaultRequestTestConfig.MaxFiles))
+
 // quotaClock starts every quota test at a fixed instant.
 func quotaClock() *fakeClock {
 	return &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
@@ -64,6 +71,7 @@ func bothFlowsServerWith(st store.Store, reqSt store.RequestStore, cfg Config, r
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(WithClientIP(rlCfg.TrustedProxies))
+		api.Use(LimitCalls(rl, rlCfg))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""
@@ -84,7 +92,7 @@ func bothFlowsServerWith(st store.Store, reqSt store.RequestStore, cfg Config, r
 func TestUploadQuotaUnderAtOver(t *testing.T) {
 	clk := quotaClock()
 	h := quotaSecretServer(t, clk, ratelimit.NewMemLimiter(clk, 0),
-		RateLimitConfig{UploadBytesPerIPPerHour: 2 * int64(paddedUnit)})
+		RateLimitConfig{UploadBytesPerIPPerHour: 2 * quotaUnit})
 
 	// Under the budget: one file of two.
 	if rec := reserveWithFile(h, "198.51.100.1", paddedUnit); rec.Code != http.StatusOK {
@@ -100,17 +108,15 @@ func TestUploadQuotaUnderAtOver(t *testing.T) {
 	if rec := reserveWithFile(h, "198.51.100.2", paddedUnit); rec.Code != http.StatusOK {
 		t.Fatalf("other client: %d, body %s", rec.Code, rec.Body.String())
 	}
-	// A reservation without files spends nothing, so it still fits.
-	if rec := doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil); rec.Code != http.StatusOK {
-		t.Fatalf("no files: %d, body %s", rec.Code, rec.Body.String())
-	}
+	// A text secret spends the room of its envelope, so it does not fit either.
+	assert429(t, doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil))
 }
 
 // TestUploadQuotaWindowReset checks that the hourly window frees the budget.
 func TestUploadQuotaWindowReset(t *testing.T) {
 	clk := quotaClock()
 	h := quotaSecretServer(t, clk, ratelimit.NewMemLimiter(clk, 0),
-		RateLimitConfig{UploadBytesPerIPPerHour: int64(paddedUnit)})
+		RateLimitConfig{UploadBytesPerIPPerHour: quotaUnit})
 
 	if rec := reserveWithFile(h, "198.51.100.3", paddedUnit); rec.Code != http.StatusOK {
 		t.Fatalf("first reservation: %d", rec.Code)
@@ -131,7 +137,7 @@ func TestUploadQuotaWindowReset(t *testing.T) {
 func TestUploadQuotaExemptNetwork(t *testing.T) {
 	clk := quotaClock()
 	rlCfg := RateLimitConfig{
-		UploadBytesPerIPPerHour: int64(paddedUnit),
+		UploadBytesPerIPPerHour: quotaUnit,
 		RateLimitExempt:         exemptPrefixes(t, "10.0.0.0/8", "2001:db8::/32"),
 	}
 	h := quotaSecretServer(t, clk, ratelimit.NewMemLimiter(clk, 0), rlCfg)
@@ -156,7 +162,7 @@ func TestUploadQuotaExemptNetwork(t *testing.T) {
 func TestUploadQuotaRequestResponse(t *testing.T) {
 	clk := quotaClock()
 	h := testRequestServer(t, clk, defaultRequestTestConfig, ratelimit.NewMemLimiter(clk, 0),
-		RateLimitConfig{UploadBytesPerIPPerHour: int64(paddedUnit)})
+		RateLimitConfig{UploadBytesPerIPPerHour: responseUnit})
 
 	fileID := randomID()
 	first := setupOpenRequest(t, h, 0)
@@ -186,7 +192,7 @@ func TestUploadQuotaBothFlowsShareBudget(t *testing.T) {
 	clk := quotaClock()
 	h := bothFlowsServer(store.NewMemory(clk), store.NewRequestMemory(clk),
 		ratelimit.NewMemLimiter(clk, 0),
-		RateLimitConfig{UploadBytesPerIPPerHour: 2 * int64(paddedUnit)})
+		RateLimitConfig{UploadBytesPerIPPerHour: quotaUnit + responseUnit})
 
 	// One unit from the secret flow, from the address the request helpers use.
 	if rec := reserveWithFile(h, "192.0.2.1", paddedUnit); rec.Code != http.StatusOK {
@@ -212,7 +218,7 @@ func TestUploadQuota429ByteIdentical(t *testing.T) {
 	clk := quotaClock()
 	h := quotaSecretServer(t, clk, ratelimit.NewMemLimiter(clk, 0), RateLimitConfig{
 		CreatePerIP:             1,
-		UploadBytesPerIPPerHour: int64(paddedUnit),
+		UploadBytesPerIPPerHour: quotaUnit,
 	})
 
 	// The create limit refuses the second reservation from this client.
@@ -237,6 +243,34 @@ func TestUploadQuota429ByteIdentical(t *testing.T) {
 	}
 }
 
+// TestUploadQuotaCountsTextResponses checks that a text response spends the
+// sender's budget with the bytes of its envelope, before it claims the request.
+func TestUploadQuotaCountsTextResponses(t *testing.T) {
+	clk := quotaClock()
+	const size = 1000
+	h := testRequestServer(t, clk, defaultRequestTestConfig, ratelimit.NewMemLimiter(clk, 0),
+		RateLimitConfig{UploadBytesPerIPPerHour: 2*size + size/2})
+	envelope := make([]byte, size)
+	envelope[0], envelope[1] = requestEnvelopeVersion, requestEnvelopeSuite
+	respond := func(rec openReq) *httptest.ResponseRecorder {
+		return do(h, http.MethodPut, "/api/requests/"+encode(rec.id)+"/response",
+			strings.NewReader(fmt.Sprintf(`{"envelope":%q}`, encode(envelope))),
+			map[string]string{"Authorization": "Sealbox " + encode(rec.respondToken)})
+	}
+	for range 2 {
+		if rec := respond(setupOpenRequest(t, h, 0)); rec.Code != http.StatusNoContent {
+			t.Fatalf("response within the budget: %d, body %s", rec.Code, rec.Body.String())
+		}
+	}
+	third := setupOpenRequest(t, h, 0)
+	assert429(t, respond(third))
+	// The refusal left the request open.
+	clk.Advance(time.Hour)
+	if rec := respond(third); rec.Code != http.StatusNoContent {
+		t.Fatalf("response after the window: %d, body %s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestUploadQuotaOff checks that 0 turns the budget off.
 func TestUploadQuotaOff(t *testing.T) {
 	clk := quotaClock()
@@ -254,7 +288,7 @@ func TestUploadQuotaOff(t *testing.T) {
 func TestUploadQuotaRefusalHasNoBody(t *testing.T) {
 	clk := quotaClock()
 	h := quotaSecretServer(t, clk, ratelimit.NewMemLimiter(clk, 0),
-		RateLimitConfig{UploadBytesPerIPPerHour: int64(paddedUnit)})
+		RateLimitConfig{UploadBytesPerIPPerHour: quotaUnit})
 
 	if rec := reserveWithFile(h, "198.51.100.10", paddedUnit); rec.Code != http.StatusOK {
 		t.Fatalf("first reservation: %d", rec.Code)

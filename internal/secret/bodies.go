@@ -26,9 +26,6 @@ const (
 	// Decoding copies a body a few times, so the worst case stays near half of
 	// the 512 MiB the chart gives the server.
 	maxBufferedBodies = 64 << 20
-	// answerBodiesPerMinute is what one client may send besides its creations:
-	// fifteen file responses a minute, at two bodies each.
-	answerBodiesPerMinute = 30
 )
 
 // bufferedBodies is the process-wide budget of body bytes. It counts bytes, not
@@ -41,19 +38,11 @@ func envelopeBody(n int) int64 {
 	return int64(base64.RawURLEncoding.EncodedLen(n)) + envelopeBodySlack
 }
 
-// bodiesPerMinute bounds the JSON bodies one client may send. A creation takes
-// two, and a client may spend its whole hourly allowance in one minute, so this
-// limit never refuses what SEALBOX_CREATE_PER_IP allows. With the defaults it is
-// 90, and 90 of the largest bodies do not fill the budget of a process.
-func (c RateLimitConfig) bodiesPerMinute() int {
-	return 2*c.CreatePerIP + answerBodiesPerMinute
-}
-
 // guardBody runs before huma buffers the body of an operation, so a request
 // that cannot succeed costs no memory. In this order: a path id or a token with
 // the wrong shape gets the uniform 404 (tokens only, when the route takes one),
-// a body over the limit of the route gets a 413, a client over its rate the
-// uniform 429, and a process at its budget the uniform 503 with Retry-After.
+// a body over the limit of the route gets a 413, a client over its calls per
+// minute the uniform 429, and a process at its budget the uniform 503 with Retry-After.
 func guardBody(api huma.API, rl ratelimit.Limiter, rlCfg RateLimitConfig, takesToken bool) func(huma.Context, func(huma.Context)) {
 	return func(ctx huma.Context, next func(huma.Context)) {
 		if takesToken {
@@ -77,9 +66,11 @@ func guardBody(api huma.API, rl ratelimit.Limiter, rlCfg RateLimitConfig, takesT
 			size = limit
 		}
 
-		if !limitsExempt(ctx.Context(), rlCfg.RateLimitExempt) {
-			key := ratelimit.ScopeKey(ratelimit.ScopeBody, ratelimit.IPKey(ipFromCtx(ctx.Context())))
-			if err := allowLimit(ctx.Context(), rl, key, rlCfg.bodiesPerMinute(), time.Minute); err != nil {
+		// LimitCalls already counted a call that names a record. A creation
+		// names none and its own limit only counts valid ones, so it counts
+		// here, against the same limit.
+		if !takesToken && rl != nil {
+			if err := allowAddress(ctx.Context(), rl, rl.AllowRead, ratelimit.ScopeCalls, rlCfg.CallsPerMinute, time.Minute); err != nil {
 				writeHumaError(api, ctx, err)
 				return
 			}

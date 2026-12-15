@@ -10,6 +10,8 @@ export const pt: Record<keyof typeof en, string> = {
 	language: 'Idioma',
 	skipToContent: 'Pular para o conteúdo principal',
 	headerNav: 'Site',
+	leaveConfirm:
+		'Sair desta página? O que ela contém não está guardado em mais lado nenhum e será perdido.',
 
 	createTitle: 'Partilhar um segredo',
 	createLead:
@@ -50,12 +52,16 @@ export const pt: Record<keyof typeof en, string> = {
 	createButton: 'Criar ligação',
 	shortcut: 'ou prima {keys}',
 	creating: 'A cifrar…',
-	tooLong: 'Este segredo é demasiado longo. O limite é de {n} caracteres.',
+	tooLong: 'Este segredo é demasiado longo. Remova cerca de {n} caracteres.',
 	createFailed:
 		'Não foi possível criar o segredo. Tente novamente daqui a pouco.',
 	createCancelled: 'Envio cancelado. Nada foi partilhado.',
 	backendDown:
 		'O serviço não conseguiu responder agora. Tente novamente daqui a pouco.',
+	networkDown:
+		'O servidor não responde. Verifique a ligação à Internet e tente novamente.',
+	readLost:
+		'A ligação caiu antes de a resposta chegar. Esta tentativa pode ter gasto uma abertura. Verifique a ligação à Internet e tente novamente.',
 	createRestricted:
 		'Nesta instância, só é possível criar segredos a partir da rede da empresa.',
 	tooMany: 'Demasiados pedidos. Tente novamente em {s} segundos.',
@@ -70,6 +76,7 @@ export const pt: Record<keyof typeof en, string> = {
 	fileDone: '{name}: {done} de {total}',
 	uploadProgress: 'Progresso do envio',
 	uploadingFile: 'A carregar {name}…',
+	finishing: 'A terminar…',
 	filesRevealed: 'Os seus ficheiros',
 	download: 'Transferir',
 	downloadFile: 'Transferir {name}',
@@ -109,8 +116,7 @@ export const pt: Record<keyof typeof en, string> = {
 	shareByEmail: 'Enviar por e-mail',
 	emailSubject: 'Um segredo para si',
 	emailIntro: 'Partilhei um segredo consigo. Abra esta ligação para o ler:',
-	emailNote:
-		'A ligação funciona o número de vezes que escolhi. Se for sensível, peça-me a chave por outro meio.',
+	emailNote: 'A ligação funciona o número de vezes que escolhi.',
 	emailHint:
 		'O seu fornecedor de e-mail verá esta ligação. Para um segredo sensível, envie a ligação e a chave em separado.',
 	rememberLabel: 'Memorizar neste dispositivo',
@@ -145,7 +151,12 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Essa palavra-passe não funcionou. Verifique-a e tente novamente.',
 	keyNeeded:
-		'Introduza a chave que recebeu em separado para abrir este segredo.',
+		'Introduza a chave que recebeu em separado. Se lhe enviaram uma única ligação completa, abra-a de novo a partir da sua mensagem.',
+	reopenTitle: 'Abra a ligação de novo',
+	reopenLead:
+		'Esta página já não tem a chave que vinha com a ligação. Abra de novo a ligação original a partir da sua mensagem.',
+	reopenPrivateLead:
+		'Esta página já não tem a chave que vinha com a ligação. Abra-a de novo a partir do local onde a guardou.',
 	keyLabel: 'Chave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -175,7 +186,7 @@ export const pt: Record<keyof typeof en, string> = {
 	stateReadGone: 'Aberto · eliminado do servidor',
 	stateOpenedView: 'Aberto · resta 1 abertura',
 	stateOpenedViews: 'Aberto · restam {n} aberturas',
-	charsLeft: 'Faltam {n} caracteres',
+	charsLeft: 'Faltam cerca de {n} caracteres',
 	statePending: 'A ser criado',
 	stateBurned: 'Eliminado',
 	stateExpired: 'Expirado',
@@ -229,6 +240,15 @@ export const pt: Record<keyof typeof en, string> = {
 	respondButton: 'Enviar resposta',
 	respondFailed:
 		'Não foi possível enviar a resposta. Tente novamente daqui a pouco.',
+	respondGoneTitle: 'Este pedido não está disponível',
+	respondGoneLead:
+		'Pode já ter sido respondido, ter expirado, ou a ligação pode estar incompleta. Peça uma nova a quem a enviou.',
+	respondLocked:
+		'O envio já começou, por isso a resposta já não pode mudar. Tente novamente para o terminar.',
+	respondMaybeSent:
+		'A sua resposta pode já ter chegado. Pergunte a quem a pediu antes de a enviar outra vez.',
+	respondHeld:
+		'Uma tentativa anterior ainda retém este pedido. Espere 2 minutos e tente novamente.',
 	keyMismatchTitle: 'Esta ligação não corresponde ao pedido',
 	keyMismatchLead:
 		'Algo alterou a ligação no caminho. Não foi enviado nada. Não a use: peça uma ligação nova.',

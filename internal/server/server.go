@@ -174,6 +174,10 @@ func newHandlers(dep Deps, extra func(chi.Router)) Handlers {
 		// from the Authorization header of each huma operation.
 		api.Use(secret.WithClientIP(rlCfg.TrustedProxies))
 
+		// The per-address limit of every call that names a secret or a request
+		// (§9), before anything reads the id, the token or the body.
+		api.Use(secret.LimitCalls(rl, rlCfg))
+
 		// Creation network gate (§5): when SEALBOX_CREATE_ALLOWED_CIDRS is
 		// set, only clients inside those ranges may create. It runs before the
 		// login gate so an outside client is refused without a login, and it

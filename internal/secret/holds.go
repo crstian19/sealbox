@@ -96,20 +96,21 @@ func declaredHold(ctx context.Context, id store.ID) (key, holder string) {
 	return ratelimit.ScopeKey(ratelimit.ScopeDeclared, ratelimit.IPKey(ipFromCtx(ctx))), ratelimit.IDKey(id)
 }
 
-// holdDeclared counts the declared bytes of a record against its client until
+// holdDeclared counts the declared bytes of a record with files, the room for
+// its envelope included, against its client until
 // they are uploaded and completed (§9). A running upload renews the hold and an
 // idle declaration loses it after store.UploadIdleTTL, when its record dies
 // too. An upload from another address counts against that one. It returns
 // overLimit or the limiter's error, like holds.take.
-func holdDeclared(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, maxUploadBytes int64, id store.ID, declared uint64) error {
-	if rl == nil || maxUploadBytes <= 0 || declared == 0 || limitsExempt(ctx, rlCfg.RateLimitExempt) {
+func holdDeclared(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, maxRecordBytes int64, id store.ID, declared uint64) error {
+	if rl == nil || limitsExempt(ctx, rlCfg.RateLimitExempt) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
 	defer cancel()
 	key, holder := declaredHold(ctx, id)
-	//nolint:gosec // declared is bounded by MaxUploadBytes (int64-safe)
-	ok, retry, err := rl.Hold(ctx, key, holder, int64(declared), declaredPerClient*maxUploadBytes, store.UploadIdleTTL)
+	//nolint:gosec // declared is bounded by the config (int64-safe)
+	ok, retry, err := rl.Hold(ctx, key, holder, int64(declared), declaredPerClient*maxRecordBytes, store.UploadIdleTTL)
 	if err != nil {
 		return fmt.Errorf("hold declared bytes: %w", err)
 	}

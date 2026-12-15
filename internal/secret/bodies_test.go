@@ -85,8 +85,8 @@ func TestBodySizePerRoute(t *testing.T) {
 	h := bodyServer(quotaClock(), RateLimitConfig{})
 	auth := "Sealbox " + encode(make([]byte, store.TokenSize))
 	routes := append(bodyRoutes(), struct{ method, path string }{http.MethodPost, "/api/secrets"})
-	envelope := envelopeBody(maxEnvelopeLen(fileConfig().MaxTextBytes))
-	response := envelopeBody(MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes))
+	envelope := envelopeBody(MaxEnvelopeBytes(fileConfig().MaxTextBytes, fileConfig().MaxFiles))
+	response := envelopeBody(MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes, defaultRequestTestConfig.MaxFiles))
 	limits := []int64{envelope, smallBody, smallBody, response, response, smallBody}
 	for i, rt := range routes {
 		rec := sendBody(h, fmt.Sprintf("198.51.100.%d", i), rt.method, rt.path, auth, limits[i]+1, unreadBody(t))
@@ -119,35 +119,34 @@ func TestLargestBodiesFit(t *testing.T) {
 	var out reserveResponse
 	decode(t, doFrom(h, "198.51.100.1", http.MethodPost, "/api/secrets", `{}`, nil), &out)
 	body = fmt.Sprintf(`{"lookup_hash":%q,"read_hash":%q,"kdf":{"m_kib":65536,"t":3,"p":1,"salt":%q},"envelope":%q}`,
-		encode(make([]byte, 32)), encode(make([]byte, 32)), encode(make([]byte, 16)), encode(make([]byte, maxEnvelopeLen(cfg.MaxTextBytes))))
+		encode(make([]byte, 32)), encode(make([]byte, 32)), encode(make([]byte, 16)), encode(make([]byte, MaxEnvelopeBytes(cfg.MaxTextBytes, cfg.MaxFiles))))
 	rec := doFrom(h, "198.51.100.1", http.MethodPut, "/api/secrets/"+out.ID, body, map[string]string{"Authorization": "Sealbox " + out.CreatorToken})
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("largest envelope in %d bytes: %d %s", len(body), rec.Code, rec.Body)
 	}
 }
 
-func TestBodiesPerClient(t *testing.T) {
-	clk := quotaClock()
-	rlCfg := RateLimitConfig{CreatePerIP: 30, RateLimitExempt: exemptPrefixes(t, "10.0.0.0/8")}
-	h := bodyServer(clk, rlCfg)
-	const perMinute = 90
-	rt := bodyRoutes()[0]
-	auth := "Sealbox " + encode(make([]byte, store.TokenSize))
-	send := func(ip string, body io.Reader) *httptest.ResponseRecorder {
-		return sendBody(h, ip, rt.method, rt.path, auth, 2, body)
-	}
-	for i := range perMinute {
-		if rec := send("198.51.100.1", strings.NewReader("{}")); rec.Code == http.StatusTooManyRequests {
-			t.Fatalf("body %d refused", i+1)
+// TestCreationAttemptsCountAsCalls: the creation limit only counts valid
+// reservations, so the attempts count against the calls of the client, before
+// the body is read. The calls that name a record are counted once, by
+// LimitCalls, and not again here.
+func TestCreationAttemptsCountAsCalls(t *testing.T) {
+	h := bodyServer(quotaClock(), RateLimitConfig{CallsPerMinute: 3, CreatePerIP: 30})
+	const ip = "198.51.100.1"
+	for i := range 3 {
+		if rec := sendBody(h, ip, http.MethodPost, "/api/secrets", "", 5, strings.NewReader("{bad}")); rec.Code != http.StatusBadRequest {
+			t.Fatalf("attempt %d: %d %s", i+1, rec.Code, rec.Body)
 		}
 	}
-	rec := send("198.51.100.1", unreadBody(t))
+	rec := sendBody(h, ip, http.MethodPost, "/api/secrets", "", 5, unreadBody(t))
 	if rec.Code != http.StatusTooManyRequests || rec.Body.String() != uniform429 || rec.Header().Get("Retry-After") != "60" {
-		t.Fatalf("over the rate: %d %q %v", rec.Code, rec.Body, rec.Header())
+		t.Fatalf("over the limit: %d %q %v", rec.Code, rec.Body, rec.Header())
 	}
-	for range perMinute + 1 {
-		if rec := send("10.0.0.1", strings.NewReader("{}")); rec.Code == http.StatusTooManyRequests {
-			t.Fatal("exempt client refused")
+	rt := bodyRoutes()[0]
+	auth := "Sealbox " + encode(make([]byte, store.TokenSize))
+	for i := range 3 {
+		if rec := sendBody(h, "198.51.100.2", rt.method, rt.path, auth, 2, strings.NewReader("{}")); rec.Code == http.StatusTooManyRequests {
+			t.Fatalf("call %d of 3 refused: a call that names a record was counted twice", i+1)
 		}
 	}
 }
@@ -159,14 +158,14 @@ func TestBufferedBodiesPerProcess(t *testing.T) {
 	h := bodyServer(quotaClock(), RateLimitConfig{})
 	rt := bodyRoutes()[0]
 	auth := "Sealbox " + encode(make([]byte, store.TokenSize))
-	size := envelopeBody(maxEnvelopeLen(fileConfig().MaxTextBytes))
+	size := envelopeBody(MaxEnvelopeBytes(fileConfig().MaxTextBytes, fileConfig().MaxFiles))
 	release := make(chan struct{})
 	var started, done sync.WaitGroup
-	for i := range maxBufferedBodies / size {
+	for i := range int(maxBufferedBodies / size) {
 		started.Add(1)
 		done.Go(func() {
 			var once sync.Once
-			sendBody(h, fmt.Sprintf("198.51.100.%d", i), rt.method, rt.path, auth, size, readerFunc(func([]byte) (int, error) {
+			sendBody(h, fmt.Sprintf("198.51.%d.%d", i/256, i%256), rt.method, rt.path, auth, size, readerFunc(func([]byte) (int, error) {
 				once.Do(started.Done)
 				<-release
 				return 0, io.ErrUnexpectedEOF

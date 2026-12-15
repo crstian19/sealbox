@@ -98,7 +98,7 @@ func TestUploadQuotaValkeyStore(t *testing.T) {
 		valkeystore.New(client, clk),
 		valkeystore.NewRequests(client, clk),
 		ratelimit.NewMemLimiter(clk, 0),
-		RateLimitConfig{UploadBytesPerIPPerHour: int64(paddedUnit)},
+		RateLimitConfig{UploadBytesPerIPPerHour: responseUnit},
 	)
 
 	// Under the budget: the reservation reaches the store.

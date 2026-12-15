@@ -146,7 +146,8 @@ type DeclaredFile struct {
 type PendingUpload struct {
 	// PaddedSize is the declared padded blob size of the file in bytes.
 	PaddedSize uint64
-	// Declared is the total padded size of every file of the record.
+	// Declared is what the record holds in the stored-bytes account: every
+	// declared file and the room for its envelope.
 	Declared uint64
 	// Committed reports that the blob is stored and marked: there is nothing
 	// left to upload.
@@ -164,6 +165,10 @@ type Reservation struct {
 	MaxFailedAttempts int
 	// Files declares the files and their padded sizes (§3.1 step 4).
 	Files []DeclaredFile
+	// EnvelopeBytes is the largest envelope the record may receive. The
+	// stored-bytes account holds it with the files from the reservation on, so
+	// completing a record never needs more room (§9).
+	EnvelopeBytes uint64
 }
 
 // Reserved is the output of Reserve. The tokens are returned exactly once;

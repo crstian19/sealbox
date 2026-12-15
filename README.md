@@ -72,13 +72,15 @@ Kubernetes users set these through the Helm chart values instead of the environm
 | `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://` or `valkeys://`; may carry user, password and database. Required unless `SEALBOX_DEV=true`. Never logged. |
 | `SEALBOX_VALKEY_ALLOW_EVICTION` | `false` | Starts even when Valkey's `maxmemory-policy` may drop a key. Every sealbox key carries a TTL, so any policy but `noeviction` (including every `volatile-*` one) can evict a live secret or the burn marker of a burned one. The startup reads `CONFIG GET maxmemory-policy maxmemory`; a server that blocks `CONFIG` only logs a warning. | Boolean. Leave it `false`: set `maxmemory-policy noeviction` on the Valkey server instead. |
 | `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer, the public URL and footer links, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
-| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the declared padded bytes the store holds across every client, secrets and request responses. A reservation that would pass it answers `429` with `Retry-After`, the same bytes as every other limit, before anything is stored. The bytes come back when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. Set it to about half the disk or bucket that holds the files; the server warns at start when the disk is smaller than the cap. | `0` (off) to `1125899906842624` (1 PiB). |
+| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the bytes the store holds across every client, secrets and request responses: the declared padded size of the files plus the envelope, which counts at its largest size (143,390 bytes with the default limits) from the reservation on. A reservation that would pass it answers `429` with `Retry-After`, the same bytes as every other limit, before anything is stored. The bytes come back when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. Set it to about half the disk or bucket that holds the files; the server warns at start when the disk is smaller than the cap. | `0` (off), or the size of one envelope to `1125899906842624` (1 PiB). |
 
 The store's Lua scripts use the `#!lua flags=...` shebang, which Redis OSS added in 7.0 and every
 Valkey release supports. Point `SEALBOX_VALKEY_URL` at Valkey or at Redis 7.0 or newer; older
 servers cannot parse the scripts. With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
 burn and the janitor keep working for existing records, while paths that create a record or upload
-bytes answer the uniform `503` until memory is freed.
+bytes answer the uniform `503` until memory is freed. A full server also writes at most 20,000 file
+download grants every ten minutes; past that, opening a secret with files answers `503` without
+spending a view.
 
 `SEALBOX_MAX_STORED_BYTES` is the store's own account, not a limiter counter: the count moves in the
 same Valkey script (or under the same mutex in memory) as the record it belongs to, so two
@@ -90,7 +92,7 @@ a blob whose record is already gone does not count again.
 
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
-| `SEALBOX_MAX_TEXT_BYTES` | `65536` | Largest plaintext text a secret may hold, in bytes. | `1` to `87377`. |
+| `SEALBOX_MAX_TEXT_BYTES` | `65536` | Largest plaintext text a secret may hold, in bytes. The envelope may take twice this plus 1 KiB per allowed file, which holds any text except one made largely of control characters. | `1` to `87377`. |
 | `SEALBOX_DEFAULT_VIEWS` | `1` | View count of a new secret when the client asks for none. | `1` to `1000`, never above `SEALBOX_MAX_VIEWS`. |
 | `SEALBOX_MAX_VIEWS` | `100` | Largest view count a new secret may ask for. | `1` to `1000`, never below `SEALBOX_DEFAULT_VIEWS`. |
 | `SEALBOX_DEFAULT_EXPIRY` | `24h` | Lifetime of a new secret when the client asks for none. | Go duration, `1s` to `720h`, never above `SEALBOX_MAX_EXPIRY`. |
@@ -106,6 +108,7 @@ The file limits also bound the files of a request-a-secret response.
 
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
+| `SEALBOX_CALLS_PER_MINUTE` | `300` | Calls that name a secret or a request (open, read, status, file, answer, burn) allowed per IP per minute, whether they succeed or not. It is checked first, so it bounds the counters a client can create with made-up ids and tokens. Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` do not skip it. | `1` to `100000`. |
 | `SEALBOX_CREATE_PER_IP` | `30` | Create attempts allowed per IP per hour. | `1` to `1000`. |
 | `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP, and concurrent file uploads. | `1` to `100`. |
 | `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
@@ -113,13 +116,19 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` (10× `SEALBOX_FAILED_READS_PER_MINUTE`) | Failed reads allowed per id per minute across every client. The ceiling bounds a distributed guesser and is applied only when the read fails, so a client holding the right token always reads. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
 | `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
 | `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps. Only used without `SEALBOX_VALKEY_URL`: in Valkey every counter carries a TTL instead. | `1000` to `10000000`. |
-| `SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR` | `1073741824` (1 GiB) | Budget of declared padded upload bytes per client per hour, shared by the secret flow and the request responses. A reservation that does not fit answers `429` with `Retry-After` before anything is stored; the reservation count limits do not bound the bytes on their own. | `0` (off) to `1099511627776` (1 TiB). Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip it. |
+| `SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR` | `1073741824` (1 GiB) | Budget of bytes one client may reserve per hour, files and envelopes, shared by the secret flow and the request responses. A reservation that does not fit answers `429` with `Retry-After` before anything is stored; the reservation count limits do not bound the bytes on their own. | `0` (off), or the size of one envelope to `1099511627776` (1 TiB). Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip it. |
 | `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs or bare IPs. Empty means the header is ignored. |
 
 With `SEALBOX_VALKEY_URL` the counters live in the same Valkey as the store, so every replica counts a
-client once; no separate setting chooses the backend. Every counter key carries a TTL, so a flood of
-distinct addresses expires instead of filling Valkey, and the upload budget is a counter of declared
-padded bytes under the same rule. Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live
+client once; no separate setting chooses the backend. Every counter key carries a TTL. At `maxmemory`
+the limiter creates at most 10,000 new keys a minute for each kind of limit, so a flood cannot push a
+full Valkey into its container limit: past that, a read from an unknown address or token passes
+without being counted, and a failed read that cannot be counted answers `503`.
+
+IPv6 clients are grouped by /64. The `/48` around each one has a second bucket with ten times the
+limit, for calls, creations and the upload budget, because one customer can hold a whole `/48`.
+
+Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live
 in memory and `SEALBOX_RATELIMIT_MAX_KEYS` bounds them. A limit check that cannot reach Valkey answers
 the same uniform `503` a store failure gets: never a pass and never a `429`.
 

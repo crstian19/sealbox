@@ -7,6 +7,8 @@ export const fr: Record<keyof typeof en, string> = {
 	language: 'Langue',
 	skipToContent: 'Aller au contenu principal',
 	headerNav: 'Site',
+	leaveConfirm:
+		'Quitter cette page ? Son contenu n’est enregistré nulle part ailleurs et sera perdu.',
 
 	createTitle: 'Partagez un secret',
 	createLead:
@@ -47,11 +49,14 @@ export const fr: Record<keyof typeof en, string> = {
 	createButton: 'Créer le lien',
 	shortcut: 'ou appuyez sur {keys}',
 	creating: 'Chiffrement…',
-	tooLong: 'Ce secret est trop long. La limite est de {n} caractères.',
+	tooLong: 'Ce secret est trop long. Retirez environ {n} caractères.',
 	createFailed: 'Le secret n’a pas pu être créé. Réessayez dans un instant.',
 	createCancelled: 'Envoi annulé. Rien n’a été partagé.',
 	backendDown:
 		'Le service n’a pas pu répondre pour le moment. Réessayez dans un instant.',
+	networkDown: 'Le serveur ne répond pas. Vérifiez la connexion et réessayez.',
+	readLost:
+		'La connexion a été coupée avant l’arrivée de la réponse. Cet essai a peut-être utilisé une ouverture. Vérifiez la connexion et réessayez.',
 	createRestricted:
 		'Sur cette instance, la création de secrets est réservée au réseau de l’entreprise.',
 	tooMany: 'Trop de requêtes. Réessayez dans {s} secondes.',
@@ -66,6 +71,7 @@ export const fr: Record<keyof typeof en, string> = {
 	fileDone: '{name} : {done} sur {total}',
 	uploadProgress: 'Progression de l’envoi',
 	uploadingFile: 'Envoi de {name}…',
+	finishing: 'Finalisation…',
 	filesRevealed: 'Vos fichiers',
 	download: 'Télécharger',
 	downloadFile: 'Télécharger {name}',
@@ -105,8 +111,7 @@ export const fr: Record<keyof typeof en, string> = {
 	shareByEmail: 'Envoyer par e-mail',
 	emailSubject: 'Un secret pour vous',
 	emailIntro: 'Je vous ai partagé un secret. Ouvrez ce lien pour le lire :',
-	emailNote:
-		'Le lien fonctionne pour le nombre de vues que j’ai choisi. S’il est sensible, demandez-moi la clé par un autre canal.',
+	emailNote: 'Le lien fonctionne pour le nombre de vues que j’ai choisi.',
 	emailHint:
 		'Votre fournisseur de messagerie verra ce lien. Pour un secret sensible, envoyez le lien et la clé séparément.',
 	rememberLabel: 'Mémoriser sur cet appareil',
@@ -140,7 +145,13 @@ export const fr: Record<keyof typeof en, string> = {
 	passwordNeeded: 'Ce secret est protégé par un mot de passe.',
 	passwordWrong:
 		'Ce mot de passe n’a pas fonctionné. Vérifiez-le et réessayez.',
-	keyNeeded: 'Saisissez la clé reçue séparément pour ouvrir ce secret.',
+	keyNeeded:
+		'Saisissez la clé reçue séparément. Si vous avez reçu un seul lien complet, rouvrez-le depuis votre message.',
+	reopenTitle: 'Ouvrez à nouveau le lien',
+	reopenLead:
+		'Cette page n’a plus la clé fournie avec le lien. Rouvrez le lien d’origine depuis votre message.',
+	reopenPrivateLead:
+		'Cette page n’a plus la clé fournie avec le lien. Rouvrez-le depuis l’endroit où vous l’avez conservé.',
 	keyLabel: 'Clé',
 	keyPlaceholder: '43 caractères',
 	keyContinue: 'Continuer',
@@ -171,7 +182,7 @@ export const fr: Record<keyof typeof en, string> = {
 	stateReadGone: 'Ouvert · supprimé du serveur',
 	stateOpenedView: 'Ouvert · 1 ouverture restante',
 	stateOpenedViews: 'Ouvert · {n} ouvertures restantes',
-	charsLeft: '{n} caractères restants',
+	charsLeft: 'Environ {n} caractères restants',
 	statePending: 'En cours de création',
 	stateBurned: 'Supprimé',
 	stateExpired: 'Expiré',
@@ -224,6 +235,15 @@ export const fr: Record<keyof typeof en, string> = {
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',
+	respondGoneTitle: 'Cette demande n’est pas disponible',
+	respondGoneLead:
+		'Elle a peut-être déjà reçu une réponse, elle a expiré ou le lien est incomplet. Demandez-en un nouveau à la personne qui vous l’a envoyé.',
+	respondLocked:
+		'L’envoi a commencé, la réponse ne peut donc plus changer. Réessayez pour le terminer.',
+	respondMaybeSent:
+		'Votre réponse est peut-être déjà arrivée. Demandez à la personne concernée avant de la renvoyer.',
+	respondHeld:
+		'Un essai précédent bloque encore cette demande. Attendez 2 minutes et réessayez.',
 	keyMismatchTitle: 'Ce lien ne correspond pas à la demande',
 	keyMismatchLead:
 		'Quelque chose a modifié le lien en chemin. Rien n’a été envoyé. Ne l’utilisez pas : demandez un nouveau lien.',

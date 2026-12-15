@@ -7,6 +7,8 @@ export const es: Record<keyof typeof en, string> = {
 	language: 'Idioma',
 	skipToContent: 'Saltar al contenido principal',
 	headerNav: 'Sitio',
+	leaveConfirm:
+		'¿Salir de esta página? Lo que contiene no está guardado en ningún otro sitio y se perderá.',
 
 	createTitle: 'Comparte un secreto',
 	createLead:
@@ -47,12 +49,16 @@ export const es: Record<keyof typeof en, string> = {
 	createButton: 'Crear enlace',
 	shortcut: 'o pulsa {keys}',
 	creating: 'Cifrando…',
-	tooLong: 'El secreto es demasiado largo. El límite es de {n} caracteres.',
+	tooLong: 'El secreto es demasiado largo. Quita unos {n} caracteres.',
 	createFailed:
 		'No se pudo crear el secreto. Inténtalo de nuevo en un momento.',
 	createCancelled: 'Subida cancelada. No se ha compartido nada.',
 	backendDown:
 		'El servicio no ha podido responder ahora mismo. Inténtalo de nuevo en un momento.',
+	networkDown:
+		'El servidor no responde. Comprueba la conexión e inténtalo de nuevo.',
+	readLost:
+		'La conexión se ha cortado antes de recibir la respuesta. Puede que este intento haya gastado una apertura. Comprueba la conexión e inténtalo de nuevo.',
 	createRestricted:
 		'Crear secretos está restringido a la red de la empresa en esta instancia.',
 	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',
@@ -67,6 +73,7 @@ export const es: Record<keyof typeof en, string> = {
 	fileDone: '{name}: {done} de {total}',
 	uploadProgress: 'Progreso de la subida',
 	uploadingFile: 'Subiendo {name}…',
+	finishing: 'Terminando…',
 	filesRevealed: 'Tus archivos',
 	download: 'Descargar',
 	downloadFile: 'Descargar {name}',
@@ -106,8 +113,7 @@ export const es: Record<keyof typeof en, string> = {
 	shareByEmail: 'Enviar por correo',
 	emailSubject: 'Un secreto para ti',
 	emailIntro: 'Te he compartido un secreto. Abre este enlace para leerlo:',
-	emailNote:
-		'El enlace funciona para el número de veces que elegí. Si es delicado, pídeme la clave por otro medio.',
+	emailNote: 'El enlace funciona para el número de veces que elegí.',
 	emailHint:
 		'Tu proveedor de correo verá este enlace. Para un secreto delicado, envía el enlace y la clave por separado.',
 	rememberLabel: 'Recordar en este dispositivo',
@@ -141,7 +147,12 @@ export const es: Record<keyof typeof en, string> = {
 	passwordNeeded: 'Este secreto está protegido con contraseña.',
 	passwordWrong: 'Esa contraseña no ha funcionado. Revísala y vuelve a probar.',
 	keyNeeded:
-		'Escribe la clave que te han enviado por separado para abrir este secreto.',
+		'Escribe la clave que te han enviado por separado. Si te enviaron un único enlace completo, ábrelo de nuevo desde tu mensaje.',
+	reopenTitle: 'Abre el enlace de nuevo',
+	reopenLead:
+		'Esta página ya no tiene la clave que venía con el enlace. Abre de nuevo el enlace original desde tu mensaje.',
+	reopenPrivateLead:
+		'Esta página ya no tiene la clave que venía con el enlace. Ábrelo de nuevo desde donde lo guardaste.',
 	keyLabel: 'Clave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -172,7 +183,7 @@ export const es: Record<keyof typeof en, string> = {
 	stateReadGone: 'Abierto · borrado del servidor',
 	stateOpenedView: 'Abierto · queda 1 apertura',
 	stateOpenedViews: 'Abierto · quedan {n} aperturas',
-	charsLeft: 'Quedan {n} caracteres',
+	charsLeft: 'Quedan unos {n} caracteres',
 	statePending: 'Creándose',
 	stateBurned: 'Borrado',
 	stateExpired: 'Caducado',
@@ -228,6 +239,15 @@ export const es: Record<keyof typeof en, string> = {
 	respondButton: 'Enviar respuesta',
 	respondFailed:
 		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',
+	respondGoneTitle: 'Esta petición no está disponible',
+	respondGoneLead:
+		'Puede que ya la hayan respondido, que haya caducado o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
+	respondLocked:
+		'El envío ya ha empezado, así que ahora no se puede cambiar la respuesta. Inténtalo de nuevo para terminarlo.',
+	respondMaybeSent:
+		'Puede que tu respuesta ya haya llegado. Pregunta a quien la pidió antes de enviarla otra vez.',
+	respondHeld:
+		'Un intento anterior aún retiene esta petición. Espera 2 minutos e inténtalo de nuevo.',
 	keyMismatchTitle: 'Este enlace no coincide con la petición',
 	keyMismatchLead:
 		'Algo ha modificado el enlace al llegar aquí. No se ha enviado nada. No lo uses: pide uno nuevo.',

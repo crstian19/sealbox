@@ -44,8 +44,8 @@ type memRequest struct {
 	// far uploads may move it.
 	respondingFirst time.Time
 	files           []memFile
-	// declared is the total declared padded size the response reservation
-	// holds (§9), 0 when it holds none.
+	// declared is what the response holds in the stored-bytes account (§9): its
+	// files and its envelope, 0 when there is no response.
 	declared uint64
 	// lapsed holds the file ids of response reservations that ended without
 	// completing, mapped to the moment their blob becomes collectable
@@ -200,6 +200,11 @@ func (s *reqMemStore) Respond(ctx context.Context, id ID, respondToken []byte, e
 	if !hashEq(respondToken, rec.respondHash) {
 		return ErrNotFound
 	}
+	size := uint64(len(envelope))
+	if !s.stored.take(requestStoredKey(rec.id), size, rec.expiresAt, s.clock.Now()) {
+		return ErrStoredBytesFull
+	}
+	rec.declared = size
 	rec.envelope = bytes.Clone(envelope)
 	rec.state = RequestStateAnswered
 	return nil
@@ -208,7 +213,7 @@ func (s *reqMemStore) Respond(ctx context.Context, id ID, respondToken []byte, e
 // ReserveResponse claims the response for one sender and returns the upload
 // token of the reservation (§4.3). It is the first write: a second sender gets
 // ErrNotFound while the reservation lives.
-func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken []byte, files []DeclaredFile, window time.Duration) (ResponseReserved, error) {
+func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken []byte, files []DeclaredFile, envelopeBytes uint64, window time.Duration) (ResponseReserved, error) {
 	if err := ctx.Err(); err != nil {
 		return ResponseReserved{}, err
 	}
@@ -239,12 +244,12 @@ func (s *reqMemStore) ReserveResponse(ctx context.Context, id ID, respondToken [
 		end = rec.expiresAt
 	}
 	declared := make([]memFile, len(files))
-	var total uint64
+	total := envelopeBytes
 	for i, f := range files {
 		declared[i] = memFile{fileID: bytes.Clone(f.FileID), paddedSize: f.PaddedSize}
 		total += f.PaddedSize
 	}
-	// The declared bytes are held until the reservation lapses or completes,
+	// The declared bytes and the room for the envelope are held until the reservation lapses or completes,
 	// then until the response dies (§9). A refused reservation changes
 	// nothing: the request stays open.
 	if !s.stored.take(requestStoredKey(rec.id), total, end, now) {
@@ -311,7 +316,7 @@ func (s *reqMemStore) PendingResponseUpload(ctx context.Context, id ID, uploadTo
 	if rec == nil || !hashEq(uploadToken, rec.uploadHash) {
 		return PendingUpload{}, ErrNotFound
 	}
-	return pendingUpload(rec.files, fileID, rec.state == RequestStateResponding)
+	return pendingUpload(rec.files, fileID, rec.declared, rec.state == RequestStateResponding)
 }
 
 // ExtendResponseUpload is PendingResponseUpload for an upload that runs: it
@@ -331,7 +336,7 @@ func (s *reqMemStore) ExtendResponseUpload(ctx context.Context, id ID, uploadTok
 	if rec == nil || !hashEq(uploadToken, rec.uploadHash) {
 		return PendingUpload{}, ErrNotFound
 	}
-	up, err := pendingUpload(rec.files, fileID, rec.state == RequestStateResponding)
+	up, err := pendingUpload(rec.files, fileID, rec.declared, rec.state == RequestStateResponding)
 	if err != nil || up.Committed {
 		return up, err
 	}

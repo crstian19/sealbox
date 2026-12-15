@@ -206,11 +206,11 @@ func TestRequestHappyPath(t *testing.T) {
 	if reserveBody.Limits.MaxTTLSeconds != int(defaultRequestTestConfig.MaxTTL.Seconds()) {
 		t.Errorf("max_ttl_seconds = %d", reserveBody.Limits.MaxTTLSeconds)
 	}
-	if reserveBody.Limits.MaxResponseBytes != MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes) {
-		t.Errorf("max_response_bytes = %d, want %d", reserveBody.Limits.MaxResponseBytes, MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes))
+	if reserveBody.Limits.MaxResponseBytes != MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes, defaultRequestTestConfig.MaxFiles) {
+		t.Errorf("max_response_bytes = %d, want %d", reserveBody.Limits.MaxResponseBytes, MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes, defaultRequestTestConfig.MaxFiles))
 	}
-	if reserveBody.Limits.MaxResponseBytes != 402558 {
-		t.Errorf("default max_response_bytes = %d, want 402558", reserveBody.Limits.MaxResponseBytes)
+	if reserveBody.Limits.MaxResponseBytes != 144510 {
+		t.Errorf("default max_response_bytes = %d, want 144510", reserveBody.Limits.MaxResponseBytes)
 	}
 	if reserveBody.Limits.MaxTextBytes != defaultRequestTestConfig.MaxTextBytes {
 		t.Errorf("max_text_bytes = %d", reserveBody.Limits.MaxTextBytes)
@@ -332,7 +332,7 @@ func TestRequestBadPK(t *testing.T) {
 func TestRequestEnvelopeValidation(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	h := testRequestServer(t, clk, defaultRequestTestConfig, nil, RateLimitConfig{})
-	maxBytes := MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes)
+	maxBytes := MaxResponseEnvelopeBytes(defaultRequestTestConfig.MaxTextBytes, defaultRequestTestConfig.MaxFiles)
 
 	atLimit := make([]byte, maxBytes)
 	atLimit[0], atLimit[1] = 0x01, 0x02
@@ -655,12 +655,12 @@ func TestRequestSenderCannotLockOutRequester(t *testing.T) {
 // TestRequestMaxResponseEnvelopeBytes pins the derived default, so a change
 // to the text limit or the envelope layout cannot silently move it.
 func TestRequestMaxResponseEnvelopeBytes(t *testing.T) {
-	if got := MaxResponseEnvelopeBytes(65536); got != 402558 {
-		t.Fatalf("MaxResponseEnvelopeBytes(65536) = %d, want 402558", got)
+	if got := MaxResponseEnvelopeBytes(65536, 10); got != 144510 {
+		t.Fatalf("MaxResponseEnvelopeBytes(65536, 10) = %d, want 144510", got)
 	}
-	// A 24-byte payload is under the 256-byte padding floor: 1150 + 256.
-	if got := MaxResponseEnvelopeBytes(0); got != 1406 {
-		t.Fatalf("MaxResponseEnvelopeBytes(0) = %d, want 1406", got)
+	// A 64-byte payload is under the 256-byte padding floor: 1150 + 256.
+	if got := MaxResponseEnvelopeBytes(0, 0); got != 1406 {
+		t.Fatalf("MaxResponseEnvelopeBytes(0, 0) = %d, want 1406", got)
 	}
 }
 

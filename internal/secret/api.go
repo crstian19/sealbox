@@ -88,6 +88,7 @@ type Config struct {
 type RateLimitConfig struct {
 	CreatePerIP               int // reservations per IP per hour
 	PendingPerIP              int // concurrent pending reservations per IP
+	CallsPerMinute            int // calls that name a secret or a request, per IP per minute
 	ReadPerMinute             int // reads per (token, IP) per minute
 	FailedReadsPerMinute      int // failed reads per (id, IP) per minute
 	FailedReadsPerIDPerMinute int // failed reads per id per minute (distributed-guesser ceiling)
@@ -99,7 +100,7 @@ type RateLimitConfig struct {
 	// failed-attempt counters are never exempt.
 	RateLimitExempt []netip.Prefix
 	// UploadBytesPerIPPerHour is the per-client budget of declared padded
-	// upload bytes per hour (SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR, default
+	// upload and envelope bytes per hour (SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR, default
 	// 1 GiB, 0 = off). A reservation whose declared padded bytes do not fit
 	// is refused before anything is stored.
 	UploadBytesPerIPPerHour int64
@@ -118,7 +119,7 @@ func Register(api huma.API, st store.Store, bs blob.Store, cfg Config, rl rateli
 	huma.Put(api, "/secrets/{id}", h.complete, func(o *huma.Operation) {
 		o.OperationID = "completeSecret"
 		o.Summary = "Complete a pending secret with the envelope"
-		o.MaxBodyBytes = envelopeBody(maxEnvelopeLen(cfg.MaxTextBytes))
+		o.MaxBodyBytes = envelopeBody(MaxEnvelopeBytes(cfg.MaxTextBytes, cfg.MaxFiles))
 		o.Middlewares = huma.Middlewares{guardBody(api, rl, rlCfg, true)}
 	})
 	huma.Get(api, "/secrets/{id}/meta", h.meta, func(o *huma.Operation) {
@@ -230,28 +231,41 @@ func (h *handler) emit(ctx context.Context, name, outcome string, settings *audi
 // payload: version(1) + suite(1) + nonce(12) + tag(16).
 const textEnvelopeOverhead = 30
 
-// envelopeLen returns the exact maximum decoded envelope length for a text of
-// at most maxTextBytes, with overhead bytes around the padded payload.
-//
-// The payload is {"kind":"text","text":"<text>"}, which JSON escapes to at
-// most 6*maxTextBytes + 25 bytes (each text byte can become \uXXXX = 6 bytes;
-// the wrapper {"kind":"text","text":""} is 25 bytes).
-func envelopeLen(maxTextBytes, overhead int) int {
-	// Worst-case JSON payload: 6*maxTextBytes + 25.
-	maxPayload := 6*maxTextBytes + 25
+// Payload bounds (§9). JSON writes a printable character, a newline or a tab in
+// at most two bytes per byte of text, so twice the text limit holds any real
+// text; only other control characters take six. A manifest entry is an id, a
+// size, a type and a name, and the longest file name a common filesystem allows
+// is 765 bytes.
+const (
+	payloadWrapperBytes  = 64
+	manifestBytesPerFile = 1024
+)
+
+// envelopeLen returns the largest decoded envelope this instance accepts: the
+// padded payload of a full text with a manifest of maxFiles files, plus
+// overhead bytes around it.
+func envelopeLen(maxTextBytes, maxFiles, overhead int) int {
+	maxPayload := payloadWrapperBytes + 2*maxTextBytes + manifestBytesPerFile*maxFiles
 	padded, err := suite1.PaddedLen(maxPayload)
 	if err != nil {
 		// PaddedLen fails only if maxPayload > maxPayloadLen (1 GiB).
-		// That cannot happen because MaxTextBytes is bounded by config.
+		// That cannot happen because the config bounds both limits.
 		// Fall back to a safe upper bound.
 		return overhead + maxPayload + 256
 	}
 	return overhead + padded
 }
 
-// maxEnvelopeLen is the cap of one text secret's envelope (§9).
-func maxEnvelopeLen(maxTextBytes int) int {
-	return envelopeLen(maxTextBytes, textEnvelopeOverhead)
+// MaxEnvelopeBytes is the cap of one secret's envelope (§9), and what a
+// reservation counts for it before the envelope exists.
+func MaxEnvelopeBytes(maxTextBytes, maxFiles int) int {
+	return envelopeLen(maxTextBytes, maxFiles, textEnvelopeOverhead)
+}
+
+// maxRecordBytes is the most one secret may declare: its files and the room for
+// its envelope.
+func (c Config) maxRecordBytes() int64 {
+	return c.MaxUploadBytes + int64(MaxEnvelopeBytes(c.MaxTextBytes, c.MaxFiles))
 }
 
 // declaredFile is one file a create request declares, before it is validated
@@ -469,30 +483,30 @@ func createQuota(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfi
 	if limitsExempt(ctx, rlCfg.RateLimitExempt) {
 		return nil
 	}
-	ip := ratelimit.IPKey(ipFromCtx(ctx))
-	if err := allowLimit(ctx, rl, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), rlCfg.CreatePerIP, time.Hour); err != nil {
-		return err
-	}
-	if rl == nil || rlCfg.PendingPerIP <= 0 {
+	if rl == nil {
 		return nil
 	}
-	ok, retry, err := rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), rlCfg.PendingPerIP, store.PendingTTL)
-	if err != nil {
-		return storeError(err)
+	if err := allowAddress(ctx, rl, rl.Allow, ratelimit.ScopeCreate, rlCfg.CreatePerIP, time.Hour); err != nil {
+		return err
 	}
-	if !ok {
-		return rateLimitError(retry)
+	if rlCfg.PendingPerIP <= 0 {
+		return nil
 	}
-	return nil
+	key := ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx)))
+	return limitResult(rl.Acquire(ctx, key, rlCfg.PendingPerIP, store.PendingTTL))
 }
 
-// releasePending frees the pending slot a completed creation held (§9). A
-// reservation completed from another address keeps its slot until the pending
-// window ends, which only errs on the strict side.
+// releasePending frees the pending slot of a creation that completed or that
+// was refused after createQuota (§9). A reservation completed from another
+// address keeps its slot until the pending window ends, which only errs on the
+// strict side. It runs on a detached context, so a client that leaves while its
+// creation is refused does not keep the slot.
 func releasePending(ctx context.Context, rl ratelimit.Limiter) {
 	if rl == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedLimiterTimeout)
+	defer cancel()
 	_ = rl.Release(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx))))
 }
 
@@ -558,7 +572,7 @@ func failedRead(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig
 	if !errors.Is(cause, store.ErrNotFound) || rl == nil {
 		return storeError(cause)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countFailedReadTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedLimiterTimeout)
 	defer cancel()
 	for _, key := range []string{ipKey, idKey} {
 		if err := rl.Hit(ctx, key, time.Minute); err != nil {
@@ -613,8 +627,7 @@ func writeUniform503(w http.ResponseWriter) {
 // writeUniform429 is rateLimitError for the raw file routes: the same bytes and
 // the same Retry-After.
 func writeUniform429(w http.ResponseWriter, retryAfter time.Duration) {
-	w.Header().Set("Retry-After", retrySeconds(retryAfter))
-	writeProblem(w, http.StatusTooManyRequests, http.StatusText(http.StatusTooManyRequests))
+	writeLimitError(w, rateLimitError(retryAfter))
 }
 
 // fileStoreTimeout bounds each store call of the raw file routes. The store
@@ -640,25 +653,9 @@ func writeFileStoreError(w http.ResponseWriter, msg string, err error) {
 	writeUniform503(w)
 }
 
-// allowLimit counts one create-side request against a limit; nil when allowed,
-// when the limiter is off or when the limit is disabled. A limiter fault is a
-// backend fault (generic 503).
-func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int, window time.Duration) error {
-	if rl == nil || limit <= 0 {
-		return nil
-	}
-	ok, retry, err := rl.Allow(ctx, key, limit, window)
-	if err != nil {
-		return storeError(err)
-	}
-	if !ok {
-		return rateLimitError(retry)
-	}
-	return nil
-}
-
-// allowReadLimit is allowLimit for a read-side bucket (reads, meta and
-// status): the limiter still counts it when the backend is at maxmemory, so a
+// allowReadLimit counts one request against a read-side bucket (reads, meta and
+// status); nil when allowed, when the limiter is off or when the limit is
+// disabled. The limiter still answers when the backend is at maxmemory, so a
 // full store keeps serving existing records while creation keeps failing.
 func allowReadLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int) error {
 	if rl == nil || limit <= 0 {
@@ -674,30 +671,11 @@ func allowReadLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit
 	return nil
 }
 
-// spendBytes charges amount against the client's hourly byte budget (§9). It
-// is the upload quota: the declared padded bytes of a reservation, checked
-// before anything is stored, so an over-quota client gets the same 429 as
-// every other limit and leaves no record behind. A limiter fault is a backend
-// fault (generic 503).
-func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, limit int64, window time.Duration) error {
-	if rl == nil || limit <= 0 {
-		return nil
-	}
-	ok, retry, err := rl.Spend(ctx, key, amount, limit, window)
-	if err != nil {
-		return storeError(err)
-	}
-	if !ok {
-		return rateLimitError(retry)
-	}
-	return nil
-}
-
-// countFailedReadTimeout bounds one failed-read counter write and the per-id
-// ceiling peek that follows it. Both run on a detached context, so a client
-// that leaves right after its wrong guess is still counted; this deadline is
-// the server's, not the client's (§9).
-const countFailedReadTimeout = 2 * time.Second
+// detachedLimiterTimeout bounds the limiter calls that must run even when the
+// client is gone: the failed-read counters with the per-id ceiling peek that
+// follows them, and the release of a pending slot. They run on a detached
+// context, so this deadline is the server's, not the client's (§9).
+const detachedLimiterTimeout = 2 * time.Second
 
 // countFault is a failed-read counter, or a hold of declared bytes, that could
 // not be written. It is a
@@ -712,11 +690,6 @@ func (f countFault) Error() string { return "failed-read counter: " + f.err.Erro
 
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
-
-	// Per-IP create limit and concurrent pending quota (§9).
-	if err := createQuota(ctx, h.rl, h.rlCfg); err != nil {
-		return nil, err
-	}
 
 	// A nil body means "use all defaults".
 	if in.Body == nil {
@@ -751,14 +724,20 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		return nil, err
 	}
 
-	// Upload quota (§9): the declared padded bytes count against the client's
-	// hourly budget, checked here so an over-quota reservation never reaches
-	// the store. An exempt network skips it, like the other per-IP limits.
-	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
-		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
-		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
-			return nil, err
-		}
+	// Per-IP create limit and concurrent pending quota (§9), after the input is
+	// known to be valid: an invalid request holds no slot.
+	if err := createQuota(ctx, h.rl, h.rlCfg); err != nil {
+		return nil, err
+	}
+
+	// Upload quota (§9): the declared padded bytes and the largest envelope
+	// count against the client's hourly budget, checked here so an over-quota
+	// reservation never reaches the store and never fails after the files are
+	// uploaded. An exempt network skips it, like the other per-IP limits.
+	envelopeRoom := uint64(MaxEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles))       //nolint:gosec // a positive length
+	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(total+envelopeRoom)); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+		releasePending(ctx, h.rl)
+		return nil, err
 	}
 
 	res, err := h.st.Reserve(ctx, store.Reservation{
@@ -766,16 +745,20 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		Expiry:            expiry,
 		MaxFailedAttempts: mfa,
 		Files:             files,
+		EnvelopeBytes:     envelopeRoom,
 	})
 	if err != nil {
+		releasePending(ctx, h.rl)
 		return nil, storeError(err)
 	}
 	// The hold is named after the record, so it comes second and a refusal
 	// takes the record back.
-	if err := holdDeclared(ctx, h.rl, h.rlCfg, h.cfg.MaxUploadBytes, res.ID, total); err != nil {
-		_ = h.st.Burn(ctx, res.ID, res.ManageToken)
-		releasePending(ctx, h.rl)
-		return nil, holdError(err)
+	if len(files) > 0 {
+		if err := holdDeclared(ctx, h.rl, h.rlCfg, h.cfg.maxRecordBytes(), res.ID, total+envelopeRoom); err != nil {
+			_ = h.st.Burn(ctx, res.ID, res.ManageToken)
+			releasePending(ctx, h.rl)
+			return nil, holdError(err)
+		}
 	}
 
 	out.Body.ID = b64uEnc(res.ID)
@@ -884,13 +867,8 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 	if len(envelope) == 0 {
 		return nil, huma.Error400BadRequest("envelope must not be empty")
 	}
-	// Bound the decoded envelope exactly: the largest legal payload for
-	// MaxTextBytes of text is {"kind":"text","text":"<text>"}, which JSON
-	// escapes to at most 6*MaxTextBytes+25 bytes. The padded envelope is
-	// version(1) + suite(1) + nonce(12) + PaddedLen(payload) + tag(16).
-	// Rejecting anything larger is a client bug, not a store failure.
-	maxEnvelope := maxEnvelopeLen(h.cfg.MaxTextBytes)
-	if len(envelope) > maxEnvelope {
+	// The reservation already counted this many bytes for the envelope.
+	if len(envelope) > MaxEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles) {
 		return nil, huma.Error400BadRequest("envelope exceeds the maximum text size")
 	}
 
@@ -1207,7 +1185,7 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	uploads{
 		label: "secret", bs: h.bs, files: secretBlobs{h.st}, rl: h.rl, rlCfg: h.rlCfg,
-		maxUploadBytes: h.cfg.MaxUploadBytes, transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
+		maxRecordBytes: h.cfg.maxRecordBytes(), transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
 	}.serve(w, req)
 }
 

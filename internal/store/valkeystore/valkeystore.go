@@ -182,12 +182,12 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 	}
 	args = append(args, strings.Join(fileOrder, ","))
 
-	var declared uint64
+	declared := r.EnvelopeBytes
 	for _, f := range r.Files {
 		declared += f.PaddedSize
 	}
 
-	// Global account (§9): the declared bytes are counted on the account's own
+	// Global account (§9): the files and the room for the envelope are counted on the account's own
 	// slot before the record exists, so a reservation that does not fit is
 	// refused with nothing written, and a reserve whose record script never
 	// lands gives the bytes back at their deadline (§6.1).
@@ -209,7 +209,7 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 
 	res, err := reserveScript.Exec(ctx, b.client, []string{recKey}, args).ToInt64()
 	if err != nil || res != 1 {
-		releaseOrphanSecret(ctx, b.client, recKey, member)
+		releaseOrphan(ctx, b.client, recKey, member)
 		if err != nil {
 			return store.Reserved{}, fmt.Errorf("valkeystore: reserve: %w", err)
 		}
@@ -425,13 +425,13 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 	// fields; the read still generates grants and runs the script once, so a
 	// missing id and a wrong token cost the same work (§5 uniform failures).
 	recKey := recordKey(id)
-	recRes, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field("expiresAt", "fileOrder").Build()).AsStrSlice()
+	recRes, err := b.client.Do(ctx, b.client.B().Hmget().Key(recKey).Field("expiresAt", "fileOrder", "rh").Build()).AsStrSlice()
 	if err != nil {
 		return store.ReadResult{}, fmt.Errorf("valkeystore: read: %w", err)
 	}
 	// A short result is treated as a missing record: empty fields.
-	if len(recRes) < 2 {
-		recRes = []string{"", ""}
+	if len(recRes) < 3 {
+		recRes = []string{"", "", ""}
 	}
 
 	// Clamp grant expiry to the record's expiry (mem.go semantics). A missing
@@ -520,6 +520,11 @@ func (b *Backend) Read(ctx context.Context, id store.ID, readToken []byte) (stor
 			// The normal script stopped at its first write before changing
 			// anything; retry the same source with the allow-oom shebang and
 			// the lean behaviour enabled.
+			if hashHexEq(recRes[2], readToken) {
+				if err := allowFullGrants(ctx, b.client, len(fileGrants)); err != nil {
+					return store.ReadResult{}, err
+				}
+			}
 			args[len(args)-1] = "1"
 			msg, err = readLeanScript.Exec(ctx, b.client, keys, args).ToMessage()
 		}

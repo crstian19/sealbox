@@ -11,7 +11,9 @@ import {
 	api,
 	Backend,
 	CreateRestricted,
+	Network,
 	NotFound,
+	putBlob,
 	RateLimited,
 	Unauthorized,
 } from './sealbox'
@@ -79,6 +81,39 @@ describe('api error mapping', () => {
 		const err = await api('GET', '/limits').catch((e: unknown) => e)
 		expect(err).toBeInstanceOf(Backend)
 		expect(err).not.toBeInstanceOf(NotFound)
+	})
+
+	it('maps a call with no answer to Network, never to a verdict', async () => {
+		vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('failed')))
+		const err = await api('GET', '/secrets/x/meta').catch((e: unknown) => e)
+		expect(err).toBeInstanceOf(Network)
+		expect(err).not.toBeInstanceOf(Backend)
+		expect(err).not.toBeInstanceOf(NotFound)
+		await expect(
+			putBlob('/x', new Uint8Array(32), new Blob()),
+		).rejects.toBeInstanceOf(Network)
+	})
+
+	it('maps an answer cut halfway to Network', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn().mockResolvedValue(new Response('{"envelope":"AA', {})),
+		)
+		await expect(api('POST', '/secrets/x/read')).rejects.toBeInstanceOf(Network)
+	})
+
+	it('leaves an abort the caller asked for as it is', async () => {
+		vi.stubGlobal(
+			'fetch',
+			vi.fn((_: string, init: RequestInit) => {
+				init.signal?.throwIfAborted()
+				return Promise.resolve(new Response(null, { status: 204 }))
+			}),
+		)
+		const signal = AbortSignal.abort()
+		await expect(api('PUT', '/secrets/x', { signal })).rejects.toMatchObject({
+			name: 'AbortError',
+		})
 	})
 
 	it('always declares a JSON body, even when there is none', async () => {
