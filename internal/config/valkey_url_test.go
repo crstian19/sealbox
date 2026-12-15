@@ -1,9 +1,44 @@
 package config
 
 import (
+	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/valkey-io/valkey-go"
 )
+
+// TestValkeyURLEncodedPasswordRoundTrip pins the encoding the Helm chart uses
+// for the bundled Valkey password: Sprig urlquery (which escapes a space as
+// "+") with the "+" swapped back to "%20", because URL userinfo does not
+// decode a plus as a space. valkey.ParseURL must hand the original password
+// back for every one of them.
+func TestValkeyURLEncodedPasswordRoundTrip(t *testing.T) {
+	for _, password := range []string{
+		"plain",
+		"p@ss:w/rd#1 %+",
+		"p%40ss",
+		"$(VALKEY_PASSWORD)",
+		"trailing+plus",
+		"lead space pct % end",
+	} {
+		t.Run(password, func(t *testing.T) {
+			encoded := strings.ReplaceAll(url.QueryEscape(password), "+", "%20")
+			raw := "redis://:" + encoded + "@valkey:6379/0" //nolint:gosec // test fixture, not a real credential
+			cfg, err := Load(env(map[string]string{"SEALBOX_VALKEY_URL": raw}))
+			if err != nil {
+				t.Fatalf("Load rejected the encoded URL: %v", err)
+			}
+			opt, err := valkey.ParseURL(cfg.ValkeyURL)
+			if err != nil {
+				t.Fatalf("ParseURL rejected the encoded URL: %v", err)
+			}
+			if opt.Password != password {
+				t.Fatalf("round trip changed the password: got %q, want %q", opt.Password, password)
+			}
+		})
+	}
+}
 
 // TestValkeyURLErrorHidesTheURL asserts that a rejected SEALBOX_VALKEY_URL
 // never appears in the error, which main logs: the URL can carry a password.
