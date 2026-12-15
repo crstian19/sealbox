@@ -297,7 +297,9 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) string {
 	if len(trusted) == 0 || !Contains(trusted, peer) {
 		return peer
 	}
-	parts := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	// A proxy may add its own header line instead of appending to the client's,
+	// and the lines are one list in order (RFC 9110 §5.3).
+	parts := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(parts) - 1; i >= 0; i-- {
 		s := strings.TrimSpace(parts[i])
 		if s == "" {
