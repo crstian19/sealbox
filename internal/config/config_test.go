@@ -135,6 +135,7 @@ func TestLoadRateLimits(t *testing.T) {
 			}
 		}},
 		{"upload quota above max is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1099511627777"}, true, nil},
+		{"upload quota below one text secret is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "143389"}, true, nil},
 		{"upload quota negative is rejected", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "-1"}, true, nil},
 		{"upload quota not a number", map[string]string{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR": "1GiB"}, true, nil},
 	}
@@ -899,6 +900,8 @@ func TestLoadStoreLimits(t *testing.T) {
 		{"exact", map[string]string{"SEALBOX_MAX_STORED_BYTES": "1073741824"}, 1 << 30, false},
 		{"ceiling", map[string]string{"SEALBOX_MAX_STORED_BYTES": "1125899906842624"}, StoredBytesCeiling, false},
 		{"above the ceiling", map[string]string{"SEALBOX_MAX_STORED_BYTES": "1125899906842625"}, 0, true},
+		{"below one text secret", map[string]string{"SEALBOX_MAX_STORED_BYTES": "143389"}, 0, true},
+		{"one text secret", map[string]string{"SEALBOX_MAX_STORED_BYTES": "143390"}, 143390, false},
 		{"negative", map[string]string{"SEALBOX_MAX_STORED_BYTES": "-1"}, 0, true},
 		{"not a number", map[string]string{"SEALBOX_MAX_STORED_BYTES": "100GiB"}, 0, true},
 	}

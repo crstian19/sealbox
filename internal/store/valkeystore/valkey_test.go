@@ -520,7 +520,7 @@ func TestValkeyRequestKeysCarryTTL(t *testing.T) {
 		{FileID: bytes.Repeat([]byte{0x71}, store.IDSize), PaddedSize: 288},
 		{FileID: bytes.Repeat([]byte{0x72}, store.IDSize), PaddedSize: 288},
 	}
-	claim, err := reqs.ReserveResponse(ctx, res.ID, respond, files, store.PendingTTL)
+	claim, err := reqs.ReserveResponse(ctx, res.ID, respond, files, 0, store.PendingTTL)
 	if err != nil {
 		t.Fatalf("reserve response: %v", err)
 	}
@@ -548,7 +548,7 @@ func TestValkeyRequestKeysCarryTTL(t *testing.T) {
 	// A reservation that lapses without completing records its file ids in
 	// the lapsed hash, which the janitor reads (§6.2): it must expire too.
 	res2, _, respond2 := newOpen()
-	if _, err := reqs.ReserveResponse(ctx, res2.ID, respond2, files, store.PendingTTL); err != nil {
+	if _, err := reqs.ReserveResponse(ctx, res2.ID, respond2, files, 0, store.PendingTTL); err != nil {
 		t.Fatalf("reserve response for the lapse: %v", err)
 	}
 	clk.Advance(store.PendingTTL + time.Second)

@@ -42,8 +42,8 @@ func capServer(t *testing.T, st store.Store, rl ratelimit.Limiter, rlCfg RateLim
 func TestStoredBytesCapIsUniform429(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 
-	// The cap holds exactly one minimum-size file.
-	capBytes := uint64(paddedUnit) //nolint:gosec // paddedUnit is a positive BlobSize
+	// The cap holds exactly one secret with one minimum-size file.
+	capBytes := uint64(quotaUnit) //nolint:gosec // a positive size
 	st := store.NewMemoryWithStoredBytes(clk, store.NewStoredBytes(capBytes))
 	capped := capServer(t, st, nil, RateLimitConfig{})
 	body := func() string {
@@ -66,4 +66,20 @@ func TestStoredBytesCapIsUniform429(t *testing.T) {
 	if over.Body.String() != limit.Body.String() || over.Header().Get("Content-Type") != limit.Header().Get("Content-Type") {
 		t.Fatalf("cap 429 differs from limit 429:\ncap:   %s\nlimit: %s", over.Body.String(), limit.Body.String())
 	}
+}
+
+// TestStoredBytesCapCountsTextSecrets pins that a secret without files takes
+// its envelope from the global cap, and gives it back when it is burned.
+func TestStoredBytesCapCountsTextSecrets(t *testing.T) {
+	clk := quotaClock()
+	room := uint64(MaxEnvelopeBytes(fileConfig().MaxTextBytes, fileConfig().MaxFiles)) //nolint:gosec // a positive size
+	h := capServer(t, store.NewMemoryWithStoredBytes(clk, store.NewStoredBytes(room)), nil, RateLimitConfig{})
+
+	sec := setupReady(t, clk, h, 1)
+	assert429(t, do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{}`), nil))
+	if rec := do(h, http.MethodDelete, "/api/secrets/"+encode(sec.id), nil,
+		map[string]string{"Authorization": "Sealbox " + encode(sec.manageToken)}); rec.Code != http.StatusNoContent {
+		t.Fatalf("burn: %d", rec.Code)
+	}
+	setupReady(t, clk, h, 1)
 }

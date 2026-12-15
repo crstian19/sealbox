@@ -9,12 +9,12 @@ package valkeystore
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/valkey-io/valkey-go"
 
@@ -183,35 +183,24 @@ func reclaimStoredBytes(ctx context.Context, client valkey.Client, clock store.C
 	return nil
 }
 
-// releaseOrphanSecret gives back the bytes of a reservation whose record script
-// failed. A lost reply can still have written the record, so it asks first, and
-// keeps the entry when it cannot tell: releasing the bytes of a record that
-// exists would leave the account below what the store holds, which nothing
-// repairs (§9). A kept entry returns its bytes at its deadline.
-func releaseOrphanSecret(ctx context.Context, client valkey.Client, recKey, member string) {
-	exists, err := client.Do(ctx, client.B().Exists().Key(recKey).Build()).ToInt64()
-	if err != nil || exists > 0 {
-		return
-	}
-	_ = releaseStored(ctx, client, member)
-}
+// releaseTimeout bounds the two calls of releaseOrphan.
+const releaseTimeout = 2 * time.Second
 
-// releaseOrphanResponse does the same for a response reservation, whose record
-// already exists: the upload token hash it stores tells whether this call's
-// reservation landed.
-func releaseOrphanResponse(ctx context.Context, client valkey.Client, recKey, uploadHash, member string) {
-	attached, err := client.Do(ctx, client.B().Hget().Key(recKey).Field("uh").Build()).ToString()
-	switch {
-	case err == nil && subtle.ConstantTimeCompare([]byte(attached), []byte(uploadHash)) == 1:
-		// This call's reservation landed: its bytes stay counted.
-		return
-	case err == nil:
-		// Another reservation holds the record; ours did not land.
-	case errors.Is(err, valkey.Nil):
-		// No upload token at all: the record holds no reservation.
-	default:
-		// Unknown: keep the entry, its deadline returns the bytes.
+// releaseOrphan gives back the bytes of a reservation whose record script
+// failed. A lost reply can still have written the record, so it asks first which
+// member the record holds, and keeps the entry when it cannot tell: releasing
+// the bytes of a record that exists would leave the account below what the store
+// holds, which nothing repairs (§9). A kept entry returns its bytes at its
+// deadline, which can be a month away, so this runs on a detached context: a
+// client that keeps leaving mid-call must not fill the account.
+func releaseOrphan(ctx context.Context, client valkey.Client, recKey, member string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	held, err := client.Do(ctx, client.B().Hget().Key(recKey).Field("sm").Build()).ToString()
+	if err != nil && !errors.Is(err, valkey.Nil) {
 		return
 	}
-	_ = releaseStored(ctx, client, member)
+	if held != member {
+		_ = releaseStored(ctx, client, member)
+	}
 }

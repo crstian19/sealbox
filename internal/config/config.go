@@ -383,6 +383,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if err := loadSecretLimits(getenv, &cfg.Secret); err != nil {
 		return Config{}, err
 	}
+	if err := validateByteBudgets(cfg); err != nil {
+		return Config{}, err
+	}
 	if err := validateSecretConfig(cfg.Secret); err != nil {
 		return Config{}, err
 	}
@@ -703,6 +706,25 @@ func loadRequestConfig(getenv func(string) string, rc *secret.RequestConfig) err
 	}
 	if rc.MaxTTL < secret.DefaultRequestTTL {
 		return fmt.Errorf("SEALBOX_REQUEST_MAX_TTL (%s) must not be below the default request TTL (%s)", rc.MaxTTL, secret.DefaultRequestTTL)
+	}
+	return nil
+}
+
+// validateByteBudgets refuses a byte budget that no secret fits: every
+// reservation counts the room for its envelope, so a smaller one would turn
+// creation off without saying so.
+func validateByteBudgets(cfg Config) error {
+	room := int64(secret.MaxEnvelopeBytes(cfg.Secret.MaxTextBytes, cfg.Secret.MaxFiles))
+	for _, b := range []struct {
+		name  string
+		value int64
+	}{
+		{"SEALBOX_MAX_STORED_BYTES", cfg.MaxStoredBytes},
+		{"SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR", cfg.RateLimit.UploadBytesPerIPPerHour},
+	} {
+		if b.value > 0 && b.value < room {
+			return fmt.Errorf("%s (%d) is below the %d bytes one text secret may take; raise it, or set 0 to turn it off", b.name, b.value, room)
+		}
 	}
 	return nil
 }

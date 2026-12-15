@@ -5,9 +5,13 @@ package secret
 // The memory one address can take in Valkey with made-up ids and tokens (§9).
 
 import (
+	"fmt"
 	"net/http"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
 )
@@ -45,4 +49,51 @@ func TestValkeyOneAddressCreatesABoundedNumberOfCounters(t *testing.T) {
 		t.Fatalf("one address created %d keys, want %d", got, 1+3*calls)
 	}
 	t.Logf("one address: %d bytes", apiFullUsedMemory(t, client)-used)
+}
+
+// TestValkeyReadsSurviveACounterFlood spends every budget of new counters on a
+// full Valkey. The recipient with the right token still reads, and a
+// guess that cannot be counted answers the uniform 503, the same for an
+// id that exists and one that does not.
+func TestValkeyReadsSurviveACounterFlood(t *testing.T) {
+	client := newQuotaValkey(t)
+	clk := quotaClock()
+	rl := valkeylimit.New(client, clk)
+	h := bothFlowsServer(valkeystore.New(client, clk), valkeystore.NewRequests(client, clk), rl,
+		RateLimitConfig{CallsPerMinute: 300, ReadPerMinute: 10, FailedReadsPerMinute: 5, FailedReadsPerIDPerMinute: 50, MetaPerMinute: 60})
+	sec := setupReady(t, clk, h, 1)
+	apiFullFill(t, client)
+
+	var wg sync.WaitGroup
+	for w := range 50 {
+		wg.Go(func() {
+			for i := w; i < 10_000; i += 50 {
+				key := fmt.Sprintf("flood:%d", i)
+				for _, scope := range []string{ratelimit.ScopeCalls, ratelimit.ScopeRead, ratelimit.ScopeMeta, ratelimit.ScopeFailed} {
+					if _, _, err := rl.AllowRead(t.Context(), ratelimit.ScopeKey(scope, key), 1, time.Minute); err != nil {
+						t.Errorf("flood: %v", err)
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+
+	wrong := map[string]string{"Authorization": "Sealbox " + encode(append(randomID(), randomID()...))}
+	known := doFrom(h, "198.51.100.30", http.MethodPost, "/api/secrets/"+encode(sec.id)+"/read", "", wrong)
+	unknown := doFrom(h, "198.51.100.30", http.MethodPost, "/api/secrets/"+encode(randomID())+"/read", "", wrong)
+	if known.Code != http.StatusServiceUnavailable || unknown.Code != known.Code || unknown.Body.String() != known.Body.String() {
+		t.Fatalf("uncounted guesses: existing id %d %q, unknown id %d %q", known.Code, known.Body.String(), unknown.Code, unknown.Body.String())
+	}
+
+	for _, step := range []struct{ method, path, token string }{
+		{http.MethodGet, "/meta", encode(sec.lookupToken)},
+		{http.MethodPost, "/read", encode(sec.readToken)},
+	} {
+		rec := doFrom(h, "198.51.100.31", step.method, "/api/secrets/"+encode(sec.id)+step.path, "", map[string]string{"Authorization": "Sealbox " + step.token})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s during the flood: status %d, body %s", step.path, rec.Code, rec.Body.String())
+		}
+	}
 }

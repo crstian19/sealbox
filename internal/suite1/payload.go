@@ -1,6 +1,7 @@
 package suite1
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -69,7 +70,16 @@ func MarshalPayload(p Payload) ([]byte, error) {
 			}
 		}
 	}
-	return json.Marshal(p)
+	// No HTML escaping: the payload is encrypted, never embedded in a page, and
+	// "\u003c" for "<" would make a page of markup six times its size, past the
+	// envelope limit of a text that is within the text limit (§9).
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(p); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // UnmarshalPayload deserialises a payload from JSON, rejecting unknown keys,

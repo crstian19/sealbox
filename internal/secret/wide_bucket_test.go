@@ -23,7 +23,7 @@ func TestWideBucketBoundsOnePrefix(t *testing.T) {
 		call  func(h http.Handler, ip string) *httptest.ResponseRecorder
 	}{
 		{"creations", RateLimitConfig{CreatePerIP: 2}, http.StatusOK, create},
-		{"upload bytes", RateLimitConfig{UploadBytesPerIPPerHour: 2 * int64(paddedUnit)}, http.StatusOK,
+		{"upload bytes", RateLimitConfig{UploadBytesPerIPPerHour: 2 * quotaUnit}, http.StatusOK,
 			func(h http.Handler, ip string) *httptest.ResponseRecorder { return reserveWithFile(h, ip, paddedUnit) }},
 		{"calls", RateLimitConfig{CallsPerMinute: 2}, http.StatusNotFound,
 			func(h http.Handler, ip string) *httptest.ResponseRecorder {

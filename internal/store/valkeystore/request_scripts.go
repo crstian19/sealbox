@@ -59,7 +59,9 @@ return 1
 
 const respondRequestScriptSrc = `
 -- KEYS[1]=request record KEYS[2]=lapsed response files
--- ARGV: nowMs respondHashHex envelopeB64 graceMs lapseHoldMs
+-- ARGV: nowMs respondHashHex envelopeB64 storedMember graceMs lapseHoldMs
+-- The envelope's bytes were counted before this script ran (reserveStoredSrc);
+-- sm is the member that gives them back.
 -- Returns {code, lapsedMember}: code 1 when applied, 0 for ErrNotFound; the
 -- member is what a lapse gave back to the account (§9), which the caller
 -- releases.
@@ -74,7 +76,7 @@ if now >= tonumber(f[3] or '0') then return {'0', lapsedMember} end
 if f[1] ~= 'open' then return {'0', lapsedMember} end
 if f[2] ~= ARGV[2] then return {'0', lapsedMember} end
 
-redis.call('HSET', rec, 'env', ARGV[3], 'state', 'answered')
+redis.call('HSET', rec, 'env', ARGV[3], 'state', 'answered', 'sm', ARGV[4])
 return {'1', lapsedMember}
 `
 

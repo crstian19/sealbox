@@ -224,23 +224,50 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 	}
 
 	now := nowMs(b.clock)
-	keys := []string{requestKey(id), requestLapsedKey(id)}
+	recKey := requestKey(id)
+
+	// Global account (§9): the envelope is counted before the record changes,
+	// until the request expires. An unknown id has no deadline, and gets a short
+	// one so that both cost the same calls; the refusal below releases it.
+	deadline := now + store.PendingTTL.Milliseconds()
+	expiry, err := b.client.Do(ctx, b.client.B().Hget().Key(recKey).Field("expiresAt").Build()).ToString()
+	if err != nil && !errors.Is(err, valkey.Nil) {
+		return fmt.Errorf("valkeystore: respond request: %w", err)
+	}
+	if ms := atoi64(expiry); ms > now {
+		deadline = ms
+	}
+	member := newStoredMember(recKey, uint64(len(envelope)))
+	fits, err := reserveStored(ctx, b.client, member, b.maxStoredBytes, deadline, now)
+	if err != nil {
+		releaseOrphan(ctx, b.client, recKey, member)
+		return fmt.Errorf("valkeystore: respond request: %w", err)
+	}
+	if !fits {
+		return store.ErrStoredBytesFull
+	}
+
+	keys := []string{recKey, requestLapsedKey(id)}
 	args := append([]string{
 		strconv.FormatInt(now, 10),
 		hashHex(hashToken(respondToken)),
 		base64.RawURLEncoding.EncodeToString(envelope),
+		member,
 	}, lapseArgs()...)
 
 	arr, err := respondRequestScript.Exec(ctx, b.client, keys, args).AsStrSlice()
 	if err != nil {
+		releaseOrphan(ctx, b.client, recKey, member)
 		return fmt.Errorf("valkeystore: respond request: %w", err)
 	}
 	if len(arr) < 2 {
+		_ = releaseStored(ctx, b.client, member)
 		return store.ErrNotFound
 	}
 	// A lapse in this call gives its reservation's bytes back (§9).
 	_ = releaseStored(ctx, b.client, arr[1])
 	if arr[0] != "1" {
+		_ = releaseStored(ctx, b.client, member)
 		return store.ErrNotFound
 	}
 	return nil
@@ -249,7 +276,7 @@ func (b *requestBackend) Respond(ctx context.Context, id store.ID, respondToken 
 // ReserveResponse claims the response for one sender (§4.3) and returns the
 // upload token of the reservation. One Lua script makes it the first write:
 // a second reservation while the first lives gets ErrNotFound.
-func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respondToken []byte, files []store.DeclaredFile, window time.Duration) (store.ResponseReserved, error) {
+func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respondToken []byte, files []store.DeclaredFile, envelopeBytes uint64, window time.Duration) (store.ResponseReserved, error) {
 	if err := ctx.Err(); err != nil {
 		return store.ResponseReserved{}, err
 	}
@@ -266,7 +293,7 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 
 	now := nowMs(b.clock)
 	order := make([]string, 0, len(files))
-	var declared uint64
+	declared := envelopeBytes
 	recKey := requestKey(id)
 	keys := []string{recKey, requestLapsedKey(id)}
 	args := []string{
@@ -286,8 +313,8 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 	}
 	args[5] = strings.Join(order, ",")
 
-	// Global account (§9): the declared bytes are counted before the request
-	// changes, held until the reservation lapses or completes, and the lapse
+	// Global account (§9): the files and the room for the envelope are counted
+	// before the request changes, held until the reservation lapses or completes, and the lapse
 	// arguments stay last. The member is unique to this reservation so a
 	// refused one can never free the entry of the reservation that won.
 	member := newStoredMember(recKey, declared)
@@ -305,7 +332,7 @@ func (b *requestBackend) ReserveResponse(ctx context.Context, id store.ID, respo
 
 	arr, err := reserveResponseScript.Exec(ctx, b.client, keys, args).AsStrSlice()
 	if err != nil {
-		releaseOrphanResponse(ctx, b.client, recKey, hashHex(hashToken(upload)), member)
+		releaseOrphan(ctx, b.client, recKey, member)
 		return store.ResponseReserved{}, fmt.Errorf("valkeystore: reserve response: %w", err)
 	}
 	if len(arr) < 2 {

@@ -50,15 +50,15 @@ const KNOWN_FILE_KEYS: Record<string, true> = {
 	size: true,
 }
 
-// ── Helper: JSON-string escape (matches Go's json.Marshal string escaping) ──
+// ── Helper: JSON-string escape (matches Go's MarshalPayload) ─────────────────
 
 function jsonEscape(s: string): string {
 	// JSON.stringify produces '"value"' with surrounding quotes. Go's encoder
-	// also escapes <, >, & and the JS line separators U+2028/U+2029.
+	// also escapes the JS line separators U+2028/U+2029.
 	return JSON.stringify(s)
 		.slice(1, -1)
 		.replace(
-			/[<>&\u2028\u2029]/g,
+			/[\u2028\u2029]/g,
 			(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
 		)
 }
@@ -83,7 +83,7 @@ function validateFileEntry(f: FileEntry): Error | null {
 // ── Marshal ──────────────────────────────────────────────────────────────────
 
 /**
- * Produce byte-identical JSON to Go's `json.Marshal(Payload)`.
+ * Produce byte-identical JSON to Go's `MarshalPayload`.
  * Field order matches Go's struct: kind, text, files (omitted when empty).
  */
 export function marshal(payload: Payload): Uint8Array {

@@ -101,7 +101,7 @@ type RateLimitConfig struct {
 	// failed-attempt counters are never exempt.
 	RateLimitExempt []netip.Prefix
 	// UploadBytesPerIPPerHour is the per-client budget of declared padded
-	// upload bytes per hour (SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR, default
+	// upload and envelope bytes per hour (SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR, default
 	// 1 GiB, 0 = off). A reservation whose declared padded bytes do not fit
 	// is refused before anything is stored.
 	UploadBytesPerIPPerHour int64
@@ -232,28 +232,35 @@ func (h *handler) emit(ctx context.Context, name, outcome string, settings *audi
 // payload: version(1) + suite(1) + nonce(12) + tag(16).
 const textEnvelopeOverhead = 30
 
-// envelopeLen returns the exact maximum decoded envelope length for a text of
-// at most maxTextBytes, with overhead bytes around the padded payload.
-//
-// The payload is {"kind":"text","text":"<text>"}, which JSON escapes to at
-// most 6*maxTextBytes + 25 bytes (each text byte can become \uXXXX = 6 bytes;
-// the wrapper {"kind":"text","text":""} is 25 bytes).
-func envelopeLen(maxTextBytes, overhead int) int {
-	// Worst-case JSON payload: 6*maxTextBytes + 25.
-	maxPayload := 6*maxTextBytes + 25
+// Payload bounds (§9). JSON writes a printable character, a newline or a tab in
+// at most two bytes per byte of text, so twice the text limit holds any real
+// text; only other control characters take six. A manifest entry is an id, a
+// size, a type and a name, and the longest file name a common filesystem allows
+// is 765 bytes.
+const (
+	payloadWrapperBytes  = 64
+	manifestBytesPerFile = 1024
+)
+
+// envelopeLen returns the largest decoded envelope this instance accepts: the
+// padded payload of a full text with a manifest of maxFiles files, plus
+// overhead bytes around it.
+func envelopeLen(maxTextBytes, maxFiles, overhead int) int {
+	maxPayload := payloadWrapperBytes + 2*maxTextBytes + manifestBytesPerFile*maxFiles
 	padded, err := suite1.PaddedLen(maxPayload)
 	if err != nil {
 		// PaddedLen fails only if maxPayload > maxPayloadLen (1 GiB).
-		// That cannot happen because MaxTextBytes is bounded by config.
+		// That cannot happen because the config bounds both limits.
 		// Fall back to a safe upper bound.
 		return overhead + maxPayload + 256
 	}
 	return overhead + padded
 }
 
-// maxEnvelopeLen is the cap of one text secret's envelope (§9).
-func maxEnvelopeLen(maxTextBytes int) int {
-	return envelopeLen(maxTextBytes, textEnvelopeOverhead)
+// MaxEnvelopeBytes is the cap of one secret's envelope (§9), and what a
+// reservation counts for it before the envelope exists.
+func MaxEnvelopeBytes(maxTextBytes, maxFiles int) int {
+	return envelopeLen(maxTextBytes, maxFiles, textEnvelopeOverhead)
 }
 
 // declaredFile is one file a create request declares, before it is validated
@@ -687,10 +694,12 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		return nil, err
 	}
 
-	// Upload quota (§9): the declared padded bytes count against the client's
-	// hourly budget, checked here so an over-quota reservation never reaches
-	// the store. An exempt network skips it, like the other per-IP limits.
-	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(total)); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+	// Upload quota (§9): the declared padded bytes and the largest envelope
+	// count against the client's hourly budget, checked here so an over-quota
+	// reservation never reaches the store and never fails after the files are
+	// uploaded. An exempt network skips it, like the other per-IP limits.
+	envelopeRoom := uint64(MaxEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles))       //nolint:gosec // a positive length
+	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(total+envelopeRoom)); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
 		releasePending(ctx, h.rl)
 		return nil, err
 	}
@@ -700,6 +709,7 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		Expiry:            expiry,
 		MaxFailedAttempts: mfa,
 		Files:             files,
+		EnvelopeBytes:     envelopeRoom,
 	})
 	if err != nil {
 		releasePending(ctx, h.rl)
@@ -812,13 +822,8 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 	if len(envelope) == 0 {
 		return nil, huma.Error400BadRequest("envelope must not be empty")
 	}
-	// Bound the decoded envelope exactly: the largest legal payload for
-	// MaxTextBytes of text is {"kind":"text","text":"<text>"}, which JSON
-	// escapes to at most 6*MaxTextBytes+25 bytes. The padded envelope is
-	// version(1) + suite(1) + nonce(12) + PaddedLen(payload) + tag(16).
-	// Rejecting anything larger is a client bug, not a store failure.
-	maxEnvelope := maxEnvelopeLen(h.cfg.MaxTextBytes)
-	if len(envelope) > maxEnvelope {
+	// The reservation already counted this many bytes for the envelope.
+	if len(envelope) > MaxEnvelopeBytes(h.cfg.MaxTextBytes, h.cfg.MaxFiles) {
 		return nil, huma.Error400BadRequest("envelope exceeds the maximum text size")
 	}
 
