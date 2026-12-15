@@ -588,29 +588,8 @@ func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Req
 // by a download grant from the read (§4.3). Range resumes follow the secret
 // rules (§3.6).
 func (h *requestHandler) DownloadResponseFile(w http.ResponseWriter, req *http.Request) {
-	ctx := req.Context()
-
-	sid, err := parseID(req.PathValue("id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	fid, err := parseID(req.PathValue("file_id"))
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	grant, err := tokenFromRequest(req)
-	if err != nil {
-		WriteNotFound(w)
-		return
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
-	err = h.st.RequestFileGrant(checkCtx, sid, fid, grant)
-	cancel()
-	if err != nil {
-		writeFileStoreError(w, "request: download check failed", err)
-		return
-	}
-	serveBlob(w, req, h.bs, h.cfg.TransferTimeout, sid, fid)
+	downloads{
+		label: "request", bs: h.bs, checkGrant: h.st.RequestFileGrant, rl: h.rl, rlCfg: h.rlCfg,
+		transferTimeout: h.cfg.TransferTimeout,
+	}.serve(w, req)
 }

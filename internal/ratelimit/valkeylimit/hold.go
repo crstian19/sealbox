@@ -58,6 +58,33 @@ redis.call('PEXPIRE', key, math.max(1, tonumber(newest[2]) - now))
 return {1, 0}
 `
 
+// drawScriptSrc moves one byte budget. It runs at maxmemory, because it meters
+// downloads of existing secrets: one small key per live grant that is used.
+const drawScriptSrc = allowOOMShebang + `
+-- KEYS[1]=budget hash
+-- ARGV[1]=now ms ARGV[2]=amount ARGV[3]=limit ARGV[4]=window ms
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local amount = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+
+local f = redis.call('HMGET', key, 'spent', 'r')
+local spent = tonumber(f[1] or '0')
+local reset = tonumber(f[2] or '0')
+if now >= reset then
+  -- What comes back after the window ended belongs to a budget that is gone.
+  if amount <= 0 then return {1, 0} end
+  spent = 0
+  reset = now + tonumber(ARGV[4])
+end
+if amount > 0 and (amount > limit or spent > limit - amount) then
+  return {0, reset - now}
+end
+redis.call('HSET', key, 'spent', string.format('%.0f', math.max(0, spent + amount)), 'r', string.format('%.0f', reset))
+redis.call('PEXPIRE', key, math.max(1, reset - now))
+return {1, 0}
+`
+
 const dropScriptSrc = allowOOMShebang + `
 -- KEYS[1]=holders ARGV[1]=holder
 -- Frees only the holder named: a transfer that outlived its hold must not free
@@ -74,6 +101,7 @@ return 1
 var (
 	holdScript = valkey.NewLuaScript(holdScriptSrc)
 	dropScript = valkey.NewLuaScript(dropScriptSrc)
+	drawScript = valkey.NewLuaScript(drawScriptSrc)
 )
 
 // Hold implements ratelimit.Limiter.
@@ -102,4 +130,20 @@ func (b *Backend) Drop(ctx context.Context, key, holder string) error {
 		return fmt.Errorf("valkeylimit: drop: %w", err)
 	}
 	return nil
+}
+
+// Draw implements ratelimit.Limiter.
+func (b *Backend) Draw(ctx context.Context, key string, amount, limit int64, window time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || window <= 0 {
+		return false, 0, ratelimit.ErrBadLimit
+	}
+	if err := ctx.Err(); err != nil {
+		return false, 0, err
+	}
+	return decision(drawScript.Exec(ctx, b.client, []string{keyPrefix + key + ":budget"}, []string{
+		b.now(),
+		strconv.FormatInt(amount, 10),
+		strconv.FormatInt(limit, 10),
+		strconv.FormatInt(ttlMillis(window), 10),
+	}), "draw")
 }

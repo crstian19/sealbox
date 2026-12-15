@@ -22,6 +22,7 @@ func TestScriptAllowOOMFlags(t *testing.T) {
 		{"release", releaseScriptSrc, true},
 		{"hold", holdScriptSrc, true},
 		{"drop", dropScriptSrc, true},
+		{"draw", drawScriptSrc, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

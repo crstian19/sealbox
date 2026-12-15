@@ -1157,6 +1157,10 @@ func (f *faultLimiter) Hold(context.Context, string, string, int64, int64, time.
 	return false, 0, f.err
 }
 
+func (f *faultLimiter) Draw(context.Context, string, int64, int64, time.Duration) (bool, time.Duration, error) {
+	return false, 0, f.err
+}
+
 func (f *faultLimiter) Drop(context.Context, string, string) error { return f.err }
 
 // acquireFaultLimiter allows every count and fails only when a pending slot is

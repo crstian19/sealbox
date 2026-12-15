@@ -59,3 +59,21 @@ func (l *MemLimiter) Drop(_ context.Context, key, holder string) error {
 	}
 	return nil
 }
+
+// Draw implements Limiter.
+func (l *MemLimiter) Draw(_ context.Context, key string, amount, limit int64, window time.Duration) (bool, time.Duration, error) {
+	if limit <= 0 || window <= 0 {
+		return false, 0, ErrBadLimit
+	}
+	now := l.clock.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.get(key)
+	e.window(now, window)
+	if amount > 0 && (amount > limit || e.spent > limit-amount) {
+		return false, e.reset.Sub(now), nil
+	}
+	// What comes back after the window ended belongs to a budget that is gone.
+	e.spent = max(0, e.spent+amount)
+	return true, 0, nil
+}

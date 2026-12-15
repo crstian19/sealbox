@@ -94,3 +94,63 @@ func testHoldAtomicUnderConcurrency(t *testing.T, h *harness) {
 		t.Fatalf("%d holders won, want 3", won.Load())
 	}
 }
+
+// testDraw covers a byte budget: refused draws take nothing, unused bytes come
+// back, and a refund never grows a budget past its limit.
+func testDraw(t *testing.T, h *harness) {
+	clk := newClock()
+	l := h.newLimiter(t, clk)
+	key := h.key(t, "grant")
+	const gib = 1 << 30
+	draw := func(amount int64, want bool) time.Duration {
+		t.Helper()
+		ok, retry, err := l.Draw(t.Context(), key, amount, 5*gib, 10*time.Minute)
+		if err != nil || ok != want {
+			t.Fatalf("draw %d: ok=%v err=%v, want %v", amount, ok, err, want)
+		}
+		return retry
+	}
+	draw(4*gib, true)
+	clk.advance(time.Minute)
+	if retry := draw(gib+1, false); retry != 9*time.Minute {
+		t.Fatalf("retry = %s, want 9m", retry)
+	}
+	draw(gib, true)
+	draw(1, false)
+	draw(-gib, true)
+	draw(gib, true)
+	draw(1, false)
+	draw(-50*gib, true)
+	draw(5*gib+1, false)
+	draw(5*gib, true)
+	// A refund after the window is over is worth nothing.
+	clk.advance(10 * time.Minute)
+	draw(-gib, true)
+	draw(5*gib, true)
+	draw(1, false)
+	if _, _, err := l.Draw(t.Context(), key, 1, 0, time.Minute); !errors.Is(err, ratelimit.ErrBadLimit) {
+		t.Fatalf("draw without a limit: %v, want ErrBadLimit", err)
+	}
+}
+
+func testDrawAtomicUnderConcurrency(t *testing.T, h *harness) {
+	l := h.newLimiter(t, newClock())
+	key := h.key(t, "race")
+	var drawn atomic.Int64
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() {
+			ok, _, err := l.Draw(t.Context(), key, 10, 100, time.Minute)
+			if err != nil {
+				t.Errorf("draw: %v", err)
+			}
+			if ok {
+				drawn.Add(10)
+			}
+		})
+	}
+	wg.Wait()
+	if drawn.Load() != 100 {
+		t.Fatalf("drew %d from a budget of 100", drawn.Load())
+	}
+}

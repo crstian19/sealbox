@@ -70,6 +70,8 @@ func Run(t *testing.T, newLimiter Factory) {
 		{"Hold", testHold},
 		{"HoldBadArguments", testHoldBadArguments},
 		{"HoldIsAtomicUnderConcurrency", testHoldAtomicUnderConcurrency},
+		{"Draw", testDraw},
+		{"DrawIsAtomicUnderConcurrency", testDrawAtomicUnderConcurrency},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

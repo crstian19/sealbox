@@ -60,6 +60,12 @@ type Limiter interface {
 	Hold(ctx context.Context, key, holder string, weight, limit int64, ttl time.Duration) (allowed bool, retryAfter time.Duration, err error)
 	// Drop frees what holder has under key, and nothing of anyone else.
 	Drop(ctx context.Context, key, holder string) error
+	// Draw takes amount from the budget of key, which starts whole and lives
+	// window from its first use, and reports whether it fits under limit. A
+	// refused draw takes nothing, and a negative amount gives back what a
+	// caller drew and did not use. It is Spend for downloads: a full backend
+	// still answers it.
+	Draw(ctx context.Context, key string, amount, limit int64, window time.Duration) (allowed bool, retryAfter time.Duration, err error)
 }
 
 // Clock injects time. Same shape as store.Clock, so one clock drives both.
@@ -84,6 +90,9 @@ const (
 	ScopeDeclared = "declared"
 	// ScopeBody scopes the count of JSON bodies, before they are buffered.
 	ScopeBody = "body"
+	// ScopeDownload scopes what a download uses: one of the client's concurrent
+	// downloads, and the byte budget of its grant.
+	ScopeDownload = "download"
 )
 
 // IDKey is the key part for a secret id: a hash, so a limiter key (in

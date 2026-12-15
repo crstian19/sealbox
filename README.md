@@ -107,7 +107,7 @@ The file limits also bound the files of a request-a-secret response.
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
 | `SEALBOX_CREATE_PER_IP` | `30` | Create attempts allowed per IP per hour. | `1` to `1000`. |
-| `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP. | `1` to `100`. |
+| `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP, and concurrent file uploads. | `1` to `100`. |
 | `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
 | `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per `(id, client IP)` per minute. | `1` to `100`. |
 | `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` (10× `SEALBOX_FAILED_READS_PER_MINUTE`) | Failed reads allowed per id per minute across every client. The ceiling bounds a distributed guesser and is applied only when the read fails, so a client holding the right token always reads. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
@@ -122,6 +122,13 @@ distinct addresses expires instead of filling Valkey, and the upload budget is a
 padded bytes under the same rule. Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live
 in memory and `SEALBOX_RATELIMIT_MAX_KEYS` bounds them. A limit check that cannot reach Valkey answers
 the same uniform `503` a store failure gets: never a pass and never a `429`.
+
+A few limits are fixed, because they follow from the ones above. Declared files that nobody uploads are
+forgotten after two minutes, and one address may have two full-size creations declared at a time. An
+upload must bring 32 KiB every 30 seconds and finish within ten minutes: 175 KiB/s for a 100 MiB file. A
+download link works for ten minutes and five times the size of its file, counting only the bytes that
+were sent, and one address runs 20 downloads at a time. Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip
+the limits per address.
 
 ### Networks
 
