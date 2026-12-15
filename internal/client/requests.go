@@ -27,14 +27,28 @@ type RequestResult struct {
 	ExpiresAt time.Time
 }
 
+// RequestOptions is one request creation.
+type RequestOptions struct {
+	// TTL is how long the request stays open; 0 means the server default
+	// (§4.3).
+	TTL time.Duration
+	// TTLName is the word this surface uses for the TTL in a usage error.
+	// Empty means "ttl".
+	TTLName string
+}
+
 // Request publishes a post-quantum X-Wing public key and returns both links
-// (§4.2). ttl zero means the server default (§4.3).
-func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult, error) {
+// (§4.2).
+func (c *Client) Request(ctx context.Context, o RequestOptions) (RequestResult, error) {
 	res, err := c.reserveRequest(ctx)
 	if err != nil {
 		return RequestResult{}, err
 	}
-	ttlSeconds, err := ttlSeconds(ttl, res.Limits.MaxTTLSeconds, "--ttl")
+	ttlName := o.TTLName
+	if ttlName == "" {
+		ttlName = "ttl"
+	}
+	ttlSeconds, err := ttlSeconds(o.TTL, res.Limits.MaxTTLSeconds, ttlName)
 	if err != nil {
 		return RequestResult{}, err
 	}
@@ -68,7 +82,7 @@ func (c *Client) Request(ctx context.Context, ttl time.Duration) (RequestResult,
 	return RequestResult{
 		PublicLink:  public,
 		PrivateLink: private,
-		ExpiresAt:   effectiveRequestExpiry(ttl, res.Limits),
+		ExpiresAt:   effectiveRequestExpiry(o.TTL, res.Limits),
 	}, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -627,6 +628,129 @@ func TestExactToolListForTheFourCombinations(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Fatalf("tools = %v, want exactly %v", got, want)
 			}
+		})
+	}
+}
+
+// TestShareSecretDescriptionGuidesSiblings keeps the tool description and the
+// server instructions clear about what share_secret is for and where a secret
+// that is not in the model's context should go instead.
+func TestShareSecretDescriptionGuidesSiblings(t *testing.T) {
+	for name, s := range map[string]*session{
+		"without --files-dir": connect(t, false),
+		"with --files-dir":    connectFiles(t, false, t.TempDir()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			desc := s.tools()["share_secret"].Description
+			for _, want := range []string{
+				"already in your context",
+				"create_request",
+				"sealbox-cli share --text-file",
+			} {
+				if !strings.Contains(desc, want) {
+					t.Fatalf("share_secret description = %q, want %q", desc, want)
+				}
+			}
+			instr := s.cs.InitializeResult().Instructions
+			for _, want := range []string{
+				"share_secret",
+				"already in your context",
+				"create_request",
+				"sealbox-cli share --text-file",
+			} {
+				if !strings.Contains(instr, want) {
+					t.Fatalf("instructions = %q, want %q", instr, want)
+				}
+			}
+		})
+	}
+}
+
+// TestShareViewsAcceptsWholeNumberString accepts a view count quoted as a
+// string, while a value that is not a whole number stays a usage error that
+// names the argument.
+func TestShareViewsAcceptsWholeNumberString(t *testing.T) {
+	s := connect(t, false)
+
+	out := s.ok("share_secret", map[string]any{"text": "quoted views", "views": "3"})
+	if views, _ := out["views"].(float64); views != 3 {
+		t.Fatalf("views = %v, want 3 from the string \"3\"", out["views"])
+	}
+
+	for _, bad := range []any{"3.5", "abc", "", true, []any{"3"}} {
+		t.Run(fmt.Sprintf("%v", bad), func(t *testing.T) {
+			out := s.fails("share_secret", map[string]any{"text": "x", "views": bad}, client.CodeUsage)
+			msg, _ := out["message"].(string)
+			if !strings.Contains(msg, "views") {
+				t.Fatalf("message = %q, want it to name views", msg)
+			}
+			if strings.Contains(msg, "--") {
+				t.Fatalf("message = %q, want no CLI flag", msg)
+			}
+		})
+	}
+	for _, high := range []any{101, "101"} {
+		t.Run(fmt.Sprintf("at most %v", high), func(t *testing.T) {
+			out := s.fails("share_secret", map[string]any{"text": "x", "views": high}, client.CodeUsage)
+			if msg, _ := out["message"].(string); msg != "views must be at most 100" {
+				t.Fatalf("message = %q, want %q", msg, "views must be at most 100")
+			}
+		})
+	}
+}
+
+// TestMCPErrorsAreContractJSONWithoutFlags checks that schema errors are the
+// contract error object with code usage, and that no MCP error names a CLI
+// flag instead of the tool argument.
+func TestMCPErrorsAreContractJSONWithoutFlags(t *testing.T) {
+	dir := t.TempDir()
+	s := connectFiles(t, true, dir)
+	protected := s.ok("share_secret", map[string]any{"text": "guarded", "password": "pw"})
+	created := s.ok("create_request", map[string]any{"ttl": "48h"})
+
+	flag := regexp.MustCompile(`--[a-z][a-z0-9-]*`)
+	check := func(t *testing.T, out map[string]any) {
+		t.Helper()
+		msg, _ := out["message"].(string)
+		if loc := flag.FindString(msg); loc != "" {
+			t.Fatalf("error message = %q, want no CLI flag such as %q", msg, loc)
+		}
+	}
+
+	schemaErrors := []struct {
+		name string
+		tool string
+		args map[string]any
+	}{
+		{"wrong type", "share_secret", map[string]any{"text": 42}},
+		{"unknown argument", "share_secret", map[string]any{"text": "x", "frobnicate": true}},
+		{"missing required argument", "share_secret", map[string]any{"views": 1}},
+	}
+	for _, tt := range schemaErrors {
+		t.Run("schema/"+tt.name, func(t *testing.T) {
+			check(t, s.fails(tt.tool, tt.args, client.CodeUsage))
+		})
+	}
+
+	surfaceErrors := []struct {
+		name string
+		tool string
+		args map[string]any
+		code client.Code
+	}{
+		{"views cap", "share_secret", map[string]any{"text": "x", "views": 101}, client.CodeUsage},
+		{"expiry cap", "share_secret", map[string]any{"text": "x", "expiry": "8000h"}, client.CodeUsage},
+		{"ttl cap", "create_request", map[string]any{"ttl": "800h"}, client.CodeUsage},
+		{"expiry syntax", "share_secret", map[string]any{"text": "x", "expiry": "1d12h"}, client.CodeUsage},
+		{"empty secret", "share_secret", map[string]any{"text": "  "}, client.CodeUsage},
+		{"empty answer", "respond_request", map[string]any{"public_link": created["public_link"], "text": "  "}, client.CodeUsage},
+		{"password needed", "open_secret", map[string]any{"link": protected["link"]}, client.CodeNoPrompt},
+		{"saved password needed", "save_secret", map[string]any{"link": protected["link"], "name": "guarded.txt"}, client.CodeNoPrompt},
+		{"unanswered", "read_answer", map[string]any{"private_link": created["private_link"]}, client.CodeNotFound},
+	}
+	for _, tt := range surfaceErrors {
+		t.Run("surface/"+tt.name, func(t *testing.T) {
+			check(t, s.fails(tt.tool, tt.args, tt.code))
 		})
 	}
 }

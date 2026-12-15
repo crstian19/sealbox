@@ -31,8 +31,14 @@ type ShareOptions struct {
 	// Views is how many times the link can be opened; 0 means the server
 	// default.
 	Views int
+	// ViewsName is the word this surface uses for the view count in a usage
+	// error. Empty means "views".
+	ViewsName string
 	// Expiry is how long the link stays valid; 0 means the server default.
 	Expiry time.Duration
+	// ExpiryName is the word this surface uses for the expiry in a usage
+	// error. Empty means "expiry".
+	ExpiryName string
 	// Protect mixes a password into the link key (§3.3), read through Password.
 	Protect bool
 	// Password is where a password comes from when Protect is set. nil, or a
@@ -68,10 +74,18 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err != nil {
 		return ShareResult{}, err
 	}
-	if err := validateViews(o.Views, lim); err != nil {
+	viewsName := o.ViewsName
+	if viewsName == "" {
+		viewsName = "views"
+	}
+	expiryName := o.ExpiryName
+	if expiryName == "" {
+		expiryName = "expiry"
+	}
+	if err := validateViews(o.Views, lim, viewsName); err != nil {
 		return ShareResult{}, err
 	}
-	expirySeconds, err := ttlSeconds(o.Expiry, lim.MaxExpirySeconds, "--expiry")
+	expirySeconds, err := ttlSeconds(o.Expiry, lim.MaxExpirySeconds, expiryName)
 	if err != nil {
 		return ShareResult{}, err
 	}
@@ -464,15 +478,16 @@ func (m secretMeta) kdfDesc() (suite1.KDFDesc, error) {
 
 // validateViews checks a view count against the server limits (§9). Zero means
 // the server default; a limit of zero means the server did not report one.
-func validateViews(views int, lim limits) error {
+// name is the word the caller's surface uses for the view count.
+func validateViews(views int, lim limits, name string) error {
 	if views == 0 {
 		return nil
 	}
 	if views < 1 {
-		return Usagef("--views must be at least 1")
+		return Usagef("%s must be at least 1", name)
 	}
 	if lim.MaxViews > 0 && views > lim.MaxViews {
-		return Usagef("--views must be at most %d", lim.MaxViews)
+		return Usagef("%s must be at most %d", name, lim.MaxViews)
 	}
 	return nil
 }

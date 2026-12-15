@@ -452,11 +452,17 @@ stdout, so an MCP client (a coding agent or a desktop assistant) can call sealbo
 Tools: `share_secret` (text, views, expiry, optional password), `create_request` (ttl),
 `respond_request` (public link, text), `secret_status` (manage link: state, views and timestamps,
 never content) and `burn_secret` (manage link: `burned: true` and `already_read`; burns the secret
-early and cannot be undone). Without `--files-dir`, `create_request` returns the private link of the request for the
-human who asked for it: the model should hand it over and only open it when asked to. With
-`--files-dir`, the model keeps the private link, sends only the public link to the human who has
-the secret, and collects the answer with `save_answer`. Expiry and ttl take the same whole-day
-syntax as the CLI (`3d`, `7d`).
+early and cannot be undone). `share_secret` only seals text that is already in the model's
+context: when a person holds the secret, use `create_request`; when it is in a file, use
+`sealbox-cli share --text-file`. Without `--files-dir`, `create_request` returns the private link
+of the request for the human who asked for it: the model should hand it over and only open it when
+asked to. With `--files-dir`, the model keeps the private link, sends only the public link to the
+human who has the secret, and collects the answer with `save_answer`. Expiry and ttl take the same
+whole-day syntax as the CLI (`3d`, `7d`). Every tool error is the JSON error object of the contract
+(`code`, `exit`, `message`), including schema errors such as a wrong argument type or an unknown
+argument (`code: "usage"`, exit 2); messages name the tool argument, never a CLI flag. `views`
+accepts a whole number or a whole number written as a string (`"3"`); anything else is a usage
+error.
 
 Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent and
 `burn_secret` is idempotent; `share_secret`, `create_request` and `respond_request` are not

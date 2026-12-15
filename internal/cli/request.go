@@ -51,7 +51,7 @@ func (a *app) request(cmd *cobra.Command, ttlValue string) error {
 	if err != nil {
 		return err
 	}
-	res, err := svc.Request(cmd.Context(), ttl)
+	res, err := svc.Request(cmd.Context(), client.RequestOptions{TTL: ttl, TTLName: "--ttl"})
 	if err != nil {
 		return err
 	}
