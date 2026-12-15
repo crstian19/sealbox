@@ -260,6 +260,7 @@ export const en = {
 	answerTitle: 'Here is your answer',
 	copyAnswer: 'Copy answer',
 	introWhoTitle: 'Who sees what',
+	introSample: 'Hello, world',
 	introYou: 'You',
 	introYouText:
 		'You paste the secret. It is encrypted in this browser before it leaves.',

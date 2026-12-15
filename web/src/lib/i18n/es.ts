@@ -268,6 +268,7 @@ export const es: Record<keyof typeof en, string> = {
 	answerTitle: 'Aquí tienes tu respuesta',
 	copyAnswer: 'Copiar respuesta',
 	introWhoTitle: 'Quién ve qué',
+	introSample: 'Hola, mundo',
 	introYou: 'Tú',
 	introYouText: 'Pegas el secreto. Se cifra en este navegador antes de salir.',
 	introServer: 'El servidor',

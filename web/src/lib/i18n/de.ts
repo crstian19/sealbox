@@ -272,6 +272,7 @@ export const de: Record<keyof typeof en, string> = {
 	answerTitle: 'Hier ist Ihre Antwort',
 	copyAnswer: 'Antwort kopieren',
 	introWhoTitle: 'Wer sieht was',
+	introSample: 'Hallo, Welt',
 	introYou: 'Sie',
 	introYouText:
 		'Sie fügen das Geheimnis ein. Es wird in diesem Browser verschlüsselt, bevor es ihn verlässt.',

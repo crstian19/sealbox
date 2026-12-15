@@ -269,6 +269,7 @@ export const pt: Record<keyof typeof en, string> = {
 	answerTitle: 'Aqui está a sua resposta',
 	copyAnswer: 'Copiar resposta',
 	introWhoTitle: 'Quem vê o quê',
+	introSample: 'Olá, mundo',
 	introYou: 'Quem envia',
 	introYouText: 'Cola o segredo. É cifrado neste navegador antes de sair.',
 	introServer: 'O servidor',

@@ -9,10 +9,10 @@ const README = 'https://github.com/crstian19/sealbox#use-with-ai-agents'
 
 let { mode }: { mode: IntroMode } = $props()
 
-// Sample values: what one secret looks like to each side.
-const SECRET = 'Xk9#vQ2!mPz7'
+// What one secret looks like to each side. The readable one is plain words
+// (introSample): a random password would look encrypted already.
 const SEALED = 'q8Zt0fVb2KxWn3Lr7A'
-const SAVED = 'db-password.txt'
+const SAVED = 'db-password.txt · 24 bytes'
 
 /** config connects an agent to this very instance, ready to paste. */
 const config = $derived(
@@ -45,7 +45,7 @@ const config = $derived(
 		<ol class="sides">
 			<li>
 				<h3>{t('introYou')}</h3>
-				<div class="sees mono">{SECRET}</div>
+				<div class="sees">{t('introSample')}</div>
 				<p>{t('introYouText')}</p>
 			</li>
 			<li class="server">
@@ -55,7 +55,7 @@ const config = $derived(
 			</li>
 			<li>
 				<h3>{t('introReader')}</h3>
-				<div class="sees mono">{SECRET}</div>
+				<div class="sees">{t('introSample')}</div>
 				<p>{t('introReaderText')}</p>
 			</li>
 		</ol>
@@ -81,7 +81,7 @@ const config = $derived(
 					<li><code>save_answer</code><span>{t('introAgentStep2')}</span></li>
 					<li class="result">
 						<span>{t('introAgentSees')}</span>
-						<span class="sees sealed mono">{SAVED} · {SECRET.length} bytes</span>
+						<span class="sees sealed mono">{SAVED}</span>
 					</li>
 				</ol>
 			</div>
