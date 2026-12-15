@@ -28,3 +28,62 @@ export async function chooseViews(page: Page, label: string): Promise<void> {
 	// swallow taps until it goes: wait for it before the next step.
 	await expect(page.getByRole('listbox')).toHaveCount(0)
 }
+
+/** createSecret shares text (and files) and returns its two links. */
+export async function createSecret(
+	page: Page,
+	text: string,
+	opts: {
+		views?: string
+		password?: string
+		files?: { name: string; mimeType: string; buffer: Buffer }[]
+	} = {},
+): Promise<{ link: string; manage: string }> {
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill(text)
+	if (opts.files) {
+		await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
+		await page.locator('#attach-input').setInputFiles(opts.files)
+	}
+	if (opts.views) await chooseViews(page, opts.views)
+	if (opts.password) {
+		await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
+		await page.getByLabel('Password', { exact: true }).fill(opts.password)
+	}
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible({ timeout: 20000 })
+	return {
+		link: await page.locator('#link').inputValue(),
+		manage: await page.locator('#manage').inputValue(),
+	}
+}
+
+/** createRequest opens a request and returns its two links. */
+export async function createRequest(
+	page: Page,
+): Promise<{ publicLink: string; privateLink: string }> {
+	await page.goto('/request')
+	await touchTap(page.getByRole('button', { name: 'Create request' }))
+	await touchTap(page.getByRole('button', { name: 'Create the links' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your request links are ready' }),
+	).toBeVisible()
+	return {
+		publicLink: await page.locator('#req-public').inputValue(),
+		privateLink: await page.locator('#req-private').inputValue(),
+	}
+}
+
+/** answerRequest sends a text answer through the public link. */
+export async function answerRequest(
+	page: Page,
+	publicLink: string,
+	text: string,
+): Promise<void> {
+	await page.goto(publicLink)
+	await page.getByLabel('Secret', { exact: true }).fill(text)
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
+}

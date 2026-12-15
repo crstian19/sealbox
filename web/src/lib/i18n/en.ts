@@ -6,6 +6,8 @@ export const en = {
 	language: 'Language',
 	skipToContent: 'Skip to main content',
 	headerNav: 'Site',
+	leaveConfirm:
+		'Leave this page? What it holds is not saved anywhere else and will be lost.',
 
 	createTitle: 'Share a secret',
 	createLead:
@@ -45,10 +47,14 @@ export const en = {
 	createButton: 'Create link',
 	shortcut: 'or press {keys}',
 	creating: 'Encrypting…',
-	tooLong: 'This secret is too long. The limit is {n} characters.',
+	tooLong: 'This secret is too long. Remove about {n} characters.',
 	createFailed: 'The secret could not be created. Try again in a moment.',
 	createCancelled: 'Upload cancelled. Nothing was shared.',
 	backendDown: 'The service could not answer right now. Try again in a moment.',
+	networkDown:
+		'No answer from the server. Check your connection and try again.',
+	readLost:
+		'The connection dropped before the answer arrived. This try may have used a view. Check your connection and try again.',
 	createRestricted:
 		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',
@@ -62,6 +68,7 @@ export const en = {
 	totalTooBig: 'The total size is over the limit. Remove some files.',
 	fileDone: '{name}: {done} of {total}',
 	uploadingFile: 'Uploading {name}…',
+	finishing: 'Finishing…',
 	uploadProgress: 'Upload progress',
 	filesRevealed: 'Your files',
 	download: 'Download',
@@ -102,8 +109,7 @@ export const en = {
 	shareByEmail: 'Send by email',
 	emailSubject: 'A secret for you',
 	emailIntro: 'I shared a secret with you. Open this link to read it:',
-	emailNote:
-		'The link works for the number of views I chose. If it is sensitive, ask me for the key another way.',
+	emailNote: 'The link works for the number of views I chose.',
 	emailHint:
 		'Your email provider sees this link. For a sensitive secret, send the link and the key separately.',
 	rememberLabel: 'Remember on this device',
@@ -135,7 +141,13 @@ export const en = {
 	revealing: 'Decrypting…',
 	passwordNeeded: 'This secret is protected with a password.',
 	passwordWrong: 'That password did not work. Check it and try again.',
-	keyNeeded: 'Enter the key you received separately to open this secret.',
+	keyNeeded:
+		'Enter the key you received separately. If you were sent one complete link, open it again from your message.',
+	reopenTitle: 'Open the link again',
+	reopenLead:
+		'This page no longer has the key that came with the link. Open the original link again from your message.',
+	reopenPrivateLead:
+		'This page no longer has the key that came with the link. Open it again from where you saved it.',
 	keyLabel: 'Key',
 	keyPlaceholder: '43 characters',
 	keyContinue: 'Continue',
@@ -165,7 +177,7 @@ export const en = {
 	stateReadGone: 'Opened · deleted from the server',
 	stateOpenedView: 'Opened · 1 view left',
 	stateOpenedViews: 'Opened · {n} views left',
-	charsLeft: '{n} characters left',
+	charsLeft: 'About {n} characters left',
 	statePending: 'Being created',
 	stateBurned: 'Deleted',
 	stateExpired: 'Expired',
@@ -219,6 +231,15 @@ export const en = {
 		'Write what they need below, with files if they asked for them. Only the person who asked can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
+	respondGoneTitle: 'This request is not available',
+	respondGoneLead:
+		'It may have been answered already, have expired, or the link may be incomplete. Ask the person who sent it for a new one.',
+	respondLocked:
+		'Sending has started, so your answer cannot change now. Try again to finish it.',
+	respondMaybeSent:
+		'Your answer may have arrived already. Ask the person who requested it before you send it again.',
+	respondHeld:
+		'An earlier try still holds this request. Wait 15 minutes and try again.',
 	keyMismatchTitle: 'This link does not match the request',
 	keyMismatchLead:
 		'Something changed the link on its way here. Nothing was sent. Do not use it: ask for a new link.',

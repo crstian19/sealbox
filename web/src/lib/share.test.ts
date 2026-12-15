@@ -7,6 +7,11 @@
 
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
+import { de } from './i18n/de'
+import { en } from './i18n/en'
+import { es } from './i18n/es'
+import { fr } from './i18n/fr'
+import { pt } from './i18n/pt'
 import { type EmailShare, emailBody, mailtoHref } from './share'
 
 const share: EmailShare = {
@@ -71,5 +76,24 @@ describe('mailto sharing', () => {
 				},
 			),
 		)
+	})
+})
+
+describe('the wording of the message', () => {
+	// The message carries the key inside its link, so a line that offers the
+	// key another way contradicts it.
+	it.each([
+		['en', en, /\bkey\b/i],
+		['es', es, /\bclave\b/i],
+		['fr', fr, /clé/i],
+		['de', de, /schlüssel/i],
+		['pt', pt, /\bchave\b/i],
+	] as const)('%s does not offer the key apart', (_, dict, key) => {
+		const share = {
+			subject: dict.emailSubject,
+			intro: dict.emailIntro,
+			note: dict.emailNote,
+		}
+		expect(emailBody(share, 'LINK')).not.toMatch(key)
 	})
 })

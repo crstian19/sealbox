@@ -165,6 +165,8 @@ test('a remembered link shows its live status and manages the secret', async ({
 	page,
 }) => {
 	test.setTimeout(60_000)
+	// The share link is left behind uncopied on purpose.
+	page.on('dialog', (dialog) => dialog.accept())
 	const { key, manage } = await create(page, 'remembered', {
 		views: '2 times',
 		remember: true,
@@ -211,6 +213,8 @@ test('clearing the list forgets every link on this device', async ({
 	page,
 }) => {
 	test.setTimeout(60_000)
+	// The share link is left behind uncopied on purpose.
+	page.on('dialog', (dialog) => dialog.accept())
 	await create(page, 'first remembered', { remember: true })
 	await touchTap(page.getByRole('button', { name: 'Share another secret' }))
 	await expect(

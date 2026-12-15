@@ -48,6 +48,61 @@ export class RateLimited extends Error {
  */
 export class Backend extends Error {}
 
+/**
+ * No answer arrived: the request never left, or its reply was lost on the way
+ * back. It says nothing about the secret. A call that changes something may
+ * have run on the server all the same, so the caller must not claim either.
+ */
+export class Network extends Error {}
+
+/**
+ * request is fetch with the options every API call shares. A failure to get
+ * an answer becomes Network; an abort the caller asked for stays an abort.
+ */
+async function request(path: string, init: RequestInit): Promise<Response> {
+	try {
+		return await fetch(`/api${path}`, {
+			...init,
+			cache: 'no-store',
+			credentials: 'same-origin',
+			referrerPolicy: 'no-referrer',
+		})
+	} catch (err) {
+		if (init.signal?.aborted) throw err
+		throw new Network()
+	}
+}
+
+/** check maps an error status to the error the pages tell apart (spec §5). */
+function check(res: Response, what: string): void {
+	if (res.status === 401) throw new Unauthorized()
+	if (res.status === 403) throw new CreateRestricted()
+	if (res.status === 404) throw new NotFound()
+	if (res.status === 429)
+		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))
+	if (res.status >= 500) throw new Backend()
+	if (!res.ok) throw new Error(`${what} ${res.status}`)
+}
+
+/** putBlob uploads one encrypted blob with the token of its flow (§3.1, §4.3). */
+export async function putBlob(
+	path: string,
+	token: Uint8Array,
+	blob: Blob,
+	signal?: AbortSignal,
+): Promise<void> {
+	const res = await request(path, {
+		method: 'PUT',
+		headers: {
+			Authorization: `Sealbox ${encode(token)}`,
+			'Content-Type': 'application/octet-stream',
+		},
+		body: blob,
+		signal,
+	})
+	check(res, 'upload')
+}
+
 /** The §9 limits the pages read; GET /api/limits carries more, unread here. */
 export interface Limits {
 	max_text_bytes: number
@@ -73,30 +128,28 @@ export async function fetchLimits(): Promise<Limits> {
 export async function api<T>(
 	method: string,
 	path: string,
-	opts: { token?: Uint8Array; body?: unknown } = {},
+	opts: { token?: Uint8Array; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
 	// The create routes require a JSON media type even when the body is
 	// optional and absent: a cross-site form cannot set it, so it cannot
 	// reserve a record in a visitor's name (spec §5, §9).
 	const headers: Record<string, string> = { 'Content-Type': 'application/json' }
 	if (opts.token) headers.Authorization = `Sealbox ${encode(opts.token)}`
-	const res = await fetch(`/api${path}`, {
+	const res = await request(path, {
 		method,
 		headers,
 		body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-		cache: 'no-store',
-		credentials: 'same-origin',
-		referrerPolicy: 'no-referrer',
+		signal: opts.signal,
 	})
-	if (res.status === 401) throw new Unauthorized()
-	if (res.status === 403) throw new CreateRestricted()
-	if (res.status === 404) throw new NotFound()
-	if (res.status === 429)
-		throw new RateLimited(Number(res.headers.get('Retry-After') ?? '60'))
-	if (res.status >= 500) throw new Backend()
-	if (!res.ok) throw new Error(`api ${method} ${res.status}`)
+	check(res, `api ${method}`)
 	if (res.status === 204) return undefined as T
-	return (await res.json()) as T
+	try {
+		return (await res.json()) as T
+	} catch (err) {
+		if (opts.signal?.aborted) throw err
+		// The status arrived and the body was cut: the same lost answer.
+		throw new Network()
+	}
 }
 
 export interface Created {
@@ -117,6 +170,8 @@ export interface Created {
  * blob and PUT with the creator token before the complete call. The file
  * name and type live only in the encrypted manifest, never in a URL or
  * header.
+ *
+ * opts.signal cancels at any point, the final call included.
  */
 export async function createSecret(
 	text: string,
@@ -181,22 +236,35 @@ export async function createSecret(
 		opts.onProgress?.(done, files.length)
 	}
 
-	await api('PUT', `/secrets/${reserved.id}`, {
-		token: creatorToken,
-		body: {
-			lookup_hash: encode(await tokenHash(keys.lookupToken)),
-			read_hash: encode(await tokenHash(keys.readToken)),
-			kdf: password
-				? {
-						m_kib: desc.MemoryKiB,
-						t: desc.Time,
-						p: desc.Threads,
-						salt: encode(desc.Salt as Uint8Array),
-					}
-				: undefined,
-			envelope: encode(envelope),
-		},
-	})
+	const complete = {
+		lookup_hash: encode(await tokenHash(keys.lookupToken)),
+		read_hash: encode(await tokenHash(keys.readToken)),
+		kdf: password
+			? {
+					m_kib: desc.MemoryKiB,
+					t: desc.Time,
+					p: desc.Threads,
+					salt: encode(desc.Salt as Uint8Array),
+				}
+			: undefined,
+		envelope: encode(envelope),
+	}
+	try {
+		await api('PUT', `/secrets/${reserved.id}`, {
+			token: creatorToken,
+			body: complete,
+			signal: opts.signal,
+		})
+		// A cancel that raced the answer still counts.
+		opts.signal?.throwIfAborted()
+	} catch (err) {
+		// The record may already be complete. Nobody has its link, but a
+		// cancelled secret should not wait for its expiry on the server.
+		if (opts.signal?.aborted) {
+			void burn(reserved.id, decode(reserved.manage_token)).catch(() => {})
+		}
+		throw err
+	}
 
 	const base = `${location.origin}/s/${reserved.id}`
 	const key = encode(k)
@@ -253,19 +321,12 @@ async function uploadFile(
 	const blob = new Blob([
 		(await encryptFile(root, srv, id, decode(f.fileId), data)) as BlobPart,
 	])
-	const res = await fetch(`/api/secrets/${encode(id)}/files/${f.fileId}`, {
-		method: 'PUT',
-		headers: {
-			Authorization: `Sealbox ${b64uEncode(creatorToken)}`,
-			'Content-Type': 'application/octet-stream',
-		},
-		body: blob,
-		cache: 'no-store',
-		credentials: 'same-origin',
-		referrerPolicy: 'no-referrer',
+	await putBlob(
+		`/secrets/${encode(id)}/files/${f.fileId}`,
+		creatorToken,
+		blob,
 		signal,
-	})
-	if (!res.ok) throw new Error(`upload failed: ${res.status}`)
+	)
 }
 
 /** readSecretFiles spends one view and returns the manifest and download grants. */
@@ -410,11 +471,13 @@ function date(s: string | undefined): Date | null {
 }
 
 /**
- * openedViewsLabel returns the shared "Opened · N views left" label for a
- * status that was opened but still has views, or null when the plain state
+ * openedLabel returns the label of a secret that was opened: how many views
+ * are left, or that the last one deleted it. It is null when the plain state
  * label applies. The manage page and the recent list show the same words.
  */
-export function openedViewsLabel(status: Status): string | null {
+export function openedLabel(status: Status): string | null {
+	if (status.state === 'read' && status.viewsLeft === 0)
+		return t('stateReadGone')
 	if (
 		status.state === 'ready' &&
 		status.firstReadAt !== null &&
