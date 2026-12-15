@@ -335,7 +335,7 @@ func TestOIDCHappyPath(t *testing.T) {
 
 	// Verify session cookie was set.
 	for _, c := range callbackRec.Result().Cookies() {
-		if c.Name == cookieName {
+		if c.Name == cookieNameFor(cookieName, auth.Dev) {
 			return
 		}
 	}
