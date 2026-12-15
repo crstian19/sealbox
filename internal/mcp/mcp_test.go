@@ -128,11 +128,68 @@ func exitForCode(code client.Code) int {
 	return exit
 }
 
+// TestToolAnnotations pins the title and every annotation hint of every tool,
+// so a new tool has to choose them and an existing one cannot drift.
+func TestToolAnnotations(t *testing.T) {
+	type want struct {
+		title       string
+		readOnly    bool
+		idempotent  bool
+		destructive bool
+		openWorld   bool
+	}
+	wantTools := map[string]want{
+		"share_secret":    {"Share a secret", false, false, false, true},
+		"create_request":  {"Create a request", false, false, false, true},
+		"respond_request": {"Respond to a request", false, false, false, true},
+		"secret_status":   {"Read secret status", true, true, false, true},
+		"burn_secret":     {"Burn a secret", false, false, true, true},
+		"open_secret":     {"Open a secret", false, false, true, true},
+		"read_answer":     {"Read an answer", false, false, true, true},
+	}
+	s := connect(t, true)
+	have := s.tools()
+	if len(have) != len(wantTools) {
+		t.Fatalf("tools = %v, want %v", keys(have), len(wantTools))
+	}
+	for name, w := range wantTools {
+		tool, ok := have[name]
+		if !ok {
+			t.Fatalf("tool %q is missing: %v", name, keys(have))
+		}
+		if tool.Title != w.title {
+			t.Errorf("%s title = %q, want %q", name, tool.Title, w.title)
+		}
+		if strings.TrimSpace(tool.Description) == "" {
+			t.Errorf("%s has no description", name)
+		}
+		ann := tool.Annotations
+		if ann == nil {
+			t.Fatalf("%s has no annotations", name)
+		}
+		if ann.Title != w.title {
+			t.Errorf("%s annotations.title = %q, want %q", name, ann.Title, w.title)
+		}
+		if ann.ReadOnlyHint != w.readOnly {
+			t.Errorf("%s readOnlyHint = %v, want %v", name, ann.ReadOnlyHint, w.readOnly)
+		}
+		if ann.IdempotentHint != w.idempotent {
+			t.Errorf("%s idempotentHint = %v, want %v", name, ann.IdempotentHint, w.idempotent)
+		}
+		if ann.DestructiveHint == nil || *ann.DestructiveHint != w.destructive {
+			t.Errorf("%s destructiveHint = %v, want %v", name, ann.DestructiveHint, w.destructive)
+		}
+		if ann.OpenWorldHint == nil || *ann.OpenWorldHint != w.openWorld {
+			t.Errorf("%s openWorldHint = %v, want %v", name, ann.OpenWorldHint, w.openWorld)
+		}
+	}
+}
+
 // TestReadToolsAreOffByDefault is the safety property of the server: without
 // --allow-read nothing can put a secret in the model's context.
 func TestReadToolsAreOffByDefault(t *testing.T) {
 	readTools := []string{"open_secret", "read_answer"}
-	writeTools := []string{"share_secret", "create_request", "respond_request", "secret_status"}
+	writeTools := []string{"share_secret", "create_request", "respond_request", "secret_status", "burn_secret"}
 
 	t.Run("without --allow-read", func(t *testing.T) {
 		s := connect(t, false)
@@ -237,6 +294,28 @@ func TestShareOpenStatus(t *testing.T) {
 	}
 }
 
+// TestBurnSecret burns a secret with its manage link and keeps the uniform not
+// found for a wrong token.
+func TestBurnSecret(t *testing.T) {
+	s := connect(t, true)
+
+	shared := s.ok("share_secret", map[string]any{"text": "burn me", "views": 2})
+	link, _ := shared["link"].(string)
+	manage, _ := shared["manage_link"].(string)
+
+	if out := s.ok("burn_secret", map[string]any{"manage_link": manage}); out["burned"] != true {
+		t.Fatalf("burned = %v, want true", out["burned"])
+	}
+	status := s.ok("secret_status", map[string]any{"manage_link": manage})
+	if status["state"] != "burned" || status["burned_at"] == "" {
+		t.Fatalf("status after burn = %v, want burned with a burned_at", status)
+	}
+	s.fails("open_secret", map[string]any{"link": link}, client.CodeNotFound)
+
+	wrong := strings.SplitN(manage, "#1.", 2)[0] + "#1." + strings.Repeat("A", 43)
+	s.fails("burn_secret", map[string]any{"manage_link": wrong}, client.CodeNotFound)
+}
+
 // TestRequestRespondAnswer runs the request flow end to end through the tools.
 func TestRequestRespondAnswer(t *testing.T) {
 	s := connect(t, true)
@@ -292,6 +371,7 @@ func TestLinksToAnotherHostAreRefused(t *testing.T) {
 	}{
 		"open":    {"open_secret", map[string]any{"link": other + "/s/AAAAAAAAAAAAAAAAAAAAAA#1." + strings.Repeat("A", 43)}},
 		"status":  {"secret_status", map[string]any{"manage_link": other + "/s/AAAAAAAAAAAAAAAAAAAAAA/manage#1." + strings.Repeat("A", 43)}},
+		"burn":    {"burn_secret", map[string]any{"manage_link": other + "/s/AAAAAAAAAAAAAAAAAAAAAA/manage#1." + strings.Repeat("A", 43)}},
 		"respond": {"respond_request", map[string]any{"public_link": other + "/r/AAAAAAAAAAAAAAAAAAAAAA#2." + strings.Repeat("A", 43) + "." + strings.Repeat("A", 43), "text": "x"}},
 		"answer":  {"read_answer", map[string]any{"private_link": other + "/r/AAAAAAAAAAAAAAAAAAAAAA/open#2." + strings.Repeat("A", 43)}},
 	}
@@ -330,6 +410,49 @@ func TestErrorsCarryTheContractCodes(t *testing.T) {
 			t.Fatalf("share_secret without text succeeded: %v", res.Content)
 		}
 	})
+}
+
+// TestEmptyTextUsesMCPSurfaceWords keeps the empty-text error useful to a
+// model: same code and exit as the CLI, without CLI flags it cannot pass.
+func TestEmptyTextUsesMCPSurfaceWords(t *testing.T) {
+	s := connect(t, false)
+
+	for name, args := range map[string]map[string]any{
+		"share_secret":    {"text": "  \n"},
+		"respond_request": {"public_link": "not a link", "text": "  \n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := s.fails(name, args, client.CodeUsage)
+			msg, _ := out["message"].(string)
+			if strings.Contains(msg, "--text") {
+				t.Fatalf("%s message = %q, want MCP words without CLI flags", name, msg)
+			}
+			if !strings.Contains(msg, "text") {
+				t.Fatalf("%s message = %q, want it to name the text argument", name, msg)
+			}
+		})
+	}
+}
+
+// TestDurationSyntax checks both tools accept whole days and refuse mixed,
+// negative and zero durations through the shared parser.
+func TestDurationSyntax(t *testing.T) {
+	s := connect(t, false)
+
+	s.ok("share_secret", map[string]any{"text": "days", "expiry": "3d"})
+	s.ok("create_request", map[string]any{"ttl": "7d"})
+
+	for _, tool := range []string{"share_secret", "create_request"} {
+		for _, value := range []string{"1d12h", "0d", "-1d", "not a duration"} {
+			t.Run(tool+"/"+value, func(_ *testing.T) {
+				args := map[string]any{"text": "x", "expiry": value}
+				if tool == "create_request" {
+					args = map[string]any{"ttl": value}
+				}
+				s.fails(tool, args, client.CodeUsage)
+			})
+		}
+	}
 }
 
 // keys returns the names of a tool map, sorted for a deterministic message.

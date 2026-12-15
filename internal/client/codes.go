@@ -160,6 +160,14 @@ var (
 	// somewhere else for the session.
 	ErrWrongHost = newError(CodeWrongHost, 0,
 		errors.New("the link points at another server than the configured one: refusing"))
+
+	// ErrEmptySecret is a share with no secret text. Each surface adds the
+	// words of its own interface, while the code stays usage and exit 2.
+	ErrEmptySecret = newError(CodeUsage, 0, errors.New("the secret is empty"))
+
+	// ErrEmptyAnswer is a response with no answer text. Each surface adds the
+	// words of its own interface, while the code stays usage and exit 2.
+	ErrEmptyAnswer = newError(CodeUsage, 0, errors.New("the answer is empty"))
 )
 
 // Classify maps any error to its code and process status.

@@ -134,6 +134,52 @@ func TestJSONResultPerCommand(t *testing.T) {
 			},
 		},
 		{
+			name: "status",
+			run: func(t *testing.T, e *testEnv) result {
+				t.Helper()
+				shared := e.runOK("", "share", "--server", e.server.URL, "--text", "status me",
+					"--json", "--manage", "--views", "2")
+				manage, _ := e.resultOf(shared)["manage_link"].(string)
+				return e.runOK("", "status", manage, "--json")
+			},
+			check: func(t *testing.T, out map[string]any) {
+				t.Helper()
+				if out["state"] != "ready" {
+					t.Fatalf("result.state = %v, want ready", out["state"])
+				}
+				if left, _ := out["views_left"].(json.Number).Int64(); left != 2 {
+					t.Fatalf("result.views_left = %v, want 2", out["views_left"])
+				}
+				if total, _ := out["views_total"].(json.Number).Int64(); total != 2 {
+					t.Fatalf("result.views_total = %v, want 2", out["views_total"])
+				}
+				for _, field := range []string{"created_at", "expires_at"} {
+					if _, err := time.Parse(time.RFC3339, out[field].(string)); err != nil {
+						t.Fatalf("result.%s = %v (%v)", field, out[field], err)
+					}
+				}
+				if _, ok := out["text"]; ok {
+					t.Fatal("status returned secret content")
+				}
+			},
+		},
+		{
+			name: "burn",
+			run: func(t *testing.T, e *testEnv) result {
+				t.Helper()
+				shared := e.runOK("", "share", "--server", e.server.URL, "--text", "burn me",
+					"--json", "--manage")
+				manage, _ := e.resultOf(shared)["manage_link"].(string)
+				return e.runOK("", "burn", manage, "--json")
+			},
+			check: func(t *testing.T, out map[string]any) {
+				t.Helper()
+				if out["burned"] != true {
+					t.Fatalf("result.burned = %v, want true", out["burned"])
+				}
+			},
+		},
+		{
 			name: "open",
 			run: func(t *testing.T, e *testEnv) result {
 				t.Helper()

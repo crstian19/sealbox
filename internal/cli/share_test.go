@@ -80,8 +80,10 @@ func TestShareViews(t *testing.T) {
 // its cap before reserving anything.
 func TestShareExpiry(t *testing.T) {
 	e := newTestEnv(t)
-	if res := e.runOK("", "share", "--server", e.server.URL, "--text", "one hour", "--expiry", "1h"); !secretLinkPattern.MatchString(strings.TrimSuffix(res.stdout, "\n")) {
-		t.Fatalf("stdout = %q", res.stdout)
+	for _, expiry := range []string{"1h", "3d"} {
+		if res := e.runOK("", "share", "--server", e.server.URL, "--text", "one hour", "--expiry", expiry); !secretLinkPattern.MatchString(strings.TrimSuffix(res.stdout, "\n")) {
+			t.Fatalf("--expiry %s stdout = %q", expiry, res.stdout)
+		}
 	}
 
 	before := e.server.puts.Load()
@@ -99,8 +101,15 @@ func TestShareExpiry(t *testing.T) {
 		t.Fatal("the refused share still uploaded an envelope")
 	}
 
-	if res := e.run("", "share", "--server", e.server.URL, "--text", "x", "--expiry", "500ms"); res.err == nil {
-		t.Fatal("share with --expiry 500ms succeeded, want a refusal below one second")
+	for _, bad := range []string{"500ms", "1d12h", "0d", "-1d"} {
+		before := e.server.puts.Load()
+		res := e.run("", "share", "--server", e.server.URL, "--text", "x", "--expiry", bad)
+		if res.err == nil || ExitCode(res.err) != client.ExitUsage || !strings.Contains(res.err.Error(), "--expiry") {
+			t.Fatalf("share --expiry %s error = %v, want a usage error naming --expiry", bad, res.err)
+		}
+		if e.server.puts.Load() != before {
+			t.Fatalf("refused --expiry %s still uploaded an envelope", bad)
+		}
 	}
 }
 
@@ -128,6 +137,9 @@ func TestShareEmptyText(t *testing.T) {
 		res := e.run(stdin, "share", "--server", e.server.URL)
 		if res.err == nil {
 			t.Fatalf("share of %q succeeded, want a refusal", stdin)
+		}
+		if ExitCode(res.err) != client.ExitUsage || !strings.Contains(res.err.Error(), "--text") {
+			t.Fatalf("share of %q error = %v, want usage words naming --text", stdin, res.err)
 		}
 		if e.server.requests.Load() != before {
 			t.Fatal("the refused share still called the API")

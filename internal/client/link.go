@@ -132,14 +132,14 @@ func parse1Fragment(fragment, link, noun string, n int) ([]byte, error) {
 	return v, nil
 }
 
-// parseManageLink parses a link for `status`: /s/<id>/manage#1.<token>.
+// parseManageLink parses a link for `status` and `burn`: /s/<id>/manage#1.<token>.
 func parseManageLink(raw string) (link, error) {
 	l, err := parseLink(raw)
 	if err != nil {
 		return link{}, err
 	}
 	if l.kind != linkManage {
-		return link{}, fmt.Errorf("%w: a status needs the manage link that ends in /manage#1.<token>", ErrInvalidLink)
+		return link{}, fmt.Errorf("%w: this needs the manage link that ends in /manage#1.<token>", ErrInvalidLink)
 	}
 	return l, nil
 }

@@ -352,6 +352,11 @@ func (c *Client) status(ctx context.Context, idText string, manageToken []byte) 
 	return out, err
 }
 
+// burn deletes the secret with the manage token (§3.7, §5).
+func (c *Client) burn(ctx context.Context, idText string, manageToken []byte) error {
+	return c.do(ctx, http.MethodDelete, "/secrets/"+idText, manageToken, nil, nil)
+}
+
 // --- Requests (§4, §5) -----------------------------------------------------
 
 // requestLimits are the limits the reserve response carries (§4.3, §9).
