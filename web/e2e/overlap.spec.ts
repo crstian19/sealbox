@@ -6,6 +6,10 @@ import { touchTap } from './touch.ts'
 
 const WIDTHS = [320, 390, 768, 1175]
 
+// With reduced motion the lists open at once: the layout is what counts here,
+// and waiting for some forty springs per test took minutes in CI.
+test.use({ contextOptions: { reducedMotion: 'reduce' } })
+
 test.beforeEach(() => {
 	test.skip(
 		test.info().project.name !== 'chromium',
@@ -13,17 +17,20 @@ test.beforeEach(() => {
 	)
 })
 
-/** settle waits until every finite animation is done and no control or option
- * moves any more: aurora springs its lists from script, which getAnimations
- * does not report. */
+/** settle waits until no finite animation runs and no control or option moves
+ * any more: aurora springs its lists from script, which getAnimations does not
+ * report. It samples frames instead of awaiting `finished`, which never
+ * resolves for an animation whose element goes away. */
 async function settle(page: Page): Promise<void> {
 	await page.evaluate(async () => {
-		const finite = document
-			.getAnimations()
-			.filter((a) =>
-				Number.isFinite(Number(a.effect?.getComputedTiming().endTime)),
-			)
-		await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
+		const moving = () =>
+			document
+				.getAnimations()
+				.some(
+					(a) =>
+						a.playState === 'running' &&
+						Number.isFinite(Number(a.effect?.getComputedTiming().endTime)),
+				)
 		const boxes = () =>
 			[...document.querySelectorAll('button, input, [role="option"]')]
 				.map((el) => {
@@ -31,11 +38,14 @@ async function settle(page: Page): Promise<void> {
 					return [r.x, r.y, r.width, r.height].map(Math.round).join()
 				})
 				.join(' ')
+		const deadline = performance.now() + 5000
 		let last = boxes()
-		for (let still = 0; still < 15; ) {
+		for (let still = 0; still < 4; ) {
+			if (performance.now() > deadline)
+				throw new Error('the page is still moving after 5 s')
 			await new Promise(requestAnimationFrame)
 			const now = boxes()
-			still = now === last ? still + 1 : 0
+			still = now === last && !moving() ? still + 1 : 0
 			last = now
 		}
 	})

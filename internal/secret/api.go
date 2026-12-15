@@ -1208,6 +1208,12 @@ func (b requestBlobs) markUploaded(ctx context.Context, id store.ID, token, file
 // label names the surface in the one backend-fault log line.
 func uploadBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, files blobUploader, label string, transferTimeout, firstByteTimeout time.Duration) {
 	ctx := req.Context()
+	if bs == nil {
+		// Files are off and no blob backend was configured: the route stays
+		// mounted so every failure keeps the uniform 404.
+		WriteNotFound(w)
+		return
+	}
 
 	// Parse path ids.
 	sid, err := parseID(req.PathValue("id"))
@@ -1362,6 +1368,10 @@ func (h *handler) Download(w http.ResponseWriter, req *http.Request) {
 // are the ones the /api middleware stack set (see MountFileRoutes).
 func serveBlob(w http.ResponseWriter, req *http.Request, bs blob.Store, transferTimeout time.Duration, sid, fid store.ID) {
 	ctx := req.Context()
+	if bs == nil {
+		WriteNotFound(w)
+		return
+	}
 
 	// Key validation.
 	key, err := blob.NewKey(sid, fid)

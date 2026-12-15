@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +32,12 @@ type session struct {
 // connect starts the real API, builds the MCP server and connects a client.
 func connect(t *testing.T, allowRead bool) *session {
 	t.Helper()
+	return connectFiles(t, allowRead, "")
+}
+
+// connectFiles is connect with an optional files directory.
+func connectFiles(t *testing.T, allowRead bool, filesDir string) *session {
+	t.Helper()
 	ts := httptest.NewServer(clienttest.NewHandler())
 	t.Cleanup(ts.Close)
 	api, err := client.New(ts.URL, nil)
@@ -39,7 +47,10 @@ func connect(t *testing.T, allowRead bool) *session {
 
 	serverTransport, clientTransport := sdkmcp.NewInMemoryTransports()
 	ctx := context.Background()
-	srv := New(Config{Client: api, AllowRead: allowRead, Version: "test"})
+	srv, err := New(Config{Client: api, AllowRead: allowRead, FilesDir: filesDir, Version: "test"})
+	if err != nil {
+		t.Fatalf("new server: %v", err)
+	}
 	serverSession, err := srv.Connect(ctx, serverTransport, nil)
 	if err != nil {
 		t.Fatalf("connect the server: %v", err)
@@ -146,8 +157,10 @@ func TestToolAnnotations(t *testing.T) {
 		"burn_secret":     {"Burn a secret", false, false, true, true},
 		"open_secret":     {"Open a secret", false, false, true, true},
 		"read_answer":     {"Read an answer", false, false, true, true},
+		"save_answer":     {"Save an answer", false, false, true, true},
+		"save_secret":     {"Save a secret", false, false, true, true},
 	}
-	s := connect(t, true)
+	s := connectFiles(t, true, t.TempDir())
 	have := s.tools()
 	if len(have) != len(wantTools) {
 		t.Fatalf("tools = %v, want %v", keys(have), len(wantTools))
@@ -463,4 +476,138 @@ func keys(m map[string]*sdkmcp.Tool) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// TestInstructionsAndCreateRequestPerFilesDir keeps the request guidance
+// consistent: without --files-dir the private link goes to the human who asked
+// for it; with --files-dir the model keeps it and collects the answer through
+// save_answer.
+func TestInstructionsAndCreateRequestPerFilesDir(t *testing.T) {
+	t.Run("without --files-dir", func(t *testing.T) {
+		s := connect(t, false)
+		instr := s.cs.InitializeResult().Instructions
+		for _, want := range []string{
+			"private link must be handed to the human",
+			"private link for the human who asked for it",
+		} {
+			if !strings.Contains(instr, want) {
+				t.Fatalf("instructions = %q, want it to contain %q", instr, want)
+			}
+		}
+		if strings.Contains(instr, "keep the private link") || strings.Contains(instr, "save_answer") {
+			t.Fatalf("instructions mention file tools without --files-dir: %q", instr)
+		}
+		desc := s.tools()["create_request"].Description
+		if !strings.Contains(desc, "private link to the human who asked for it") {
+			t.Fatalf("create_request description = %q", desc)
+		}
+		if strings.Contains(desc, "save_answer") || strings.Contains(desc, "keep the private link") {
+			t.Fatalf("create_request description mentions file tools without --files-dir: %q", desc)
+		}
+	})
+
+	t.Run("with --files-dir", func(t *testing.T) {
+		s := connectFiles(t, false, t.TempDir())
+		instr := s.cs.InitializeResult().Instructions
+		for _, want := range []string{
+			"keep the private link",
+			"send only the public link",
+			"collect the answer with save_answer",
+		} {
+			if !strings.Contains(instr, want) {
+				t.Fatalf("instructions = %q, want it to contain %q", instr, want)
+			}
+		}
+		if strings.Contains(instr, "private link must be handed to the human") {
+			t.Fatalf("instructions still hand over the private link with --files-dir: %q", instr)
+		}
+		desc := s.tools()["create_request"].Description
+		lower := strings.ToLower(desc)
+		for _, want := range []string{
+			"keep the private link",
+			"send only the public link",
+			"collect the answer with save_answer",
+		} {
+			if !strings.Contains(lower, want) {
+				t.Fatalf("create_request description = %q, want it to contain %q", desc, want)
+			}
+		}
+		if strings.Contains(desc, "private link to the human who asked for it") {
+			t.Fatalf("create_request description still hands over the private link with --files-dir: %q", desc)
+		}
+	})
+}
+
+// TestAnswerToolsMentionPolitePolling keeps the not-found-while-unanswered
+// guidance in the tool descriptions and messages.
+func TestAnswerToolsMentionPolitePolling(t *testing.T) {
+	t.Run("read_answer", func(t *testing.T) {
+		s := connect(t, true)
+		desc := s.tools()["read_answer"].Description
+		for _, want := range []string{"nobody has answered yet", "poll politely", "per minute"} {
+			if !strings.Contains(desc, want) {
+				t.Fatalf("read_answer description = %q, want %q", desc, want)
+			}
+		}
+		created := s.ok("create_request", map[string]any{"ttl": "48h"})
+		out := s.fails("read_answer", map[string]any{"private_link": created["private_link"]}, client.CodeNotFound)
+		msg, _ := out["message"].(string)
+		if !strings.Contains(msg, "nobody has answered yet: try again later") {
+			t.Fatalf("read_answer message = %q", msg)
+		}
+	})
+
+	t.Run("save_answer", func(t *testing.T) {
+		dir := t.TempDir()
+		s := connectFiles(t, false, dir)
+		desc := s.tools()["save_answer"].Description
+		for _, want := range []string{"nobody has answered yet", "poll politely", "per minute"} {
+			if !strings.Contains(desc, want) {
+				t.Fatalf("save_answer description = %q, want %q", desc, want)
+			}
+		}
+		created := s.ok("create_request", map[string]any{"ttl": "48h"})
+		out := s.fails("save_answer", map[string]any{
+			"private_link": created["private_link"], "name": "unanswered.txt",
+		}, client.CodeNotFound)
+		msg, _ := out["message"].(string)
+		if !strings.Contains(msg, "nobody has answered yet: try again later") {
+			t.Fatalf("save_answer message = %q", msg)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "unanswered.txt")); err == nil {
+			t.Fatal("save_answer to an unanswered request left a file behind")
+		}
+	})
+}
+
+// TestExactToolListForTheFourCombinations pins the exact tool set for each
+// combination of --files-dir and --allow-read. --files-dir adds only the
+// write-only save tools; no sealbox tool reads a local file.
+func TestExactToolListForTheFourCombinations(t *testing.T) {
+	base := []string{"burn_secret", "create_request", "respond_request", "secret_status", "share_secret"}
+	read := []string{"open_secret", "read_answer"}
+	save := []string{"save_answer", "save_secret"}
+	tests := []struct {
+		name      string
+		filesDir  string
+		allowRead bool
+		want      []string
+	}{
+		{"neither flag", "", false, base},
+		{"allow-read only", "", true, append(append([]string{}, base...), read...)},
+		{"files-dir only", t.TempDir(), false, append(append([]string{}, base...), save...)},
+		{"both flags", t.TempDir(), true, append(append(append([]string{}, base...), read...), save...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := connectFiles(t, tt.allowRead, tt.filesDir)
+			have := s.tools()
+			got := keys(have)
+			want := slices.Clone(tt.want)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Fatalf("tools = %v, want exactly %v", got, want)
+			}
+		})
+	}
 }

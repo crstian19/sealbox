@@ -190,6 +190,52 @@ func TestRunDevInMemoryStarts(t *testing.T) {
 	}
 }
 
+// TestRunTextOnlyStartsWithoutBlobBackend asserts that with SEALBOX_MAX_FILES=0
+// and no blob env var the server starts with no blob store or janitor and
+// reports the file limit as zero.
+func TestRunTextOnlyStartsWithoutBlobBackend(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logs := &syncBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, envOf(map[string]string{
+			"SEALBOX_ADDR":           "127.0.0.1:0",
+			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
+			"SEALBOX_SHUTDOWN_DRAIN": "0s",
+			"SEALBOX_DEV":            "true",
+			"SEALBOX_MAX_FILES":      "0",
+		}), logs)
+	}()
+	addrs := listeningAddrs(t, logs)
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addrs[0]+"/api/limits", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("limits status = %d, want 200", resp.StatusCode)
+	}
+	var limits struct {
+		MaxFiles int `json:"max_files"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&limits); err != nil {
+		t.Fatalf("decode limits: %v", err)
+	}
+	if limits.MaxFiles != 0 {
+		t.Fatalf("max_files = %d, want 0", limits.MaxFiles)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run returned %v, want nil", err)
+	}
+}
+
 // TestRunClosedValkeyPortFails asserts that an unreachable Valkey stops
 // startup with an error instead of serving a store that cannot work.
 func TestRunClosedValkeyPortFails(t *testing.T) {

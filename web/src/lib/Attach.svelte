@@ -81,6 +81,8 @@ function remove(index: number) {
 }
 </script>
 
+<!-- Files off (max_files = 0): no control and no hint. -->
+{#if limits.max_files > 0}
 <div class="attach">
 	<!-- The group label is plain text: the file input is not a control of its
 	     own (it is hidden and never focused), so a <label for> would announce
@@ -150,6 +152,7 @@ function remove(index: number) {
 		</div>
 	{/if}
 </div>
+{/if}
 
 <style>
 	.attach {
