@@ -58,7 +58,7 @@ type ShareResult struct {
 func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error) {
 	text := o.Text
 	if strings.TrimSpace(text) == "" {
-		return ShareResult{}, Usagef("the secret is empty: pass --text, --text-file or pipe the text on stdin")
+		return ShareResult{}, ErrEmptySecret
 	}
 	lim, err := c.serverLimits(ctx)
 	if err != nil {
@@ -307,6 +307,21 @@ func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, e
 		return SecretStatus{}, err
 	}
 	return out, nil
+}
+
+// Burn burns a secret with its manage link (§3.7): the record, its grants and
+// its tombstone are deleted at once, and the receipt keeps the burned state
+// until the original expiry. It never returns the content. The server answers
+// the uniform 404 for an unknown id, a wrong token or an expired receipt.
+func (c *Client) Burn(ctx context.Context, manageLink string) error {
+	l, err := parseManageLink(manageLink)
+	if err != nil {
+		return err
+	}
+	if l.origin != c.base {
+		return ErrWrongHost
+	}
+	return c.burn(ctx, l.id, l.manage)
 }
 
 // TimeText renders a timestamp of the API contract: RFC 3339 in UTC, or "" for

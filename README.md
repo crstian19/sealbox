@@ -217,7 +217,13 @@ sealbox-cli open "$link" > secret.txt                                       # re
 sealbox-cli request --server https://sealbox.example                         # a public link to send
 sealbox-cli respond "$public_link" < answer.txt                              # answer it
 sealbox-cli answer "$private_link"                                           # read the answer
+sealbox-cli status "$manage_link"                                            # state, views, timestamps
+sealbox-cli burn "$manage_link"                                              # burn it early
 ```
+
+`--expiry` and `--ttl` accept a Go duration such as `24h` or `48h`, or whole days such as `3d` or
+`7d`. Mixed values such as `1d12h`, and negative, zero or overflowing durations, are refused before
+any API call.
 
 The secret text and the links meant for piping go to stdout; labels, prompts and errors go to
 stderr. A password is mixed into the key before anything is uploaded, so a wrong one is simply a
@@ -270,6 +276,8 @@ The result of each command (`--json`):
 | `request` | `public_link`, `private_link`, `expires_at` |
 | `respond` | `sent` |
 | `answer` | `text` |
+| `status` | `state`, `views_left`, `views_total`, `created_at`, `expires_at`, and `first_read_at` / `burned_at` when set |
+| `burn` | `burned` |
 
 Exit codes and error codes:
 
@@ -310,9 +318,16 @@ stdout, so an MCP client (a coding agent or a desktop assistant) can call sealbo
 ```
 
 Tools: `share_secret` (text, views, expiry, optional password), `create_request` (ttl),
-`respond_request` (public link, text) and `secret_status` (manage link: state, views and timestamps,
-never content). `create_request` returns the private link of the request: the model should give it to
-the human and only open it when asked to.
+`respond_request` (public link, text), `secret_status` (manage link: state, views and timestamps,
+never content) and `burn_secret` (manage link: `burned: true`; burns the secret early and cannot be
+undone). `create_request` returns the private link of the request: the model should give it to the
+human and only open it when asked to. Expiry and ttl take the same whole-day syntax as the CLI
+(`3d`, `7d`).
+
+Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent;
+`share_secret`, `create_request` and `respond_request` are not destructive; `burn_secret`,
+`open_secret` and `read_answer` are destructive because they spend or delete; all of them are open
+world because they talk to a server.
 
 Two more tools put a secret in the model's context **and in the provider's logs**: `open_secret`
 (link, optional password) and `read_answer` (private link). They are off by default and only appear

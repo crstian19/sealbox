@@ -20,6 +20,11 @@ coding agent or a desktop assistant) can call sealbox as tools:
   create_request    create a request-a-secret link pair
   respond_request   answer a public request link
   secret_status     read the status of a secret from its manage link
+  burn_secret       burn a secret with its manage link
+
+Every tool advertises its title and annotations (read-only, idempotent,
+destructive, open world), so a client can show and gate them. Expiry and ttl
+accept a Go duration such as 24h or 48h, or whole days such as 3d or 7d.
 
 The server URL is fixed for the session: it comes from --server or
 ` + "SEALBOX_SERVER" + `, and a link that names another host is refused. The protocol

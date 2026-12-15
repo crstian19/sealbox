@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+
 	"github.com/spf13/cobra"
 
 	"github.com/crstian19/sealbox/internal/client"
@@ -51,6 +53,9 @@ func (a *app) respond(cmd *cobra.Command, raw, textFlag, textFile string) error 
 		return err
 	}
 	if err := svc.Respond(cmd.Context(), raw, answer); err != nil {
+		if errors.Is(err, client.ErrEmptyAnswer) {
+			return client.Usagef("the answer is empty: pass --text, --text-file or pipe it on stdin")
+		}
 		return err
 	}
 	return a.result(cmd, respondJSON{Sent: true}, func() error {

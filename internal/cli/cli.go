@@ -1,5 +1,5 @@
 // Package cli implements the sealbox terminal client: share, open, request,
-// respond, answer and mcp.
+// respond, answer, status, burn and mcp.
 //
 // The command layer is thin on purpose: every flow lives in internal/client,
 // which the MCP server uses too, so the two agent surfaces cannot disagree
@@ -21,6 +21,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"charm.land/fang/v2"
 	"github.com/spf13/cobra"
@@ -139,6 +140,8 @@ JavaScript it serves: every key is derived here, in Go.
   request   create a request-a-secret link so someone can send you a secret
   respond   answer a request with a secret, from its public link
   answer    open the answer of your request, from its private link
+  status    read the state, views and timestamps of a secret from its manage link
+  burn      burn a secret with its manage link so it can no longer be opened
   mcp       run a Model Context Protocol server on stdio, for a model to use
 
 Every command takes --json and then prints exactly one object on stdout:
@@ -147,6 +150,9 @@ Every command takes --json and then prints exactly one object on stdout:
 7 rate limited. Passwords never come from a flag value or the environment:
 use --password-file (mode 0600) or a prompt on the terminal, and with --json
 always pass --password-file (otherwise the command fails with no_prompt).
+
+--expiry and --ttl accept a Go duration such as 24h or 48h, or whole days
+such as 3d or 7d.
 
 Without --json the secret text and the links meant for piping go to stdout;
 labels, prompts, warnings and errors go to stderr.`,
@@ -164,7 +170,8 @@ labels, prompts, warnings and errors go to stderr.`,
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return client.Usagef("%v", sanitizeFlagError(err))
 	})
-	root.AddCommand(a.shareCmd(), a.openCmd(), a.requestCmd(), a.respondCmd(), a.answerCmd(), a.mcpCmd())
+	root.AddCommand(a.shareCmd(), a.openCmd(), a.requestCmd(), a.respondCmd(), a.answerCmd(),
+		a.statusCmd(), a.burnCmd(), a.mcpCmd())
 	return root
 }
 
@@ -214,6 +221,19 @@ func linkArg(command string) cobra.PositionalArgs {
 			return client.Usagef("%s takes one link argument, not %d", command, len(args))
 		}
 	}
+}
+
+// durationFlag parses the duration of a flag through the shared parser, naming
+// the flag in the usage error. Empty means the server default.
+func durationFlag(flag, value string) (time.Duration, error) {
+	if value == "" {
+		return 0, nil
+	}
+	d, err := client.ParseDuration(value)
+	if err != nil {
+		return 0, client.Usagef("%s %q is not a duration: use whole days such as 3d or a Go duration such as 24h", flag, value)
+	}
+	return d, nil
 }
 
 // line writes s and a newline to w. The CLI never uses fmt.Print* (forbidigo):
