@@ -400,19 +400,19 @@ func (b *requestBackend) PendingResponseUpload(ctx context.Context, id store.ID,
 	}
 	now := nowMs(b.clock)
 	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(requestKey(id)).Field(
-		"state", "uh", "respondingUntil", "expiresAt", "f:"+base64.RawURLEncoding.EncodeToString(fileID),
+		"state", "uh", "respondingUntil", "expiresAt", "f:"+base64.RawURLEncoding.EncodeToString(fileID), "bytes",
 	).Build()).AsStrSlice()
 	if err != nil {
 		return store.PendingUpload{}, fmt.Errorf("valkeystore: pending response upload: %w", err)
 	}
-	if len(res) < 5 || now >= atoi64(res[3]) || !hashHexEq(res[1], uploadToken) {
+	if len(res) < 6 || now >= atoi64(res[3]) || !hashHexEq(res[1], uploadToken) {
 		return store.PendingUpload{}, store.ErrNotFound
 	}
 	responding := res[0] == string(store.RequestStateResponding)
 	if responding && now >= atoi64(res[2]) {
 		return store.PendingUpload{}, store.ErrNotFound
 	}
-	return parsePendingUpload(res[4], responding)
+	return parsePendingUpload(res[4], res[5], responding)
 }
 
 // MarkResponseFileUploaded marks one declared response file uploaded (§4.3).

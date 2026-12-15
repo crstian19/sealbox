@@ -80,6 +80,8 @@ const (
 	// ScopeUploading scopes what an upload in flight holds: the claim of one
 	// declared file, and one of the client's concurrent uploads.
 	ScopeUploading = "uploading"
+	// ScopeDeclared scopes the bytes a client declared and has not uploaded.
+	ScopeDeclared = "declared"
 )
 
 // IDKey is the key part for a secret id: a hash, so a limiter key (in

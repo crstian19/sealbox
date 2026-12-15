@@ -56,6 +56,11 @@ func quotaSecretServer(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, rlCfg
 // spend the same per-client budget. It takes the stores so the same test runs
 // on the in-memory backend and, with the integration tag, on Valkey.
 func bothFlowsServer(st store.Store, reqSt store.RequestStore, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
+	return bothFlowsServerWith(st, reqSt, fileConfig(), defaultRequestTestConfig, rl, rlCfg)
+}
+
+// bothFlowsServerWith is bothFlowsServer with the limits of the test.
+func bothFlowsServerWith(st store.Store, reqSt store.RequestStore, cfg Config, reqCfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(WithClientIP(rlCfg.TrustedProxies))
@@ -65,9 +70,9 @@ func bothFlowsServer(st store.Store, reqSt store.RequestStore, rl ratelimit.Limi
 		hc.SchemasPath = ""
 		hc.CreateHooks = nil
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, nil, fileConfig(), rl, rlCfg)
+		Register(apiHuma, st, nil, cfg, rl, rlCfg)
 		if reqSt != nil {
-			RegisterRequests(apiHuma, reqSt, defaultRequestTestConfig, rl, rlCfg)
+			RegisterRequests(apiHuma, reqSt, reqCfg, rl, rlCfg)
 		}
 	})
 	return r

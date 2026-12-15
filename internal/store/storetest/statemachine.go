@@ -45,6 +45,7 @@ type smSecret struct {
 	createdAt      time.Time
 	expiresAt      time.Time
 	pendingUntil   time.Time
+	pendingFirst   time.Time
 	firstReadAt    time.Time
 	burnedAt       time.Time
 	state          store.State
@@ -276,7 +277,8 @@ func (sm *smState) reserve(rt *rapid.T) {
 		maxFailed:    maxFailed,
 		createdAt:    now,
 		expiresAt:    now.Add(expiry),
-		pendingUntil: now.Add(store.PendingTTL),
+		pendingUntil: now.Add(store.PendingWindow(files)),
+		pendingFirst: now.Add(store.PendingWindow(files)),
 		state:        store.StatePending,
 	}
 	for _, f := range files {
@@ -395,6 +397,55 @@ func (sm *smState) markFileUploaded(rt *rapid.T) {
 			expiresAt:  sec.expiresAt,
 		}
 	}
+}
+
+// extendUpload draws an ExtendUpload call: a file being uploaded keeps its
+// pending record alive for one more idle window, up to PendingTTL in total, and
+// a committed file moves nothing (§3.1, §9).
+func (sm *smState) extendUpload(rt *rapid.T) {
+	var pool []*smSecret
+	for _, sec := range sm.uploadTargets() {
+		if len(sec.files) > 0 {
+			pool = append(pool, sec)
+		}
+	}
+	sec := sm.pickSecret(rt, pool, "no pending or ready secrets with files")
+	f := sec.files[rapid.IntRange(0, len(sec.files)-1).Draw(rt, "idx")]
+	token := sec.creator
+	wrongToken := rapid.Bool().Draw(rt, "wrong_token")
+	if wrongToken {
+		token = bytes.Repeat([]byte{0xBB}, store.TokenSize)
+	}
+
+	up, err := sm.s.ExtendUpload(sm.ctx, sec.id, token, f.id)
+	if wrongToken {
+		sm.assertErr("extend upload", err, store.ErrNotFound)
+		return
+	}
+	sm.assertErr("extend upload", err, nil)
+	if up.PaddedSize != f.padded || up.Committed != f.uploaded {
+		rt.Fatalf("extend upload = %+v, want %+v", up, f)
+	}
+	if !f.uploaded {
+		sec.pendingUntil = extendedDeadline(sm.clk.Now(), sec.pendingUntil, sec.pendingFirst, sec.expiresAt)
+	}
+}
+
+// extendedDeadline is the model's own rule: two minutes from now, at most
+// thirteen minutes after the first deadline, never past the expiry and never
+// earlier than it was.
+func extendedDeadline(now, current, first, expiresAt time.Time) time.Time {
+	end := now.Add(2 * time.Minute)
+	if last := first.Add(13 * time.Minute); last.Before(end) {
+		end = last
+	}
+	if expiresAt.Before(end) {
+		end = expiresAt
+	}
+	if end.Before(current) {
+		return current
+	}
+	return end
 }
 
 // read draws a Read call: correct read token, wrong token, or
@@ -625,6 +676,8 @@ func (sm *smState) advanceClock(rt *rapid.T) {
 		store.GrantTTL - 1*time.Second,
 		store.GrantTTL,
 		store.GrantTTL + 1*time.Second,
+		store.UploadIdleTTL - 1*time.Second,
+		store.UploadIdleTTL,
 		store.PendingTTL - 1*time.Second,
 		store.PendingTTL,
 		store.PendingTTL + 1*time.Second,
@@ -666,6 +719,7 @@ func runStateMachine(t *testing.T, newStore func(t *testing.T, clock store.Clock
 			"reserve":          sm.reserve,
 			"complete":         sm.complete,
 			"markFileUploaded": sm.markFileUploaded,
+			"extendUpload":     sm.extendUpload,
 			"read":             sm.read,
 			"meta":             sm.meta,
 			"status":           sm.status,

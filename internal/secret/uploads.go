@@ -45,6 +45,9 @@ type blobUploader interface {
 	// pending returns what was declared for one file, checking the token and
 	// that the record still waits for it or already committed it (§3.1, §4.3).
 	pending(ctx context.Context, id store.ID, token, fileID []byte) (store.PendingUpload, error)
+	// extend is pending for an upload that runs: it keeps the declaration
+	// alive for one more idle window (store.UploadIdleTTL).
+	extend(ctx context.Context, id store.ID, token, fileID []byte) (store.PendingUpload, error)
 	// markUploaded commits the file once its blob is stored.
 	markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error
 }
@@ -56,6 +59,10 @@ func (b secretBlobs) pending(ctx context.Context, id store.ID, token, fileID []b
 	return b.st.PendingUpload(ctx, id, token, fileID)
 }
 
+func (b secretBlobs) extend(ctx context.Context, id store.ID, token, fileID []byte) (store.PendingUpload, error) {
+	return b.st.ExtendUpload(ctx, id, token, fileID)
+}
+
 func (b secretBlobs) markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error {
 	return b.st.MarkFileUploaded(ctx, id, token, fileID)
 }
@@ -65,6 +72,10 @@ type requestBlobs struct{ st store.RequestStore }
 
 func (b requestBlobs) pending(ctx context.Context, id store.ID, token, fileID []byte) (store.PendingUpload, error) {
 	return b.st.PendingResponseUpload(ctx, id, token, fileID)
+}
+
+func (b requestBlobs) extend(ctx context.Context, id store.ID, token, fileID []byte) (store.PendingUpload, error) {
+	return b.st.ExtendResponseUpload(ctx, id, token, fileID)
 }
 
 func (b requestBlobs) markUploaded(ctx context.Context, id store.ID, token, fileID []byte) error {
@@ -79,6 +90,7 @@ type uploads struct {
 	files           blobUploader
 	rl              ratelimit.Limiter
 	rlCfg           RateLimitConfig
+	maxUploadBytes  int64
 	transferTimeout time.Duration
 	stallTimeout    time.Duration
 }
@@ -110,7 +122,9 @@ func (u uploads) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	declared, err := u.pending(req.Context(), sid, tok, fid)
+	declared, err := withStoreTimeout(req.Context(), func(ctx context.Context) (store.PendingUpload, error) {
+		return u.files.pending(ctx, sid, tok, fid)
+	})
 	if err != nil {
 		writeFileStoreError(w, u.label+": upload check failed", err)
 		return
@@ -150,13 +164,25 @@ func (u uploads) serve(w http.ResponseWriter, req *http.Request) {
 		writeHoldError(w, u.label+": upload limit failed", err)
 		return
 	}
+	keep := func(ctx context.Context) error {
+		return holdDeclared(ctx, u.rl, u.rlCfg, u.maxUploadBytes, sid, declared.Declared)
+	}
+	if err := keep(req.Context()); err != nil {
+		writeHoldError(w, u.label+": declared bytes limit failed", err)
+		return
+	}
+	extend := func(ctx context.Context) (store.PendingUpload, error) {
+		return withStoreTimeout(ctx, func(ctx context.Context) (store.PendingUpload, error) {
+			return u.files.extend(ctx, sid, tok, fid)
+		})
+	}
 	// The upload that held the claim until now may have committed the file.
-	declared, err = u.pending(req.Context(), sid, tok, fid)
+	latest, err := extend(req.Context())
 	if err != nil {
 		writeFileStoreError(w, u.label+": upload check failed", err)
 		return
 	}
-	if declared.Committed {
+	if latest.Committed {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -164,11 +190,16 @@ func (u uploads) serve(w http.ResponseWriter, req *http.Request) {
 	ctx, cancel := context.WithCancelCause(req.Context())
 	defer cancel(nil)
 	stop := everyRenewal(ctx, func(ctx context.Context) {
-		// A fault proves nothing and the next renewal tries again; a refusal
-		// means another upload took this place, so this one ends.
+		// A fault proves nothing and the next renewal tries again. A refused
+		// hold means another upload took this place, and a record that is not
+		// found any more has no use for the rest of the body: both end it.
 		var over overLimit
 		if err := held.take(ctx); errors.As(err, &over) {
 			cancel(over)
+		}
+		_ = keep(ctx)
+		if _, err := extend(ctx); errors.Is(err, store.ErrNotFound) {
+			cancel(store.ErrNotFound)
 		}
 	})
 	body := u.body(ctx, w, req)
@@ -197,11 +228,11 @@ func (u uploads) serve(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// pending asks the store for the declaration, with a deadline.
-func (u uploads) pending(ctx context.Context, sid store.ID, tok, fid []byte) (store.PendingUpload, error) {
+// withStoreTimeout runs one store call of an upload with its deadline.
+func withStoreTimeout(ctx context.Context, call func(ctx context.Context) (store.PendingUpload, error)) (store.PendingUpload, error) {
 	ctx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
 	defer cancel()
-	return u.files.pending(ctx, sid, tok, fid)
+	return call(ctx)
 }
 
 // holds lists what an upload holds while it runs: the claim of its file, across
@@ -233,6 +264,8 @@ func (u uploads) writePutError(ctx context.Context, w http.ResponseWriter, body 
 	switch {
 	case errors.As(context.Cause(ctx), &over):
 		writeUniform429(w, over.retryAfter)
+	case errors.Is(context.Cause(ctx), store.ErrNotFound):
+		WriteNotFound(w)
 	case errors.Is(err, blob.ErrSizeMismatch):
 		// The earlier good blob, if any, is untouched: Put only writes a whole
 		// one.

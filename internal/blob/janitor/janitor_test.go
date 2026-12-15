@@ -65,6 +65,9 @@ func (f *fakeStore) Exists(_ context.Context, id store.ID) (bool, error) {
 func (f *fakeStore) PendingUpload(_ context.Context, _ store.ID, _ []byte, _ []byte) (store.PendingUpload, error) {
 	return store.PendingUpload{}, nil
 }
+func (f *fakeStore) ExtendUpload(_ context.Context, _ store.ID, _ []byte, _ []byte) (store.PendingUpload, error) {
+	return store.PendingUpload{}, nil
+}
 
 // TestJanitorSweep verifies that the janitor deletes blobs whose secret has
 // neither a live record nor a live tombstone.

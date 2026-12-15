@@ -697,7 +697,8 @@ func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, l
 // the server's, not the client's (§9).
 const countFailedReadTimeout = 2 * time.Second
 
-// countFault is a failed-read counter that could not be written. It is a
+// countFault is a failed-read counter, or a hold of declared bytes, that could
+// not be written. It is a
 // backend fault whatever its cause: the write runs on a detached context, so a
 // deadline here means a slow limiter, not a client that left (storeError would
 // otherwise answer "client gone"). storeError answers the uniform 503, the same
@@ -766,6 +767,13 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 	})
 	if err != nil {
 		return nil, storeError(err)
+	}
+	// The hold is named after the record, so it comes second and a refusal
+	// takes the record back.
+	if err := holdDeclared(ctx, h.rl, h.rlCfg, h.cfg.MaxUploadBytes, res.ID, total); err != nil {
+		_ = h.st.Burn(ctx, res.ID, res.ManageToken)
+		releasePending(ctx, h.rl)
+		return nil, holdError(err)
 	}
 
 	out.Body.ID = b64uEnc(res.ID)
@@ -908,6 +916,7 @@ func (h *handler) complete(ctx context.Context, in *completeInput) (*struct{}, e
 		return nil, storeError(err)
 	}
 	releasePending(ctx, h.rl)
+	releaseDeclared(ctx, h.rl, id)
 	return nil, nil
 }
 
@@ -1196,7 +1205,7 @@ func (h *handler) burn(ctx context.Context, in *burnInput) (*struct{}, error) {
 func (h *handler) Upload(w http.ResponseWriter, req *http.Request) {
 	uploads{
 		label: "secret", bs: h.bs, files: secretBlobs{h.st}, rl: h.rl, rlCfg: h.rlCfg,
-		transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
+		maxUploadBytes: h.cfg.MaxUploadBytes, transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
 	}.serve(w, req)
 }
 

@@ -448,9 +448,15 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 			return nil, err
 		}
 	}
-	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.PendingTTL)
+	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.UploadIdleTTL)
 	if err != nil {
 		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
+	}
+	// A refusal leaves the reservation to lapse on its own, within
+	// store.UploadIdleTTL: the id is the caller's word until the store accepted
+	// the token, so the hold cannot come first.
+	if err := holdDeclared(ctx, h.rl, h.rlCfg, h.cfg.MaxUploadBytes, id, total); err != nil {
+		return nil, holdError(err)
 	}
 	out := &requestReserveResponseOutput{}
 	out.Body.UploadToken = b64uEnc(res.UploadToken)
@@ -532,6 +538,7 @@ func (h *requestHandler) completeResponse(ctx context.Context, in *requestComple
 	if err := h.st.CompleteResponse(ctx, id, tok, envelope); err != nil {
 		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)
 	}
+	releaseDeclared(ctx, h.rl, id)
 	// A response with files is answered here, like a text-only PUT (§10).
 	h.emit(ctx, audit.EventRequestAnswered, audit.OutcomeSuccess)
 	return nil, nil
@@ -564,7 +571,7 @@ func MountRequestFileRoutes(api chi.Router, st store.RequestStore, bs blob.Store
 func (h *requestHandler) UploadResponseFile(w http.ResponseWriter, req *http.Request) {
 	uploads{
 		label: "request", bs: h.bs, files: requestBlobs{h.st}, rl: h.rl, rlCfg: h.rlCfg,
-		transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
+		maxUploadBytes: h.cfg.MaxUploadBytes, transferTimeout: h.cfg.TransferTimeout, stallTimeout: h.cfg.StallTimeout,
 	}.serve(w, req)
 }
 

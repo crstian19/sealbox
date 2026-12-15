@@ -161,6 +161,7 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 	srv := randomBytes(store.TokenSize)
 
 	now := nowMs(b.clock)
+	window := store.PendingWindow(r.Files).Milliseconds()
 	ch := hashHex(hashToken(creator))
 	mh := hashHex(hashToken(manage))
 
@@ -168,7 +169,7 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 		strconv.FormatInt(now, 10),
 		strconv.Itoa(r.Views),
 		strconv.FormatInt(r.Expiry.Milliseconds(), 10),
-		strconv.FormatInt(store.PendingTTL.Milliseconds(), 10),
+		strconv.FormatInt(window, 10),
 		strconv.Itoa(r.MaxFailedAttempts),
 		ch, mh, base64.RawURLEncoding.EncodeToString(srv),
 		strconv.Itoa(len(r.Files)),
@@ -194,7 +195,7 @@ func (b *Backend) Reserve(ctx context.Context, r store.Reservation) (store.Reser
 	member := newStoredMember(recKey, declared)
 	args = append(args, strconv.FormatUint(declared, 10), member)
 
-	deadline := now + store.PendingTTL.Milliseconds()
+	deadline := now + window
 	if exp := now + r.Expiry.Milliseconds(); exp < deadline {
 		deadline = exp
 	}
@@ -817,29 +818,29 @@ func (b *Backend) PendingUpload(ctx context.Context, id store.ID, creatorToken [
 		return store.PendingUpload{}, store.ErrNotFound
 	}
 	res, err := b.client.Do(ctx, b.client.B().Hmget().Key(recordKey(id)).Field(
-		"state", "expiresAt", "pendingUntil", "ch", "f:"+base64.RawURLEncoding.EncodeToString(fileID),
+		"state", "expiresAt", "pendingUntil", "ch", "f:"+base64.RawURLEncoding.EncodeToString(fileID), "bytes",
 	).Build()).AsStrSlice()
 	if err != nil {
 		return store.PendingUpload{}, fmt.Errorf("valkeystore: pendingUpload: %w", err)
 	}
-	if len(res) < 5 || res[0] == "" || !hashHexEq(res[3], creatorToken) ||
+	if len(res) < 6 || res[0] == "" || !hashHexEq(res[3], creatorToken) ||
 		!liveRecord(res[0], atoi64(res[1]), atoi64(res[2]), nowMs(b.clock)) {
 		return store.PendingUpload{}, store.ErrNotFound
 	}
-	return parsePendingUpload(res[4], res[0] == string(store.StatePending))
+	return parsePendingUpload(res[4], res[5], res[0] == string(store.StatePending))
 }
 
 // parsePendingUpload reads one declared file field, "<padded size>:<uploaded
-// flag>". A record that no longer takes uploads (open false) only answers for a
+// flag>", and the declared total of its record. A record that no longer takes uploads (open false) only answers for a
 // file it committed.
-func parsePendingUpload(field string, open bool) (store.PendingUpload, error) {
+func parsePendingUpload(field, declared string, open bool) (store.PendingUpload, error) {
 	size, flag, ok := strings.Cut(field, ":")
 	n := parseUint64(size)
 	committed := flag == "1"
 	if !ok || n == 0 || (!open && !committed) {
 		return store.PendingUpload{}, store.ErrNotFound
 	}
-	return store.PendingUpload{PaddedSize: n, Committed: committed}, nil
+	return store.PendingUpload{PaddedSize: n, Declared: parseUint64(declared), Committed: committed}, nil
 }
 
 // ReclaimExpired frees the bytes of records whose deadline passed while no

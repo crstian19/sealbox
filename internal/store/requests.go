@@ -133,6 +133,11 @@ type RequestStore interface {
 	// reservation) is ErrNotFound.
 	PendingResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error)
 
+	// ExtendResponseUpload is PendingResponseUpload for an upload that runs: it
+	// also moves the end of the reservation, and of its declared bytes, to
+	// ExtendedDeadline. A committed file moves nothing.
+	ExtendResponseUpload(ctx context.Context, id ID, uploadToken []byte, fileID []byte) (PendingUpload, error)
+
 	// MarkResponseFileUploaded marks one declared response file uploaded,
 	// authorised by the response upload token, while the response is being
 	// uploaded (§4.3). Once the response is answered, a file it already

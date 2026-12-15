@@ -126,6 +126,7 @@ var accountScripts = map[string]bool{
 	"releaseStored": true,
 	"rescoreStored": true,
 	"reclaimStored": true,
+	"keepStored":    true,
 }
 
 // TestScriptOneSlot pins that no script spans a record and the stored-bytes
@@ -136,7 +137,7 @@ var accountScripts = map[string]bool{
 func TestScriptOneSlot(t *testing.T) {
 	// Every script the store registers must be classified below; a new one
 	// fails here until someone decides which slot it belongs to.
-	const wantRegistered = 22
+	const wantRegistered = 25
 	if got := len(scriptSources); got != wantRegistered {
 		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
 	}
@@ -296,6 +297,9 @@ var scriptAllowsOOM = map[string]bool{
 	"releaseStored":          true,
 	"rescoreStored":          false,
 	"reclaimStored":          true,
+	"keepStored":             false,
+	"extendUpload":           false,
+	"extendResponseUpload":   false,
 	"reserveRequest":         false,
 	"completeRequest":        false,
 	"respond":                false,

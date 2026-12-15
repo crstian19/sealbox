@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crstian19/sealbox/internal/ratelimit"
+	"github.com/crstian19/sealbox/internal/store"
 )
 
 // A transfer holds its units (the claim of a file, one of the client's slots)
@@ -82,6 +83,59 @@ func (h *holds) drop(ctx context.Context) {
 	for _, u := range h.units {
 		_ = h.rl.Drop(ctx, u.key, u.holder)
 	}
+}
+
+// declaredPerClient is how many full-size creations one client may have
+// declared and not completed: two, so a second one, or the retry of a failed
+// one, never waits. The hourly budget bounds what it declares over time; this
+// bounds how much of the store it can occupy with files that never arrive.
+const declaredPerClient = 2
+
+// declaredHold is the key and the holder of one record's declared bytes.
+func declaredHold(ctx context.Context, id store.ID) (key, holder string) {
+	return ratelimit.ScopeKey(ratelimit.ScopeDeclared, ratelimit.IPKey(ipFromCtx(ctx))), ratelimit.IDKey(id)
+}
+
+// holdDeclared counts the declared bytes of a record against its client until
+// they are uploaded and completed (§9). A running upload renews the hold and an
+// idle declaration loses it after store.UploadIdleTTL, when its record dies
+// too. An upload from another address counts against that one. It returns
+// overLimit or the limiter's error, like holds.take.
+func holdDeclared(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig, maxUploadBytes int64, id store.ID, declared uint64) error {
+	if rl == nil || maxUploadBytes <= 0 || declared == 0 || limitsExempt(ctx, rlCfg.RateLimitExempt) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, fileStoreTimeout)
+	defer cancel()
+	key, holder := declaredHold(ctx, id)
+	//nolint:gosec // declared is bounded by MaxUploadBytes (int64-safe)
+	ok, retry, err := rl.Hold(ctx, key, holder, int64(declared), declaredPerClient*maxUploadBytes, store.UploadIdleTTL)
+	if err != nil {
+		return fmt.Errorf("hold declared bytes: %w", err)
+	}
+	if !ok {
+		return overLimit{retryAfter: retry}
+	}
+	return nil
+}
+
+// releaseDeclared frees the declared bytes of a completed record. A completion
+// from another address leaves them to their deadline.
+func releaseDeclared(ctx context.Context, rl ratelimit.Limiter, id store.ID) {
+	if rl == nil {
+		return
+	}
+	key, holder := declaredHold(ctx, id)
+	_ = rl.Drop(ctx, key, holder)
+}
+
+// holdError maps a failed hold to the error of a JSON route.
+func holdError(err error) error {
+	var over overLimit
+	if errors.As(err, &over) {
+		return rateLimitError(over.retryAfter)
+	}
+	return storeError(countFault{err: err})
 }
 
 // writeHoldError answers a failed take: the uniform 429 when a limit is

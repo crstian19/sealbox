@@ -1576,6 +1576,12 @@ func TestRetryAfterRoundsUp(t *testing.T) {
 // alongside the secret routes, for file round-trip tests.
 func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) http.Handler {
 	t.Helper()
+	return fileServerWithLimiter(t, st, bs, cfg, nil)
+}
+
+// fileServerWithLimiter is fileTestServer with a limiter.
+func fileServerWithLimiter(t *testing.T, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter) http.Handler {
+	t.Helper()
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(func(next http.Handler) http.Handler {
@@ -1595,8 +1601,8 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 		hc.CreateHooks = nil
 		api.NotFound(NotFoundHandler)
 		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, bs, cfg, nil, RateLimitConfig{})
-		MountFileRoutes(api, st, bs, cfg, nil, RateLimitConfig{})
+		Register(apiHuma, st, bs, cfg, rl, RateLimitConfig{})
+		MountFileRoutes(api, st, bs, cfg, rl, RateLimitConfig{})
 	})
 	return r
 }

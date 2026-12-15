@@ -93,8 +93,11 @@ type memRecord struct {
 	expiresAt         time.Time
 	maxFailedAttempts int
 	pendingUntil      time.Time
-	firstReadAt       time.Time
-	burnedAt          time.Time
+	// pendingFirst is the pendingUntil of the reservation: what bounds how far
+	// uploads may move it.
+	pendingFirst time.Time
+	firstReadAt  time.Time
+	burnedAt     time.Time
 	// declared is the total declared padded size of the files (§9). It never
 	// changes while the record lives.
 	declared uint64
@@ -177,7 +180,8 @@ func (s *MemStore) Reserve(ctx context.Context, r Reservation) (Reserved, error)
 		createdAt:         now,
 		expiresAt:         now.Add(r.Expiry),
 		maxFailedAttempts: r.MaxFailedAttempts,
-		pendingUntil:      now.Add(PendingTTL),
+		pendingUntil:      now.Add(PendingWindow(r.Files)),
+		pendingFirst:      now.Add(PendingWindow(r.Files)),
 		declared:          declared,
 		bytes:             declared,
 	}
@@ -634,15 +638,54 @@ func (s *MemStore) PendingUpload(ctx context.Context, id ID, creatorToken []byte
 	return pendingUpload(rec.files, fileID, rec.state == StatePending)
 }
 
+// ExtendUpload is PendingUpload for an upload that runs: it moves the pending
+// deadline of the record and of its account entry (§9).
+func (s *MemStore) ExtendUpload(ctx context.Context, id ID, creatorToken []byte, fileID []byte) (PendingUpload, error) {
+	if err := ctx.Err(); err != nil {
+		return PendingUpload{}, err
+	}
+	if !validID(id) {
+		return PendingUpload{}, ErrNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock.Now()
+	s.expireDue(now)
+	rec := s.live(string(id), now)
+	if rec == nil || !hashEq(creatorToken, rec.creatorHash) {
+		return PendingUpload{}, ErrNotFound
+	}
+	up, err := pendingUpload(rec.files, fileID, rec.state == StatePending)
+	if err != nil || up.Committed {
+		return up, err
+	}
+	end := ExtendedDeadline(now, rec.pendingFirst, rec.expiresAt)
+	if !end.After(rec.pendingUntil) {
+		return up, nil
+	}
+	if !s.stored.rescore(secretStoredKey(rec.id), end, rec.declared) {
+		return PendingUpload{}, ErrNotFound
+	}
+	rec.pendingUntil = end
+	heap.Push(s.expHeap, expEntry{deadline: end, kind: expRecord, key: rec.id})
+	return up, nil
+}
+
 // pendingUpload looks fileID up among the declared files. A record that no
 // longer takes uploads (open false) only answers for a file it committed.
 func pendingUpload(files []memFile, fileID []byte, open bool) (PendingUpload, error) {
+	var up PendingUpload
+	found := false
 	for i := range files {
+		up.Declared += files[i].paddedSize
 		if equalBytes(files[i].fileID, fileID) && (open || files[i].uploaded) {
-			return PendingUpload{PaddedSize: files[i].paddedSize, Committed: files[i].uploaded}, nil
+			up.PaddedSize, up.Committed, found = files[i].paddedSize, files[i].uploaded, true
 		}
 	}
-	return PendingUpload{}, ErrNotFound
+	if !found {
+		return PendingUpload{}, ErrNotFound
+	}
+	return up, nil
 }
 
 // ReclaimExpired frees the bytes of records whose deadline passed while no

@@ -197,6 +197,92 @@ func RunStoredBytes(t *testing.T, newStores NewStores) {
 		}
 	})
 
+	// The two flows give the same guarantees for files that never arrive, so one
+	// table runs both: declare reserves one file of unit bytes, extend is an
+	// upload in flight.
+	for _, flow := range []struct {
+		name    string
+		declare func(t *testing.T, st store.Store, reqs store.RequestStore) (extend func() (store.PendingUpload, error), err error)
+	}{
+		{"secret", func(_ *testing.T, st store.Store, _ store.RequestStore) (func() (store.PendingUpload, error), error) {
+			res, err := reserveSecret(st, unit, 24*time.Hour)
+			return func() (store.PendingUpload, error) {
+				return st.ExtendUpload(t.Context(), res.ID, res.CreatorToken, bytes.Repeat([]byte{0x5A}, store.IDSize))
+			}, err
+		}},
+		{"response", func(t *testing.T, _ store.Store, reqs store.RequestStore) (func() (store.PendingUpload, error), error) {
+			t.Helper()
+			rec := openRequest(t, reqs)
+			files := []store.DeclaredFile{{FileID: bytes.Repeat([]byte{0x6B}, store.IDSize), PaddedSize: unit}}
+			res, err := reqs.ReserveResponse(t.Context(), rec.id, rec.respondToken, files, store.UploadIdleTTL)
+			return func() (store.PendingUpload, error) {
+				return reqs.ExtendResponseUpload(t.Context(), rec.id, res.UploadToken, files[0].FileID)
+			}, err
+		}},
+	} {
+		t.Run(flow.name+": a declaration without uploads gives its bytes back in two minutes", func(t *testing.T) {
+			st, reqs, clk := setup(t, 1)
+			extend, err := flow.declare(t, st, reqs)
+			if err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			clk.Advance(2*time.Minute - time.Second)
+			if _, err := flow.declare(t, st, reqs); !errors.Is(err, store.ErrStoredBytesFull) {
+				t.Fatalf("declare while the first lives: %v, want ErrStoredBytesFull", err)
+			}
+			clk.Advance(time.Second)
+			if _, err := flow.declare(t, st, reqs); err != nil {
+				t.Fatalf("declare after the idle window: %v", err)
+			}
+			// The abandoned declaration is dead, not just uncounted: an upload
+			// that starts now would put bytes on disk outside the account.
+			if _, err := extend(); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("upload after the idle window: %v, want ErrNotFound", err)
+			}
+		})
+
+		t.Run(flow.name+": an upload keeps its declaration, for fifteen minutes at most", func(t *testing.T) {
+			st, reqs, clk := setup(t, 1)
+			extend, err := flow.declare(t, st, reqs)
+			if err != nil {
+				t.Fatalf("declare: %v", err)
+			}
+			// Fourteen minutes of a slow upload that renews every minute.
+			for i := range 14 {
+				clk.Advance(time.Minute)
+				up, err := extend()
+				if err != nil || up.PaddedSize != unit || up.Declared != unit || up.Committed {
+					t.Fatalf("extend after %d min: %+v, %v", i+1, up, err)
+				}
+				if _, err := flow.declare(t, st, reqs); !errors.Is(err, store.ErrStoredBytesFull) {
+					t.Fatalf("declare after %d min of upload: %v, want ErrStoredBytesFull", i+1, err)
+				}
+			}
+			clk.Advance(time.Minute)
+			if _, err := extend(); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("extend after 15 min: %v, want ErrNotFound", err)
+			}
+			if _, err := flow.declare(t, st, reqs); err != nil {
+				t.Fatalf("declare after the last deadline: %v", err)
+			}
+		})
+	}
+
+	t.Run("a late extension never pulls a ready record's bytes back", func(t *testing.T) {
+		// The renewal of an upload can land after the completion. The account
+		// must keep the bytes until the record's expiry.
+		st, _, clk := setup(t, 1)
+		res, _ := readyWithFile(t, st, unit, 24*time.Hour)
+		up, err := st.ExtendUpload(t.Context(), res.ID, res.CreatorToken, bytes.Repeat([]byte{0x5A}, store.IDSize))
+		if err != nil || !up.Committed {
+			t.Fatalf("extend of a committed file: %+v, %v", up, err)
+		}
+		clk.Advance(time.Hour)
+		if _, err := reserveSecret(st, unit, 24*time.Hour); !errors.Is(err, store.ErrStoredBytesFull) {
+			t.Fatalf("reserve next to a ready record: %v, want ErrStoredBytesFull", err)
+		}
+	})
+
 	t.Run("a lapsed response reservation gives the bytes back", func(t *testing.T) {
 		_, reqs, clk := setup(t, 2)
 		first := openRequest(t, reqs)
