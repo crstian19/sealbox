@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -721,14 +722,24 @@ func TestMCPErrorsAreContractJSONWithoutFlags(t *testing.T) {
 		name string
 		tool string
 		args map[string]any
+		// names is the argument the message has to name.
+		names string
 	}{
-		{"wrong type", "share_secret", map[string]any{"text": 42}},
-		{"unknown argument", "share_secret", map[string]any{"text": "x", "frobnicate": true}},
-		{"missing required argument", "share_secret", map[string]any{"views": 1}},
+		{"wrong type", "share_secret", map[string]any{"text": 424242}, "text"},
+		{"unknown argument", "share_secret", map[string]any{"text": "x", "frobnicate": 424242}, "frobnicate"},
+		{"missing required argument", "share_secret", map[string]any{"views": 1}, "text"},
 	}
 	for _, tt := range schemaErrors {
 		t.Run("schema/"+tt.name, func(t *testing.T) {
-			check(t, s.fails(tt.tool, tt.args, client.CodeUsage))
+			out := s.fails(tt.tool, tt.args, client.CodeUsage)
+			check(t, out)
+			msg, _ := out["message"].(string)
+			if !strings.Contains(msg, strconv.Quote(tt.names)) {
+				t.Fatalf("message = %q, want it to name %q", msg, tt.names)
+			}
+			if strings.Contains(msg, "424242") {
+				t.Fatalf("message = %q, want it without the refused value", msg)
+			}
 		})
 	}
 

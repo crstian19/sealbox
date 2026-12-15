@@ -1,256 +1,83 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
-	"math"
-	"reflect"
+	"regexp"
 	"strconv"
-	"strings"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crstian19/sealbox/internal/client"
 )
 
-// addTool registers one typed tool. The SDK's generic AddTool rejects bad
-// input with plain text before the handler runs; this wrapper validates the
-// arguments itself and answers with the contract error object (code usage),
-// so a model sees the same JSON shape whichever side rejected the call. The
-// schemas still come from the input and output structs.
+// addTool registers one typed tool whose failures are the JSON error object of
+// the contract.
 func addTool[In, Out any](srv *sdkmcp.Server, tool *sdkmcp.Tool, h func(context.Context, In) (Out, error)) {
-	tool.InputSchema = schemaOf[In]()
-	tool.OutputSchema = schemaOf[Out]()
-	srv.AddTool(tool, func(ctx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
-		in, err := decodeArgs[In](req.Params.Arguments)
-		if err != nil {
-			return errorResult(client.Usagef("%v", err)), nil
-		}
+	sdkmcp.AddTool(srv, tool, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in In) (*sdkmcp.CallToolResult, Out, error) {
 		out, err := h(ctx, in)
 		if err != nil {
-			return errorResult(err), nil
+			err = fail(err)
 		}
-		return successResult(out), nil
+		return nil, out, err
 	})
 }
 
-// toolField is one JSON property of an input or output struct.
-type toolField struct {
-	name     string
-	desc     string
-	required bool
-	kind     reflect.Kind
+// lenientCalls sits in front of the SDK, which checks the arguments of a call
+// against the schema before the tool runs. It accepts a quoted view count,
+// because some models quote numbers, and turns the plain text of a schema error
+// into the error object every other failure has.
+func lenientCalls(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+	return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+		call, ok := req.(*sdkmcp.CallToolRequest)
+		if !ok {
+			return next(ctx, method, req)
+		}
+		call.Params.Arguments = unquoteViews(call.Params.Arguments)
+		res, err := next(ctx, method, req)
+		if out, ok := res.(*sdkmcp.CallToolResult); ok && err == nil && out.IsError && len(out.Content) == 1 {
+			if text, ok := out.Content[0].(*sdkmcp.TextContent); ok && !json.Valid([]byte(text.Text)) {
+				text.Text = fail(schemaError(text.Text)).Error()
+			}
+		}
+		return res, err
+	}
 }
 
-// structFields describes the JSON fields of a struct the way the SDK's
-// jsonschema tags do, for the simple field types the tools use.
-func structFields(t reflect.Type) []toolField {
-	if t.Kind() != reflect.Struct {
-		panic(fmt.Sprintf("tool type %v is not a struct", t))
+// unquoteViews turns "views": "3" into "views": 3 and leaves anything else for
+// the schema to judge.
+func unquoteViews(raw json.RawMessage) json.RawMessage {
+	var args map[string]json.RawMessage
+	var quoted string
+	if json.Unmarshal(raw, &args) != nil || json.Unmarshal(args["views"], &quoted) != nil {
+		return raw
 	}
-	out := make([]toolField, 0, t.NumField())
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		name, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if name == "-" {
-			continue
-		}
-		if name == "" {
-			name = f.Name
-		}
-		ft := f.Type
-		for ft.Kind() == reflect.Pointer {
-			ft = ft.Elem()
-		}
-		required := !hasOption(opts, "omitempty") && !hasOption(opts, "omitzero")
-		out = append(out, toolField{
-			name:     name,
-			desc:     f.Tag.Get("jsonschema"),
-			required: required,
-			kind:     ft.Kind(),
-		})
+	n, err := strconv.Atoi(quoted)
+	if err != nil {
+		return raw
+	}
+	args["views"] = json.RawMessage(strconv.Itoa(n))
+	out, err := json.Marshal(args)
+	if err != nil {
+		return raw
 	}
 	return out
 }
 
-// hasOption reports whether csv contains want as one comma-separated option.
-func hasOption(csv, want string) bool {
-	for _, opt := range strings.Split(csv, ",") {
-		if opt == want {
-			return true
-		}
-	}
-	return false
-}
+// The parts of the SDK's schema errors that name arguments.
+var (
+	badArgument  = regexp.MustCompile(`/properties/(\w+)`)
+	badArguments = regexp.MustCompile(`(unexpected additional|missing) properties.*$`)
+)
 
-// schemaOf builds the JSON schema of a tool struct: an object with the fields
-// of T, no unknown properties and only the non-omitempty ones required.
-func schemaOf[T any]() map[string]any {
-	fields := structFields(reflect.TypeFor[T]())
-	props := make(map[string]any, len(fields))
-	var required []string
-	for _, f := range fields {
-		var typ string
-		switch f.kind {
-		case reflect.String:
-			typ = "string"
-		case reflect.Int, reflect.Int64:
-			typ = "integer"
-		case reflect.Bool:
-			typ = "boolean"
-		default:
-			panic(fmt.Sprintf("unsupported tool field type %v", f.kind))
-		}
-		prop := map[string]any{"type": typ}
-		if f.desc != "" {
-			prop["description"] = f.desc
-		}
-		props[f.name] = prop
-		if f.required {
-			required = append(required, f.name)
-		}
+// schemaError rewrites a schema error of the SDK. The original quotes the value
+// it refused, which can be the secret, so only the names are kept.
+func schemaError(text string) error {
+	if m := badArgument.FindStringSubmatch(text); m != nil {
+		return client.Usagef("the argument %q has the wrong type", m[1])
 	}
-	schema := map[string]any{
-		"type":                 "object",
-		"properties":           props,
-		"additionalProperties": false,
+	if m := badArguments.FindString(text); m != "" {
+		return client.Usagef("wrong arguments: %s", m)
 	}
-	if len(required) > 0 {
-		schema["required"] = required
-	}
-	return schema
-}
-
-// decodeArgs validates the raw tool arguments against the fields of T and
-// unmarshals them. An integer field also accepts a whole number written as a
-// string, because some clients quote numbers; anything else is a usage error
-// that names the argument and never echoes its value.
-func decodeArgs[T any](raw json.RawMessage) (T, error) {
-	var zero T
-	fields := structFields(reflect.TypeFor[T]())
-	if len(bytes.TrimSpace(raw)) == 0 {
-		raw = []byte("{}")
-	}
-	var vals map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &vals); err != nil {
-		return zero, fmt.Errorf("arguments must be a JSON object")
-	}
-	if vals == nil {
-		vals = map[string]json.RawMessage{}
-	}
-	known := make(map[string]toolField, len(fields))
-	for _, f := range fields {
-		known[f.name] = f
-	}
-	for name := range vals {
-		if _, ok := known[name]; !ok {
-			return zero, fmt.Errorf("unknown argument %q", name)
-		}
-	}
-	normalized := make(map[string]any, len(fields))
-	for _, f := range fields {
-		v, ok := vals[f.name]
-		if !ok {
-			if f.required {
-				return zero, fmt.Errorf("missing required argument %q", f.name)
-			}
-			continue
-		}
-		val, err := decodeField(f, v)
-		if err != nil {
-			return zero, err
-		}
-		normalized[f.name] = val
-	}
-	data, err := json.Marshal(normalized)
-	if err != nil {
-		return zero, fmt.Errorf("the arguments could not be encoded")
-	}
-	if err := json.Unmarshal(data, &zero); err != nil {
-		return zero, fmt.Errorf("the arguments have an invalid shape")
-	}
-	return zero, nil
-}
-
-// decodeField checks one argument against its field type.
-func decodeField(f toolField, raw json.RawMessage) (any, error) {
-	trimmed := bytes.TrimSpace(raw)
-	null := string(trimmed) == "null"
-	switch f.kind {
-	case reflect.String:
-		var s string
-		if null || json.Unmarshal(raw, &s) != nil {
-			return nil, fmt.Errorf("argument %q must be a string", f.name)
-		}
-		return s, nil
-	case reflect.Int, reflect.Int64:
-		if !null {
-			var s string
-			if err := json.Unmarshal(raw, &s); err == nil {
-				n, err := strconv.ParseInt(s, 10, 64)
-				if err != nil {
-					return nil, fmt.Errorf("argument %q must be a whole number", f.name)
-				}
-				return n, nil
-			}
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.UseNumber()
-			var v any
-			if err := dec.Decode(&v); err == nil {
-				if num, ok := v.(json.Number); ok {
-					if n, ok := wholeNumber(num); ok {
-						return n, nil
-					}
-				}
-			}
-		}
-		return nil, fmt.Errorf("argument %q must be a whole number", f.name)
-	case reflect.Bool:
-		var b bool
-		if null || json.Unmarshal(raw, &b) != nil {
-			return nil, fmt.Errorf("argument %q must be a boolean", f.name)
-		}
-		return b, nil
-	default:
-		return nil, fmt.Errorf("argument %q has an unsupported type", f.name)
-	}
-}
-
-// wholeNumber reads a JSON number that is an exact integer in int64 range.
-func wholeNumber(num json.Number) (int64, bool) {
-	if n, err := strconv.ParseInt(num.String(), 10, 64); err == nil {
-		return n, true
-	}
-	f, err := strconv.ParseFloat(num.String(), 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f) {
-		return 0, false
-	}
-	if f < float64(math.MinInt64) || f >= float64(math.MaxInt64) {
-		return 0, false
-	}
-	return int64(f), true
-}
-
-// successResult wraps a tool output in the MCP content and structured content
-// fields, the same way the SDK's typed AddTool does.
-func successResult(out any) *sdkmcp.CallToolResult {
-	b, err := json.Marshal(out)
-	if err != nil {
-		return errorResult(err)
-	}
-	return &sdkmcp.CallToolResult{
-		Content:           []sdkmcp.Content{&sdkmcp.TextContent{Text: string(b)}},
-		StructuredContent: json.RawMessage(b),
-	}
-}
-
-// errorResult puts the contract JSON error object in the tool error content.
-func errorResult(err error) *sdkmcp.CallToolResult {
-	err = fail(err)
-	return &sdkmcp.CallToolResult{
-		Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: err.Error()}},
-		IsError: true,
-	}
+	return client.Usagef("the arguments do not match the schema of the tool")
 }

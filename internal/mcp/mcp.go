@@ -103,6 +103,7 @@ func New(cfg Config) (*sdkmcp.Server, error) {
 		Name:    "sealbox",
 		Version: cfg.Version,
 	}, &sdkmcp.ServerOptions{Instructions: note})
+	srv.AddReceivingMiddleware(lenientCalls)
 
 	addTool(srv, &sdkmcp.Tool{
 		Name:        "share_secret",
@@ -111,8 +112,7 @@ func New(cfg Config) (*sdkmcp.Server, error) {
 		Description: "Seal text that is already in your context and return a one-time link and a " +
 			"manage link; the server stores only ciphertext. When a person holds the secret use " +
 			"create_request instead; when it is in a file use sealbox-cli share --text-file. " +
-			"The link burns when its views run out; views and expiry are capped by the server " +
-			"(100 and 7 days by default).",
+			"The link burns when its views run out; the server caps views and expiry.",
 	}, h.shareSecret)
 	createDescription := "Create a request-a-secret link pair when a person holds the secret and " +
 		"should not put it in your context. Give the public link to the human who has the " +
