@@ -471,11 +471,13 @@ function date(s: string | undefined): Date | null {
 }
 
 /**
- * openedViewsLabel returns the shared "Opened · N views left" label for a
- * status that was opened but still has views, or null when the plain state
+ * openedLabel returns the label of a secret that was opened: how many views
+ * are left, or that the last one deleted it. It is null when the plain state
  * label applies. The manage page and the recent list show the same words.
  */
-export function openedViewsLabel(status: Status): string | null {
+export function openedLabel(status: Status): string | null {
+	if (status.state === 'read' && status.viewsLeft === 0)
+		return t('stateReadGone')
 	if (
 		status.state === 'ready' &&
 		status.firstReadAt !== null &&

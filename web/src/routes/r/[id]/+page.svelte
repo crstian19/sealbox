@@ -515,6 +515,11 @@ async function retry(): Promise<boolean> {
 		line-height: 1.45;
 		color: var(--text-faint);
 	}
+	@media (min-width: 640px) {
+		.shortcut {
+			text-align: left;
+		}
+	}
 	@media (hover: none) {
 		.shortcut {
 			display: none;

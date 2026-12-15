@@ -625,7 +625,8 @@ function reset() {
 	 * mailto for the person's inbox. */
 	.share {
 		display: flex;
-		align-items: center;
+		/* The row grows when the code opens: the email link stays on top. */
+		align-items: flex-start;
 		justify-content: space-between;
 		gap: 12px 16px;
 		flex-wrap: wrap;

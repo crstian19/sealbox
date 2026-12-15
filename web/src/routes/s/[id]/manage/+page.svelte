@@ -10,7 +10,7 @@ import {
 	burn,
 	fetchStatus,
 	Network,
-	openedViewsLabel,
+	openedLabel,
 	parseKey,
 	RateLimited,
 	reloadOnFragmentChange,
@@ -108,9 +108,8 @@ async function doBurn() {
  * of 'Not opened yet'. */
 const stateBadge = (): string => {
 	if (!status) return ''
-	const opened = openedViewsLabel(status)
+	const opened = openedLabel(status)
 	if (opened) return opened
-	if (consumed) return t('stateReadGone')
 	const labels: Record<Status['state'], () => string> = {
 		pending: () => t('statePending'),
 		ready: () => t('stateReady'),
