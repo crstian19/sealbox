@@ -174,7 +174,8 @@ type Config struct {
 	// Auth holds the optional "login to create" settings. AuthMode is "off"
 	// unless SEALBOX_AUTH says otherwise.
 	Auth AuthConfig
-	// RateLimit holds the request limits (§9), from SEALBOX_CREATE_PER_IP,
+	// RateLimit holds the request limits (§9), from SEALBOX_CALLS_PER_MINUTE,
+	// SEALBOX_CREATE_PER_IP,
 	// SEALBOX_PENDING_PER_IP, SEALBOX_READ_PER_MINUTE,
 	// SEALBOX_FAILED_READS_PER_MINUTE, SEALBOX_FAILED_READS_PER_ID_PER_MINUTE,
 	// SEALBOX_META_PER_MINUTE, SEALBOX_TRUSTED_PROXIES and
@@ -367,7 +368,7 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.RateLimit = secret.RateLimitConfig{CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
+	cfg.RateLimit = secret.RateLimitConfig{CallsPerMinute: 300, CreatePerIP: 30, PendingPerIP: 5, ReadPerMinute: 10, FailedReadsPerMinute: 5, MetaPerMinute: 60, UploadBytesPerIPPerHour: DefaultUploadBytesPerIPPerHour}
 	cfg.RateLimitMaxKeys = 100_000
 	if err := loadRateLimits(getenv, &cfg.RateLimit, &cfg.RateLimitMaxKeys); err != nil {
 		return Config{}, err
@@ -903,6 +904,7 @@ func loadRateLimits(getenv func(string) string, rl *secret.RateLimitConfig, maxK
 		min, max int
 		dst      *int
 	}{
+		{"SEALBOX_CALLS_PER_MINUTE", 1, 100_000, &rl.CallsPerMinute},
 		{"SEALBOX_CREATE_PER_IP", 1, 1000, &rl.CreatePerIP},
 		{"SEALBOX_PENDING_PER_IP", 1, 100, &rl.PendingPerIP},
 		{"SEALBOX_READ_PER_MINUTE", 1, 1000, &rl.ReadPerMinute},

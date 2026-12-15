@@ -89,6 +89,7 @@ type Config struct {
 type RateLimitConfig struct {
 	CreatePerIP               int // reservations per IP per hour
 	PendingPerIP              int // concurrent pending reservations per IP
+	CallsPerMinute            int // calls that name a secret or a request, per IP per minute
 	ReadPerMinute             int // reads per (token, IP) per minute
 	FailedReadsPerMinute      int // failed reads per (id, IP) per minute
 	FailedReadsPerIDPerMinute int // failed reads per id per minute (distributed-guesser ceiling)
@@ -469,21 +470,17 @@ func createQuota(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfi
 	if limitsExempt(ctx, rlCfg.RateLimitExempt) {
 		return nil
 	}
-	ip := ratelimit.IPKey(ipFromCtx(ctx))
-	if err := allowLimit(ctx, rl, ratelimit.ScopeKey(ratelimit.ScopeCreate, ip), rlCfg.CreatePerIP, time.Hour); err != nil {
-		return err
-	}
-	if rl == nil || rlCfg.PendingPerIP <= 0 {
+	if rl == nil {
 		return nil
 	}
-	ok, retry, err := rl.Acquire(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ip), rlCfg.PendingPerIP, store.PendingTTL)
-	if err != nil {
-		return storeError(err)
+	if err := allowAddress(ctx, rl, rl.Allow, ratelimit.ScopeCreate, rlCfg.CreatePerIP, time.Hour); err != nil {
+		return err
 	}
-	if !ok {
-		return rateLimitError(retry)
+	if rlCfg.PendingPerIP <= 0 {
+		return nil
 	}
-	return nil
+	key := ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx)))
+	return limitResult(rl.Acquire(ctx, key, rlCfg.PendingPerIP, store.PendingTTL))
 }
 
 // releasePending frees the pending slot of a creation that completed or that
@@ -614,50 +611,15 @@ func writeUniform503(w http.ResponseWriter) {
 	writeProblem(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
 }
 
-// allowLimit counts one create-side request against a limit; nil when allowed,
-// when the limiter is off or when the limit is disabled. A limiter fault is a
-// backend fault (generic 503).
-func allowLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int, window time.Duration) error {
-	if rl == nil || limit <= 0 {
-		return nil
-	}
-	ok, retry, err := rl.Allow(ctx, key, limit, window)
-	if err != nil {
-		return storeError(err)
-	}
-	if !ok {
-		return rateLimitError(retry)
-	}
-	return nil
-}
-
-// allowReadLimit is allowLimit for a read-side bucket (reads, meta and
-// status): the limiter still counts it when the backend is at maxmemory, so a
+// allowReadLimit counts one request against a read-side bucket (reads, meta and
+// status); nil when allowed, when the limiter is off or when the limit is
+// disabled. The limiter still answers when the backend is at maxmemory, so a
 // full store keeps serving existing records while creation keeps failing.
 func allowReadLimit(ctx context.Context, rl ratelimit.Limiter, key string, limit int) error {
 	if rl == nil || limit <= 0 {
 		return nil
 	}
 	ok, retry, err := rl.AllowRead(ctx, key, limit, time.Minute)
-	if err != nil {
-		return storeError(err)
-	}
-	if !ok {
-		return rateLimitError(retry)
-	}
-	return nil
-}
-
-// spendBytes charges amount against the client's hourly byte budget (§9). It
-// is the upload quota: the declared padded bytes of a reservation, checked
-// before anything is stored, so an over-quota client gets the same 429 as
-// every other limit and leaves no record behind. A limiter fault is a backend
-// fault (generic 503).
-func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, limit int64, window time.Duration) error {
-	if rl == nil || limit <= 0 {
-		return nil
-	}
-	ok, retry, err := rl.Spend(ctx, key, amount, limit, window)
 	if err != nil {
 		return storeError(err)
 	}
@@ -728,12 +690,9 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 	// Upload quota (§9): the declared padded bytes count against the client's
 	// hourly budget, checked here so an over-quota reservation never reaches
 	// the store. An exempt network skips it, like the other per-IP limits.
-	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
-		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
-		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
-			releasePending(ctx, h.rl)
-			return nil, err
-		}
+	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(total)); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+		releasePending(ctx, h.rl)
+		return nil, err
 	}
 
 	res, err := h.st.Reserve(ctx, store.Reservation{

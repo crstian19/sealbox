@@ -71,6 +71,7 @@ config:
   rateLimitExemptCIDRs: []
   # -- Per-IP rate limits. Unset keys keep the server defaults.
   rateLimit: {}
+    # callsPerMinute: 300
     # createPerIP: 30
     # pendingPerIP: 20
     # readPerMinute: 60

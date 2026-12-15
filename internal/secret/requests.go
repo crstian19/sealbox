@@ -443,12 +443,10 @@ func (h *requestHandler) reserveResponse(ctx context.Context, in *requestReserve
 	// bytes from the same per-client budget the secret flow uses, checked
 	// before the reservation claims the request. An exempt network skips it,
 	// and a failed attempt never spends it.
-	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
-		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
-		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
-			return nil, err
-		}
+	if err := spendUpload(ctx, h.rl, h.rlCfg, int64(total)); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+		return nil, err
 	}
+
 	res, err := h.st.ReserveResponse(ctx, id, tok, files, store.PendingTTL)
 	if err != nil {
 		return nil, failedRead(ctx, h.rl, h.rlCfg, err, ipKey, idKey)

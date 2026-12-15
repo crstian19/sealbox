@@ -44,7 +44,7 @@ The following table lists the configurable parameters.
 | config.trustedProxies | list | `[]` | CIDRs of the reverse proxies allowed to set X-Forwarded-For. |
 | config.createAllowedCIDRs | list | `[]` | CIDRs (or bare IPs) allowed to create a secret or a request; empty allows every client. |
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
-| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
+| config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `callsPerMinute` limits the calls that name a secret or a request per client (default 300). `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
 | extraEnv | list | `[]` | Extra environment variables for the container. |
 | auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
 | auth.publicURL | string | `""` | Public https URL of the instance (required when auth is on). |

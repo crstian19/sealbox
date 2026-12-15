@@ -106,6 +106,7 @@ The file limits also bound the files of a request-a-secret response.
 
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
+| `SEALBOX_CALLS_PER_MINUTE` | `300` | Calls that name a secret or a request (open, read, status, file, answer, burn) allowed per IP per minute, whether they succeed or not. It is checked first, so it bounds the counters a client can create with made-up ids and tokens. Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` do not skip it. | `1` to `100000`. |
 | `SEALBOX_CREATE_PER_IP` | `30` | Create attempts allowed per IP per hour. | `1` to `1000`. |
 | `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP. | `1` to `100`. |
 | `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
@@ -117,9 +118,15 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs or bare IPs. Empty means the header is ignored. |
 
 With `SEALBOX_VALKEY_URL` the counters live in the same Valkey as the store, so every replica counts a
-client once; no separate setting chooses the backend. Every counter key carries a TTL, so a flood of
-distinct addresses expires instead of filling Valkey, and the upload budget is a counter of declared
-padded bytes under the same rule. Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live
+client once; no separate setting chooses the backend. Every counter key carries a TTL. At `maxmemory`
+the limiter creates at most 10,000 new keys a minute for each kind of limit, so a flood cannot push a
+full Valkey into its container limit: past that, a read from an unknown address or token passes
+without being counted, and a failed read that cannot be counted answers `503`.
+
+IPv6 clients are grouped by /64. The `/48` around each one has a second bucket with ten times the
+limit, for calls, creations and the upload budget, because one customer can hold a whole `/48`.
+
+Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live
 in memory and `SEALBOX_RATELIMIT_MAX_KEYS` bounds them. A limit check that cannot reach Valkey answers
 the same uniform `503` a store failure gets: never a pass and never a `429`.
 

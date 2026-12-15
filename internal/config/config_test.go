@@ -48,6 +48,7 @@ var authDefaults = AuthConfig{
 }
 
 var rateLimitDefaults = secret.RateLimitConfig{
+	CallsPerMinute:            300,
 	CreatePerIP:               30,
 	PendingPerIP:              5,
 	ReadPerMinute:             10,
@@ -97,6 +98,12 @@ func TestLoadRateLimits(t *testing.T) {
 				t.Errorf("CreatePerIP = %d", rl.CreatePerIP)
 			}
 		}},
+		{"calls per minute", map[string]string{"SEALBOX_CALLS_PER_MINUTE": "900"}, false, func(t *testing.T, rl secret.RateLimitConfig) {
+			if rl.CallsPerMinute != 900 {
+				t.Errorf("CallsPerMinute = %d", rl.CallsPerMinute)
+			}
+		}},
+		{"calls cannot be turned off", map[string]string{"SEALBOX_CALLS_PER_MINUTE": "0"}, true, nil},
 		{"zero is rejected", map[string]string{"SEALBOX_META_PER_MINUTE": "0"}, true, nil},
 		{"above max is rejected", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "101"}, true, nil},
 		{"failed reads per id derives from per-IP", map[string]string{"SEALBOX_FAILED_READS_PER_MINUTE": "8"}, false, func(t *testing.T, rl secret.RateLimitConfig) {

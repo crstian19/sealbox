@@ -59,6 +59,7 @@ func bothFlowsServer(st store.Store, reqSt store.RequestStore, rl ratelimit.Limi
 	r := chi.NewRouter()
 	r.Route("/api", func(api chi.Router) {
 		api.Use(WithClientIP(rlCfg.TrustedProxies))
+		api.Use(LimitCalls(rl, rlCfg))
 		hc := huma.DefaultConfig("sealbox", "test")
 		hc.OpenAPIPath = "/openapi"
 		hc.DocsPath = ""

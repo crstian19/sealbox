@@ -16,6 +16,7 @@ func TestScriptFlags(t *testing.T) {
 	}{
 		{"window", windowScriptSrc, ""},
 		{"readWindow", readWindowScriptSrc, allowOOMShebang},
+		{"knownWindow", knownWindowScriptSrc, allowOOMShebang},
 		{"peek", peekScriptSrc, readOnlyShebang},
 		{"acquire", acquireScriptSrc, ""},
 		{"release", releaseScriptSrc, allowOOMShebang},
