@@ -241,3 +241,14 @@ test('creating a secret and resetting the form drop the Undo key', async ({
 	await expect(undo).toHaveCount(0)
 	await expect(page.getByLabel('Secret', { exact: true })).toHaveValue('')
 })
+
+test('Generate after Undo can be undone again', async ({ page }) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	await field.fill('kept text')
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await touchTap(page.getByRole('button', { name: 'Undo' }))
+	await touchTap(page.getByRole('button', { name: 'Generate' }))
+	await touchTap(page.getByRole('button', { name: 'Undo' }))
+	await expect(field).toHaveValue('kept text')
+})

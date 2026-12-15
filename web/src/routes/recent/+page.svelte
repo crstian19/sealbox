@@ -123,7 +123,9 @@ function remove(manageLink: string): void {
 /** clearAll empties the list in one go. Storage is cleared at once; only
  * the rows themselves stay in this component so Undo can put them back. */
 function clearAll(): void {
-	const removed = entries.slice()
+	// From storage, not from the screen: another tab may have added a row, and
+	// forgetAll drops that one too.
+	const removed = listRecent()
 	forgetAll()
 	entries = []
 	statuses = {}
@@ -297,7 +299,13 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 		display: flex;
 		justify-content: flex-start;
 	}
+	/* It stays in view: the row removed can be far above the end of the list. */
 	.undo-bar {
+		position: sticky;
+		bottom: 0;
+		padding-block: 12px;
+		background: var(--surface);
+		border-top: 1px solid var(--line);
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;

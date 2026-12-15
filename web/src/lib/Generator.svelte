@@ -47,10 +47,12 @@ let separator = $state<Separator>('-')
 let format = $state<ApiKeyFormat>('base64url')
 // The live region re-announces on every press, so it is cleared first.
 let announcement = $state('')
-// The last text the person wrote, and the text a Generate press replaced.
-// Both live in this component only: a reload or leaving the page forgets them.
-let personText = $state('')
-let undoText = $state('')
+// The last value made here, and the text the first press replaced. Both live in
+// this component only: a reload or leaving the page forgets them.
+let generated = $state('')
+let replaced = $state('')
+// Undo is offered while the field still holds the value that replaced a text.
+const canUndo = $derived(replaced !== '' && value === generated)
 
 // The option labels rebuild on a language switch: t() stays reactive.
 const kindOptions = $derived([
@@ -89,19 +91,13 @@ function chooseFormat(label: string): void {
 	if (i >= 0) format = FORMATS[i] ?? 'base64url'
 }
 
-/** edited records text the person typed or pasted: the Undo key goes away
- * and the next Generate press has a new text to remember. */
-export function edited(text: string): void {
-	personText = text
-	undoText = ''
-}
-
 /** generate fills the secret field; false puts the aurora key in its failure
  * state, which only happens if the browser refuses a random source. Several
  * presses in a row keep the last text the person wrote, not a generated one. */
 async function generate(): Promise<boolean> {
+	let next: string
 	try {
-		value =
+		next =
 			kind === 'password'
 				? generatePassword({ length, symbols })
 				: kind === 'passphrase'
@@ -110,7 +106,9 @@ async function generate(): Promise<boolean> {
 	} catch {
 		return false
 	}
-	undoText = personText
+	if (value !== generated) replaced = value
+	generated = next
+	value = next
 	announcement = ''
 	await tick()
 	announcement = t('genDone')
@@ -120,10 +118,8 @@ async function generate(): Promise<boolean> {
 /** undo puts the person's text back exactly and removes the key, moving focus
  * back to the field whose value just changed. */
 async function undo(): Promise<void> {
-	const restored = undoText
-	undoText = ''
-	value = restored
-	personText = restored
+	value = replaced
+	replaced = ''
 	announcement = ''
 	await tick()
 	announcement = t('genUndone')
@@ -144,7 +140,7 @@ async function undo(): Promise<void> {
 			/>
 		</div>
 		<ActionKey label={t('genGenerate')} onrun={generate} />
-		{#if undoText !== ''}
+		{#if canUndo}
 			<ActionKey label={t('undo')} onrun={undo} />
 		{/if}
 	</div>

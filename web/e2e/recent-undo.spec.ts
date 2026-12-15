@@ -207,3 +207,36 @@ test('Undo is gone after a reload or after leaving the page', async ({
 		page.getByText('No links saved on this device yet.'),
 	).toBeVisible()
 })
+
+test('Undo brings back a row another tab added before the list was cleared', async ({
+	page,
+}) => {
+	const shown = row(1, Date.UTC(2026, 3, 1))
+	const unseen = row(2, Date.UTC(2026, 3, 2))
+	await seed(page, [shown])
+	await page.evaluate(
+		(entries) =>
+			localStorage.setItem('sealbox.recent', JSON.stringify(entries)),
+		[unseen, shown],
+	)
+	await touchTap(page.getByRole('button', { name: 'Clear the list' }))
+	await touchTap(page.getByRole('button', { name: 'Undo' }))
+	await expect(page.locator('li.row')).toHaveCount(2)
+})
+
+test('Undo is in view after removing the first row of a long list', async ({
+	page,
+}) => {
+	await seed(
+		page,
+		Array.from({ length: 20 }, (_, n) =>
+			row(n + 1, Date.UTC(2026, 3, 1) + n * 60_000),
+		),
+	)
+	await touchTap(
+		page.getByRole('button', { name: /^Remove this secret/ }).first(),
+	)
+	await expect(page.getByRole('button', { name: 'Undo' })).toBeInViewport({
+		ratio: 1,
+	})
+})
