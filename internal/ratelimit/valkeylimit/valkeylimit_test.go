@@ -5,6 +5,7 @@ package valkeylimit_test
 import (
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,8 +22,9 @@ import (
 
 // newValkeyClient starts a Valkey container on the pinned image and returns a
 // client for it. It skips the test when Docker is unavailable, and fails when
-// the CI env is set (integration must not silently pass without Valkey).
-func newValkeyClient(t *testing.T) valkey.Client {
+// the CI env is set (integration must not silently pass without Valkey). cmd
+// replaces the image's default command.
+func newValkeyClient(t *testing.T, cmd ...string) valkey.Client {
 	t.Helper()
 	ctx := t.Context()
 
@@ -32,6 +34,7 @@ func newValkeyClient(t *testing.T) valkey.Client {
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
+			Cmd:          cmd,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForLog("Ready to accept connections"),
 		},
@@ -199,5 +202,43 @@ func scanLimiterKeys(t *testing.T, client valkey.Client) []string {
 		if cursor == 0 {
 			return keys
 		}
+	}
+}
+
+// TestValkeyPeekAfterFailedSave puts the server in the state a failed
+// background save leaves it in (MISCONF, every write refused): Peek only reads,
+// so it must answer, while a count is a limiter fault and never a pass.
+func TestValkeyPeekAfterFailedSave(t *testing.T) {
+	// The server user cannot write to /, so the save fails.
+	client := newValkeyClient(t, "valkey-server", "--dir", "/", "--save", "3600 1")
+	l := valkeylimit.New(client, newClock())
+	ctx := t.Context()
+
+	if ok, _, err := l.Allow(ctx, "peeked", 1, time.Minute); err != nil || !ok {
+		t.Fatalf("allow before the failed save = %v, %v", ok, err)
+	}
+	if err := client.Do(ctx, client.B().Bgsave().Build()).Error(); err != nil {
+		t.Fatalf("bgsave: %v", err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		err := client.Do(ctx, client.B().Set().Key("probe").Value("1").Build()).Error()
+		if err != nil {
+			if !strings.Contains(err.Error(), "MISCONF") {
+				t.Fatalf("probe write: %v, want MISCONF", err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the failed save never blocked writes")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	if ok, _, err := l.Peek(ctx, "peeked", 1, time.Minute); err != nil || ok {
+		t.Fatalf("peek of a full key = %v, %v, want refused without an error", ok, err)
+	}
+	if ok, _, err := l.AllowRead(ctx, "counted", 1, time.Minute); err == nil || ok {
+		t.Fatalf("count that cannot be written = %v, %v, want an error", ok, err)
 	}
 }

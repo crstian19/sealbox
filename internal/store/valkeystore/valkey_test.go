@@ -42,8 +42,8 @@ func newTestValkey(t *testing.T) (valkey.Client, store.Store, *fakeClock) {
 }
 
 // startValkeyContainer starts a Valkey container on the pinned image and
-// returns its host:port address.
-func startValkeyContainer(t *testing.T) string {
+// returns its host:port address. cmd replaces the image's default command.
+func startValkeyContainer(t *testing.T, cmd ...string) string {
 	t.Helper()
 	ctx := t.Context()
 
@@ -53,6 +53,7 @@ func startValkeyContainer(t *testing.T) string {
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
+			Cmd:          cmd,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForLog("Ready to accept connections"),
 		},

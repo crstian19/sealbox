@@ -21,6 +21,11 @@ import "github.com/valkey-io/valkey-go"
 // Redis OSS have parsed script flags since 7.0.
 const allowOOMShebang = "#!lua flags=allow-oom\n"
 
+// readOnlyShebang is for the script that never writes: no-writes also keeps it
+// running after a failed background save (MISCONF), which allow-oom alone does
+// not.
+const readOnlyShebang = "#!lua flags=no-writes,allow-oom\n"
+
 const windowScriptSrc = `
 -- KEYS[1]=window hash
 -- ARGV[1]=now ms ARGV[2]=window ms ARGV[3]=mode (allow|hit|spend)
@@ -80,7 +85,7 @@ return {1, 0}
 // Allow and Spend keep the unflagged windowScript.
 const readWindowScriptSrc = allowOOMShebang + windowScriptSrc
 
-const peekScriptSrc = allowOOMShebang + `
+const peekScriptSrc = readOnlyShebang + `
 -- KEYS[1]=window hash
 -- ARGV[1]=now ms ARGV[2]=limit
 -- Never writes and never counts: an unknown, expired or under-limit key is

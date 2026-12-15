@@ -48,6 +48,11 @@ import (
 // have parsed script flags since 7.0.
 const allowOOMShebang = "#!lua flags=allow-oom\n"
 
+// readOnlyShebang is for the scripts that never write. allow-oom alone makes
+// Valkey treat a script as a writer and refuse it before it starts when a
+// background save failed (MISCONF); no-writes keeps it running there too.
+const readOnlyShebang = "#!lua flags=no-writes,allow-oom\n"
+
 // isOOMError reports whether Valkey refused a script because maxmemory was
 // reached with noeviction. The read paths retry only that error with the
 // allow-oom variant; every other backend error stays a 503.
@@ -585,7 +590,7 @@ end
 return {'1', freed}
 `
 
-const envelopeLookupSrc = allowOOMShebang + `
+const envelopeLookupSrc = readOnlyShebang + `
 -- KEYS[1]=envelopeGrantKey
 -- ARGV: now
 -- Returns {} for ErrNotFound or {envB64, srvB64}
@@ -599,7 +604,7 @@ if now >= expiresAt then return {} end
 return {gmap.env, gmap.srv}
 `
 
-const fileGrantLookupSrc = allowOOMShebang + `
+const fileGrantLookupSrc = readOnlyShebang + `
 -- KEYS[1]=fileGrantKey
 -- ARGV: now fileIdB64
 -- Returns {} for ErrNotFound or {fileIdB64}
@@ -614,7 +619,7 @@ if gmap.fileId ~= ARGV[2] then return {} end
 return {gmap.fileId}
 `
 
-const statusScriptSrc = allowOOMShebang + `
+const statusScriptSrc = readOnlyShebang + `
 -- KEYS[1]=record KEYS[2]=receipt
 -- ARGV: now manageHash
 -- Returns {} for ErrNotFound or {state viewsLeft viewsTotal createdAt expiresAt firstReadAt burnedAt}
