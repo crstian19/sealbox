@@ -1,11 +1,14 @@
 // Package localfile writes local files with the rules the CLI and the MCP
 // server share: new files are 0600 and created with O_EXCL, room is reserved
 // before a read spends a view, and a failed write removes the file it created.
+// Attachments are written under a hidden temporary name and get their final
+// one, made safe here because the sender chose it, once they are complete.
 // The MCP file tools are confined to one dedicated directory through an
 // os.Root and never read local files.
 package localfile
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +23,9 @@ import (
 // the CLI applies to stdin and --text-file and is the room a draft reserves
 // before a view is spent.
 const MaxTextBytes = 1 << 20
+
+// reserveBlock is how many zeros a reservation writes at a time.
+const reserveBlock = 1 << 20
 
 // Root is a directory the file tools may touch. Every operation goes through
 // an os.Root, so a relative name cannot leave the directory, including through
@@ -139,12 +145,25 @@ func (d *Draft) Abort() error {
 // overwrites the start and truncates the file to the content length, so the
 // zeros never stay behind on success, and any failure removes the file.
 func (d *Draft) Reserve() error {
+	return d.ReserveSize(context.Background(), MaxTextBytes)
+}
+
+// ReserveSize is Reserve for size bytes. The zeros go out in blocks, so a
+// large reservation holds no memory and stops when ctx ends.
+func (d *Draft) ReserveSize(ctx context.Context, size int64) error {
 	if d.done {
 		return errors.New("the file draft is already finished")
 	}
-	zeros := make([]byte, MaxTextBytes)
-	if err := d.writeSeq(zeros); err != nil {
-		return d.fail(fmt.Errorf("reserve %d bytes in %q: %w", MaxTextBytes, d.path, err))
+	zeros := make([]byte, min(size, reserveBlock))
+	for left := size; left > 0; {
+		if err := ctx.Err(); err != nil {
+			return d.fail(err)
+		}
+		block := zeros[:min(left, reserveBlock)]
+		if err := d.writeSeq(block); err != nil {
+			return d.fail(fmt.Errorf("reserve %d bytes in %q: %w", size, d.path, err))
+		}
+		left -= int64(len(block))
 	}
 	if err := d.file.Sync(); err != nil {
 		return d.fail(fmt.Errorf("sync the reserved file %q: %w", d.path, err))
