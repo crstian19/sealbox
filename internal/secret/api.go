@@ -486,13 +486,17 @@ func createQuota(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfi
 	return nil
 }
 
-// releasePending frees the pending slot a completed creation held (§9). A
-// reservation completed from another address keeps its slot until the pending
-// window ends, which only errs on the strict side.
+// releasePending frees the pending slot of a creation that completed or that
+// was refused after createQuota (§9). A reservation completed from another
+// address keeps its slot until the pending window ends, which only errs on the
+// strict side. It runs on a detached context, so a client that leaves while its
+// creation is refused does not keep the slot.
 func releasePending(ctx context.Context, rl ratelimit.Limiter) {
 	if rl == nil {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedLimiterTimeout)
+	defer cancel()
 	_ = rl.Release(ctx, ratelimit.ScopeKey(ratelimit.ScopePending, ratelimit.IPKey(ipFromCtx(ctx))))
 }
 
@@ -558,7 +562,7 @@ func failedRead(ctx context.Context, rl ratelimit.Limiter, rlCfg RateLimitConfig
 	if !errors.Is(cause, store.ErrNotFound) || rl == nil {
 		return storeError(cause)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), countFailedReadTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedLimiterTimeout)
 	defer cancel()
 	for _, key := range []string{ipKey, idKey} {
 		if err := rl.Hit(ctx, key, time.Minute); err != nil {
@@ -663,11 +667,11 @@ func spendBytes(ctx context.Context, rl ratelimit.Limiter, key string, amount, l
 	return nil
 }
 
-// countFailedReadTimeout bounds one failed-read counter write and the per-id
-// ceiling peek that follows it. Both run on a detached context, so a client
-// that leaves right after its wrong guess is still counted; this deadline is
-// the server's, not the client's (§9).
-const countFailedReadTimeout = 2 * time.Second
+// detachedLimiterTimeout bounds the limiter calls that must run even when the
+// client is gone: the failed-read counters with the per-id ceiling peek that
+// follows them, and the release of a pending slot. They run on a detached
+// context, so this deadline is the server's, not the client's (§9).
+const detachedLimiterTimeout = 2 * time.Second
 
 // countFault is a failed-read counter that could not be written. It is a
 // backend fault whatever its cause: the write runs on a detached context, so a
@@ -681,11 +685,6 @@ func (f countFault) Error() string { return "failed-read counter: " + f.err.Erro
 
 func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput, error) {
 	out := &reserveOutput{}
-
-	// Per-IP create limit and concurrent pending quota (§9).
-	if err := createQuota(ctx, h.rl, h.rlCfg); err != nil {
-		return nil, err
-	}
 
 	// A nil body means "use all defaults".
 	if in.Body == nil {
@@ -720,12 +719,19 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		return nil, err
 	}
 
+	// Per-IP create limit and concurrent pending quota (§9), after the input is
+	// known to be valid: an invalid request holds no slot.
+	if err := createQuota(ctx, h.rl, h.rlCfg); err != nil {
+		return nil, err
+	}
+
 	// Upload quota (§9): the declared padded bytes count against the client's
 	// hourly budget, checked here so an over-quota reservation never reaches
 	// the store. An exempt network skips it, like the other per-IP limits.
 	if !limitsExempt(ctx, h.rlCfg.RateLimitExempt) {
 		key := ratelimit.ScopeKey(ratelimit.ScopeUpload, ratelimit.IPKey(ipFromCtx(ctx)))
 		if err := spendBytes(ctx, h.rl, key, int64(total), h.rlCfg.UploadBytesPerIPPerHour, time.Hour); err != nil { //nolint:gosec // total is bounded by MaxUploadBytes (int64-safe)
+			releasePending(ctx, h.rl)
 			return nil, err
 		}
 	}
@@ -737,6 +743,7 @@ func (h *handler) reserve(ctx context.Context, in *reserveInput) (*reserveOutput
 		Files:             files,
 	})
 	if err != nil {
+		releasePending(ctx, h.rl)
 		return nil, storeError(err)
 	}
 

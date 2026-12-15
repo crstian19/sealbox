@@ -180,6 +180,7 @@ func (h *requestHandler) reserve(ctx context.Context, _ *struct{}) (*requestRese
 
 	res, err := h.st.ReserveRequest(ctx)
 	if err != nil {
+		releasePending(ctx, h.rl)
 		return nil, storeError(err)
 	}
 
