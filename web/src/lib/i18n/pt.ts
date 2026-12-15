@@ -134,7 +134,7 @@ export const pt: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Alguém partilhou um segredo consigo',
 	revealLead:
-		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso faça-o quando estiver pronto para o guardar.',
+		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso abra-o quando estiver pronto para o guardar.',
 	revealOnceLeft: 'mais uma vez',
 	revealTimesLeft: 'mais {n} vezes',
 	revealButton: 'Revelar segredo',
@@ -145,7 +145,7 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Essa palavra-passe não funcionou. Verifique-a e tente novamente.',
 	keyNeeded:
-		'Alguém lhe enviou um segredo através de {name} e a chave não está na ligação. Introduza a chave que recebeu em separado para continuar; o segredo só se abre ao premir Revelar.',
+		'Alguém lhe enviou um segredo através de {name}. Introduza a chave que recebeu em separado para o abrir.',
 	keyLabel: 'Chave',
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
@@ -252,14 +252,15 @@ export const pt: Record<keyof typeof en, string> = {
 	introStep1: 'Cole-o. É cifrado neste navegador antes de sair.',
 	introStep2:
 		'Envie a ligação. A chave está na ligação, por isso o servidor nunca a tem.',
-	introStep3: 'É aberto e eliminado. Ou expira, o que acontecer primeiro.',
+	introStep3:
+		'É aberto e depois eliminado. Ou expira, o que acontecer primeiro.',
 	introServerTitle: 'O que o servidor consegue ver',
 	introStoresTitle: 'Guarda',
-	introStore1: 'O conteúdo cifrado e o respetivo tamanho com preenchimento.',
+	introStore1: 'O conteúdo cifrado e o respetivo tamanho aproximado.',
 	introStore2:
 		'Quando o segredo foi criado, aberto e eliminado, e quantas visualizações e ficheiros tem.',
 	introStore3:
-		'O seu endereço de rede nos contadores de limite de pedidos, e no registo de auditoria se quem administra ativar o registo de endereços.',
+		'O seu endereço de rede nos limites de pedidos, e no registo de auditoria se quem administra ativar o registo de endereços.',
 	introNeverTitle: 'Nunca recebe',
 	introNever1: 'O conteúdo nem a chave.',
 	introNever2: 'A palavra-passe.',
@@ -270,10 +271,10 @@ export const pt: Record<keyof typeof en, string> = {
 	introQ2: 'Posso recuperá-lo?',
 	introA2:
 		'Não: o servidor só guarda conteúdo cifrado e nunca tem a chave, por isso um segredo aberto, expirado ou eliminado não pode ser recuperado. Crie uma ligação nova e envie-a outra vez.',
-	introQ3: 'O que acrescenta a palavra-passe?',
+	introQ3: 'Para que serve a palavra-passe?',
 	introA3:
 		'É combinada com a chave no seu navegador, por isso a ligação sozinha não abre o segredo. Envie-a por outro meio; uma tentativa falhada conta apenas como tentativa falhada e não elimina o segredo.',
-	introQ4: 'Posso executá-lo eu?',
+	introQ4: 'Posso instalá-lo no meu servidor?',
 	introA4Lead: 'Sim, é código aberto e é executado num contentor.',
 	introA4Link: 'A instalação e a configuração estão no README.',
 	introQ5: 'Os meus agentes podem usá-lo?',

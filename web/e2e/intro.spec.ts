@@ -52,7 +52,7 @@ test('the create page explains the tool in the configured mode', async ({
 	await expect(
 		page.getByRole('heading', { name: 'How it works' }),
 	).toBeVisible()
-	const steps = page.locator('.intro .steps li')
+	const steps = page.locator('.intro .intro-steps li')
 	await expect(steps).toHaveCount(3)
 	await expect(steps.nth(0)).toHaveText(
 		'Paste it. It is encrypted in this browser before it leaves.',
@@ -185,10 +185,10 @@ test('the reveal and respond pages explain themselves in every mode', async ({
 		page.getByRole('heading', { name: 'Someone asked you for a secret' }),
 	).toBeVisible()
 	const respondLead = page.locator('.card .lead')
-	await expect(respondLead).toContainText(`${name} asked you for a secret.`)
 	await expect(respondLead).toContainText(
-		'only the person who asked can open it',
+		`Someone asked you for a secret through ${name}.`,
 	)
+	await expect(respondLead).toContainText('only they can open it')
 })
 
 test('the form stays first and the create button stays inside a 1440x900 viewport', async ({
@@ -221,6 +221,80 @@ test('the form stays first and the create button stays inside a 1440x900 viewpor
 	expect(box).not.toBeNull()
 	expect(box?.y ?? -1).toBeGreaterThanOrEqual(0)
 	expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(900)
+})
+
+test('the steps stack in one column on a phone', async ({ page }) => {
+	const mode = modeFor(test.info().project.name)
+	test.skip(mode === 'off', 'the explainer is hidden in off mode')
+	await page.setViewportSize({ width: 390, height: 844 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await waitForMode(page, mode)
+	const boxes = await page
+		.locator('.intro .intro-steps li')
+		.evaluateAll((els) =>
+			els.map((el) => {
+				const r = el.getBoundingClientRect()
+				return { left: r.left, top: r.top, bottom: r.bottom }
+			}),
+		)
+	expect(boxes).toHaveLength(3)
+	for (const box of boxes) {
+		expect(Math.abs(box.left - (boxes[0]?.left ?? 0))).toBeLessThan(1)
+	}
+	expect(boxes[1]?.top ?? 0).toBeGreaterThanOrEqual(boxes[0]?.bottom ?? 0)
+	expect(boxes[2]?.top ?? 0).toBeGreaterThanOrEqual(boxes[1]?.bottom ?? 0)
+})
+
+test('the full mode aligns the server lists and keeps the disclosure text clear of its marker', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'intro-full',
+		'only the full instance renders these blocks',
+	)
+	await page.setViewportSize({ width: 1280, height: 900 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await waitForMode(page, 'full')
+
+	const bullets = await page
+		.locator('.intro .intro-list-block ul li:first-child')
+		.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().top))
+	expect(bullets).toHaveLength(2)
+	expect(Math.abs((bullets[0] ?? 0) - (bullets[1] ?? 0))).toBeLessThan(1)
+
+	await page.setViewportSize({ width: 390, height: 844 })
+	const summary = await page
+		.locator('.intro details summary')
+		.first()
+		.evaluate((el) => {
+			const style = getComputedStyle(el)
+			const box = el.getBoundingClientRect()
+			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+			const node = walker.nextNode()
+			if (!node) return null
+			const range = document.createRange()
+			range.selectNodeContents(node)
+			const lines = [...range.getClientRects()]
+				.filter((r) => r.width > 1)
+				.map((r) => r.left)
+			return {
+				left: box.left,
+				lines,
+				columnGap: Number.parseFloat(style.columnGap),
+			}
+		})
+	expect(summary).not.toBeNull()
+	expect(summary?.columnGap ?? 0).toBeGreaterThanOrEqual(12)
+	for (const left of summary?.lines ?? []) {
+		expect(Math.abs(left - (summary?.lines[0] ?? 0))).toBeLessThan(1)
+		expect(left - (summary?.left ?? 0)).toBeGreaterThan(16)
+	}
 })
 
 test('axe finds no violations on the create page in full mode', async ({

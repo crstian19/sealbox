@@ -9,9 +9,9 @@ let { mode }: { mode: IntroMode } = $props()
 
 {#if mode !== 'off'}
 	<section class="intro" aria-labelledby="intro-how">
-		<div class="block">
+		<div class="intro-section">
 			<h2 id="intro-how">{t('introHowTitle')}</h2>
-			<ol class="steps">
+			<ol class="intro-steps">
 				<li>{t('introStep1')}</li>
 				<li>{t('introStep2')}</li>
 				<li>{t('introStep3')}</li>
@@ -19,10 +19,10 @@ let { mode }: { mode: IntroMode } = $props()
 		</div>
 
 		{#if mode === 'full'}
-			<div class="block">
+			<div class="intro-section">
 				<h2>{t('introServerTitle')}</h2>
 				<div class="server-lists">
-					<div class="list-block">
+					<div class="intro-list-block">
 						<h3>{t('introStoresTitle')}</h3>
 						<ul>
 							<li>{t('introStore1')}</li>
@@ -30,7 +30,7 @@ let { mode }: { mode: IntroMode } = $props()
 							<li>{t('introStore3')}</li>
 						</ul>
 					</div>
-					<div class="list-block">
+					<div class="intro-list-block">
 						<h3>{t('introNeverTitle')}</h3>
 						<ul>
 							<li>{t('introNever1')}</li>
@@ -41,7 +41,7 @@ let { mode }: { mode: IntroMode } = $props()
 				</div>
 			</div>
 
-			<div class="questions">
+			<div class="intro-questions">
 				<details>
 					<summary>{t('introQ1')}</summary>
 					<p>{t('introA1')}</p>
@@ -82,7 +82,7 @@ let { mode }: { mode: IntroMode } = $props()
 		min-width: 0;
 		padding: 0 var(--space-6);
 	}
-	.block {
+	.intro-section {
 		display: grid;
 		gap: var(--space-4);
 		min-width: 0;
@@ -99,7 +99,7 @@ let { mode }: { mode: IntroMode } = $props()
 		font-weight: 600;
 		color: var(--text-muted);
 	}
-	.steps {
+	.intro-steps {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: var(--space-5);
@@ -108,7 +108,7 @@ let { mode }: { mode: IntroMode } = $props()
 		list-style: none;
 		counter-reset: step;
 	}
-	.steps li {
+	.intro-steps li {
 		display: grid;
 		gap: var(--space-2);
 		counter-increment: step;
@@ -116,7 +116,7 @@ let { mode }: { mode: IntroMode } = $props()
 		line-height: 1.55;
 		max-width: 65ch;
 	}
-	.steps li::before {
+	.intro-steps li::before {
 		content: counter(step);
 		font-size: var(--text-caption);
 		line-height: 1.45;
@@ -128,10 +128,13 @@ let { mode }: { mode: IntroMode } = $props()
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: var(--space-6);
+		align-items: start;
 	}
-	.list-block {
+	.intro-list-block {
 		display: grid;
 		gap: var(--space-2);
+		align-content: start;
+		align-items: start;
 		min-width: 0;
 	}
 	ul {
@@ -147,7 +150,7 @@ let { mode }: { mode: IntroMode } = $props()
 		line-height: 1.55;
 		max-width: 65ch;
 	}
-	.questions {
+	.intro-questions {
 		display: grid;
 		border-top: 1px solid var(--line);
 	}
@@ -155,11 +158,33 @@ let { mode }: { mode: IntroMode } = $props()
 		border-bottom: 1px solid var(--line);
 	}
 	summary {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		column-gap: var(--space-3);
+		align-items: start;
+		max-width: 65ch;
 		padding: var(--space-3) 0;
 		font-size: var(--text-body);
 		line-height: 1.55;
 		font-weight: 500;
 		cursor: pointer;
+		list-style: none;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	summary::before {
+		content: '';
+		width: 8px;
+		height: 8px;
+		margin-top: 0.5em;
+		border-right: 1.5px solid var(--text-faint);
+		border-bottom: 1.5px solid var(--text-faint);
+		transform: rotate(45deg);
+		transition: transform 0.2s ease;
+	}
+	details[open] summary::before {
+		transform: rotate(-135deg);
 	}
 	details p {
 		margin: 0 0 var(--space-4);
@@ -169,7 +194,7 @@ let { mode }: { mode: IntroMode } = $props()
 		.intro {
 			padding: 0 var(--space-4);
 		}
-		.steps,
+		.intro-steps,
 		.server-lists {
 			grid-template-columns: minmax(0, 1fr);
 		}

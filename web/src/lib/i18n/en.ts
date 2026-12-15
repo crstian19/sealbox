@@ -136,7 +136,7 @@ export const en = {
 	passwordNeeded: 'This secret is protected with a password.',
 	passwordWrong: 'That password did not work. Check it and try again.',
 	keyNeeded:
-		'Someone sent you a secret through {name}, and the key is not in the link. Enter the key you received separately to continue; the secret opens only when you press Reveal.',
+		'Someone sent you a secret through {name}. Enter the key you received separately to open it.',
 	keyLabel: 'Key',
 	keyPlaceholder: '43 characters',
 	keyContinue: 'Continue',
@@ -217,7 +217,7 @@ export const en = {
 		'This link is the only way to open the answer later, and it is not stored anywhere. Keep it somewhere safe.',
 	respondTitle: 'Someone asked you for a secret',
 	respondLead:
-		'{name} asked you for a secret. Sending it encrypts it in this browser, and only the person who asked can open it.',
+		'Someone asked you for a secret through {name}. What you send is encrypted in this browser, and only they can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
 	keyMismatchTitle: 'This link does not match the request',
@@ -247,7 +247,7 @@ export const en = {
 		'It is opened, then deleted. Or it expires, whichever comes first.',
 	introServerTitle: 'What the server can see',
 	introStoresTitle: 'It stores',
-	introStore1: 'The encrypted content and its padded size.',
+	introStore1: 'The encrypted content and its approximate size.',
 	introStore2:
 		'When the secret was created, opened and deleted, and how many views and files it has.',
 	introStore3:

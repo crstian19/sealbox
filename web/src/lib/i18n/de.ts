@@ -144,7 +144,7 @@ export const de: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Dieses Passwort war falsch. Prüfen Sie es und versuchen Sie es noch einmal.',
 	keyNeeded:
-		'Jemand hat Ihnen über {name} ein Geheimnis geschickt, und der Schlüssel steht nicht im Link. Geben Sie den separat erhaltenen Schlüssel ein, um weiterzumachen; das Geheimnis öffnet sich erst, wenn Sie auf Aufdecken drücken.',
+		'Jemand hat Ihnen über {name} ein Geheimnis geschickt. Geben Sie den separat erhaltenen Schlüssel ein, um es zu öffnen.',
 	keyLabel: 'Schlüssel',
 	keyPlaceholder: '43 Zeichen',
 	keyContinue: 'Weiter',
@@ -260,11 +260,11 @@ export const de: Record<keyof typeof en, string> = {
 		'Öffnen und löschen. Oder ablaufen, je nachdem, was zuerst kommt.',
 	introServerTitle: 'Was der Server sehen kann',
 	introStoresTitle: 'Er speichert',
-	introStore1: 'Den verschlüsselten Inhalt und seine aufgefüllte Größe.',
+	introStore1: 'Den verschlüsselten Inhalt und seine ungefähre Größe.',
 	introStore2:
 		'Wann das Geheimnis erstellt, geöffnet und gelöscht wurde und wie viele Aufrufe und Dateien es hat.',
 	introStore3:
-		'Ihre Netzwerkadresse in den Zählern der Ratenbegrenzung und im Prüfprotokoll, wenn die Betreiberin die Adressprotokollierung einschaltet.',
+		'Ihre Netzwerkadresse in den Zählern für die Anfragebegrenzung und im Prüfprotokoll, wenn der Betrieb die Adressprotokollierung einschaltet.',
 	introNeverTitle: 'Er bekommt nie',
 	introNever1: 'Den Inhalt und den Schlüssel.',
 	introNever2: 'Das Passwort.',
@@ -275,10 +275,10 @@ export const de: Record<keyof typeof en, string> = {
 	introQ2: 'Kann ich es zurückholen?',
 	introA2:
 		'Nein: Der Server speichert nur verschlüsselten Inhalt und hat den Schlüssel nie, ein geöffnetes, abgelaufenes oder gelöschtes Geheimnis lässt sich also nicht wiederherstellen. Erstellen Sie einen neuen Link und senden Sie ihn erneut.',
-	introQ3: 'Was bringt das Passwort?',
+	introQ3: 'Wozu dient das Passwort?',
 	introA3:
 		'Es wird in Ihrem Browser mit dem Schlüssel verbunden, der Link allein öffnet das Geheimnis also nicht. Senden Sie es über einen anderen Weg; ein falscher Versuch zählt nur als Fehlversuch und löscht das Geheimnis nicht.',
-	introQ4: 'Kann ich es selbst betreiben?',
+	introQ4: 'Kann ich es selbst installieren?',
 	introA4Lead: 'Ja, es ist quelloffen und läuft in einem Container.',
 	introA4Link: 'Einrichtung und Konfiguration stehen im README.',
 	introQ5: 'Können meine Agenten es nutzen?',

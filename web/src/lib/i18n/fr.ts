@@ -130,7 +130,7 @@ export const fr: Record<keyof typeof en, string> = {
 
 	revealTitle: 'Quelqu’un vous a partagé un secret',
 	revealLead:
-		'Quelqu’un vous a envoyé un secret via {name}. Il peut être ouvert {views} ; chaque ouverture consomme une vue, faites-le donc quand vous êtes prêt à l’enregistrer.',
+		'Quelqu’un vous a envoyé un secret via {name}. Il peut être ouvert {views} ; chaque ouverture consomme une vue, alors ouvrez-le quand vous êtes prêt à l’enregistrer.',
 	revealOnceLeft: 'une fois de plus',
 	revealTimesLeft: '{n} fois de plus',
 	revealButton: 'Révéler le secret',
@@ -141,7 +141,7 @@ export const fr: Record<keyof typeof en, string> = {
 	passwordWrong:
 		'Ce mot de passe n’a pas fonctionné. Vérifiez-le et réessayez.',
 	keyNeeded:
-		'Quelqu’un vous a envoyé un secret via {name}, et la clé n’est pas dans le lien. Saisissez la clé reçue séparément pour continuer ; le secret ne s’ouvre qu’en appuyant sur Révéler.',
+		'Quelqu’un vous a envoyé un secret via {name}. Saisissez la clé reçue séparément pour l’ouvrir.',
 	keyLabel: 'Clé',
 	keyPlaceholder: '43 caractères',
 	keyContinue: 'Continuer',
@@ -253,11 +253,11 @@ export const fr: Record<keyof typeof en, string> = {
 		'Il est ouvert, puis supprimé. Ou il expire, selon ce qui arrive en premier.',
 	introServerTitle: 'Ce que le serveur peut voir',
 	introStoresTitle: 'Il conserve',
-	introStore1: 'Le contenu chiffré et sa taille avec remplissage.',
+	introStore1: 'Le contenu chiffré et sa taille approximative.',
 	introStore2:
 		'Quand le secret a été créé, ouvert et supprimé, et combien de vues et de fichiers il comporte.',
 	introStore3:
-		'Votre adresse réseau dans les compteurs de limitation, et dans le journal d’audit si l’exploitant active l’enregistrement des adresses.',
+		'Votre adresse réseau dans les compteurs de limitation des requêtes, et dans le journal d’audit si l’exploitant active l’enregistrement des adresses.',
 	introNeverTitle: 'Il ne reçoit jamais',
 	introNever1: 'Le contenu ni la clé.',
 	introNever2: 'Le mot de passe.',
@@ -268,10 +268,10 @@ export const fr: Record<keyof typeof en, string> = {
 	introQ2: 'Puis-je le récupérer ?',
 	introA2:
 		'Non : le serveur ne garde que du contenu chiffré et n’a jamais la clé, donc un secret ouvert, expiré ou supprimé ne peut pas être récupéré. Créez un nouveau lien et envoyez-le à nouveau.',
-	introQ3: 'Qu’apporte le mot de passe ?',
+	introQ3: 'À quoi sert le mot de passe ?',
 	introA3:
 		'Il est combiné à la clé dans votre navigateur, le lien seul n’ouvre donc pas le secret. Envoyez-le par un autre canal ; une mauvaise tentative compte seulement comme un échec et ne supprime pas le secret.',
-	introQ4: 'Puis-je l’héberger moi-même ?',
+	introQ4: 'Puis-je l’installer sur mon serveur ?',
 	introA4Lead: 'Oui, c’est un logiciel libre qui s’exécute dans un conteneur.',
 	introA4Link: 'L’installation et la configuration sont dans le README.',
 	introQ5: 'Mes agents peuvent-ils l’utiliser ?',
