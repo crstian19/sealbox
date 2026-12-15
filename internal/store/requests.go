@@ -110,6 +110,14 @@ type RequestStore interface {
 	// wins: a second respond returns ErrNotFound (§4.3).
 	Respond(ctx context.Context, id ID, respondToken []byte, envelope []byte) error
 
+	// AdminBurn deletes a request by id without a token, for the operator
+	// command (§4.3, §5, §11). It removes a live record in any state together
+	// with its grants, grant index, tombstone and lapsed-file hash, and frees
+	// any bytes its response reservation holds. A request already read whose
+	// grants or tombstone are still alive is cleaned up too. Any other absent
+	// id returns ErrNotFound.
+	AdminBurn(ctx context.Context, id ID) error
+
 	// ReserveResponse claims the response for one sender when the response
 	// carries files (§4.3): it turns an open record responding, declares the
 	// files and returns a fresh upload token that authorises the uploads of

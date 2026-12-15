@@ -16,6 +16,8 @@ import (
 func RunRequests(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.RequestStore) {
 	t.Helper()
 
+	runRequestAdminBurn(t, newStore)
+
 	t.Run("reserve returns a fresh id and creator token", func(t *testing.T) {
 		s, _ := setupRequests(t, newStore)
 		ctx := t.Context()
@@ -456,6 +458,7 @@ func RunRequestsFiles(t *testing.T, newStore func(t *testing.T, clock store.Cloc
 	t.Helper()
 
 	runRequestStateMachine(t, newStore)
+	runRequestAdminBurnFiles(t, newStore)
 
 	t.Run("file response: declare, upload, complete, read with grants", func(t *testing.T) {
 		s, clk := setupRequests(t, newStore)

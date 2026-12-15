@@ -17,6 +17,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/crstian19/sealbox/internal/admin"
 	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/auth"
 	"github.com/crstian19/sealbox/internal/blob"
@@ -49,6 +50,14 @@ func main() {
 		<-ctx.Done()
 		stop()
 	}()
+
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		if err := admin.Run(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "admin:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	err := run(ctx, os.Getenv, os.Stdout)
 	stop()

@@ -13,14 +13,16 @@ import (
 // the Go side (§6.1). Scanning the script sources catches regressions.
 func TestScriptNoLuaKeyBuilding(t *testing.T) {
 	scripts := map[string]string{
-		"reserve":         reserveScriptSrc,
-		"complete":        completeScriptSrc,
-		"markUploaded":    markUploadedScriptSrc,
-		"read":            readScriptSrc,
-		"burn":            burnScriptSrc,
-		"envelopeLookup":  envelopeLookupSrc,
-		"fileGrantLookup": fileGrantLookupSrc,
-		"status":          statusScriptSrc,
+		"reserve":          reserveScriptSrc,
+		"complete":         completeScriptSrc,
+		"markUploaded":     markUploadedScriptSrc,
+		"read":             readScriptSrc,
+		"burn":             burnScriptSrc,
+		"adminBurn":        adminBurnScriptSrc,
+		"adminBurnRequest": adminBurnRequestScriptSrc,
+		"envelopeLookup":   envelopeLookupSrc,
+		"fileGrantLookup":  fileGrantLookupSrc,
+		"status":           statusScriptSrc,
 	}
 
 	for name, src := range scripts {
@@ -65,6 +67,23 @@ func TestScriptKeyCountBurn(t *testing.T) {
 	}
 	if !strings.Contains(src, "SISMEMBER") {
 		t.Fatal("burnScript missing SISMEMBER verification")
+	}
+}
+
+// TestScriptKeyCountAdminBurn verifies the admin burn scripts use the same
+// grant-index protocol as burnScript: four fixed keys plus one grant key per
+// index member, and -1 on mismatch so the Go side retries.
+func TestScriptKeyCountAdminBurn(t *testing.T) {
+	for name, src := range map[string]string{
+		"adminBurn":        adminBurnScriptSrc,
+		"adminBurnRequest": adminBurnRequestScriptSrc,
+	} {
+		if !strings.Contains(src, "#members ~= #KEYS - 4") {
+			t.Fatalf("%s missing index mismatch check", name)
+		}
+		if !strings.Contains(src, "SISMEMBER") {
+			t.Fatalf("%s missing SISMEMBER verification", name)
+		}
 	}
 }
 
@@ -136,7 +155,7 @@ var accountScripts = map[string]bool{
 func TestScriptOneSlot(t *testing.T) {
 	// Every script the store registers must be classified below; a new one
 	// fails here until someone decides which slot it belongs to.
-	const wantRegistered = 22
+	const wantRegistered = 24
 	if got := len(scriptSources); got != wantRegistered {
 		t.Fatalf("%d scripts registered, want %d: classify the new one", got, wantRegistered)
 	}
@@ -289,6 +308,8 @@ var scriptAllowsOOM = map[string]bool{
 	"read":                   false,
 	"readLean":               true,
 	"burn":                   true,
+	"adminBurn":              true,
+	"adminBurnRequest":       true,
 	"envelopeLookup":         true,
 	"fileGrantLookup":        true,
 	"status":                 true,

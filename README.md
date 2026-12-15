@@ -215,6 +215,25 @@ The content-free audit log records who did what and never the secret, its id or 
 | `SEALBOX_AUDIT_FILE` | empty | Path of the JSON-lines audit log. | Absolute path, created with mode `0600`. Required when `SEALBOX_AUDIT=file`, refused otherwise. |
 | `SEALBOX_AUDIT_IP` | `false` | Adds the client IP to every audit event. | Boolean. That is personal data: document the decision before turning it on. |
 
+## Take down a link
+
+An operator who receives a report can burn a secret or a request by its id without its key, using
+the server binary on a host that has the server environment (the same `SEALBOX_VALKEY_URL` and
+blob backend settings):
+
+```bash
+sealbox admin burn <id-or-link>
+```
+
+The argument is a raw 22-character id or a link to the secret, request, private request or manage
+page. A full link may include its `#fragment`: the fragment is dropped before the id is parsed and
+is never printed. The command loads the same configuration as the server, deletes the record, its
+grants and tombstones atomically in the store, gives its reserved bytes back to the stored-bytes
+account and removes its blobs. It prints only `burned` or `not found`, and exits non-zero only on a
+usage, configuration or backend error. It opens no HTTP endpoint, needs no token, does not list
+ids and never logs the id. The terminal client's `burn` command is separate: it burns one secret
+through the API with its manage link.
+
 ## The terminal client
 
 `sealbox-cli` is a second client, written in Go, that talks to any sealbox server. It does not trust
