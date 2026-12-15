@@ -27,7 +27,12 @@ import {
 	reloadOnFragmentChange,
 	takeFragment,
 } from '#lib/sealbox.ts'
-import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
+import {
+	approxChars,
+	SHORTCUT_KEYS,
+	submitOnShortcut,
+	textBytes,
+} from '#lib/text.ts'
 import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
@@ -416,9 +421,9 @@ async function retry(): Promise<boolean> {
 				required
 			></textarea>
 			{#if tooLong}
-				<p id="respond-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
+				<p id="respond-error" class="hint danger">{t('tooLong', { n: Math.max(1, approxChars(text, bytes - maxText)) })}</p>
 			{:else if nearLimit}
-				<p id="respond-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
+				<p id="respond-left" class="hint tabular">{t('charsLeft', { n: approxChars(text, maxText - bytes) })}</p>
 			{/if}
 		</div>
 		{#if limits}

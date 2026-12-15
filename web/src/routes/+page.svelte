@@ -31,7 +31,12 @@ import {
 	type Limits,
 } from '#lib/sealbox.ts'
 import { mailtoHref } from '#lib/share.ts'
-import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
+import {
+	approxChars,
+	SHORTCUT_KEYS,
+	submitOnShortcut,
+	textBytes,
+} from '#lib/text.ts'
 import { setTitle } from '#lib/title.svelte.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
@@ -393,9 +398,9 @@ function reset() {
 					required
 				></textarea>
 				{#if tooLong}
-					<p id="secret-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
+					<p id="secret-error" class="hint danger">{t('tooLong', { n: Math.max(1, approxChars(text, bytes - maxText)) })}</p>
 				{:else if nearLimit}
-					<p id="secret-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
+					<p id="secret-left" class="hint tabular">{t('charsLeft', { n: approxChars(text, maxText - bytes) })}</p>
 				{/if}
 				<!-- The value generator sits right under the field it fills: it draws
 					 the value in this page and writes it into the textarea. -->

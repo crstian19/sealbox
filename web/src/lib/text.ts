@@ -7,6 +7,19 @@ export function textBytes(s: string): number {
 	return new TextEncoder().encode(s).length
 }
 
+/**
+ * approxChars turns n bytes into characters of the kind s is written in. The
+ * limit is in bytes, but a reader counts letters: in plain ASCII they are the
+ * same, and an accent, a symbol or an emoji takes two to four bytes.
+ */
+export function approxChars(s: string, n: number): number {
+	const bytes = textBytes(s)
+	if (bytes === 0) return n
+	let chars = 0
+	for (const _ of s) chars++
+	return Math.round((n * chars) / bytes)
+}
+
 /** SHORTCUT_KEYS is this platform's submit shortcut, for the hint under the
  * key. The hint is hidden where there is no keyboard to press it on. */
 export const SHORTCUT_KEYS =

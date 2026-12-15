@@ -49,7 +49,7 @@ export const fr: Record<keyof typeof en, string> = {
 	createButton: 'Créer le lien',
 	shortcut: 'ou appuyez sur {keys}',
 	creating: 'Chiffrement…',
-	tooLong: 'Ce secret est trop long. La limite est de {n} caractères.',
+	tooLong: 'Ce secret est trop long. Retirez environ {n} caractères.',
 	createFailed: 'Le secret n’a pas pu être créé. Réessayez dans un instant.',
 	createCancelled: 'Envoi annulé. Rien n’a été partagé.',
 	backendDown:
@@ -182,7 +182,7 @@ export const fr: Record<keyof typeof en, string> = {
 	stateReadGone: 'Ouvert · supprimé du serveur',
 	stateOpenedView: 'Ouvert · 1 ouverture restante',
 	stateOpenedViews: 'Ouvert · {n} ouvertures restantes',
-	charsLeft: '{n} caractères restants',
+	charsLeft: 'Environ {n} caractères restants',
 	statePending: 'En cours de création',
 	stateBurned: 'Supprimé',
 	stateExpired: 'Expiré',

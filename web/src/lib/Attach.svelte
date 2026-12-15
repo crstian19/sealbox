@@ -24,12 +24,19 @@ let {
 
 let violation = $derived(checkLimits(files, limits))
 
+/** tooBig names the refused file and the limit it is over. */
+const tooBig = (name: string) =>
+	t('fileTooBig', {
+		name: sanitiseFileName(name),
+		size: formatBytes(limits.max_file_bytes),
+	})
+
 function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 	switch (e.kind) {
 		case 'too_many':
 			return t('fileTooMany', { count: limits.max_files })
 		case 'too_big':
-			return t('fileTooBig', { size: formatBytes(e.max) })
+			return tooBig(e.name)
 		case 'total_too_big':
 			return t('totalTooBig')
 	}
@@ -40,7 +47,7 @@ let dragOver = $state(false)
 // A picked file over the per-file limit is refused here, before the planner
 // runs: blobSize cannot hold sizes above the crypto ceiling, and a throw in
 // this handler would drop the file with no message.
-let sizeError = $state('')
+let refused = $state<string[]>([])
 
 function onPick(e: Event) {
 	const input = e.currentTarget as HTMLInputElement
@@ -53,12 +60,10 @@ function onPick(e: Event) {
 
 function addFiles(picked: File[]) {
 	if (picked.length === 0) return
-	const oversized = picked.filter((f) => f.size > limits.max_file_bytes)
 	const ok = picked.filter((f) => f.size <= limits.max_file_bytes)
-	sizeError =
-		oversized.length > 0
-			? t('fileTooBig', { size: formatBytes(limits.max_file_bytes) })
-			: ''
+	refused = picked
+		.filter((f) => f.size > limits.max_file_bytes)
+		.map((f) => f.name)
 	if (ok.length === 0) return
 	files = [...files, ...planFiles(ok)]
 }
@@ -136,8 +141,13 @@ function remove(index: number) {
 	{#if violation}
 		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
 	{/if}
-	{#if sizeError}
-		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{sizeError}</p>
+	{#if refused.length > 0}
+		<div class="alert alert-error alert-soft" role="alert">
+			<Icon name="alert" />
+			<div class="refused">
+				{#each refused as name, i (i)}<p>{tooBig(name)}</p>{/each}
+			</div>
+		</div>
 	{/if}
 </div>
 
@@ -202,6 +212,11 @@ function remove(index: number) {
 		color: var(--text-faint);
 		font-size: var(--text-caption);
 		flex: none;
+	}
+	/* A long name wraps inside the alert instead of widening the card. */
+	.refused {
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 	.remove {
 		display: inline-flex;

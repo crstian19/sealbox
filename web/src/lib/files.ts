@@ -17,7 +17,7 @@ export interface PickedFile {
 /** Why a file cannot be attached (spec §9). */
 export type LimitError =
 	| { kind: 'too_many'; count: number }
-	| { kind: 'too_big'; size: number; max: number }
+	| { kind: 'too_big'; name: string; size: number; max: number }
 	| { kind: 'total_too_big'; total: number; max: number }
 
 /**
@@ -38,7 +38,12 @@ export function checkLimits(
 	let total = 0
 	for (const f of files) {
 		if (f.file.size > limits.max_file_bytes) {
-			return { kind: 'too_big', size: f.file.size, max: limits.max_file_bytes }
+			return {
+				kind: 'too_big',
+				name: f.file.name,
+				size: f.file.size,
+				max: limits.max_file_bytes,
+			}
 		}
 		total += f.paddedSize
 	}

@@ -49,7 +49,7 @@ export const de: Record<keyof typeof en, string> = {
 	createButton: 'Link erstellen',
 	shortcut: 'oder {keys} drücken',
 	creating: 'Verschlüsseln …',
-	tooLong: 'Dieses Geheimnis ist zu lang. Das Limit liegt bei {n} Zeichen.',
+	tooLong: 'Dieses Geheimnis ist zu lang. Entfernen Sie etwa {n} Zeichen.',
 	createFailed:
 		'Das Geheimnis konnte nicht erstellt werden. Versuchen Sie es gleich noch einmal.',
 	createCancelled: 'Hochladen abgebrochen. Es wurde nichts geteilt.',
@@ -186,7 +186,7 @@ export const de: Record<keyof typeof en, string> = {
 	stateReadGone: 'Geöffnet · vom Server gelöscht',
 	stateOpenedView: 'Geöffnet · noch 1 Aufruf',
 	stateOpenedViews: 'Geöffnet · noch {n} Aufrufe',
-	charsLeft: 'Noch {n} Zeichen',
+	charsLeft: 'Noch etwa {n} Zeichen',
 	statePending: 'Wird erstellt',
 	stateBurned: 'Gelöscht',
 	stateExpired: 'Abgelaufen',
