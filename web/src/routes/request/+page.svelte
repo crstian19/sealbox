@@ -8,15 +8,18 @@ import { failure } from '#lib/errors.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { duration, t } from '#lib/i18n.svelte.ts'
+import { guardLeaving } from '#lib/leave-guard.ts'
 import QrShare from '#lib/QrShare.svelte'
 import {
 	completeRequest,
+	loadSuite2,
 	type RequestReservation,
 	requestLinks,
 	reserveRequest,
 	ttlChoices,
 } from '#lib/requests.ts'
 import SignIn from '#lib/SignIn.svelte'
+import { NotFound } from '#lib/sealbox.ts'
 import { setTitle } from '#lib/title.svelte.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
@@ -37,6 +40,9 @@ let ttlIndex = $state(0)
 const ttlOptions = $derived(choices.map(duration))
 let ttl = $derived(choices[ttlIndex] ?? 0)
 let links = $state<{ publicLink: string; privateLink: string } | null>(null)
+// The request is useless without either link, and both are shown only once.
+let copied = $state({ publicLink: false, privateLink: false })
+guardLeaving(() => links !== null && !(copied.publicLink && copied.privateLink))
 let busy = $state(false)
 let error = $state('')
 // The headings of the cards that replace the form: focus lands on them after
@@ -103,33 +109,45 @@ async function begin(): Promise<boolean> {
 	}
 }
 
-/** finish derives M and the whole requester key schedule in the browser
- * (§4.2) and completes the pending record (§4.1). */
+/** complete derives M and the whole requester key schedule in the browser
+ * (§4.2), completes the pending record (§4.1) and returns its two links. */
+async function complete(record: RequestReservation) {
+	// Lazy import: the HPKE library stays out of the share pages.
+	const s2 = await loadSuite2()
+	const id = decode(record.idText)
+	// M stays in memory only; everything (R, tokens, the key pair)
+	// derives from it (§4.2).
+	const m = crypto.getRandomValues(new Uint8Array(32))
+	const keys = await s2.deriveKeys(m, id)
+	await completeRequest(record.idText, record.creatorToken, {
+		pk: keys.pk,
+		readToken: keys.readToken,
+		respondToken: keys.respondToken,
+		ttlSeconds: ttl,
+	})
+	return requestLinks(
+		location.origin,
+		record.idText,
+		s2.publicFragment(keys.hpk, keys.r),
+		s2.privateFragment(m),
+	)
+}
+
+/** finish creates the links with the chosen expiry. A reservation lives 15
+ * minutes (§3.1): one that lapsed on this step is replaced, not reported. */
 async function finish(): Promise<boolean> {
 	if (busy || !reserved || !ttl) return false
 	busy = true
 	error = ''
 	sessionExpired = false
 	try {
-		// Lazy import: the HPKE library stays out of the share pages.
-		const s2 = await import('#lib/crypto/suite2.ts')
-		const id = decode(reserved.idText)
-		// M stays in memory only; everything (R, tokens, the key pair)
-		// derives from it (§4.2).
-		const m = crypto.getRandomValues(new Uint8Array(32))
-		const keys = await s2.deriveKeys(m, id)
-		await completeRequest(reserved.idText, reserved.creatorToken, {
-			pk: keys.pk,
-			readToken: keys.readToken,
-			respondToken: keys.respondToken,
-			ttlSeconds: ttl,
-		})
-		links = requestLinks(
-			location.origin,
-			reserved.idText,
-			s2.publicFragment(keys.hpk, keys.r),
-			s2.privateFragment(m),
-		)
+		try {
+			links = await complete(reserved)
+		} catch (err) {
+			if (!(err instanceof NotFound)) throw err
+			reserved = await reserveRequest()
+			links = await complete(reserved)
+		}
 		// The creator token is useless from here on: drop it.
 		reserved = null
 		step = 'ready'
@@ -155,12 +173,12 @@ async function finish(): Promise<boolean> {
 			<p class="lead">{t('requestReadyLead')}</p>
 		</div>
 
-		<CopyField id="req-public" label={t('copyPublicLink')} value={links.publicLink} primary />
+		<CopyField id="req-public" label={t('copyPublicLink')} value={links.publicLink} primary oncopied={() => (copied.publicLink = true)} />
 		<p class="hint">{t('publicLinkLead')}</p>
 		<QrShare text={links.publicLink} id="qr-public" />
 
 		<div class="private">
-			<CopyField id="req-private" label={t('copyPrivateLink')} value={links.privateLink} />
+			<CopyField id="req-private" label={t('copyPrivateLink')} value={links.privateLink} oncopied={() => (copied.privateLink = true)} />
 			<p class="hint">{t('privateLinkLead')}</p>
 		</div>
 

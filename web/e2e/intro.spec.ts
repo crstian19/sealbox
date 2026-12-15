@@ -116,7 +116,8 @@ test('the explainer stays hidden once a link is created or sign-in replaces the 
 	).toBeVisible()
 	await expect(page.locator('.intro')).toHaveCount(0)
 
-	// Back to the form: the explainer returns.
+	// Back to the form: the explainer returns. The uncopied link asks first.
+	page.once('dialog', (dialog) => dialog.accept())
 	await touchTap(page.getByRole('button', { name: 'Share another secret' }))
 	await expect(
 		page.getByRole('heading', { name: 'Share a secret' }),

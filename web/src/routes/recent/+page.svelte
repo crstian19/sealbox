@@ -2,6 +2,7 @@
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import { decode } from '#lib/crypto/index.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import {
@@ -13,7 +14,7 @@ import {
 } from '#lib/recent.ts'
 import {
 	fetchStatus,
-	openedViewsLabel,
+	openedLabel,
 	RateLimited,
 	type Status,
 } from '#lib/sealbox.ts'
@@ -25,6 +26,8 @@ let entries = $state<RecentEntry[]>([])
 let statuses = $state<Record<string, Status>>({})
 let failed = $state<Record<string, boolean>>({})
 let busy = $state(true)
+let heading = $state<HTMLHeadingElement>()
+let list = $state<HTMLUListElement>()
 
 onMount(() => {
 	entries = listRecent()
@@ -75,10 +78,17 @@ async function loadStatuses() {
 	}
 }
 
-/** remove drops one row from this device; the secret itself is untouched. */
+/** remove drops one row from this device; the secret itself is untouched.
+ * The key that was pressed goes with its row, so focus moves to the same key
+ * of the row that takes its place, or to the heading when none is left. */
 function remove(manageLink: string): void {
+	const index = entries.findIndex((e) => e.manage_link === manageLink)
 	forget(manageLink)
 	entries = listRecent()
+	void focusAfterRender(() => {
+		const keys = list?.querySelectorAll<HTMLElement>('.actions button')
+		return keys?.[Math.min(index, keys.length - 1)] ?? heading
+	})
 }
 
 /** clearAll empties the list in one go. */
@@ -87,6 +97,7 @@ function clearAll(): void {
 	entries = []
 	statuses = {}
 	failed = {}
+	void focusAfterRender(() => heading)
 }
 
 /** stateText is the live state of one row, in the same words the manage page
@@ -96,7 +107,7 @@ function stateText(entry: RecentEntry): string {
 	if (!status) {
 		return failed[entry.manage_link] ? t('recentStatusFailed') : t('checking')
 	}
-	const opened = openedViewsLabel(status)
+	const opened = openedLabel(status)
 	if (opened) return opened
 	const labels: Record<Status['state'], () => string> = {
 		pending: () => t('statePending'),
@@ -115,7 +126,7 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 
 <section class="card flow appear" aria-labelledby="recent-title">
 	<div>
-		<h1 id="recent-title">{t('recentTitle')}</h1>
+		<h1 id="recent-title" tabindex="-1" bind:this={heading}>{t('recentTitle')}</h1>
 		<p class="lead">{t('recentLead')}</p>
 	</div>
 
@@ -129,7 +140,7 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 			<a class="cta" href="/">{t('createTitle')}</a>
 		</div>
 	{:else}
-		<ul class="list" aria-busy={busy}>
+		<ul class="list" aria-busy={busy} bind:this={list}>
 			{#each entries as entry (entry.manage_link)}
 				<li class="row">
 					<div class="facts">

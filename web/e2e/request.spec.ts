@@ -89,7 +89,7 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	// First write wins: responding again with the same link is not found.
 	await sender.goto(publicLink)
 	await expect(
-		sender.getByRole('heading', { name: 'This secret is not available' }),
+		sender.getByRole('heading', { name: 'This request is not available' }),
 	).toBeVisible()
 	await senderContext.close()
 
@@ -204,12 +204,12 @@ test('a broken fragment shows the broken-link state', async ({ page }) => {
 	// A short fragment cannot be a suite 2 fragment.
 	await page.goto(`${base}#2.aabbcc`)
 	await expect(
-		page.getByRole('heading', { name: 'This secret is not available' }),
+		page.getByRole('heading', { name: 'This request is not available' }),
 	).toBeVisible()
-	// No fragment at all is the same broken-link state.
+	// No fragment at all is a reload: the link itself is still good.
 	await page.goto(base)
 	await expect(
-		page.getByRole('heading', { name: 'This secret is not available' }),
+		page.getByRole('heading', { name: 'Open the link again' }),
 	).toBeVisible()
 })
 
@@ -232,7 +232,7 @@ test('the private link without its fragment cannot open anything', async ({
 	const base = privateLink.split('#')[0]
 	await page.goto(base)
 	await expect(
-		page.getByRole('heading', { name: 'This private link is not valid' }),
+		page.getByRole('heading', { name: 'Open the link again' }),
 	).toBeVisible()
 })
 
@@ -284,7 +284,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	const second = await secondContext.newPage()
 	await second.goto(publicLink)
 	await expect(
-		second.getByRole('heading', { name: 'This secret is not available' }),
+		second.getByRole('heading', { name: 'This request is not available' }),
 	).toBeVisible()
 	await secondContext.close()
 

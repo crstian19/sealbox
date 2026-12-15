@@ -9,7 +9,8 @@ import {
 	Backend,
 	burn,
 	fetchStatus,
-	openedViewsLabel,
+	Network,
+	openedLabel,
 	parseKey,
 	RateLimited,
 	reloadOnFragmentChange,
@@ -25,6 +26,8 @@ let status = $state<Status | null>(null)
 let loading = $state(true)
 let attempted = false
 let gone = $state(false)
+// No key in the address: the page was reloaded after it read the link.
+let reopen = $state(false)
 let error = $state('')
 let burning = $state(false)
 
@@ -32,7 +35,13 @@ onMount(() => {
 	// Opening the same link again in this tab only changes the fragment:
 	// start over so it is read again.
 	const stop = reloadOnFragmentChange()
-	token = parseKey(takeFragment())
+	const fragment = takeFragment()
+	if (!fragment) {
+		reopen = true
+		loading = false
+		return stop
+	}
+	token = parseKey(fragment)
 	if (!token) {
 		gone = true
 		loading = false
@@ -46,7 +55,9 @@ onMount(() => {
 // language: the status card or the invalid-link card.
 // biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
 $effect(() => {
-	setTitle(gone ? t('goneTitle') : t('manageHeading'))
+	setTitle(
+		gone ? t('goneTitle') : reopen ? t('reopenTitle') : t('manageHeading'),
+	)
 })
 
 /** load fetches the status; false keeps the retry key in its failure state
@@ -62,6 +73,7 @@ async function load(): Promise<boolean> {
 	} catch (err) {
 		if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
 		else if (err instanceof Backend) error = t('backendDown')
+		else if (err instanceof Network) error = t('networkDown')
 		else gone = true
 		return false
 	} finally {
@@ -96,9 +108,8 @@ async function doBurn() {
  * of 'Not opened yet'. */
 const stateBadge = (): string => {
 	if (!status) return ''
-	const opened = openedViewsLabel(status)
+	const opened = openedLabel(status)
 	if (opened) return opened
-	if (consumed) return t('stateReadGone')
 	const labels: Record<Status['state'], () => string> = {
 		pending: () => t('statePending'),
 		ready: () => t('stateReady'),
@@ -130,6 +141,11 @@ let canBurn = $derived(
 		<h1 id="gone-title">{t('goneTitle')}</h1>
 		<p class="lead">{t('manageGone')}</p>
 		<a class="cta" href="/">{t('createTitle')}</a>
+	</section>
+{:else if reopen}
+	<section class="card flow appear" aria-labelledby="reopen-title">
+		<h1 id="reopen-title">{t('reopenTitle')}</h1>
+		<p class="lead">{t('reopenPrivateLead')}</p>
 	</section>
 {:else if loading && !status}
 	<section class="card loading appear" aria-live="polite"><span class="spinner" aria-hidden="true"></span>{t('checking')}</section>

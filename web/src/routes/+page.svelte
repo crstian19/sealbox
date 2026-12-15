@@ -19,6 +19,7 @@ import Generator from '#lib/Generator.svelte'
 import Icon from '#lib/Icon.svelte'
 import Intro from '#lib/Intro.svelte'
 import { duration, formatDateTime, t } from '#lib/i18n.svelte.ts'
+import { confirmLeave, guardLeaving } from '#lib/leave-guard.ts'
 import QrShare from '#lib/QrShare.svelte'
 import { entryFromCreated, forget, remember } from '#lib/recent.ts'
 import SignIn from '#lib/SignIn.svelte'
@@ -32,7 +33,12 @@ import {
 	type Limits,
 } from '#lib/sealbox.ts'
 import { mailtoHref } from '#lib/share.ts'
-import { SHORTCUT_KEYS, submitOnShortcut, textBytes } from '#lib/text.ts'
+import {
+	approxChars,
+	SHORTCUT_KEYS,
+	submitOnShortcut,
+	textBytes,
+} from '#lib/text.ts'
 import { setTitle } from '#lib/title.svelte.ts'
 
 // Auth state: the layout calls me() on mount and populates the exported
@@ -71,6 +77,17 @@ let busy = $state(false)
 let error = $state('')
 let created = $state<Created | null>(null)
 let deleted = $state(false)
+// What the reader copied from the ready card.
+let copied = $state({ link: false, linkNoKey: false, key: false })
+// The secret is out of reach for good while its link, or the link and the
+// key apart, was never copied. The manage link is optional: without it the
+// secret still opens, so it does not hold the reader back.
+let linkAtRisk = $derived(
+	created !== null &&
+		!deleted &&
+		!copied.link &&
+		!(copied.linkNoKey && copied.key),
+)
 let deletedHeading = $state<HTMLHeadingElement>()
 // The ready card's heading: the create transition lands focus here so the new
 // screen is announced instead of dropping focus on the body (WCAG 2.4.3).
@@ -100,6 +117,12 @@ let maxText = $derived(limits?.max_text_bytes ?? DEFAULT_MAX_TEXT_BYTES)
 let tooLong = $derived(bytes > maxText)
 // Show what is left only near the limit, so the field stays quiet otherwise.
 let nearLimit = $derived(bytes > maxText * 0.8)
+
+guardLeaving(
+	() =>
+		linkAtRisk ||
+		(created === null && (text.trim() !== '' || files.length > 0)),
+)
 
 onMount(() => {
 	void loadLimits()
@@ -172,7 +195,9 @@ function onSubmit(e: SubmitEvent) {
 	void submit()
 }
 
-/** submit creates the secret; false puts the aurora key in its failure state. */
+/** submit creates the secret; false puts the aurora key in its failure state.
+ * It sends what the form holds now, so the fields are locked until it ends:
+ * anything typed in between would be cleared with the form. */
 async function submit(): Promise<boolean> {
 	if (!canSubmit || !limits) return false
 	busy = true
@@ -258,6 +283,8 @@ async function doBurn() {
 }
 
 function reset() {
+	if (linkAtRisk && !confirmLeave()) return
+	copied = { link: false, linkNoKey: false, key: false }
 	created = null
 	deleted = false
 	error = ''
@@ -292,11 +319,13 @@ function reset() {
 			</p>
 		</div>
 
-		<CopyField id="link" label={t('copyLink')} value={created.link} primary />
+		<CopyField id="link" label={t('copyLink')} value={created.link} primary oncopied={() => (copied.link = true)} />
 
 		<div class="share">
 			<QrShare text={created.link} id="qr-link" />
-			<a class="cta" href={mailto}><Icon name="mail" />{t('shareByEmail')}</a>
+			<!-- A new tab: a mail client that lives on the web would replace this
+				page, and with it the links that are shown only once. -->
+			<a class="cta" href={mailto} target="_blank" rel="noopener"><Icon name="mail" />{t('shareByEmail')}</a>
 		</div>
 		<p class="hint share-hint">{t('emailHint')}</p>
 
@@ -319,8 +348,8 @@ function reset() {
 			<summary><Icon name="key" />{t('splitTitle')}</summary>
 			<div class="flow inner">
 				<p class="hint">{t('splitLead')}</p>
-				<CopyField id="link-no-key" label={t('linkNoKey')} value={created.linkNoKey} />
-				<CopyField id="key-only" label={t('keyOnly')} value={created.key} />
+				<CopyField id="link-no-key" label={t('linkNoKey')} value={created.linkNoKey} oncopied={() => (copied.linkNoKey = true)} />
+				<CopyField id="key-only" label={t('keyOnly')} value={created.key} oncopied={() => (copied.key = true)} />
 			</div>
 		</details>
 
@@ -365,26 +394,27 @@ function reset() {
 					rows="5"
 					spellcheck="false"
 					autocomplete="off"
+					readonly={busy}
 					aria-invalid={tooLong}
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
 					required
 				></textarea>
 				{#if tooLong}
-					<p id="secret-error" class="hint danger">{t('tooLong', { n: maxText })}</p>
+					<p id="secret-error" class="hint danger">{t('tooLong', { n: Math.max(1, approxChars(text, bytes - maxText)) })}</p>
 				{:else if nearLimit}
-					<p id="secret-left" class="hint tabular">{t('charsLeft', { n: maxText - bytes })}</p>
+					<p id="secret-left" class="hint tabular">{t('charsLeft', { n: approxChars(text, maxText - bytes) })}</p>
 				{/if}
 				<!-- The value generator sits right under the field it fills: it draws
 					 the value in this page and writes it into the textarea. -->
-				<div class="generator"><Generator bind:value={text} /></div>
+				<div class="generator lockable" inert={busy}><Generator bind:value={text} /></div>
 			</div>
 
 			{#if limits}
-				<Attach bind:files {limits} />
+				<Attach bind:files {limits} locked={busy} />
 			{/if}
 
-			<div class="options">
+			<div class="options lockable" inert={busy}>
 				<div class="option">
 					<span class="field-label">{t('expiresLabel')}</span>
 					<Select
@@ -428,7 +458,7 @@ function reset() {
 			</div>
 
 			{#if usePassword}
-			<div class="pw">
+			<div class="pw lockable" inert={busy}>
 				<PasswordField
 					label={t('passwordLabel')}
 					closedLabel={t('passwordLabel')}
@@ -458,7 +488,9 @@ function reset() {
 						max={uploadProgress.total}
 						aria-label={t('uploadProgress')}
 					></progress>
-					<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
+					<span class="progress-text">{uploadProgress.done < uploadProgress.total
+						? t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })
+						: t('finishing')}</span>
 					<ActionKey label={t('cancel')} onrun={cancelUpload} />
 				</div>
 			{/if}
@@ -610,7 +642,8 @@ function reset() {
 	 * mailto for the person's inbox. */
 	.share {
 		display: flex;
-		align-items: center;
+		/* The row grows when the code opens: the email link stays on top. */
+		align-items: flex-start;
 		justify-content: space-between;
 		gap: 12px 16px;
 		flex-wrap: wrap;
