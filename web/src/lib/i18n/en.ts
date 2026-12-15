@@ -49,6 +49,10 @@ export const en = {
 	createFailed: 'The secret could not be created. Try again in a moment.',
 	createCancelled: 'Upload cancelled. Nothing was shared.',
 	backendDown: 'The service could not answer right now. Try again in a moment.',
+	networkDown:
+		'No answer from the server. Check your connection and try again.',
+	readLost:
+		'The connection dropped before the answer arrived. This try may have used a view. Check your connection and try again.',
 	createRestricted:
 		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',

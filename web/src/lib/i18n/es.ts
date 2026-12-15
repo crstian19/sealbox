@@ -53,6 +53,10 @@ export const es: Record<keyof typeof en, string> = {
 	createCancelled: 'Subida cancelada. No se ha compartido nada.',
 	backendDown:
 		'El servicio no ha podido responder ahora mismo. Inténtalo de nuevo en un momento.',
+	networkDown:
+		'El servidor no responde. Comprueba la conexión e inténtalo de nuevo.',
+	readLost:
+		'La conexión se ha cortado antes de recibir la respuesta. Puede que este intento haya gastado una apertura. Comprueba la conexión e inténtalo de nuevo.',
 	createRestricted:
 		'Crear secretos está restringido a la red de la empresa en esta instancia.',
 	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',

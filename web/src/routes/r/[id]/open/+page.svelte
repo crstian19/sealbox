@@ -13,15 +13,18 @@ import {
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
+import type { Key } from '#lib/i18n/en.ts'
 import { t } from '#lib/i18n.svelte.ts'
 import {
 	fetchResponseBlob,
 	fetchResponseMeta,
+	loadSuite2,
 	type ResponseMeta,
 	readResponse,
 } from '#lib/requests.ts'
 import {
 	Backend,
+	Network,
 	NotFound,
 	RateLimited,
 	reloadOnFragmentChange,
@@ -46,6 +49,8 @@ let phase = $state<Phase>('checking')
 // decrypt the answer (§4.2). Nothing is fetched before the reveal click,
 // so a link preview cannot burn the answer.
 let m: Uint8Array | null = null
+// The raw fragment, kept until the code that parses it has loaded.
+let fragment = ''
 let answer = $state('')
 let busy = $state(false)
 let error = $state('')
@@ -95,57 +100,52 @@ $effect(() => {
  * On failure the private-link card explains that only the exact link
  * kept at creation can open the answer. */
 async function readLink() {
-	phase = 'checking'
+	if (!fragment) fragment = takeFragment()
 	try {
 		// Lazy import: the HPKE library stays out of the share pages.
-		const s2 = await import('#lib/crypto/suite2.ts')
-		const fragment = takeFragment()
-		try {
-			m = s2.parsePrivateFragment(fragment)
-		} catch {
-			phase = 'broken'
-			return
-		}
+		const s2 = await loadSuite2()
+		m = s2.parsePrivateFragment(fragment)
 		phase = 'ready'
-	} catch {
-		phase = 'broken'
+	} catch (err) {
+		if (!offerRetry(err)) phase = 'broken'
 	}
+}
+
+/** offerRetry shows the retry card for a failure that is no verdict on the
+ * link (429, 5xx, no answer) and reports whether it did. */
+function offerRetry(err: unknown, noAnswer: Key = 'networkDown'): boolean {
+	if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+	else if (err instanceof Backend) error = t('backendDown')
+	else if (err instanceof Network) error = t(noAnswer)
+	else return false
+	phase = 'retry'
+	return true
+}
+
+/** retry repeats the step that got no answer: loading the code that reads
+ * the link, or the reveal. False puts the aurora key in its failure state. */
+async function retry(): Promise<boolean> {
+	if (m) return runReveal()
+	error = ''
+	await readLink()
+	return error === ''
 }
 
 async function attemptReveal() {
 	if (busy || !m) return
 	busy = true
 	error = ''
-	phase = 'revealing'
+	// A retry keeps the retry card mounted so its key can show the outcome.
+	if (phase !== 'retry') phase = 'revealing'
+	// Until the read is sent, a lost answer cannot have spent the view.
+	let noAnswer: Key = 'networkDown'
 	try {
-		const s2 = await import('#lib/crypto/suite2.ts')
+		const s2 = await loadSuite2()
 		const requestId = decode(id)
 		const keys = await s2.deriveKeys(m, requestId)
-		try {
-			// The metadata never burns: it tells the declared padded sizes
-			// so an unsupported browser refuses before the read (§3.6).
-			meta = await fetchResponseMeta(id, keys.readToken)
-		} catch (err) {
-			if (err instanceof RateLimited) {
-				error = t('tooMany', { s: err.retryAfter })
-				phase = 'retry'
-				return
-			}
-			// A temporary backend fault is not a verdict:
-			// offer the retry instead of the broken card.
-			if (err instanceof Backend) {
-				error = t('backendDown')
-				phase = 'retry'
-				return
-			}
-			// Unknown id, not answered yet, already opened or expired all
-			// look the same (§5).
-			if (err instanceof NotFound) {
-				phase = 'gone'
-				return
-			}
-			throw err
-		}
+		// The metadata never burns: it tells the declared padded sizes
+		// so an unsupported browser refuses before the read (§3.6).
+		meta = await fetchResponseMeta(id, keys.readToken)
 		if (
 			!canReveal(meta.filesPaddedTotal, IN_MEMORY_BUDGET, hasFileSystemAccess())
 		) {
@@ -155,26 +155,8 @@ async function attemptReveal() {
 			phase = 'ready'
 			return
 		}
-		let read: Awaited<ReturnType<typeof readResponse>>
-		try {
-			read = await readResponse(id, keys.readToken)
-		} catch (err) {
-			if (err instanceof RateLimited) {
-				error = t('tooMany', { s: err.retryAfter })
-				phase = 'retry'
-				return
-			}
-			if (err instanceof Backend) {
-				error = t('backendDown')
-				phase = 'retry'
-				return
-			}
-			if (err instanceof NotFound) {
-				phase = 'gone'
-				return
-			}
-			throw err
-		}
+		noAnswer = 'readLost'
+		const read = await readResponse(id, keys.readToken)
 		const opened = await s2.openWithRoot(m, requestId, read.envelope)
 		const payload = unmarshal(opened.payload)
 		answer = payload.text ?? ''
@@ -184,10 +166,13 @@ async function attemptReveal() {
 		requestIdBytes = requestId
 		phase = 'revealed'
 		void focusAfterRender(() => answerHeading)
-	} catch {
-		// open() fails on every tampered or wrong-key input without
-		// releasing plaintext (§4.3): only the exact link can decrypt.
-		phase = 'broken'
+	} catch (err) {
+		if (offerRetry(err, noAnswer)) return
+		// Unknown id, not answered yet, already opened or expired all look
+		// the same (§5). Anything else is open() failing on a tampered or
+		// wrong-key input, without releasing plaintext (§4.3): only the
+		// exact link can decrypt.
+		phase = err instanceof NotFound ? 'gone' : 'broken'
 	} finally {
 		busy = false
 	}
@@ -201,7 +186,7 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 	const root = rootKey
 	const rid = requestIdBytes
 	if (!grant || !root || !rid) return false
-	const s2 = await import('#lib/crypto/suite2.ts')
+	const s2 = await loadSuite2()
 	return saveDecrypted(sanitiseFileName(file.name), file.size, async () => {
 		const blobStream = await fetchResponseBlob(id, file.id, grant)
 		// Chunk j is released only after it verifies (§3.6).
@@ -274,7 +259,7 @@ function onCopyAnswer() {
 			label={t('tryAgain')}
 			savingLabel={t('checking')}
 			failedLabel={t('actionFailed')}
-			onrun={attemptReveal}
+			onrun={retry}
 		/>
 	</section>
 {:else if phase === 'revealed'}

@@ -11,6 +11,7 @@ import {
 	completeResponse,
 	declareResponseFiles,
 	fetchRequestKey,
+	loadSuite2,
 	sendResponse,
 	uploadResponseFile,
 } from '#lib/requests.ts'
@@ -19,6 +20,7 @@ import {
 	DEFAULT_MAX_TEXT_BYTES,
 	fetchLimits,
 	type Limits,
+	Network,
 	NotFound,
 	RateLimited,
 	reloadOnFragmentChange,
@@ -38,6 +40,8 @@ let phase = $state<Phase>('checking')
 // is stripped (§4.2).
 let r: Uint8Array | null = null
 let hpk: Uint8Array | null = null
+// The raw fragment, kept until the code that parses it has loaded.
+let fragment = ''
 let pk: Uint8Array | null = null
 let respondToken: Uint8Array | null = null
 let text = $state('')
@@ -96,28 +100,34 @@ async function loadLimits() {
 /** readLink parses the fragment once (the URL then loses it, §3.2) and
  * pulls the key. Parsing never touches the API, the fetch does. */
 async function readLink() {
+	if (!fragment) fragment = takeFragment()
 	try {
 		// Lazy import: the HPKE library stays out of the share pages.
-		const s2 = await import('#lib/crypto/suite2.ts')
-		const fragment = takeFragment()
-		try {
-			const parsed = s2.parsePublicFragment(fragment)
-			r = parsed.r
-			hpk = parsed.hpk
-		} catch {
-			// A broken or missing link: the same state as the reveal page.
-			phase = 'gone'
-			return
-		}
-	} catch {
-		phase = 'gone'
+		const s2 = await loadSuite2()
+		const parsed = s2.parsePublicFragment(fragment)
+		r = parsed.r
+		hpk = parsed.hpk
+	} catch (err) {
+		// A broken or missing link is the same state as the reveal page.
+		if (!offerRetry(err)) phase = 'gone'
 		return
 	}
 	await fetchKey()
 }
 
+/** offerRetry shows the retry card for a failure that is no verdict on the
+ * request (429, 5xx, no answer) and reports whether it did. */
+function offerRetry(err: unknown): boolean {
+	if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+	else if (err instanceof Backend) error = t('backendDown')
+	else if (err instanceof Network) error = t('networkDown')
+	else return false
+	phase = 'retry'
+	return true
+}
+
 /** fetchKey reads the published key and checks it against the link.
- * Safe to repeat after a rate limit: the parsed link stays in memory. */
+ * Safe to repeat after a failure: the parsed link stays in memory. */
 async function fetchKey() {
 	if (!r || !hpk) return
 	// A retry keeps the retry card mounted so the key can show its own
@@ -127,7 +137,7 @@ async function fetchKey() {
 	pk = null
 	respondToken = null
 	try {
-		const s2 = await import('#lib/crypto/suite2.ts')
+		const s2 = await loadSuite2()
 		respondToken = await s2.respondToken(r, decode(id))
 		pk = await fetchRequestKey(id, respondToken)
 		// The link carries H(pk): if it does not match the key the server
@@ -140,19 +150,9 @@ async function fetchKey() {
 		}
 		phase = 'ready'
 	} catch (err) {
-		if (err instanceof RateLimited) {
-			error = t('tooMany', { s: err.retryAfter })
-			phase = 'retry'
-		} else if (err instanceof Backend) {
-			// A temporary backend fault is not a verdict:
-			// the retry card stays reachable.
-			error = t('backendDown')
-			phase = 'retry'
-		} else {
-			// Unknown id, expired, answered or a wrong link all look the
-			// same (§5): the uniform not-found card.
-			phase = 'gone'
-		}
+		// Unknown id, expired, answered or a wrong link all look the same
+		// (§5): the uniform not-found card.
+		if (!offerRetry(err)) phase = 'gone'
 	}
 }
 
@@ -172,7 +172,7 @@ async function attemptSend() {
 	error = ''
 	progress = ''
 	try {
-		const s2 = await import('#lib/crypto/suite2.ts')
+		const s2 = await loadSuite2()
 		const requestId = decode(id)
 		// One HPKE context per response: the envelope and every file key
 		// derive from the same root (§4.3).
@@ -271,8 +271,11 @@ async function runSend(): Promise<boolean> {
 async function retry(): Promise<boolean> {
 	if (pk && r && respondToken) {
 		await attemptSend()
-	} else {
+	} else if (r) {
 		await fetchKey()
+	} else {
+		error = ''
+		await readLink()
 	}
 	return error === ''
 }

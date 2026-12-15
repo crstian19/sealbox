@@ -9,6 +9,7 @@ import {
 	Backend,
 	burn,
 	fetchStatus,
+	Network,
 	openedViewsLabel,
 	parseKey,
 	RateLimited,
@@ -62,6 +63,7 @@ async function load(): Promise<boolean> {
 	} catch (err) {
 		if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
 		else if (err instanceof Backend) error = t('backendDown')
+		else if (err instanceof Network) error = t('networkDown')
 		else gone = true
 		return false
 	} finally {

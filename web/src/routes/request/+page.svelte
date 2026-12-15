@@ -11,6 +11,7 @@ import { duration, t } from '#lib/i18n.svelte.ts'
 import QrShare from '#lib/QrShare.svelte'
 import {
 	completeRequest,
+	loadSuite2,
 	type RequestReservation,
 	requestLinks,
 	reserveRequest,
@@ -112,7 +113,7 @@ async function finish(): Promise<boolean> {
 	sessionExpired = false
 	try {
 		// Lazy import: the HPKE library stays out of the share pages.
-		const s2 = await import('#lib/crypto/suite2.ts')
+		const s2 = await loadSuite2()
 		const id = decode(reserved.idText)
 		// M stays in memory only; everything (R, tokens, the key pair)
 		// derives from it (§4.2).

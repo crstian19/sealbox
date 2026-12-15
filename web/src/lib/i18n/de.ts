@@ -53,6 +53,10 @@ export const de: Record<keyof typeof en, string> = {
 	createCancelled: 'Hochladen abgebrochen. Es wurde nichts geteilt.',
 	backendDown:
 		'Der Dienst konnte gerade nicht antworten. Versuchen Sie es gleich noch einmal.',
+	networkDown:
+		'Keine Antwort vom Server. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
+	readLost:
+		'Die Verbindung brach ab, bevor die Antwort ankam. Dieser Versuch hat womöglich einen Aufruf verbraucht. Prüfen Sie die Verbindung und versuchen Sie es erneut.',
 	createRestricted:
 		'Auf dieser Instanz können Geheimnisse nur aus dem Firmennetz erstellt werden.',
 	tooMany: 'Zu viele Anfragen. Versuchen Sie es in {s} Sekunden noch einmal.',

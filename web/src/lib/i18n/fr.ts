@@ -52,6 +52,9 @@ export const fr: Record<keyof typeof en, string> = {
 	createCancelled: 'Envoi annulé. Rien n’a été partagé.',
 	backendDown:
 		'Le service n’a pas pu répondre pour le moment. Réessayez dans un instant.',
+	networkDown: 'Le serveur ne répond pas. Vérifiez la connexion et réessayez.',
+	readLost:
+		'La connexion a été coupée avant l’arrivée de la réponse. Cet essai a peut-être utilisé une ouverture. Vérifiez la connexion et réessayez.',
 	createRestricted:
 		'Sur cette instance, la création de secrets est réservée au réseau de l’entreprise.',
 	tooMany: 'Trop de requêtes. Réessayez dans {s} secondes.',

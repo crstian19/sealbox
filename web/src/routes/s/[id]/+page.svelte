@@ -18,6 +18,7 @@ import {
 	downloadFile,
 	fetchMeta,
 	type Meta,
+	Network,
 	NotFound,
 	parseKey,
 	RateLimited,
@@ -144,7 +145,7 @@ async function useKey(raw: string) {
 }
 
 /** loadMeta fetches the metadata with the parsed key. A retryable failure
- * (429, 5xx) lands on the retry card with the key kept in memory, so the
+ * (429, 5xx, no answer) lands on the retry card with the key kept in memory, so the
  * reader can try again without retyping anything. */
 async function loadMeta(): Promise<boolean> {
 	if (!key) return false
@@ -165,6 +166,9 @@ async function loadMeta(): Promise<boolean> {
 			// A temporary backend fault is not a verdict on the link
 			//: offer the retry instead of the gone card.
 			error = t('backendDown')
+			phase = 'retry'
+		} else if (err instanceof Network) {
+			error = t('networkDown')
 			phase = 'retry'
 		} else {
 			phase = 'gone'
@@ -241,6 +245,11 @@ async function reveal(): Promise<boolean> {
 			// A temporary backend fault spent nothing: keep the form
 			// usable with a retryable error.
 			error = t('backendDown')
+			phase = 'ready'
+		} else if (err instanceof Network) {
+			// The read may have run without its answer reaching us. The key
+			// and the password stay, so the next try can still succeed.
+			error = t('readLost')
 			phase = 'ready'
 		} else if (err instanceof NotFound && meta.hasPassword) {
 			// The metadata was there a moment ago, so a password secret
