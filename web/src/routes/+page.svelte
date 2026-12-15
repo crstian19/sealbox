@@ -480,7 +480,9 @@ function reset() {
 						max={uploadProgress.total}
 						aria-label={t('uploadProgress')}
 					></progress>
-					<span class="progress-text">{t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })}</span>
+					<span class="progress-text">{uploadProgress.done < uploadProgress.total
+						? t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })
+						: t('finishing')}</span>
 					<ActionKey label={t('cancel')} onrun={cancelUpload} />
 				</div>
 			{/if}

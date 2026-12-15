@@ -74,6 +74,7 @@ export const de: Record<keyof typeof en, string> = {
 	fileDone: '{name}: {done} von {total}',
 	uploadProgress: 'Hochladefortschritt',
 	uploadingFile: '{name} wird hochgeladen …',
+	finishing: 'Wird abgeschlossen …',
 	filesRevealed: 'Ihre Dateien',
 	download: 'Herunterladen',
 	downloadFile: '{name} herunterladen',

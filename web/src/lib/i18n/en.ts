@@ -68,6 +68,7 @@ export const en = {
 	totalTooBig: 'The total size is over the limit. Remove some files.',
 	fileDone: '{name}: {done} of {total}',
 	uploadingFile: 'Uploading {name}…',
+	finishing: 'Finishing…',
 	uploadProgress: 'Upload progress',
 	filesRevealed: 'Your files',
 	download: 'Download',

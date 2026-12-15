@@ -170,6 +170,8 @@ export interface Created {
  * blob and PUT with the creator token before the complete call. The file
  * name and type live only in the encrypted manifest, never in a URL or
  * header.
+ *
+ * opts.signal cancels at any point, the final call included.
  */
 export async function createSecret(
 	text: string,
@@ -234,22 +236,35 @@ export async function createSecret(
 		opts.onProgress?.(done, files.length)
 	}
 
-	await api('PUT', `/secrets/${reserved.id}`, {
-		token: creatorToken,
-		body: {
-			lookup_hash: encode(await tokenHash(keys.lookupToken)),
-			read_hash: encode(await tokenHash(keys.readToken)),
-			kdf: password
-				? {
-						m_kib: desc.MemoryKiB,
-						t: desc.Time,
-						p: desc.Threads,
-						salt: encode(desc.Salt as Uint8Array),
-					}
-				: undefined,
-			envelope: encode(envelope),
-		},
-	})
+	const complete = {
+		lookup_hash: encode(await tokenHash(keys.lookupToken)),
+		read_hash: encode(await tokenHash(keys.readToken)),
+		kdf: password
+			? {
+					m_kib: desc.MemoryKiB,
+					t: desc.Time,
+					p: desc.Threads,
+					salt: encode(desc.Salt as Uint8Array),
+				}
+			: undefined,
+		envelope: encode(envelope),
+	}
+	try {
+		await api('PUT', `/secrets/${reserved.id}`, {
+			token: creatorToken,
+			body: complete,
+			signal: opts.signal,
+		})
+		// A cancel that raced the answer still counts.
+		opts.signal?.throwIfAborted()
+	} catch (err) {
+		// The record may already be complete. Nobody has its link, but a
+		// cancelled secret should not wait for its expiry on the server.
+		if (opts.signal?.aborted) {
+			void burn(reserved.id, decode(reserved.manage_token)).catch(() => {})
+		}
+		throw err
+	}
 
 	const base = `${location.origin}/s/${reserved.id}`
 	const key = encode(k)
