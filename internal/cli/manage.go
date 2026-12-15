@@ -22,7 +22,8 @@ type statusJSON struct {
 
 // burnJSON is the result object of `burn --json`.
 type burnJSON struct {
-	Burned bool `json:"burned"`
+	Burned      bool `json:"burned"`
+	AlreadyRead bool `json:"already_read"`
 }
 
 // statusCmd reads the receipt of a secret with its manage link (§3.7).
@@ -117,7 +118,18 @@ func (a *app) burn(cmd *cobra.Command, raw string) error {
 	if err := svc.Burn(cmd.Context(), raw); err != nil {
 		return err
 	}
-	return a.result(cmd, burnJSON{Burned: true}, func() error {
-		return line(cmd.ErrOrStderr(), "Secret burned.")
+	st, err := svc.Status(cmd.Context(), raw)
+	if err != nil {
+		return err
+	}
+	out := burnJSON{Burned: true, AlreadyRead: st.AlreadyRead()}
+	return a.result(cmd, out, func() error {
+		if err := line(cmd.ErrOrStderr(), "Secret burned."); err != nil {
+			return err
+		}
+		if out.AlreadyRead {
+			return line(cmd.ErrOrStderr(), "Warning: the secret had already been read before it was burned.")
+		}
+		return nil
 	})
 }

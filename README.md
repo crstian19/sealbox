@@ -300,7 +300,7 @@ The result of each command (`--json`):
 | `respond` | `sent` |
 | `answer` | `text`; with `--output`: `path`, `bytes` and no `text` |
 | `status` | `state`, `views_left`, `views_total`, `created_at`, `expires_at`, and `first_read_at` / `burned_at` when set |
-| `burn` | `burned` |
+| `burn` | `burned`, `already_read` |
 
 Exit codes and error codes:
 
@@ -348,17 +348,17 @@ stdout, so an MCP client (a coding agent or a desktop assistant) can call sealbo
 
 Tools: `share_secret` (text, views, expiry, optional password), `create_request` (ttl),
 `respond_request` (public link, text), `secret_status` (manage link: state, views and timestamps,
-never content) and `burn_secret` (manage link: `burned: true`; burns the secret early and cannot be
-undone). Without `--files-dir`, `create_request` returns the private link of the request for the
+never content) and `burn_secret` (manage link: `burned: true` and `already_read`; burns the secret
+early and cannot be undone). Without `--files-dir`, `create_request` returns the private link of the request for the
 human who asked for it: the model should hand it over and only open it when asked to. With
 `--files-dir`, the model keeps the private link, sends only the public link to the human who has
 the secret, and collects the answer with `save_answer`. Expiry and ttl take the same whole-day
 syntax as the CLI (`3d`, `7d`).
 
-Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent;
-`share_secret`, `create_request` and `respond_request` are not destructive; `burn_secret`,
-`open_secret`, `read_answer`, `save_answer` and `save_secret` are destructive because they spend or
-delete; all of them are open world because they talk to a server.
+Every tool carries a title and MCP annotations: `secret_status` is read-only and idempotent and
+`burn_secret` is idempotent; `share_secret`, `create_request` and `respond_request` are not
+destructive; `burn_secret`, `open_secret`, `read_answer`, `save_answer` and `save_secret` are
+destructive because they spend or delete; all of them are open world because they talk to a server.
 
 Two more tools put a secret in the model's context **and in the provider's logs**: `open_secret`
 (link, optional password) and `read_answer` (private link). They are off by default and only appear

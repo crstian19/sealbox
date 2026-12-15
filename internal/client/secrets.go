@@ -275,6 +275,13 @@ type SecretStatus struct {
 	BurnedAt time.Time
 }
 
+// AlreadyRead reports whether the receipt says the secret was read at least
+// once. It covers both the read state after the last view and a burned state
+// whose first_read_at was set before an early burn.
+func (s SecretStatus) AlreadyRead() bool {
+	return !s.FirstReadAt.IsZero() || s.State == "read"
+}
+
 // Status reads the status of a secret from its manage link (§3.7). The manage
 // token authorises status and burn only: this can never read the content.
 func (c *Client) Status(ctx context.Context, manageLink string) (SecretStatus, error) {

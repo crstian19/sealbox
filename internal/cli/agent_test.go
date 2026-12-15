@@ -177,6 +177,9 @@ func TestJSONResultPerCommand(t *testing.T) {
 				if out["burned"] != true {
 					t.Fatalf("result.burned = %v, want true", out["burned"])
 				}
+				if out["already_read"] != false {
+					t.Fatalf("result.already_read = %v, want false", out["already_read"])
+				}
 			},
 		},
 		{

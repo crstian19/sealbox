@@ -47,6 +47,9 @@ func TestStatusAndBurnHumanOutput(t *testing.T) {
 	if !strings.Contains(burn.stderr, "burned") {
 		t.Fatalf("burn stderr = %q, want a confirmation", burn.stderr)
 	}
+	if strings.Contains(burn.stderr, "already been read") {
+		t.Fatalf("burn stderr = %q, want no read warning for an unread secret", burn.stderr)
+	}
 
 	status = e.runOK("", "status", manage)
 	if !strings.Contains(status.stdout, "state: burned") || !strings.Contains(status.stdout, "burned_at: ") {
@@ -74,8 +77,8 @@ func TestStatusAndBurnJSON(t *testing.T) {
 	}
 
 	burn := e.runOK("", "burn", manage, "--json")
-	if e.resultOf(burn)["burned"] != true {
-		t.Fatalf("result = %v, want burned true", e.resultOf(burn))
+	if out := e.resultOf(burn); out["burned"] != true || out["already_read"] != false {
+		t.Fatalf("result = %v, want burned true and already_read false", out)
 	}
 
 	out = e.resultOf(e.runOK("", "status", manage, "--json"))
@@ -126,6 +129,50 @@ func TestManageCommandsUniformNotFound(t *testing.T) {
 			fail := e.failureOf(res, string(client.CodeNotFound))
 			if exit, _ := fail["exit"].(json.Number).Int64(); exit != int64(client.ExitNotFound) {
 				t.Fatalf("exit = %v, want %d", fail["exit"], client.ExitNotFound)
+			}
+		})
+	}
+}
+
+// TestBurnReportsAlreadyRead covers both ways a secret can have been read
+// before it is burned: a partial read with views left (state burned with a
+// first_read_at) and the last read (state read). The human form warns on
+// stderr and the JSON form carries already_read.
+func TestBurnReportsAlreadyRead(t *testing.T) {
+	tests := []struct {
+		name  string
+		views string
+	}{
+		{name: "partial read with views left", views: "2"},
+		{name: "last read", views: "1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"/human", func(t *testing.T) {
+			e := newTestEnv(t)
+			link, manage := e.shareManage("was read", "--views", tt.views)
+			e.runOK("", "open", link)
+			burn := e.runOK("", "burn", manage)
+			if burn.stdout != "" {
+				t.Fatalf("burn stdout = %q, want empty", burn.stdout)
+			}
+			if !strings.Contains(burn.stderr, "Secret burned.") {
+				t.Fatalf("burn stderr = %q, want the confirmation", burn.stderr)
+			}
+			if !strings.Contains(burn.stderr, "already been read") {
+				t.Fatalf("burn stderr = %q, want the already-read warning", burn.stderr)
+			}
+		})
+		t.Run(tt.name+"/json", func(t *testing.T) {
+			e := newTestEnv(t)
+			link, manage := e.shareManage("was read", "--views", tt.views)
+			e.runOK("", "open", link)
+			burn := e.runOK("", "burn", manage, "--json")
+			out := e.resultOf(burn)
+			if out["burned"] != true || out["already_read"] != true {
+				t.Fatalf("result = %v, want burned true and already_read true", out)
+			}
+			if burn.stderr != "" {
+				t.Fatalf("burn stderr = %q, want empty in JSON mode", burn.stderr)
 			}
 		})
 	}
