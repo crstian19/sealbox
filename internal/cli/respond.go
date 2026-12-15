@@ -36,7 +36,7 @@ public link (H(pk) and R), not the private one.`,
 		},
 	}
 	cmd.Flags().StringVar(&text, "text", "", "the answer (default: read stdin, verbatim)")
-	cmd.Flags().StringVar(&textFile, "text-file", "", "read the answer from FILE, verbatim")
+	cmd.Flags().StringVar(&textFile, "text-file", "", "read the answer from FILE, verbatim (- is stdin)")
 	return cmd
 }
 

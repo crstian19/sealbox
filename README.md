@@ -300,6 +300,8 @@ locally like the web UI does.
 sealbox-cli share --server https://sealbox.example --expiry 24h < secret.txt  # prints the link
 sealbox-cli open "$link" > secret.txt                                       # reads it once
 sealbox-cli open "$link" --output secret.txt                                # or write it to a new 0600 file
+sealbox-cli share --file report.pdf --file keys.zip --text "a note"         # send files, with a note
+sealbox-cli open "$link" --output-dir ~/received                            # save the files and the note
 sealbox-cli request --server https://sealbox.example                         # a public link to send
 sealbox-cli respond "$public_link" < answer.txt                              # answer it
 sealbox-cli answer "$private_link"                                           # read the answer
@@ -315,6 +317,39 @@ any API call.
 The secret text and the links meant for piping go to stdout; labels, prompts and errors go to
 stderr. A password is mixed into the key before anything is uploaded, so a wrong one is simply a
 wrong read token and does not burn the secret.
+
+### Files from the terminal
+
+`share --file PATH` (repeat it for more files) streams regular files of any size the server accepts,
+one encrypted chunk at a time. `open --output-dir DIR` saves them again.
+
+Sending:
+
+- The recipient sees the base name and the size, never the path. Two files with the same base name are
+  refused before anything is created: rename one.
+- The text is an optional note: `--text`, `--text-file FILE`, or `--text-file -` to read stdin. With
+  `--file`, stdin is read **only** with `--text-file -`; a pipe without it is ignored, so a script whose
+  stdin stays open never hangs. `stderr` (or `note` with `--json`) says whether a note went along.
+- The number of files and their sizes are checked against the server limits first. A server with
+  `SEALBOX_MAX_FILES=0` refuses files (`refused`, exit 6).
+- If a file cannot be sent or changes size while it is read, nothing is shared and no link is printed.
+
+Saving:
+
+- DIR must exist and must not be writable by group or others. The password, DIR and the room for the
+  declared sizes (written as zeros, then overwritten) are checked before the view is spent.
+- Names come from the sender, so only the last path element is kept, without control or invisible
+  characters and at most 255 bytes long. A leading dot or dash gets a `_` in front: `.env` is saved as
+  `_.env`. The text is saved as `note.txt`.
+- Nothing is overwritten. A name that is taken, or used twice in the secret, gets a number:
+  `report (1).pdf`.
+- A file gets its final name only after its last byte is verified; until then it is a hidden
+  `.sealbox-*.partial` file, which only a killed process leaves behind. All files have mode `0600`.
+- A dropped download continues with the same view. If a file still fails, the others are kept, and the
+  command exits 1 and lists what was saved and what was not.
+
+A transfer stops after one minute without progress, and after 15 minutes per file in any case.
+`respond` and `answer` handle text only.
 
 ### Install
 
@@ -358,8 +393,8 @@ The result of each command (`--json`):
 
 | Command | `result` |
 |---|---|
-| `share` | `link`, `expires_at`, `views`, and `manage_link` with `--manage` |
-| `open` | `text`, `views_left`; with `--output`: `path`, `bytes`, `views_left` and no `text` |
+| `share` | `link`, `expires_at`, `views`, and `manage_link` with `--manage`; with `--file`: also `files` (`name`, `bytes`) and `note` (whether there is one) |
+| `open` | `text`, `views_left`; with `--output`: `path`, `bytes`, `views_left` and no `text`; with `--output-dir`: `files` (`name`, `path`, `bytes`), `note` (the same fields, absent without one), `views_left` and no `text` |
 | `request` | `public_link`, `private_link`, `expires_at` |
 | `respond` | `sent` |
 | `answer` | `text`; with `--output`: `path`, `bytes` and no `text` |
@@ -383,6 +418,10 @@ they never overwrite an existing file or follow a symlink. Before the read they 
 maximum text size (zeros, fsynced), then overwrite it and truncate to the content length; the file
 is removed if the reservation, the read or the write fails. The result carries the path and byte
 count instead of the text.
+
+When `open --output-dir` saves only some of the files, the object has `"ok": false` with `error`, and
+also a `result` with what was saved and a `failed` list (`name`, `error`): the view is spent, so the
+caller needs both.
 
 Two rules keep an agent from hanging or leaking:
 
