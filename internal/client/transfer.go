@@ -17,8 +17,9 @@ import (
 // when no byte moves for stallTimeout, and in any case after fileTimeout.
 
 const (
-	// stallTimeout is how long a transfer may go without moving a byte. It also
-	// covers the connection and the wait for the answer once a body is sent.
+	// stallTimeout is how long a transfer may go without moving a byte, the
+	// connection included. It does not cover the answer to an upload: a proxy
+	// that buffers the body, or a slow store, works on after the last byte.
 	stallTimeout = time.Minute
 	// fileTimeout bounds one file, retries included. The server cuts a transfer
 	// at 10 minutes and keeps a record with uploads for 15 (§9), so no file that
@@ -69,15 +70,21 @@ func (w *watchdog) stop() {
 	w.cancel(nil)
 }
 
-// watchedBody reports every byte read from an upload body to its watchdog.
+// watchedBody reports every byte read from an upload body to its watchdog, and
+// ends the watch with the last one: from there only the file limit counts.
 type watchedBody struct {
 	io.ReadCloser
-	w *watchdog
+	w    *watchdog
+	left int64
 }
 
-func (b watchedBody) Read(p []byte) (int, error) {
+func (b *watchedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
+	b.left -= int64(n)
+	switch {
+	case b.left <= 0:
+		b.w.timer.Stop()
+	case n > 0:
 		b.w.progress()
 	}
 	return n, err
@@ -194,7 +201,7 @@ func (c *Client) putFile(ctx context.Context, up upload, f ShareFile, d declared
 	}()
 
 	path := c.base + "/api/secrets/" + up.idText + "/files/" + d.FileID
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, path, watchedBody{body, w})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, path, &watchedBody{body, w, d.PaddedSize})
 	if err == nil {
 		req.ContentLength = d.PaddedSize
 		req.Header.Set("Content-Type", "application/octet-stream")

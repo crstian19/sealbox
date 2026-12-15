@@ -448,6 +448,35 @@ func TestTransferLimits(t *testing.T) {
 			t.Fatalf("share = %v, want a stall", err)
 		}
 	})
+	// A proxy or a slow store can work for long after the last byte.
+	t.Run("a late answer to an upload passes", func(t *testing.T) {
+		e := newFilesEnv(t)
+		e.c.stall = 100 * time.Millisecond
+		var puts atomic.Int64
+		var seen time.Time
+		e.intercept = func(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+			if r.Method != http.MethodPut || !strings.Contains(r.URL.Path, "/files/") {
+				return false
+			}
+			puts.Add(1)
+			seen = time.Now()
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			<-time.After(1200 * time.Millisecond)
+			w.WriteHeader(rec.Code)
+			return true
+		}
+		res, err := e.c.Share(context.Background(), ShareOptions{
+			Expiry: time.Hour, Files: []ShareFile{e.file("f", suite1.RandomBytes(2*mib))},
+		})
+		if err != nil || puts.Load() != 1 {
+			t.Fatalf("share = %v after %d uploads, want one", err, puts.Load())
+		}
+		// The server counts the expiry from the reservation, before the upload.
+		if limit := seen.Add(time.Hour); res.ExpiresAt.After(limit) {
+			t.Fatalf("expires at %v, want no later than %v", res.ExpiresAt, limit)
+		}
+	})
 	t.Run("a file has a total limit", func(t *testing.T) {
 		e := newFilesEnv(t)
 		link := e.share(ShareOptions{Files: []ShareFile{e.file("f", suite1.RandomBytes(mib))}})

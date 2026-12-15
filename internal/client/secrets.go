@@ -116,6 +116,8 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	if err != nil {
 		return ShareResult{}, err
 	}
+	// The server counts the expiry from the reservation, and uploads take time.
+	expiresAt := effectiveExpiry(o.Expiry, lim)
 	shared := false
 	if len(o.Files) > 0 {
 		defer func() {
@@ -179,7 +181,7 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 	shared = true
 	out := ShareResult{
 		Link:      secretLinkURL(c.base, res.ID, k),
-		ExpiresAt: effectiveExpiry(o.Expiry, lim),
+		ExpiresAt: expiresAt,
 		Views:     effectiveViews(o.Views, lim),
 	}
 	if o.Manage {
