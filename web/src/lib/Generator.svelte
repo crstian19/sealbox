@@ -6,6 +6,7 @@
 import { Select } from '@crstian/aurora-ui'
 import { tick } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
+import { focusAfterRender } from '#lib/focus.ts'
 import {
 	type ApiKeyFormat,
 	clampPasswordLength,
@@ -25,7 +26,14 @@ import {
 } from '#lib/generator.ts'
 import { t } from '#lib/i18n.svelte.ts'
 
-let { value = $bindable('') }: { value?: string } = $props()
+let {
+	value = $bindable(''),
+	focusTarget,
+}: {
+	value?: string
+	/** Where focus goes when the Undo key disappears after restoring the text. */
+	focusTarget?: () => HTMLElement | null | undefined
+} = $props()
 
 /** KINDS and FORMATS keep the choice order the two Selects show. */
 const KINDS: Kind[] = ['password', 'passphrase', 'apiKey']
@@ -39,6 +47,12 @@ let separator = $state<Separator>('-')
 let format = $state<ApiKeyFormat>('base64url')
 // The live region re-announces on every press, so it is cleared first.
 let announcement = $state('')
+// The last value made here, and the text the first press replaced. Both live in
+// this component only: a reload or leaving the page forgets them.
+let generated = $state('')
+let replaced = $state('')
+// Undo is offered while the field still holds the value that replaced a text.
+const canUndo = $derived(replaced !== '' && value === generated)
 
 // The option labels rebuild on a language switch: t() stays reactive.
 const kindOptions = $derived([
@@ -78,10 +92,12 @@ function chooseFormat(label: string): void {
 }
 
 /** generate fills the secret field; false puts the aurora key in its failure
- * state, which only happens if the browser refuses a random source. */
+ * state, which only happens if the browser refuses a random source. Several
+ * presses in a row keep the last text the person wrote, not a generated one. */
 async function generate(): Promise<boolean> {
+	let next: string
 	try {
-		value =
+		next =
 			kind === 'password'
 				? generatePassword({ length, symbols })
 				: kind === 'passphrase'
@@ -90,10 +106,24 @@ async function generate(): Promise<boolean> {
 	} catch {
 		return false
 	}
+	if (value !== generated) replaced = value
+	generated = next
+	value = next
 	announcement = ''
 	await tick()
 	announcement = t('genDone')
 	return true
+}
+
+/** undo puts the person's text back exactly and removes the key, moving focus
+ * back to the field whose value just changed. */
+async function undo(): Promise<void> {
+	value = replaced
+	replaced = ''
+	announcement = ''
+	await tick()
+	announcement = t('genUndone')
+	await focusAfterRender(() => focusTarget?.())
 }
 </script>
 
@@ -110,6 +140,9 @@ async function generate(): Promise<boolean> {
 			/>
 		</div>
 		<ActionKey label={t('genGenerate')} onrun={generate} />
+		{#if canUndo}
+			<ActionKey label={t('undo')} onrun={undo} />
+		{/if}
 	</div>
 
 	<div class="row opts">

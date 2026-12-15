@@ -140,6 +140,32 @@ export function remember(entry: RecentEntry): void {
 	write([entry, ...rest])
 }
 
+/**
+ * restoreRecent merges rows removed from this page back into the stored list.
+ * Another tab may have changed storage in the meantime: a row already there
+ * wins, duplicates are skipped, and the same link, expiry and limit checks as
+ * listRecent apply before anything is written. It returns the restored list.
+ */
+export function restoreRecent(
+	removed: readonly RecentEntry[],
+	now: number = Date.now(),
+): RecentEntry[] {
+	const current = listRecent(now)
+	const seen = new Set(current.map((row) => row.manage_link))
+	const merged = [...current]
+	for (const entry of removed) {
+		if (!isEntry(entry)) continue
+		if (ms(entry.expires_at) <= now) continue
+		if (seen.has(entry.manage_link)) continue
+		seen.add(entry.manage_link)
+		merged.push(entry)
+	}
+	merged.sort((a, b) => ms(b.created_at) - ms(a.created_at))
+	const kept = merged.slice(0, LIMIT)
+	write(kept)
+	return kept
+}
+
 /** forget drops one row, matched by its manage link. */
 export function forget(manageLink: string): void {
 	write(read().filter((row) => row.manage_link !== manageLink))

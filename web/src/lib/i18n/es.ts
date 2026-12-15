@@ -32,6 +32,7 @@ export const es: Record<keyof typeof en, string> = {
 	genFormatBase64: 'Base64url',
 	genFormatHex: 'Hex',
 	genDone: 'Valor nuevo generado.',
+	genUndone: 'Se ha restaurado el texto anterior.',
 	codeView: 'Vista de código',
 	codeViewLabel: 'Secreto como código con números de línea',
 	expiresLabel: 'Caduca en',
@@ -133,6 +134,10 @@ export const es: Record<keyof typeof en, string> = {
 	recentRemove: 'Quitar',
 	recentRemoveRow: 'Quitar este secreto, creado el {date}',
 	recentClearAll: 'Vaciar la lista',
+	undo: 'Deshacer',
+	recentRemoved: 'Se ha quitado el enlace.',
+	recentCleared: 'Se ha vaciado la lista.',
+	recentRestored: 'Se ha restaurado la lista.',
 	recentStatusFailed: 'Estado no disponible',
 
 	revealTitle: 'Alguien ha compartido un secreto contigo',

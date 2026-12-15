@@ -16,6 +16,7 @@ import {
 	manageTarget,
 	type RecentEntry,
 	remember,
+	restoreRecent,
 	STORAGE_KEY,
 } from './recent'
 
@@ -279,6 +280,84 @@ describe('recent links', () => {
 		forgetAll()
 		expect(storage.getItem(STORAGE_KEY)).toBeNull()
 		expect(listRecent(now)).toEqual([])
+	})
+
+	it('restores removed rows in their order with the current storage', () => {
+		vi.stubGlobal('location', { origin: 'https://sealbox.example' })
+		const storage = fakeStorage()
+		vi.stubGlobal('localStorage', storage)
+		const now = Date.UTC(2026, 5, 1)
+		const first = row(1, { created: Date.UTC(2026, 4, 1) })
+		const second = row(2, { created: Date.UTC(2026, 4, 2) })
+		const third = row(3, { created: Date.UTC(2026, 4, 3) })
+		// Another tab added a newer row before Undo was pressed.
+		remember(third)
+
+		const restored = restoreRecent([second, first], now)
+		expect(restored.map((e) => e.manage_link)).toEqual([
+			third.manage_link,
+			second.manage_link,
+			first.manage_link,
+		])
+		const stored = JSON.parse(storage.dump()) as RecentEntry[]
+		expect(stored.map((e) => e.manage_link)).toEqual([
+			third.manage_link,
+			second.manage_link,
+			first.manage_link,
+		])
+	})
+
+	it('merges without duplicates and keeps the existing row', () => {
+		vi.stubGlobal('location', { origin: 'https://sealbox.example' })
+		const storage = fakeStorage()
+		vi.stubGlobal('localStorage', storage)
+		const now = Date.UTC(2026, 5, 1)
+		const already = { ...row(2, { created: Date.UTC(2026, 4, 2) }), views: 9 }
+		remember(already)
+		const restored = restoreRecent(
+			[
+				{ ...row(2, { created: Date.UTC(2026, 4, 2) }), views: 1 },
+				row(1, { created: Date.UTC(2026, 4, 1) }),
+			],
+			now,
+		)
+		expect(restored).toHaveLength(2)
+		expect(restored[0]?.views).toBe(9)
+		expect(restored.map((e) => e.manage_link)).toEqual([
+			already.manage_link,
+			manageLink(1),
+		])
+	})
+
+	it('restoring keeps the limit and drops expired or invalid rows', () => {
+		vi.stubGlobal('location', { origin: 'https://sealbox.example' })
+		const storage = fakeStorage()
+		vi.stubGlobal('localStorage', storage)
+		const now = Date.UTC(2026, 5, 1)
+		const removed: RecentEntry[] = [
+			row(999, {
+				created: Date.UTC(2026, 4, 30),
+				expires: Date.UTC(2026, 4, 31),
+			}),
+			{
+				...row(998, { created: Date.UTC(2026, 4, 29) }),
+				manage_link: `javascript:alert(1)//s/${id(998)}/manage#1.${token(998)}`,
+			},
+			{
+				...row(997, { created: Date.UTC(2026, 4, 29) }),
+				manage_link: `https://evil.example/s/${id(997)}/manage#1.${token(997)}`,
+			},
+			...Array.from({ length: LIMIT + 3 }, (_, n) =>
+				row(n, { created: Date.UTC(2026, 0, 2) + n * 1000 }),
+			),
+		]
+		const restored = restoreRecent(removed, now)
+		expect(restored).toHaveLength(LIMIT)
+		const links = restored.map((e) => e.manage_link)
+		expect(links).not.toContain(manageLink(999))
+		expect(links).not.toContain(removed[1]?.manage_link)
+		expect(links).not.toContain(removed[2]?.manage_link)
+		expect(links[0]).toBe(manageLink(LIMIT + 2))
 	})
 
 	it('reads a stored link back as an id and a token', () => {

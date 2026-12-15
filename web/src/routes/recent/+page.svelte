@@ -1,5 +1,5 @@
 <script lang="ts">
-import { onMount } from 'svelte'
+import { onMount, tick } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import { decode } from '#lib/crypto/index.ts'
 import { focusAfterRender } from '#lib/focus.ts'
@@ -11,6 +11,7 @@ import {
 	listRecent,
 	manageTarget,
 	type RecentEntry,
+	restoreRecent,
 } from '#lib/recent.ts'
 import {
 	fetchStatus,
@@ -28,6 +29,20 @@ let failed = $state<Record<string, boolean>>({})
 let busy = $state(true)
 let heading = $state<HTMLHeadingElement>()
 let list = $state<HTMLUListElement>()
+// The last removed rows and what removed them. They live in this component
+// only: a reload or leaving the page forgets them, and storage is already
+// cleared or shortened as soon as the removal happens.
+let undoEntries = $state<RecentEntry[] | null>(null)
+let undoKind = $state<'remove' | 'clear' | null>(null)
+let announcement = $state('')
+
+const notice = $derived(
+	undoKind === 'remove'
+		? t('recentRemoved')
+		: undoKind === 'clear'
+			? t('recentCleared')
+			: '',
+)
 
 onMount(() => {
 	entries = listRecent()
@@ -78,26 +93,62 @@ async function loadStatuses() {
 	}
 }
 
+/** announce clears the live region and writes the new message once the DOM
+ * has seen it empty, so repeated removals announce again. */
+async function announce(text: string): Promise<void> {
+	announcement = ''
+	await tick()
+	announcement = text
+}
+
 /** remove drops one row from this device; the secret itself is untouched.
  * The key that was pressed goes with its row, so focus moves to the same key
  * of the row that takes its place, or to the heading when none is left. */
 function remove(manageLink: string): void {
 	const index = entries.findIndex((e) => e.manage_link === manageLink)
+	const removed = entries.find((e) => e.manage_link === manageLink)
 	forget(manageLink)
 	entries = listRecent()
+	if (removed) {
+		undoEntries = [removed]
+		undoKind = 'remove'
+		void announce(t('recentRemoved'))
+	}
 	void focusAfterRender(() => {
 		const keys = list?.querySelectorAll<HTMLElement>('.actions button')
 		return keys?.[Math.min(index, keys.length - 1)] ?? heading
 	})
 }
 
-/** clearAll empties the list in one go. */
+/** clearAll empties the list in one go. Storage is cleared at once; only
+ * the rows themselves stay in this component so Undo can put them back. */
 function clearAll(): void {
+	// From storage, not from the screen: another tab may have added a row, and
+	// forgetAll drops that one too.
+	const removed = listRecent()
 	forgetAll()
 	entries = []
 	statuses = {}
 	failed = {}
+	if (removed.length > 0) {
+		undoEntries = removed
+		undoKind = 'clear'
+		void announce(t('recentCleared'))
+	}
 	void focusAfterRender(() => heading)
+}
+
+/** undoLast merges the last removed rows back into storage and reloads their
+ * live status. The key disappears, so focus returns to the page heading. */
+async function undoLast(): Promise<void> {
+	if (!undoEntries) return
+	const restored = undoEntries
+	undoEntries = null
+	undoKind = null
+	entries = restoreRecent(restored)
+	void announce(t('recentRestored'))
+	void loadStatuses()
+	await focusAfterRender(() => heading)
 }
 
 /** stateText is the live state of one row, in the same words the manage page
@@ -172,6 +223,14 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 			<ActionKey label={t('recentClearAll')} onrun={clearAll} />
 		</div>
 	{/if}
+
+	{#if undoKind}
+		<div class="undo-bar">
+			<p class="hint">{notice}</p>
+			<ActionKey label={t('undo')} onrun={undoLast} />
+		</div>
+	{/if}
+	<p class="sr-only" role="status">{announcement}</p>
 </section>
 
 <style>
@@ -239,6 +298,19 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 	.clear {
 		display: flex;
 		justify-content: flex-start;
+	}
+	/* It stays in view: the row removed can be far above the end of the list. */
+	.undo-bar {
+		position: sticky;
+		bottom: 0;
+		padding-block: 12px;
+		background: var(--surface);
+		border-top: 1px solid var(--line);
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 12px;
+		min-width: 0;
 	}
 	@media (max-width: 639px) {
 		.actions {

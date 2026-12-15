@@ -31,6 +31,7 @@ export const en = {
 	genFormatBase64: 'Base64url',
 	genFormatHex: 'Hex',
 	genDone: 'New value generated.',
+	genUndone: 'Previous text restored.',
 	codeView: 'Code view',
 	codeViewLabel: 'Secret as code with line numbers',
 	expiresLabel: 'Expires after',
@@ -128,6 +129,10 @@ export const en = {
 	recentRemove: 'Remove',
 	recentRemoveRow: 'Remove this secret, created {date}',
 	recentClearAll: 'Clear the list',
+	undo: 'Undo',
+	recentRemoved: 'The link was removed.',
+	recentCleared: 'The list was cleared.',
+	recentRestored: 'The list was restored.',
 	recentStatusFailed: 'Status unavailable',
 
 	revealTitle: 'Someone shared a secret with you',

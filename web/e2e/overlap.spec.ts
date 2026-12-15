@@ -329,3 +329,68 @@ for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
 		}
 	})
 }
+
+// The undo states add a key beside Generate and a notice with its key on the
+// recent list: check both in every language at the phone and desktop widths
+// named in the task, with nothing overlapping or moving off the card.
+const undoRow = (n: number, created: number) => ({
+	created_at: new Date(created).toISOString(),
+	expires_at: new Date(Date.UTC(2027, 0, 1)).toISOString(),
+	views: 1,
+	manage_link: `/s/${n.toString(36).padStart(22, '0')}/manage#1.${n.toString(36).padStart(43, 'c')}`,
+})
+
+for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+	test(`undo states stay inside the page in ${lang}`, async ({ page }) => {
+		test.setTimeout(120_000)
+		await page.addInitScript(
+			(code) => localStorage.setItem('sealbox.lang', code),
+			lang,
+		)
+		for (const width of [390, 1280]) {
+			await page.setViewportSize({ width, height: 1800 })
+			await page.goto('/')
+			await expect(page.locator('#secret')).toBeVisible()
+			await settle(page)
+			const firstRow = page.locator('.gen .row').first()
+			const keys = firstRow.locator('button')
+			await expect(keys).toHaveCount(2)
+			const before = await keys.nth(0).boundingBox()
+			await page.locator('#secret').fill('a draft')
+			await settle(page)
+			const filled = await keys.nth(0).boundingBox()
+			expect(Math.abs((filled?.x ?? 0) - (before?.x ?? 0))).toBeLessThan(1)
+			expect(Math.abs((filled?.y ?? 0) - (before?.y ?? 0))).toBeLessThan(1)
+			await touchTap(keys.nth(1))
+			await expect(keys).toHaveCount(3)
+			await expect(keys.nth(2)).toBeVisible()
+			await settle(page)
+			const after = await keys.nth(0).boundingBox()
+			expect(Math.abs((after?.x ?? 0) - (filled?.x ?? 0))).toBeLessThan(1)
+			expect(Math.abs((after?.y ?? 0) - (filled?.y ?? 0))).toBeLessThan(1)
+			await checkLayout(page, `generator undo ${lang} at ${width}px`)
+			await checkLists(page, `generator undo ${lang} at ${width}px`)
+			await touchTap(keys.nth(2))
+			await expect(keys).toHaveCount(2)
+			await checkLayout(page, `generator after undo ${lang} at ${width}px`)
+
+			await page.evaluate(
+				(rows) => {
+					localStorage.setItem('sealbox.recent', JSON.stringify(rows))
+				},
+				[undoRow(1, Date.UTC(2026, 3, 1)), undoRow(2, Date.UTC(2026, 3, 2))],
+			)
+			await page.goto('/recent')
+			await expect(page.locator('li.row')).toHaveCount(2)
+			await touchTap(page.locator('li.row .actions button').first())
+			await expect(page.locator('.undo-bar button')).toBeVisible()
+			await checkLayout(page, `recent undo bar ${lang} at ${width}px`)
+			await touchTap(page.locator('.undo-bar button'))
+			await expect(page.locator('li.row')).toHaveCount(2)
+			await checkLayout(page, `recent after undo ${lang} at ${width}px`)
+			await touchTap(page.locator('.clear button'))
+			await expect(page.locator('.undo-bar button')).toBeVisible()
+			await checkLayout(page, `recent cleared undo bar ${lang} at ${width}px`)
+		}
+	})
+}
