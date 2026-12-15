@@ -27,6 +27,11 @@ export default defineConfig({
 			// hash; WebAssembly is needed for Argon2id (hash-wasm); no third
 			// parties anywhere. frame-ancestors is set by the server header.
 			//
+			// Styles: stylesheets come only from this origin or the hashed
+			// style blocks SvelteKit emits; the inline style attributes that
+			// remain (layout display: contents and the SVG fill) are allowed by
+			// style-src-attr alone, so a script cannot inject a <style> element.
+			//
 			// Trusted Types (require-trusted-types-for and the policy allowlist)
 			// is the other half and it is not here: a meta tag cannot carry the
 			// report-only variant used to list the sinks, so web/embed.go sends
@@ -36,7 +41,8 @@ export default defineConfig({
 				directives: {
 					'default-src': ['self'],
 					'script-src': ['self', 'wasm-unsafe-eval'],
-					'style-src': ['self', 'unsafe-inline'],
+					'style-src': ['self'],
+					'style-src-attr': ['unsafe-inline'],
 					'img-src': ['self', 'data:'],
 					'font-src': ['self'],
 					'connect-src': ['self'],

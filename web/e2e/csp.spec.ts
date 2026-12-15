@@ -19,6 +19,19 @@ test('the shell answers with the Trusted Types policy', async ({ page }) => {
 	expect(route?.headers()['content-security-policy']).toBe(TRUSTED_TYPES)
 })
 
+test('the shell allows inline style attributes but not inline style elements', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const csp = await page
+		.locator('meta[http-equiv="content-security-policy"]')
+		.getAttribute('content')
+	expect(csp).toContain("style-src 'self'")
+	expect(csp).toContain("style-src-attr 'unsafe-inline'")
+	// The blanket fallback would let a script inject a <style> element.
+	expect(csp).not.toMatch(/(^|; )style-src [^;]*'unsafe-inline'/)
+})
+
 test('the icon SVG carries the sandbox CSP', async ({ request }) => {
 	const svg = await request.get('/favicon.svg')
 	expect(svg.ok()).toBe(true)
