@@ -108,7 +108,7 @@ test('the length range is described and a clamped length or word count is announ
 	await length.fill('3')
 	await length.press('Tab')
 	await expect(length).toHaveValue('12')
-	const status = page.locator('.gen [role="status"]')
+	const status = page.locator('.gen > [role="status"]')
 	await expect(status).toHaveText('Length adjusted to 12.')
 
 	await pickOption(page, 'Value type', 'Passphrase')

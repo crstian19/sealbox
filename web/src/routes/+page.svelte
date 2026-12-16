@@ -569,9 +569,12 @@ function reset() {
 			{:else}
 				<div class="key-wrap" data-testid="create-submit">
 					{#key actionReset}
+						<!-- The ready heading takes focus on success and the cancelled
+						     notice has its own status, so the key adds no success message. -->
 						<ActionKey
 							label={t('createButton')}
 							savingLabel={t('creating')}
+							savedLabel=""
 							failedLabel={t('actionFailed')}
 							retryLabel={t('tryAgain')}
 							onrun={submit}

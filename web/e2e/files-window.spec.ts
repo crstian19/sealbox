@@ -145,9 +145,7 @@ test('an answer with files says the window before opening, shows the end and exp
 			return deadline
 		})
 	})
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(
 		page.getByRole('heading', { name: 'Here is your answer' }),
 	).toBeVisible({ timeout: 20000 })

@@ -138,7 +138,6 @@ async function generate(): Promise<boolean> {
 	if (value !== generated) replaced = value
 	generated = next
 	value = next
-	await announceTo(t('genDone'))
 	return true
 }
 
@@ -168,7 +167,7 @@ async function undo(): Promise<void> {
 				onchange={chooseKind}
 			/>
 		</div>
-		<ActionKey label={t('genGenerate')} onrun={generate}>
+		<ActionKey label={t('genGenerate')} savedLabel={t('genDone')} onrun={generate}>
 				{#snippet icon()}<Icon name="sparkles" />{/snippet}
 			</ActionKey>
 		{#if canUndo}

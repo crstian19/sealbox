@@ -59,16 +59,12 @@ test('axe finds no violations on the theme panel', async ({ page }) => {
 	await axeScan(page, 'theme panel')
 })
 
-test('axe finds no violations on an open Select except the aurora listbox name', async ({
-	page,
-}) => {
+test('axe finds no violations on an open Select', async ({ page }) => {
 	await page.goto('/')
 	await expect(
 		page.getByRole('heading', { name: 'Share a secret' }),
 	).toBeVisible()
 	await touchTap(page.getByRole('button', { name: /^Expires after/ }))
 	await expect(page.getByRole('listbox')).toBeVisible()
-	// aria-input-field-name is the unnamed aurora Select listbox (M5, owned
-	// by aurora-ui). Any other violation still fails this scan.
-	await axeScan(page, 'open Select', ['aria-input-field-name'])
+	await axeScan(page, 'open Select')
 })

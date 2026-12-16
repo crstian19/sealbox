@@ -134,9 +134,7 @@ test('the scrollable text boxes are named, focusable groups', async ({
 	const { publicLink, privateLink } = await createRequest(page)
 	await answerRequest(page, publicLink, 'an answer')
 	await page.goto(privateLink)
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(
 		page.getByRole('group', { name: 'Answer text' }),
 	).toHaveAttribute('tabindex', '0')
@@ -284,7 +282,7 @@ test('deleting on the manage page announces the new state and focuses the headin
 	).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
 	const hold = page.getByRole('button', {
-		name: 'Hold to delete permanently',
+		name: /Hold to delete permanently/,
 	})
 	await expect(hold).toBeFocused()
 	await page.keyboard.down('Space')
@@ -296,7 +294,7 @@ test('deleting on the manage page announces the new state and focuses the headin
 	await expect(
 		page.getByRole('heading', { name: 'Secret status' }),
 	).toBeFocused()
-	await expect(page.getByRole('status')).toContainText('Deleted')
+	await expect(page.locator('.badge[role="status"]')).toHaveText('Deleted')
 })
 
 test('forced colours keep the theme swatches and trigger dot visible', async ({
