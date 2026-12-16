@@ -48,6 +48,10 @@ let {
 	disabled?: boolean
 } = $props()
 
+/** RESET_MS is how long a key shows that it worked before it is ready again: a
+ * key that stays on its check looks used up. A failure stays until it is read. */
+const RESET_MS = 1500
+
 let root = $state<HTMLElement>()
 
 // biome-ignore lint/style/noRestrictedGlobals: aurora's ActionButton names itself with the visible label and takes no aria props; the contextual name and description are set on the rendered key once the DOM has it.
@@ -74,6 +78,7 @@ $effect(() => {
 			{onrun}
 			{variant}
 			{disabled}
+			resetAfter={RESET_MS}
 		/>
 	</span>
 {:else}
@@ -87,5 +92,6 @@ $effect(() => {
 		{onrun}
 		{variant}
 		{disabled}
+		resetAfter={RESET_MS}
 	/>
 {/if}
