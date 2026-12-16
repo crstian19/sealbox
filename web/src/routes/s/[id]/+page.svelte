@@ -34,13 +34,7 @@ import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
 type Phase =
-	| 'checking'
-	| 'needKey'
-	| 'ready'
-	| 'retry'
-	| 'revealing'
-	| 'revealed'
-	| 'gone'
+	'checking' | 'needKey' | 'ready' | 'retry' | 'revealing' | 'revealed' | 'gone'
 
 const id = page.params.id ?? ''
 let phase = $state<Phase>('checking')
