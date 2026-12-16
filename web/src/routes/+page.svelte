@@ -77,6 +77,9 @@ let password = $state('')
 let passwordBox = $state<HTMLDivElement>()
 let busy = $state(false)
 let error = $state('')
+// Bumped when the draft changes after a failure: remounting the key brings it
+// back from its failed state to the idle label.
+let actionReset = $state(0)
 let created = $state<Created | null>(null)
 // Whether the created secret was protected with a password. Only this flag
 // survives the form: the password itself is never kept after creation.
@@ -279,6 +282,15 @@ function cancelUpload() {
 	cancelController?.abort()
 }
 
+/** clearFailure drops the old error and the key's failed state as soon as the
+ * person edits the draft, so the page never keeps contradicting the form. */
+function clearFailure() {
+	if (error === '' && !cancelled) return
+	error = ''
+	cancelled = false
+	actionReset++
+}
+
 /** doBurn uses the same manage capability as the manage page. The hold
  * sheet is the only caller, so a click can never delete by accident. It
  * returns the outcome so the sheet waits and leaves only when it worked. */
@@ -425,6 +437,7 @@ function reset() {
 					aria-invalid={tooLong}
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
+					oninput={clearFailure}
 					required
 				></textarea>
 				{#if tooLong}
@@ -438,7 +451,7 @@ function reset() {
 			</div>
 
 			{#if limits}
-				<Attach bind:files {limits} locked={busy} />
+				<Attach bind:files {limits} locked={busy} onedit={clearFailure} />
 			{/if}
 
 			<div class="options lockable" inert={busy}>
@@ -485,7 +498,7 @@ function reset() {
 			</div>
 
 			{#if usePassword}
-			<div class="pw lockable" inert={busy} bind:this={passwordBox}>
+			<div class="pw lockable" inert={busy} bind:this={passwordBox} oninput={clearFailure}>
 				<PasswordField
 					label={t('passwordLabel')}
 					closedLabel={t('passwordLabel')}
@@ -539,16 +552,18 @@ function reset() {
 				</div>
 			{:else}
 				<div class="key-wrap" data-testid="create-submit">
-					<ActionKey
-						label={t('createButton')}
-						savingLabel={t('creating')}
-						failedLabel={t('actionFailed')}
-						retryLabel={t('tryAgain')}
-						onrun={submit}
-						variant="primary"
-						disabled={!canSubmit}
-						ariaDescribedBy="create-shortcut"
-					/>
+					{#key actionReset}
+						<ActionKey
+							label={t('createButton')}
+							savingLabel={t('creating')}
+							failedLabel={t('actionFailed')}
+							retryLabel={t('tryAgain')}
+							onrun={submit}
+							variant="primary"
+							disabled={!canSubmit}
+							ariaDescribedBy="create-shortcut"
+						/>
+					{/key}
 				</div>
 				<p class="shortcut" id="create-shortcut">
 					{t('shortcut', { keys: SHORTCUT_KEYS })}

@@ -18,11 +18,14 @@ let {
 	limits,
 	files = $bindable([] as PickedFile[]),
 	locked = false,
+	onedit,
 }: {
 	limits: Limits
 	files?: PickedFile[]
 	/** True while the files are being sent: the list cannot change. */
 	locked?: boolean
+	/** Runs after the list changes, so the form can clear an old error. */
+	onedit?: () => void
 } = $props()
 
 let violation = $derived(checkLimits(files, limits))
@@ -69,6 +72,7 @@ function addFiles(picked: File[]) {
 		.map((f) => f.name)
 	if (ok.length === 0) return
 	files = [...files, ...planFiles(ok)]
+	onedit?.()
 }
 
 function onDrop(e: DragEvent) {
@@ -81,6 +85,7 @@ function onDrop(e: DragEvent) {
 
 function remove(index: number) {
 	files = files.filter((_, i) => i !== index)
+	onedit?.()
 }
 </script>
 

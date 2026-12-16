@@ -65,6 +65,10 @@ export const es: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Crear secretos está restringido a la red de la empresa en esta instancia.',
 	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',
+	tooManyMinute:
+		'Demasiadas peticiones. Inténtalo de nuevo en un minuto aproximadamente.',
+	tooManyMinutes:
+		'Demasiadas peticiones. Inténtalo de nuevo en unos {n} minutos.',
 	attachLabel: 'Adjuntar archivos',
 	attachButton: 'Añadir archivos',
 	attachDrop: 'Suelta los archivos aquí',

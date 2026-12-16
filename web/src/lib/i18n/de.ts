@@ -65,6 +65,10 @@ export const de: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Auf dieser Instanz können Geheimnisse nur aus dem Firmennetz erstellt werden.',
 	tooMany: 'Zu viele Anfragen. Versuchen Sie es in {s} Sekunden noch einmal.',
+	tooManyMinute:
+		'Zu viele Anfragen. Versuchen Sie es in etwa 1 Minute noch einmal.',
+	tooManyMinutes:
+		'Zu viele Anfragen. Versuchen Sie es in etwa {n} Minuten noch einmal.',
 	attachLabel: 'Dateien anhängen',
 	attachButton: 'Dateien hinzufügen',
 	attachDrop: 'Dateien hier ablegen',

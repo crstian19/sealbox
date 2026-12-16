@@ -12,6 +12,7 @@ import {
 	IN_MEMORY_BUDGET,
 	saveDecrypted,
 } from '#lib/downloads.ts'
+import { rateLimitMessage } from '#lib/errors.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
@@ -136,7 +137,7 @@ async function readLink() {
 /** offerRetry shows the retry card for a failure that is no verdict on the
  * link (429, 5xx, no answer) and reports whether it did. */
 function offerRetry(err: unknown, noAnswer: Key = 'networkDown'): boolean {
-	if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+	if (err instanceof RateLimited) error = rateLimitMessage(err.retryAfter)
 	else if (err instanceof Backend) error = t('backendDown')
 	else if (err instanceof Network) error = t(noAnswer)
 	else return false

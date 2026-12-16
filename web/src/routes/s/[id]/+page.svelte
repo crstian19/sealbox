@@ -12,6 +12,7 @@ import {
 	IN_MEMORY_BUDGET,
 	saveDecrypted,
 } from '#lib/downloads.ts'
+import { rateLimitMessage } from '#lib/errors.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
@@ -178,7 +179,7 @@ async function loadMeta(): Promise<boolean> {
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
-			error = t('tooMany', { s: err.retryAfter })
+			error = rateLimitMessage(err.retryAfter)
 			phase = 'retry'
 		} else if (err instanceof Backend) {
 			// A temporary backend fault is not a verdict on the link
@@ -258,7 +259,7 @@ async function reveal(): Promise<boolean> {
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
-			error = t('tooMany', { s: err.retryAfter })
+			error = rateLimitMessage(err.retryAfter)
 			phase = 'ready'
 		} else if (err instanceof Backend) {
 			// A temporary backend fault spent nothing: keep the form

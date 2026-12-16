@@ -2,7 +2,7 @@
 import { ConfirmSheet } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
-import { deleteFailure } from '#lib/errors.ts'
+import { deleteFailure, rateLimitMessage } from '#lib/errors.ts'
 import Icon from '#lib/Icon.svelte'
 import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import {
@@ -70,7 +70,7 @@ async function load(): Promise<boolean> {
 		status = await fetchStatus(id, token)
 		return true
 	} catch (err) {
-		if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+		if (err instanceof RateLimited) error = rateLimitMessage(err.retryAfter)
 		else if (err instanceof Backend) error = t('backendDown')
 		else if (err instanceof Network) error = t('networkDown')
 		else gone = true

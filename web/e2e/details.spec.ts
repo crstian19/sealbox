@@ -194,6 +194,61 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('create and send errors say what happened and clear on edit', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.route('**/api/secrets', (route) =>
+		route.abort('internetdisconnected'),
+	)
+	const secret = page.getByLabel('Secret', { exact: true })
+	await secret.fill('offline draft')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(page.getByRole('alert')).toContainText(
+		'No answer from the server',
+	)
+	await expect(page.locator('.key.retry')).toBeVisible()
+	await secret.fill('offline draft edited')
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.locator('.key.retry')).toHaveCount(0)
+
+	await page.unroute('**/api/secrets')
+	await page.route('**/api/secrets', (route) => route.fulfill({ status: 503 }))
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(page.getByRole('alert')).toContainText(
+		'The service could not answer',
+	)
+	await page.unroute('**/api/secrets')
+
+	const { publicLink } = await createRequest(page)
+	await page.goto(publicLink)
+	await page.route('**/api/requests/*/response', (route) =>
+		route.fulfill({ status: 503 }),
+	)
+	await secret.fill('answer draft')
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	await expect(page.getByRole('alert')).toContainText(
+		'The service could not answer',
+	)
+	await secret.fill('answer draft edited')
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.locator('.key.retry')).toHaveCount(0)
+})
+
+test('a rate limit wait of a minute or more is written in minutes', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.route('**/api/secrets', (route) =>
+		route.fulfill({ status: 429, headers: { 'Retry-After': '2596' } }),
+	)
+	await page.getByLabel('Secret', { exact: true }).fill('wait')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	const alert = page.getByRole('alert')
+	await expect(alert).toContainText('about 43 minutes')
+	await expect(alert).not.toContainText('2596')
+})
+
 test('a password-protected link says so and resets with the form', async ({
 	page,
 }) => {

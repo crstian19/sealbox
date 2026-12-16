@@ -61,6 +61,8 @@ export const en = {
 	createRestricted:
 		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',
+	tooManyMinute: 'Too many requests. Try again in about 1 minute.',
+	tooManyMinutes: 'Too many requests. Try again in about {n} minutes.',
 	attachLabel: 'Attach files',
 	attachButton: 'Add files',
 	attachDrop: 'Drop files here',
