@@ -208,7 +208,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Dieser Link gehört zu einem anderen Geheimnis. Fügen Sie nur den Schlüssel für diesen Link ein oder öffnen Sie den anderen Link.',
 	secretRevealed: 'Hier ist Ihr Geheimnis',
 	revealedGone:
-		'Das war die letzte Öffnung: Das Geheimnis wurde vom Server gelöscht.',
+		'Das war die letzte Öffnung: Das Geheimnis kann nicht mehr geöffnet werden.',
 	revealedLeftOne: 'Es kann noch einmal geöffnet werden, bis es abläuft.',
 	revealedLeft: 'Es kann noch {n} Mal geöffnet werden, bis es abläuft.',
 	copySecret: 'Geheimnis kopieren',
@@ -232,7 +232,7 @@ export const de: Record<keyof typeof en, string> = {
 	manageHeading: 'Status des Geheimnisses',
 	stateReady: 'Noch nicht geöffnet',
 	stateRead: 'Geöffnet',
-	stateReadGone: 'Geöffnet · vom Server gelöscht',
+	stateReadGone: 'Geöffnet · nicht mehr zu öffnen',
 	stateOpenedView: 'Geöffnet · noch 1 Aufruf',
 	stateOpenedViews: 'Geöffnet · noch {n} Aufrufe',
 	charsLeft: 'Noch etwa {n} Zeichen',
@@ -325,7 +325,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
 	answerGone:
-		'Das war die einzige Öffnung: Die Antwort wurde vom Server gelöscht.',
+		'Das war die einzige Öffnung: Die Antwort kann nicht mehr geöffnet werden.',
 	copyAnswer: 'Antwort kopieren',
 	introWhoTitle: 'Wer sieht was',
 	introSample: 'Hallo, Welt',

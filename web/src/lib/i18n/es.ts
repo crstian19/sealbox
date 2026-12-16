@@ -200,7 +200,7 @@ export const es: Record<keyof typeof en, string> = {
 	keyOtherSecret:
 		'Ese enlace es de otro secreto. Pega solo la clave de este enlace o abre el otro enlace.',
 	secretRevealed: 'Aquí tienes tu secreto',
-	revealedGone: 'Era la última vista: el secreto se ha borrado del servidor.',
+	revealedGone: 'Era la última vista: el secreto ya no se puede abrir.',
 	revealedLeftOne: 'Se puede abrir una vez más hasta que caduque.',
 	revealedLeft: 'Se puede abrir {n} veces más hasta que caduque.',
 	copySecret: 'Copiar secreto',
@@ -226,7 +226,7 @@ export const es: Record<keyof typeof en, string> = {
 	manageHeading: 'Estado del secreto',
 	stateReady: 'Aún sin abrir',
 	stateRead: 'Abierto',
-	stateReadGone: 'Abierto · borrado del servidor',
+	stateReadGone: 'Abierto · ya no se puede abrir',
 	stateOpenedView: 'Abierto · queda 1 apertura',
 	stateOpenedViews: 'Abierto · quedan {n} aperturas',
 	charsLeft: 'Quedan unos {n} caracteres',
@@ -318,7 +318,7 @@ export const es: Record<keyof typeof en, string> = {
 	brokenLead:
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
 	answerTitle: 'Aquí tienes tu respuesta',
-	answerGone: 'Era la única vista: la respuesta se ha borrado del servidor.',
+	answerGone: 'Era la única vista: la respuesta ya no se puede abrir.',
 	copyAnswer: 'Copiar respuesta',
 	introWhoTitle: 'Quién ve qué',
 	introSample: 'Hola, mundo',
