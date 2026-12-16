@@ -29,7 +29,6 @@ let gone = $state(false)
 // No key in the address: the page was reloaded after it read the link.
 let reopen = $state(false)
 let error = $state('')
-let burning = $state(false)
 
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment:
@@ -89,17 +88,18 @@ async function refresh(): Promise<boolean> {
 }
 
 /** doBurn deletes the secret; it runs only after the ConfirmSheet hold
- * completed, so a stray click can never burn by accident. */
-async function doBurn() {
-	if (!token) return
-	burning = true
+ * completed, so a stray click can never burn by accident. It returns the
+ * outcome so the sheet waits and leaves only when it worked. */
+async function doBurn(): Promise<boolean> {
+	if (!token) return false
+	error = ''
 	try {
 		await burn(id, token)
 		await load()
+		return true
 	} catch (err) {
 		error = deleteFailure(err)
-	} finally {
-		burning = false
+		return false
 	}
 }
 
@@ -174,7 +174,9 @@ let canBurn = $derived(
 				failedLabel={t('refreshFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={refresh}
-			/>
+			>
+				{#snippet icon()}<Icon name="refresh" />{/snippet}
+			</ActionKey>
 			{#if canBurn}
 				<ConfirmSheet
 					label={t('deleteNow')}
@@ -183,6 +185,8 @@ let canBurn = $derived(
 					holdLabel={t('holdToDelete')}
 					holdHint={t('holdHint')}
 					doneLabel={t('stateBurned')}
+					pendingLabel={t('deleting')}
+					failedLabel={error || t('deleteFailed')}
 					cancelLabel={t('cancel')}
 					onleave={doBurn}
 					contained
@@ -205,7 +209,9 @@ let canBurn = $derived(
 				failedLabel={t('refreshFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={refresh}
-			/>
+			>
+				{#snippet icon()}<Icon name="refresh" />{/snippet}
+			</ActionKey>
 		</div>
 	</section>
 {/if}

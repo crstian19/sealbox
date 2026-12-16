@@ -82,7 +82,9 @@ let auth = $derived.by(() => getMe())
 			</a>
 			{#if auth && auth.authenticated && auth.email}
 				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
-				<ActionKey label={t('signOut')} onrun={() => logout()} />
+				<ActionKey label={t('signOut')} onrun={() => logout()}>
+					{#snippet icon()}<Icon name="logout" />{/snippet}
+				</ActionKey>
 			{:else if auth && !auth.authenticated}
 				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
 			{/if}

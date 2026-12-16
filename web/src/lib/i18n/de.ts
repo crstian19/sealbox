@@ -97,6 +97,8 @@ export const de: Record<keyof typeof en, string> = {
 	readyTimes: '{n} Mal',
 	copy: 'Kopieren',
 	copied: 'Kopiert',
+	copyFailed: '{key}+C drücken zum Kopieren',
+	copyFailedTouch: 'Markierten Text kopieren',
 	copyLink: 'Link',
 	splitTitle: 'Link und Schlüssel getrennt senden',
 	splitLead:
@@ -206,9 +208,12 @@ export const de: Record<keyof typeof en, string> = {
 		'Wirklich löschen? Der Link funktioniert dann für niemanden mehr.',
 	deleteFailed:
 		'Das Geheimnis konnte nicht gelöscht werden. Versuchen Sie es gleich noch einmal.',
+	deleteUnknown:
+		'Der Server hat nicht geantwortet, das Geheimnis ist vielleicht schon gelöscht. Versuchen Sie es noch einmal, um sicherzugehen.',
 	cancel: 'Abbrechen',
 	holdToDelete: 'Zum Löschen gedrückt halten',
 	holdHint: 'Leertaste oder Eingabe gedrückt halten.',
+	deleting: 'Wird gelöscht…',
 	deleted: 'Das Geheimnis wurde gelöscht.',
 	titleDeleted: 'Geheimnis gelöscht',
 	deletedLead:

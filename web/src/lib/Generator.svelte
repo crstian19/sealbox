@@ -24,6 +24,7 @@ import {
 	WORDS_MAX,
 	WORDS_MIN,
 } from '#lib/generator.ts'
+import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 
 let {
@@ -139,9 +140,13 @@ async function undo(): Promise<void> {
 				onchange={chooseKind}
 			/>
 		</div>
-		<ActionKey label={t('genGenerate')} onrun={generate} />
+		<ActionKey label={t('genGenerate')} onrun={generate}>
+				{#snippet icon()}<Icon name="sparkles" />{/snippet}
+			</ActionKey>
 		{#if canUndo}
-			<ActionKey label={t('undo')} onrun={undo} />
+			<ActionKey label={t('undo')} onrun={undo}>
+				{#snippet icon()}<Icon name="undo" />{/snippet}
+			</ActionKey>
 		{/if}
 	</div>
 

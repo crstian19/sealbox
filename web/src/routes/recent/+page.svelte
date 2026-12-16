@@ -212,7 +212,9 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 							label={t('recentRemove')}
 							ariaLabel={t('recentRemoveRow', { date: fmt(entry.created_at) })}
 							onrun={() => remove(entry.manage_link)}
-						/>
+						>
+							{#snippet icon()}<Icon name="x" />{/snippet}
+						</ActionKey>
 					</div>
 				</li>
 			{/each}
@@ -220,14 +222,18 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 
 		<hr class="rule" />
 		<div class="clear">
-			<ActionKey label={t('recentClearAll')} onrun={clearAll} />
+			<ActionKey label={t('recentClearAll')} onrun={clearAll}>
+				{#snippet icon()}<Icon name="trash" />{/snippet}
+			</ActionKey>
 		</div>
 	{/if}
 
 	{#if undoKind}
 		<div class="undo-bar">
 			<p class="hint">{notice}</p>
-			<ActionKey label={t('undo')} onrun={undoLast} />
+			<ActionKey label={t('undo')} onrun={undoLast}>
+				{#snippet icon()}<Icon name="undo" />{/snippet}
+			</ActionKey>
 		</div>
 	{/if}
 	<p class="sr-only" role="status">{announcement}</p>

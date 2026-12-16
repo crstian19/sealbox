@@ -96,6 +96,8 @@ export const es: Record<keyof typeof en, string> = {
 	readyTimes: '{n} veces',
 	copy: 'Copiar',
 	copied: 'Copiado',
+	copyFailed: 'Pulsa {key}+C para copiar',
+	copyFailedTouch: 'Copia el texto seleccionado',
 	copyLink: 'Enlace',
 	splitTitle: 'Envía el enlace y la clave por separado',
 	splitLead:
@@ -202,10 +204,13 @@ export const es: Record<keyof typeof en, string> = {
 	deleteConfirm: '¿Borrarlo? El enlace dejará de funcionar para todos.',
 	deleteFailed:
 		'No se pudo borrar el secreto. Inténtalo de nuevo en un momento.',
+	deleteUnknown:
+		'El servidor no ha respondido, así que puede que el secreto ya esté borrado. Inténtalo otra vez para asegurarte.',
 	cancel: 'Cancelar',
 	// ConfirmSheet on the manage page.
 	holdToDelete: 'Mantén pulsado para borrar',
 	holdHint: 'Mantén pulsado Espacio o Intro.',
+	deleting: 'Borrando…',
 	deleted: 'El secreto se ha borrado.',
 	titleDeleted: 'Secreto borrado',
 	deletedLead:

@@ -99,6 +99,8 @@ export const pt: Record<keyof typeof en, string> = {
 	readyTimes: '{n} vezes',
 	copy: 'Copiar',
 	copied: 'Copiado',
+	copyFailed: 'Prima {key}+C para copiar',
+	copyFailedTouch: 'Copie o texto selecionado',
 	copyLink: 'Ligação',
 	splitTitle: 'Envie a ligação e a chave em separado',
 	splitLead:
@@ -205,9 +207,12 @@ export const pt: Record<keyof typeof en, string> = {
 	deleteConfirm: 'Eliminar? A ligação deixa de funcionar para todos.',
 	deleteFailed:
 		'Não foi possível eliminar o segredo. Tente novamente daqui a pouco.',
+	deleteUnknown:
+		'O servidor não respondeu, por isso o segredo pode já estar eliminado. Tente novamente para ter a certeza.',
 	cancel: 'Cancelar',
 	holdToDelete: 'Mantenha premido para eliminar',
 	holdHint: 'Mantenha Espace ou Enter premido.',
+	deleting: 'A eliminar…',
 	deleted: 'O segredo foi eliminado.',
 	titleDeleted: 'Segredo eliminado',
 	deletedLead:

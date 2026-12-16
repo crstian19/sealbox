@@ -2,6 +2,7 @@
 <script lang="ts">
 import { ActionButton } from '@crstian/aurora-ui'
 import { signIn } from '#lib/auth.svelte.ts'
+import Icon from '#lib/Icon.svelte'
 import { t } from '#lib/i18n.svelte.ts'
 
 let { authMode, returnTo = '/' }: { authMode: string; returnTo?: string } =
@@ -29,7 +30,9 @@ function onClick(): void {
 			savedLabel={label}
 			failedLabel={label}
 			onrun={onClick}
-		/>
+		>
+			{#snippet icon()}<Icon name="shield" />{/snippet}
+		</ActionButton>
 	</div>
 </section>
 

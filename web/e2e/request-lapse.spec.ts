@@ -9,6 +9,7 @@ test('a request that lapsed on the expiry step can still be finished', async ({
 	await touchTap(page.getByRole('button', { name: 'Create request' }))
 	await touchTap(page.getByRole('button', { name: /^Expires after/ }))
 	await touchTap(page.getByRole('option', { name: '1 hour' }))
+	await expect(page.getByRole('listbox')).toHaveCount(0)
 	const puts: { url: string; ttl: number }[] = []
 	await page.route(/\/api\/requests\/[^/]+$/, async (route) => {
 		const req = route.request()

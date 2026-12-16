@@ -2,6 +2,7 @@
      for an agent, and the questions people ask. -->
 <script lang="ts">
 import { CopyButton } from '@crstian/aurora-ui'
+import { copyFailedLabel } from '#lib/clipboard.ts'
 import { t } from '#lib/i18n.svelte.ts'
 import type { IntroMode } from '#lib/intro.ts'
 
@@ -71,6 +72,7 @@ const config = $derived(
 							showValue={false}
 							label={t('introAgentCopy')}
 							copiedLabel={t('copied')}
+							failedLabel={copyFailedLabel()}
 						/>
 						<a href={README} rel="noopener noreferrer">{t('introAgentLink')}</a>
 					</div>

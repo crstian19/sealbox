@@ -93,7 +93,6 @@ let deletedHeading = $state<HTMLHeadingElement>()
 // The ready card's heading: the create transition lands focus here so the new
 // screen is announced instead of dropping focus on the body (WCAG 2.4.3).
 let readyHeading = $state<HTMLHeadingElement>()
-let burning = $state(false)
 // Off by default: the manage link is only kept in this browser when the
 // reader ticks the box on the created card.
 let remembered = $state(false)
@@ -263,10 +262,10 @@ function cancelUpload() {
 }
 
 /** doBurn uses the same manage capability as the manage page. The hold
- * sheet is the only caller, so a click can never delete by accident. */
-async function doBurn() {
-	if (!created || burning) return
-	burning = true
+ * sheet is the only caller, so a click can never delete by accident. It
+ * returns the outcome so the sheet waits and leaves only when it worked. */
+async function doBurn(): Promise<boolean> {
+	if (!created) return false
 	error = ''
 	try {
 		await burn(created.id, created.manageToken)
@@ -276,10 +275,10 @@ async function doBurn() {
 		deleted = true
 		await tick()
 		deletedHeading?.focus()
+		return true
 	} catch (err) {
 		error = deleteFailure(err)
-	} finally {
-		burning = false
+		return false
 	}
 }
 
@@ -305,7 +304,9 @@ function reset() {
 			<p class="lead">{t('deletedLead')}</p>
 		</div>
 		<div class="key-wrap">
-			<ActionKey label={t('newSecret')} onrun={reset} />
+			<ActionKey label={t('newSecret')} onrun={reset}>
+				{#snippet icon()}<Icon name="plus" />{/snippet}
+			</ActionKey>
 		</div>
 	</section>
 {:else if created}
@@ -358,7 +359,9 @@ function reset() {
 
 		<hr class="rule" />
 		<div class="created-actions">
-			<ActionKey label={t('newSecret')} onrun={reset} />
+			<ActionKey label={t('newSecret')} onrun={reset}>
+				{#snippet icon()}<Icon name="plus" />{/snippet}
+			</ActionKey>
 			<ConfirmSheet
 				label={t('deleteNow')}
 				title={t('deleteConfirm')}
@@ -366,6 +369,8 @@ function reset() {
 				holdLabel={t('holdToDelete')}
 				holdHint={t('holdHint')}
 				doneLabel={t('stateBurned')}
+				pendingLabel={t('deleting')}
+				failedLabel={error || t('deleteFailed')}
 				cancelLabel={t('cancel')}
 				onleave={doBurn}
 				contained
@@ -493,7 +498,9 @@ function reset() {
 					<span class="progress-text">{uploadProgress.done < uploadProgress.total
 						? t('uploadingFile', { name: files[uploadProgress.done]?.file.name ?? '' })
 						: t('finishing')}</span>
-					<ActionKey label={t('cancel')} onrun={cancelUpload} />
+					<ActionKey label={t('cancel')} onrun={cancelUpload}>
+						{#snippet icon()}<Icon name="x" />{/snippet}
+					</ActionKey>
 				</div>
 			{/if}
 			{#if sessionExpired}
@@ -503,7 +510,9 @@ function reset() {
 			{:else if limitsFailed}
 				<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{t('limitsFailed')}</p>
 				<div class="key-wrap">
-					<ActionKey label={t('tryAgain')} onrun={loadLimits} />
+					<ActionKey label={t('tryAgain')} onrun={loadLimits}>
+						{#snippet icon()}<Icon name="refresh" />{/snippet}
+					</ActionKey>
 				</div>
 			{:else}
 				<div class="key-wrap" data-testid="create-submit">

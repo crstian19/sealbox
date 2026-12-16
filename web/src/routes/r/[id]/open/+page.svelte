@@ -3,7 +3,7 @@ import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
-import { selectionHolds, writeConfirmed } from '#lib/clipboard.ts'
+import { copyFailedLabel, selectionHolds } from '#lib/clipboard.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
 import {
@@ -239,14 +239,17 @@ async function runReveal(): Promise<boolean> {
 	return error === ''
 }
 
-/** oncopy runs after CopyButton wrote (or tried to) the clipboard.
- * When the clipboard API is absent, select the answer so the user can
- * copy by hand, like the original fallback did. The scramble layer cannot be
- * selected, so the selection is the real text whether it is drawn or not. */
-async function onCopyAnswer() {
-	if (!navigator.clipboard && answerBox)
-		window.getSelection()?.selectAllChildren(answerBox)
-	if (await writeConfirmed(answer)) copied = true
+/** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
+ * the copy is refused, select the answer so the reader can copy it by hand.
+ * The scramble layer cannot be selected, so the selection is the real text
+ * whether it is drawn or not. */
+function onCopyAnswer(_value: string, ok: boolean) {
+	if (ok) {
+		copied = true
+		return
+	}
+	const text = answerBox?.querySelector('.real') ?? answerBox
+	if (text) window.getSelection()?.selectAllChildren(text)
 }
 
 /** onManualCopy counts the whole text copied by hand. */
@@ -281,7 +284,9 @@ function onManualCopy() {
 				onrun={runReveal}
 				variant="primary"
 				disabled={tooLarge}
-			/>
+			>
+				{#snippet icon()}<Icon name="eye" />{/snippet}
+			</ActionKey>
 		</div>
 	</form>
 {:else if phase === 'retry'}
@@ -295,7 +300,9 @@ function onManualCopy() {
 			savingLabel={t('checking')}
 			failedLabel={t('actionFailed')}
 			onrun={retry}
-		/>
+		>
+			{#snippet icon()}<Icon name="refresh" />{/snippet}
+		</ActionKey>
 	</section>
 {:else if phase === 'revealed'}
 	<section class="card flow appear" aria-labelledby="answer-title">
@@ -309,7 +316,7 @@ function onManualCopy() {
 					charset="0123456789abcdefABCDEF~!@#$%^&*()+=_"
 				/>
 			</div>
-			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} oncopy={onCopyAnswer} />
+			<CopyButton value={answer} showValue={false} label={t('copyAnswer')} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={onCopyAnswer} />
 		{/if}
 		{#if revealedFiles.length > 0}
 			<div>
@@ -327,7 +334,9 @@ function onManualCopy() {
 								failedLabel={t('actionFailed')}
 								retryLabel={t('tryAgain')}
 								onrun={() => downloadOne(file)}
-							/>
+							>
+								{#snippet icon()}<Icon name="download" />{/snippet}
+							</ActionKey>
 						</li>
 					{/each}
 				</ul>
