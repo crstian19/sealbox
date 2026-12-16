@@ -567,7 +567,7 @@ test.describe('interface languages', () => {
 			// The expiry Select lists duration() in the chosen language; choosing
 			// its default again closes it and leaves the form as it was.
 			await touchTap(page.getByRole('button', { name: expires }))
-			expect(await optionLabels(page)).toEqual(expiries)
+			await expect.poll(() => optionLabels(page)).toEqual(expiries)
 			await touchTap(page.getByRole('option', { name: expiries[2] ?? '' }))
 			await expect(page.getByRole('listbox')).toHaveCount(0)
 
@@ -582,7 +582,7 @@ test.describe('interface languages', () => {
 				).toEqual(views)
 			} else {
 				await touchTap(select)
-				expect(await optionLabels(page)).toEqual(views)
+				await expect.poll(() => optionLabels(page)).toEqual(views)
 				await page.keyboard.press('Escape')
 				await expect(page.getByRole('listbox')).toHaveCount(0)
 			}
