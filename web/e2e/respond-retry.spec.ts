@@ -255,7 +255,10 @@ test('a file that went away mid-send gives the draft back', async ({
 	await expect(page.getByRole('alert')).toContainText('could not be sent')
 	await expect(field(page)).toBeEditable()
 	await touchTap(page.getByRole('button', { name: 'Remove two.txt' }))
-	await touchTap(retryKey(page))
+	// Editing the draft cleared the old error and the failed key.
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.locator('button.key.retry')).toHaveCount(0)
+	await touchTap(sendKey(page))
 	// The claim of the first try is still there.
 	await expect(page.getByRole('alert')).toContainText('2 minutes')
 	await expect(field(page)).toHaveValue('typed by hand')
