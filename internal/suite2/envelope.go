@@ -83,52 +83,61 @@ func responderKeys(exp, r, requestID []byte) (root, encKey []byte, err error) {
 // The sender must verify the link's H(pk) against the key it got from the
 // server with CheckKey before calling Seal.
 func Seal(pk, r, requestID, payload []byte) ([]byte, error) {
+	env, _, err := SealWithRoot(pk, r, requestID, payload)
+	return env, err
+}
+
+// SealWithRoot is Seal and also returns the responder root key (§4.3) the
+// response files derive their keys from. A response with attachments seals its
+// payload and every file under the same root, so the sender needs both from
+// one HPKE context.
+func SealWithRoot(pk, r, requestID, payload []byte) (env, root []byte, err error) {
 	if err := checkSizes(len(r), KeySize, len(requestID), IDSize); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := ValidatePublicKey(pk); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	pub, err := kem.NewPublicKey(pk)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidKey, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrInvalidKey, err)
 	}
 	info := requestInfo(requestID, pk)
 	// X-Wing encapsulation is randomized by the KEM; enc travels verbatim
 	// in both the envelope and the AAD.
 	enc, sender, err := hpke.NewSender(pub, hpke.HKDFSHA256(), hpke.ExportOnly(), info)
 	if err != nil {
-		return nil, fmt.Errorf("%w: hpke sender: %w", ErrInvalidEnvelope, err)
+		return nil, nil, fmt.Errorf("%w: hpke sender: %w", ErrInvalidEnvelope, err)
 	}
 	exp, err := exportSecret(sender)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	_, encKey, err := responderKeys(exp, r, requestID)
+	root, encKey, err := responderKeys(exp, r, requestID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	padded, padErr := suite1.Pad(payload)
 	if padErr != nil {
-		return nil, padErr
+		return nil, nil, padErr
 	}
 	nonce := suite1.RandomBytes(NonceSize)
 	aad := requestAAD(requestID, enc)
 	block, err := aes.NewCipher(encKey)
 	if err != nil {
-		return nil, ErrInvalidEnvelope
+		return nil, nil, ErrInvalidEnvelope
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, ErrInvalidEnvelope
+		return nil, nil, ErrInvalidEnvelope
 	}
 	// Final length: 1+1+EncSize+NonceSize + (len(padded)+TagSize).
-	env := make([]byte, 0, minEnvelopeLen+len(padded))
+	env = make([]byte, 0, minEnvelopeLen+len(padded))
 	env = append(env, Version, Suite)
 	env = append(env, enc...)
 	env = append(env, nonce...)
 	env = gcm.Seal(env, nonce, padded, aad)
-	return env, nil
+	return env, root, nil
 }
 
 // Open decrypts and unpads a suite 2 envelope (§4.3) with the request

@@ -17,6 +17,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/client"
 	"github.com/crstian19/sealbox/internal/client/clienttest"
+	"github.com/crstian19/sealbox/internal/secret"
 )
 
 // The tests drive the server the way a client does: over the SDK's in-memory
@@ -41,7 +42,8 @@ func connect(t *testing.T, allowRead bool) *session {
 // connectFiles is connect with an optional files directory.
 func connectFiles(t *testing.T, allowRead bool, filesDir string) *session {
 	t.Helper()
-	ts := httptest.NewServer(clienttest.NewHandler())
+	ts := httptest.NewServer(clienttest.NewFilesHandler(t.TempDir(),
+		secret.Config{MaxFiles: 10, MaxFileBytes: 8 << 20, MaxUploadBytes: 16 << 20}))
 	t.Cleanup(ts.Close)
 	api, err := client.New(ts.URL, nil)
 	if err != nil {

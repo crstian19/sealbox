@@ -304,8 +304,10 @@ sealbox-cli share --file report.pdf --file keys.zip --text "a note"         # se
 sealbox-cli open "$link" --output-dir ~/received                            # save the files and the note
 sealbox-cli request --server https://sealbox.example                         # a public link to send
 sealbox-cli respond "$public_link" < answer.txt                              # answer it
+sealbox-cli respond --file report.pdf --text "the Q3 files" "$public_link"   # or answer with files
 sealbox-cli answer "$private_link"                                           # read the answer
 sealbox-cli answer "$private_link" --output answer.txt                       # or save the answer to a new 0600 file
+sealbox-cli answer "$private_link" --output-dir ~/received                   # save an answer with files
 sealbox-cli status "$manage_link"                                            # state, views, timestamps
 sealbox-cli burn "$manage_link"                                              # burn it early
 ```
@@ -320,8 +322,9 @@ wrong read token and does not burn the secret.
 
 ### Files from the terminal
 
-`share --file PATH` (repeat it for more files) streams regular files of any size the server accepts,
-one encrypted chunk at a time. `open --output-dir DIR` saves them again.
+`share --file PATH` and `respond --file PATH` (repeat `--file` for more files) stream regular files
+of any size the server accepts, one encrypted chunk at a time. `open --output-dir DIR` and
+`answer --output-dir DIR` save them again.
 
 Sending:
 
@@ -333,15 +336,21 @@ Sending:
 - The number of files and their sizes are checked against the server limits first. A server with
   `SEALBOX_MAX_FILES=0` refuses files (`refused`, exit 6).
 - If a file cannot be sent or changes size while it is read, nothing is shared and no link is printed.
+  For `respond`, everything that can fail is checked before the declaration; once declared nobody else
+  can answer until the reservation lapses. A failed upload or completion answers nothing, and the
+  error says the request opens again after the reservation lapses. Nothing lets the client cancel the
+  reservation.
 
 Saving:
 
 - DIR must exist and must not be writable by group or others. The password, DIR and the room for the
-  declared sizes (written as zeros, then overwritten) are checked before the view is spent.
+  declared sizes (written as zeros, then overwritten) are checked before the view is spent. An answer
+  with files is refused before its single view is spent when `--output-dir` is missing, and the error
+  names the flag.
 - Names come from the sender, so only the last path element is kept, without control or invisible
   characters and at most 255 bytes long. A leading dot or dash gets a `_` in front: `.env` is saved as
   `_.env`. The text is saved as `note.txt`.
-- Nothing is overwritten. A name that is taken, or used twice in the secret, gets a number:
+- Nothing is overwritten. A name that is taken, or used twice in the secret or answer, gets a number:
   `report (1).pdf`.
 - A file gets its final name only after its last byte is verified; until then it is a hidden
   `.sealbox-*.partial` file, which only a killed process leaves behind. All files have mode `0600`.
@@ -349,7 +358,6 @@ Saving:
   command exits 1 and lists what was saved and what was not.
 
 A transfer stops after one minute without progress, and after 15 minutes per file in any case.
-`respond` and `answer` handle text only.
 
 ### Install
 
@@ -396,8 +404,8 @@ The result of each command (`--json`):
 | `share` | `link`, `expires_at`, `views`, and `manage_link` with `--manage`; with `--file`: also `files` (`name`, `bytes`) and `note` (whether there is one) |
 | `open` | `text`, `views_left`; with `--output`: `path`, `bytes`, `views_left` and no `text`; with `--output-dir`: `files` (`name`, `path`, `bytes`), `note` (the same fields, absent without one), `views_left` and no `text` |
 | `request` | `public_link`, `private_link`, `expires_at` |
-| `respond` | `sent` |
-| `answer` | `text`; with `--output`: `path`, `bytes` and no `text` |
+| `respond` | `sent`; with `--file`: also `files` (`name`, `bytes`) and `note` (whether there is one) |
+| `answer` | `text`; with `--output`: `path`, `bytes` and no `text`; with `--output-dir`: `files` (`name`, `path`, `bytes`), `note` (the same fields, absent without one), `failed`, `views_left` and no `text` |
 | `status` | `state`, `views_left`, `views_total`, `created_at`, `expires_at`, and `first_read_at` / `burned_at` when set |
 | `burn` | `burned`, `already_read` |
 
@@ -419,9 +427,9 @@ maximum text size (zeros, fsynced), then overwrite it and truncate to the conten
 is removed if the reservation, the read or the write fails. The result carries the path and byte
 count instead of the text.
 
-When `open --output-dir` saves only some of the files, the object has `"ok": false` with `error`, and
-also a `result` with what was saved and a `failed` list (`name`, `error`): the view is spent, so the
-caller needs both.
+When `open --output-dir` or `answer --output-dir` saves only some of the files, the object has
+`"ok": false` with `error`, and also a `result` with what was saved and a `failed` list (`name`,
+`error`): the view is spent, so the caller needs both.
 
 Two rules keep an agent from hanging or leaking:
 
@@ -485,7 +493,8 @@ Enable them only when the person running the client wants the model to read secr
 Two local file tools appear only when the operator starts the server with `--files-dir DIR`:
 
 - `save_answer(private_link, name)` opens the answer once and writes it to `DIR/name`; it returns
-  only `path` and `bytes`, never the content or a hash of it.
+  only `path` and `bytes`, never the content or a hash of it. An answer with file attachments is
+  refused before the view is spent, as `read_answer` also does: the MCP tools save text only.
 - `save_secret(link, optional password, name)` does the same for a secret link.
 
 ```json

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -133,7 +134,44 @@ func (c *Client) OpenToDir(ctx context.Context, o OpenOptions, dir *localfile.Ro
 	if err != nil {
 		return OpenDirResult{}, err
 	}
+	return c.saveToDir(ctx, dir, t.files, func(ctx context.Context) (dirView, error) {
+		payload, read, err := c.spendView(ctx, t, keys)
+		if err != nil {
+			return dirView{}, err
+		}
+		return dirView{
+			payload: payload, viewsLeft: read.viewsLeft, grants: read.grants,
+			fileURL: func(entry suite1.FileEntry) string {
+				return c.base + "/api/secrets/" + t.link.id + "/files/" + entry.ID
+			},
+			decrypt: func(entry suite1.FileEntry, fileID []byte, r io.Reader) (io.Reader, error) {
+				// Checked per file: the view is spent, and the note needs no share.
+				srv, err := decodeSized(read.srv, store.TokenSize, "server key share")
+				if err != nil {
+					return nil, err
+				}
+				return suite1.NewFileDecryptor(keys.Root, srv, t.link.idBytes, fileID, entry.Size, r)
+			},
+		}, nil
+	})
+}
 
+// dirView is what one spent view gives a directory save: the manifest, the
+// downloads, and how to decrypt each blob of its flow.
+type dirView struct {
+	payload   suite1.Payload
+	viewsLeft int
+	grants    map[string]string
+	fileURL   func(entry suite1.FileEntry) string
+	decrypt   func(entry suite1.FileEntry, fileID []byte, r io.Reader) (io.Reader, error)
+}
+
+// saveToDir reserves DIR for the declared padded sizes and the note, then spends
+// the view and saves everything the manifest names. Room for everything comes
+// first, so a full disk costs no view.
+func (c *Client) saveToDir(ctx context.Context, dir *localfile.Root, declared []int64,
+	spend func(context.Context) (dirView, error),
+) (OpenDirResult, error) {
 	// The names are unknown until the payload is open, so every draft has a
 	// temporary one. The first draft is the note's.
 	var drafts []*localfile.Draft
@@ -142,7 +180,7 @@ func (c *Client) OpenToDir(ctx context.Context, o OpenOptions, dir *localfile.Ro
 			_ = d.Abort() // a no-op for the ones that were saved
 		}
 	}()
-	for _, size := range append([]int64{localfile.MaxTextBytes}, t.files...) {
+	for _, size := range append([]int64{localfile.MaxTextBytes}, declared...) {
 		d, err := dir.CreatePartial()
 		if err != nil {
 			return OpenDirResult{}, Errorf(CodeError, "cannot write to the output directory, no view was spent: %v", err)
@@ -156,25 +194,25 @@ func (c *Client) OpenToDir(ctx context.Context, o OpenOptions, dir *localfile.Ro
 		}
 	}
 
-	payload, read, err := c.spendView(ctx, t, keys)
+	view, err := spend(ctx)
 	if err != nil {
 		return OpenDirResult{}, err
 	}
-	out := OpenDirResult{ViewsLeft: read.viewsLeft}
-	if payload.Text != "" {
-		path, n, err := dir.SaveAs(drafts[0], NoteName, strings.NewReader(payload.Text))
+	out := OpenDirResult{ViewsLeft: view.viewsLeft}
+	if view.payload.Text != "" {
+		path, n, err := dir.SaveAs(drafts[0], NoteName, strings.NewReader(view.payload.Text))
 		if err != nil {
 			out.Failed = append(out.Failed, FailedFile{Name: NoteName, Err: err})
 		} else {
 			out.Note = &SavedFile{Name: NoteName, Path: path, Bytes: n}
 		}
 	}
-	for i, entry := range payload.Files {
+	for i, entry := range view.payload.Files {
 		// The metadata and the manifest count the same files, unless the server
 		// or the sender lied: such a file was never announced, so it has no room.
 		saved, err := SavedFile{}, errors.New("the server did not announce it before the view was spent")
 		if i+1 < len(drafts) {
-			saved, err = c.saveFile(ctx, t, keys.Root, read, entry, dir, drafts[i+1])
+			saved, err = c.saveFile(ctx, view, entry, dir, drafts[i+1])
 		}
 		if err != nil {
 			out.Failed = append(out.Failed, FailedFile{Name: localfile.DisplayName(entry.Name), Err: err})
@@ -204,8 +242,8 @@ func checkDeclared(sizes []int64) error {
 // saveFile downloads, decrypts and saves one attachment. The decryptor returns
 // the end of the file only after its last chunk verified, and the file has no
 // final name before that.
-func (c *Client) saveFile(ctx context.Context, t openTarget, root []byte, read secretRead,
-	entry suite1.FileEntry, dir *localfile.Root, draft *localfile.Draft,
+func (c *Client) saveFile(ctx context.Context, view dirView, entry suite1.FileEntry,
+	dir *localfile.Root, draft *localfile.Draft,
 ) (SavedFile, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, c.fileTimeout, errFileTimeout)
 	defer cancel()
@@ -213,24 +251,19 @@ func (c *Client) saveFile(ctx context.Context, t openTarget, root []byte, read s
 	if err != nil {
 		return SavedFile{}, err
 	}
-	grant, err := decodeSized(read.grants[entry.ID], store.TokenSize, "download grant")
+	grant, err := decodeSized(view.grants[entry.ID], store.TokenSize, "download grant")
 	if err != nil {
 		return SavedFile{}, errors.New("the server sent no download grant for it")
-	}
-	srv, err := decodeSized(read.srv, store.TokenSize, "server key share")
-	if err != nil {
-		return SavedFile{}, err
 	}
 	size, err := suite1.BlobSize(entry.Size)
 	if err != nil {
 		return SavedFile{}, err
 	}
 	blob := &blobReader{
-		c: c, ctx: ctx, grant: grant, size: size,
-		url: c.base + "/api/secrets/" + t.link.id + "/files/" + entry.ID,
+		c: c, ctx: ctx, grant: grant, size: size, url: view.fileURL(entry),
 	}
 	defer blob.close()
-	plain, err := suite1.NewFileDecryptor(root, srv, t.link.idBytes, fileID, entry.Size, blob)
+	plain, err := view.decrypt(entry, fileID, blob)
 	if err != nil {
 		return SavedFile{}, err
 	}

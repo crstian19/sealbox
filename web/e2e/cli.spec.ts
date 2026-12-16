@@ -191,3 +191,111 @@ test('a request from the CLI is answered in the browser and read by the CLI', as
 	const { stdout: got } = run(['answer', privateLink ?? ''])
 	expect(got).toBe(answer)
 })
+
+test('files in a request from the browser are answered by the CLI and downloaded in the browser', async ({
+	page,
+}) => {
+	test.slow()
+	await page.goto('/request')
+	await touchTap(page.getByRole('button', { name: 'Create request' }))
+	await expect(
+		page.getByRole('heading', {
+			name: 'How long should the request stay open?',
+		}),
+	).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Create the links' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your request links are ready' }),
+	).toBeVisible()
+	const publicLink = await page.locator('#req-public').inputValue()
+	const privateLink = await page.locator('#req-private').inputValue()
+
+	const dir = test.info().outputPath('send-response')
+	mkdirSync(dir)
+	const big = twoChunks()
+	writeFileSync(join(dir, 'big.bin'), big)
+	writeFileSync(join(dir, 'empty.txt'), '')
+	const { stdout, stderr } = run([
+		'respond',
+		'--server',
+		server,
+		'--file',
+		join(dir, 'big.bin'),
+		'--file',
+		join(dir, 'empty.txt'),
+		'--text',
+		'two files from a terminal',
+		publicLink,
+	])
+	expect(stdout).toBe('')
+	expect(stderr).toContain('2, with a note')
+
+	await page.goto(privateLink)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
+	await expect(page.locator('.answer-box .real')).toHaveText(
+		'two files from a terminal',
+	)
+	for (const [name, want] of [
+		['big.bin', big],
+		['empty.txt', Buffer.alloc(0)],
+	] as const) {
+		const download = page.waitForEvent('download')
+		await touchTap(page.getByRole('button', { name: `Download ${name}` }))
+		const got = readFileSync(await (await download).path())
+		expect(got.equals(want)).toBe(true)
+	}
+})
+
+test('files in a request from the CLI are answered in the browser and saved by the CLI', async ({
+	page,
+}) => {
+	test.slow()
+	const { stdout, stderr } = run(['request', '--server', server])
+	const publicLink = stdout.trim()
+	const privateLink = stderr
+		.split('\n')
+		.map((line) => line.trim())
+		.find((line) => line.includes('/open#2.'))
+	expect(publicLink).toMatch(
+		/\/r\/[A-Za-z0-9_-]{22}#2\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/,
+	)
+	expect(privateLink).toBeDefined()
+
+	const big = twoChunks()
+	await page.goto(publicLink ?? '')
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
+	await page.locator('#attach-input').setInputFiles([
+		{ name: 'big.bin', mimeType: 'application/octet-stream', buffer: big },
+		{ name: 'ñandú 🦭.txt', mimeType: 'text/plain', buffer: Buffer.from('x') },
+	])
+	await expect(page.locator('.fname', { hasText: 'big.bin' })).toBeVisible()
+	await page
+		.getByLabel('Secret', { exact: true })
+		.fill('two files from a browser')
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible({
+		timeout: 60000,
+	})
+
+	const dir = test.info().outputPath('received-response')
+	mkdirSync(dir, { mode: 0o700 })
+	const { stdout: gotStdout } = run([
+		'answer',
+		'--output-dir',
+		dir,
+		privateLink ?? '',
+	])
+	expect(gotStdout).toBe('')
+	expect(readdirSync(dir).sort()).toEqual([
+		'big.bin',
+		'note.txt',
+		'ñandú 🦭.txt',
+	])
+	expect(readFileSync(join(dir, 'big.bin')).equals(big)).toBe(true)
+	expect(readFileSync(join(dir, 'ñandú 🦭.txt'), 'utf8')).toBe('x')
+	expect(readFileSync(join(dir, 'note.txt'), 'utf8')).toBe(
+		'two files from a browser',
+	)
+})

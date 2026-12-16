@@ -191,8 +191,15 @@ func (a *app) openToDir(cmd *cobra.Command, svc *client.Client, o client.OpenOpt
 	}
 	defer func() { _ = root.Close() }()
 	res, openErr := svc.OpenToDir(cmd.Context(), o, root)
-	if openErr != nil && len(res.Failed) == 0 {
-		return openErr // nothing was read
+	return a.dirResult(cmd, res, openErr, "The secret was empty: nothing was saved")
+}
+
+// dirResult reports one directory save, complete or partial, with the same
+// result fields for a secret and for a request answer. A partial failure keeps
+// the result, because the single view is already spent.
+func (a *app) dirResult(cmd *cobra.Command, res client.OpenDirResult, runErr error, emptyMsg string) error {
+	if runErr != nil && len(res.Failed) == 0 {
+		return runErr // nothing was read
 	}
 	out := openDirJSON{Files: make([]savedJSON, 0, len(res.Files)), ViewsLeft: res.ViewsLeft}
 	if res.Note != nil {
@@ -205,8 +212,8 @@ func (a *app) openToDir(cmd *cobra.Command, svc *client.Client, o client.OpenOpt
 	for _, f := range res.Failed {
 		out.Failed = append(out.Failed, failedJSON{Name: f.Name, Error: f.Err.Error()})
 	}
-	if openErr != nil {
-		return partialError{error: openErr, result: out}
+	if runErr != nil {
+		return partialError{error: runErr, result: out}
 	}
 	return a.result(cmd, out, func() error {
 		saved := out.Files
@@ -219,7 +226,7 @@ func (a *app) openToDir(cmd *cobra.Command, svc *client.Client, o client.OpenOpt
 			}
 		}
 		if len(saved) == 0 {
-			return line(cmd.ErrOrStderr(), "The secret was empty: nothing was saved")
+			return line(cmd.ErrOrStderr(), emptyMsg)
 		}
 		return nil
 	})
