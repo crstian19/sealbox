@@ -32,9 +32,9 @@ var loaderDirs = []string{".", filepath.Join("..", "..", "cmd", "sealbox")}
 // helper (readSecret, including the _FILE variants) and by the GitHub URL
 // helper (loadGitHubBaseURL) in the set, without a list to maintain by hand.
 func TestReadmeDocumentsEnvVars(t *testing.T) {
-	readme, err := os.ReadFile("../../README.md")
+	readme, err := os.ReadFile("../../CONFIGURATION.md")
 	if err != nil {
-		t.Fatalf("read README.md: %v", err)
+		t.Fatalf("read CONFIGURATION.md: %v", err)
 	}
 	code := loaderEnvVars(t)
 	doc := readmeEnvVars(t, readme)
@@ -44,10 +44,10 @@ func TestReadmeDocumentsEnvVars(t *testing.T) {
 	}
 
 	for _, name := range missingFrom(code, doc) {
-		t.Errorf("config reads %s but it is not documented: document it in README.md › Configuration", name)
+		t.Errorf("config reads %s but it is not documented: document it in CONFIGURATION.md", name)
 	}
 	for _, name := range missingFrom(doc, code) {
-		t.Errorf("README.md › Configuration documents %s but internal/config no longer reads it: remove the row or read it again", name)
+		t.Errorf("CONFIGURATION.md documents %s but internal/config no longer reads it: remove the row or read it again", name)
 	}
 }
 
@@ -91,23 +91,18 @@ func loaderEnvVars(t *testing.T) map[string]bool {
 }
 
 // readmeEnvVars returns every SEALBOX_* name in the first cell of a table row
-// of the README Configuration section. The section ends at the next level-two
-// heading, so a variable named elsewhere in the README (SEALBOX_SERVER, the
-// terminal client's) is not part of the configuration reference.
+// of CONFIGURATION.md, the environment-variable reference. The whole file is
+// that reference, so every table row counts.
 func readmeEnvVars(t *testing.T, readme []byte) map[string]bool {
 	t.Helper()
 	names := make(map[string]bool)
-	inSection, sawSection := false, false
+	rows := 0
 	for _, line := range strings.Split(string(readme), "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "## ") {
-			inSection = line == "## Configuration"
-			sawSection = sawSection || inSection
+		if !strings.HasPrefix(line, "|") {
 			continue
 		}
-		if !inSection || !strings.HasPrefix(line, "|") {
-			continue
-		}
+		rows++
 		// cells[0] is the empty text before the leading pipe.
 		if cells := strings.Split(line, "|"); len(cells) > 1 {
 			for _, found := range envNameRE.FindAllString(cells[1], -1) {
@@ -115,8 +110,8 @@ func readmeEnvVars(t *testing.T, readme []byte) map[string]bool {
 			}
 		}
 	}
-	if !sawSection {
-		t.Fatal("README.md: no \"## Configuration\" section")
+	if rows == 0 {
+		t.Fatal("CONFIGURATION.md: no table rows")
 	}
 	return names
 }
