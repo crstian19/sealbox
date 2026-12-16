@@ -517,16 +517,20 @@ test('on a phone the value type prefix moves above the control and the value fit
 		const prefix = page.locator('.gen .kind-prefix')
 		await expect(prefix).toBeVisible()
 		const trigger = page.locator('.gen .kind-pick button')
+		// The control resizes to the new language's value: wait for it to fit.
+		await expect
+			.poll(() =>
+				page
+					.locator('.gen .kind-pick .val')
+					.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+			)
+			.toBe(false)
 		const boxes = {
 			prefix: await prefix.boundingBox(),
 			trigger: await trigger.boundingBox(),
 			val: await page.locator('.gen .kind-pick .val').boundingBox(),
 		}
 		expect(boxes.prefix?.y ?? 0).toBeLessThan(boxes.trigger?.y ?? 0)
-		const clipped = await page
-			.locator('.gen .kind-pick .val')
-			.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
-		expect(clipped, `${lang}: value is not clipped`).toBe(false)
 		expect(boxes.val?.x ?? 0).toBeGreaterThanOrEqual(0)
 		expect(
 			(boxes.val?.x ?? 0) + (boxes.val?.width ?? 0),
@@ -603,6 +607,9 @@ test('axe finds no violations on the undo states', async ({ page }) => {
 	const keys = page.locator('.gen .row').first().locator('button')
 	await touchTap(keys.nth(1))
 	await expect(keys.nth(2)).toBeVisible()
+	// Let the key finish morphing its saved label before axe compares the
+	// visible letters with the accessible name.
+	await expect(keys.nth(1).locator('.out')).toHaveCount(0)
 	expect(await violations(page)).toEqual([])
 
 	await page.evaluate(() => {

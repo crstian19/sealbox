@@ -36,9 +36,12 @@ test('cancel works while the upload is finishing', async ({ page }) => {
 	).toHaveAttribute('aria-label', 'Create link')
 	await expect(page.locator('button.key.err')).toHaveCount(0)
 	await expect(page.locator('button.key.retry')).toHaveCount(0)
-	// One message: the cancelled notice, not the key's plain label as well.
+	// One message about the create: the cancelled notice, not the key's
+	// plain label as well (the attach count is a different message).
 	await expect(
-		page.locator('[role="status"]').filter({ hasText: /\S/ }),
+		page
+			.locator('[role="status"]')
+			.filter({ hasText: /Upload cancelled|Create link|Failed/ }),
 	).toHaveText('Upload cancelled. Nothing was shared.')
 	// The record that was already complete is deleted.
 	expect((await burned).status()).toBe(204)
