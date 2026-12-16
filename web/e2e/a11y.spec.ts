@@ -296,6 +296,27 @@ test('deleting on the manage page announces the new state and focuses the headin
 	await expect(page.getByRole('status')).toContainText('Deleted')
 })
 
+test('forced colours keep the theme swatches and trigger dot visible', async ({
+	page,
+}) => {
+	await page.emulateMedia({ forcedColors: 'active' })
+	await page.goto('/')
+	const dot = page.locator('[data-testid="theme-picker"] .dot')
+	await expect(dot).toHaveCSS('forced-color-adjust', 'none')
+	expect(
+		await dot.evaluate((el) => getComputedStyle(el).backgroundColor),
+	).not.toBe('rgba(0, 0, 0, 0)')
+	await page.getByTestId('theme-picker').click()
+	const swatches = page.locator('.swatch')
+	await expect(swatches).toHaveCount(8)
+	for (const swatch of await swatches.all()) {
+		await expect(swatch).toHaveCSS('forced-color-adjust', 'none')
+		expect(
+			await swatch.evaluate((el) => getComputedStyle(el).backgroundColor),
+		).not.toBe('rgba(0, 0, 0, 0)')
+	}
+})
+
 test('the theme panel closes when focus leaves it', async ({ page }) => {
 	await page.setViewportSize({ width: 320, height: 640 })
 	await page.goto('/')

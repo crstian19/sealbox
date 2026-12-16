@@ -303,4 +303,13 @@ function onPanelFocusOut(event: FocusEvent): void {
 			top: 124px;
 		}
 	}
+	/* The swatches are colour samples and the dot marks the seed: forced
+	 * colours must not paint them away (WCAG 1.4.11). */
+	@media (forced-colors: active) {
+		.swatch,
+		.dot {
+			forced-color-adjust: none;
+			border: 1px solid var(--control-border);
+		}
+	}
 </style>
