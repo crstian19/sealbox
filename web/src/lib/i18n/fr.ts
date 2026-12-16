@@ -283,7 +283,7 @@ export const fr: Record<keyof typeof en, string> = {
 	openTitle: 'Ouvrez la réponse à votre demande',
 	openLead:
 		'Si quelqu’un a répondu, vous pourrez l’ouvrir une fois ; elle est supprimée juste après.',
-	openButton: 'Voir s’il y a une réponse',
+	openButton: 'Ouvrir la réponse',
 	openGoneTitle: 'Cette réponse n’est pas disponible',
 	openGoneLead:
 		'Elle n’a peut-être pas encore de réponse. Elle a peut-être aussi déjà été ouverte ou la demande a expiré. Vous pouvez rouvrir ce même lien privé plus tard pour vérifier.',

@@ -241,12 +241,10 @@ test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 
 	await page.goto(privateLink)
 	await expect(
-		page.getByRole('button', { name: 'See if there is an answer' }),
+		page.getByRole('button', { name: 'Open the answer' }),
 	).toBeVisible()
 	await checkWidths(page, 'open answer')
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.locator('.answer-box .real')).toBeVisible()
 	await checkWidths(page, 'answer revealed')
 

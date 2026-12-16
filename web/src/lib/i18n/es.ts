@@ -287,7 +287,7 @@ export const es: Record<keyof typeof en, string> = {
 	openTitle: 'Abre la respuesta a tu petición',
 	openLead:
 		'Si ya han respondido, podrás abrirla una vez y se borra justo después.',
-	openButton: 'Ver si hay respuesta',
+	openButton: 'Abrir la respuesta',
 	openGoneTitle: 'Esta respuesta no está disponible',
 	openGoneLead:
 		'Puede que aún no hayan respondido. También puede que ya se haya abierto o que la petición haya caducado. Puedes abrir este mismo enlace privado más tarde para comprobarlo.',

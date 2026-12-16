@@ -162,9 +162,7 @@ test('a request from the browser is answered by the CLI', async ({ page }) => {
 	run(['respond', publicLink], answer)
 
 	await page.goto(privateLink)
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.locator('.answer-box .real')).toHaveText(answer)
 })
 

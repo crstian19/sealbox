@@ -279,7 +279,7 @@ export const en = {
 	openTitle: 'Open the answer to your request',
 	openLead:
 		'If someone has answered, you can open it once, and it is deleted right after.',
-	openButton: 'See if there is an answer',
+	openButton: 'Open the answer',
 	openGoneTitle: 'This answer is not available',
 	openGoneLead:
 		'It may not have been answered yet. It may also have been opened already or the request may have expired. You can open this same private link again later to check.',

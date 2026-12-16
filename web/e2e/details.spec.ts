@@ -475,13 +475,11 @@ test('the answer page repeats the file notice when meta is loaded, with no extra
 
 	await page.goto(privateLink)
 	await expect(
-		page.getByRole('button', { name: 'See if there is an answer' }),
+		page.getByRole('button', { name: 'Open the answer' }),
 	).toBeVisible()
 	expect(metas, 'nothing is fetched before the reveal click').toBe(0)
 	await expect(page.getByText(/Includes 2 files/)).toHaveCount(0)
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.getByRole('alert')).toContainText('could not answer')
 	expect(metas, 'the notice adds no meta request of its own').toBe(1)
 	await expect(
