@@ -252,3 +252,16 @@ test('Generate after Undo can be undone again', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Undo' }))
 	await expect(field).toHaveValue('kept text')
 })
+
+test('Generate is ready again after a moment', async ({ page }) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	const key = page.getByRole('button', { name: 'Generate' })
+	await touchTap(key)
+	await expect(field).not.toHaveValue('')
+	const first = await field.inputValue()
+	await expect(key).toHaveClass(/\bok\b/)
+	await expect(key).not.toHaveClass(/\bok\b/, { timeout: 4000 })
+	await touchTap(key)
+	await expect(field).not.toHaveValue(first)
+})
