@@ -183,7 +183,10 @@ test('required flags and hints are tied to the secret, password and files', asyn
 
 	// Turning the password on makes it required and drops "(optional)".
 	await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
-	const toggle = page.getByRole('checkbox', { name: 'Password', exact: true })
+	const toggle = page.getByRole('checkbox', {
+		name: 'Password (required)',
+		exact: true,
+	})
 	await expect(toggle).toBeVisible()
 	await expect(page.locator('.password-toggle')).not.toContainText('optional')
 	const pw = page.getByLabel('Password', { exact: true })
@@ -556,6 +559,7 @@ test('the language menu names each language in its own lang', async ({
 	page,
 }) => {
 	await page.goto('/')
+	await expect(page.locator('.lang-select')).toBeVisible()
 	const options = await page
 		.locator('.lang-select option')
 		.evaluateAll((els) => els.map((el) => [el.value, el.getAttribute('lang')]))

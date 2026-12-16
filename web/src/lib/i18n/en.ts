@@ -43,6 +43,7 @@ export const en = {
 	viewsLabel: 'Can be opened',
 	passwordLabel: 'Password',
 	passwordOptional: 'optional',
+	passwordMandatory: 'required',
 	passwordShow: 'Show password',
 	passwordHide: 'Hide password',
 	strengthWeak: 'Weak',

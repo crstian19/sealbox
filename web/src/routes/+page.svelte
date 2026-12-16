@@ -506,7 +506,7 @@ function reset() {
 				<div class="toggle-wrap">
 					<label class="password-toggle">
 						<input class="toggle toggle-primary toggle-lg" type="checkbox" checked={usePassword} onchange={onPasswordToggle} />
-						<span>{t('passwordLabel')}{#if !usePassword} <span class="opt">({t('passwordOptional')})</span>{/if}</span>
+						<span>{t('passwordLabel')}{' '}<span class="opt">({usePassword ? t('passwordMandatory') : t('passwordOptional')})</span></span>
 					</label>
 				</div>
 			</div>

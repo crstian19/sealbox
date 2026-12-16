@@ -44,6 +44,7 @@ export const de: Record<keyof typeof en, string> = {
 	viewsLabel: 'Kann geöffnet werden',
 	passwordLabel: 'Passwort',
 	passwordOptional: 'optional',
+	passwordMandatory: 'erforderlich',
 	passwordShow: 'Passwort anzeigen',
 	passwordHide: 'Passwort ausblenden',
 	strengthWeak: 'Schwach',
