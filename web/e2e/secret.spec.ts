@@ -251,7 +251,7 @@ test('split delivery: link without key asks for the key', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Continue' }))
 	await expect(page.getByText('does not look like a sealbox key')).toBeVisible()
 	await page.getByLabel('Key').fill(key)
-	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('.secret-box .real')).toHaveText('two channels')
 })

@@ -350,7 +350,8 @@ function onManualCopy() {
 		<div class="key-wrap" data-testid="key-submit">
 			<ActionKey
 				label={t('keyContinue')}
-				failedLabel={t('tryAgain')}
+				failedLabel={t('actionFailed')}
+				retryLabel={t('tryAgain')}
 				onrun={submitKey}
 				disabled={!keyInput.trim()}
 			>

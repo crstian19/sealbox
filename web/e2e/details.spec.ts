@@ -268,7 +268,7 @@ test('a pasted link gives the key only for this secret and never leaks it', asyn
 	expect(consoles.join('\n')).not.toContain(otherKey)
 
 	await page.locator('#key').fill(first.link)
-	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
 	await expect(
 		page.getByRole('button', { name: 'Reveal secret' }),
 	).toBeVisible()
