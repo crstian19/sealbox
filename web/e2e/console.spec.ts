@@ -28,6 +28,8 @@ test.beforeEach(async ({ context, browserName }) => {
 })
 
 test('the main flows raise no console error', async ({ page }) => {
+	// Every flow of the app in one test: more than the default on a busy runner.
+	test.setTimeout(120_000)
 	const problems = watchProblems(page)
 
 	// Create a two-view secret, copy the link, reveal it in both views, and

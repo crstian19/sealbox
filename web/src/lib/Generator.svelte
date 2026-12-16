@@ -152,7 +152,7 @@ async function undo(): Promise<void> {
 </script>
 
 <div class="gen">
-	<div class="row">
+	<div class="row pick-row">
 		<div class="pick kind-pick">
 			{#if phone.current}
 				<span class="field-label kind-prefix">{t('genKind')}</span>
@@ -251,6 +251,14 @@ async function undo(): Promise<void> {
 		align-items: center;
 		gap: var(--space-2) var(--space-3);
 		min-width: 0;
+	}
+	/* On a phone the keys go under the choice in every language. A key that just
+	 * fits beside it wraps for a moment while its width springs, and the whole
+	 * page jumps. */
+	@media (max-width: 639px) {
+		.pick-row .pick {
+			flex-basis: 100%;
+		}
 	}
 	/* The range under a number must not push its neighbours down: every control
 	 * here is 2.75rem tall, so they line up from the top. */

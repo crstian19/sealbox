@@ -291,3 +291,31 @@ test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	).toBeVisible()
 	await checkWidths(page, 'Spanish create')
 })
+
+test('changing the language does not make the form jump on a phone', async ({
+	page,
+	isMobile,
+}) => {
+	test.skip(!isMobile, 'a wide screen has room for the generator in one row')
+	for (const lang of ['pt', 'de', 'fr', 'es']) {
+		await page.goto('/')
+		await page.locator('header select').selectOption(lang)
+		await expect(page.locator('html')).toHaveAttribute('lang', lang)
+		// The keys spring to the width of their new label for about half a
+		// second: the options under them must not move meanwhile.
+		const tops = await page.locator('.options').evaluate(async (el) => {
+			const seen = new Set<number>()
+			const end = performance.now() + 1200
+			await new Promise(requestAnimationFrame)
+			while (performance.now() < end) {
+				seen.add(Math.round(el.getBoundingClientRect().top + scrollY))
+				await new Promise(requestAnimationFrame)
+			}
+			return [...seen]
+		})
+		expect(
+			Math.max(...tops) - Math.min(...tops),
+			`${lang}: ${tops}`,
+		).toBeLessThan(8)
+	}
+})
