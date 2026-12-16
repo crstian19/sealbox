@@ -45,6 +45,8 @@ export const de: Record<keyof typeof en, string> = {
 	strengthFair: 'Mittel',
 	strengthGood: 'Gut',
 	strengthStrong: 'Stark',
+	passwordRequired:
+		'Geben Sie ein Passwort ein oder schalten Sie den Passwortschalter aus, um den Link zu erstellen.',
 	passwordHint:
 		'Die empfangende Person braucht es auch. Senden Sie es über einen anderen Weg.',
 	createButton: 'Link erstellen',
@@ -149,6 +151,8 @@ export const de: Record<keyof typeof en, string> = {
 		'Jemand hat Ihnen über {name} ein Geheimnis geschickt. Es kann {views} geöffnet werden; jede Öffnung verbraucht einen Aufruf, also öffnen Sie es, wenn Sie bereit sind, es zu speichern.',
 	revealOnceLeft: 'nur einmal',
 	revealTimesLeft: 'noch {n} Mal',
+	filesNoticeOne: 'Enthält 1 Datei, insgesamt etwa {size}.',
+	filesNotice: 'Enthält {n} Dateien, insgesamt etwa {size}.',
 	revealButton: 'Geheimnis aufdecken',
 	tooLargeNoFSA:
 		'Diese Dateien sind zu groß für diesen Browser. Verwenden Sie Chrome, Edge oder einen anderen Chromium-Browser auf dem Desktop oder unter Android.',
@@ -168,6 +172,8 @@ export const de: Record<keyof typeof en, string> = {
 	keyContinue: 'Weiter',
 	keyInvalid:
 		'Das sieht nicht nach einem sealbox-Schlüssel aus. Er hat 43 Zeichen.',
+	keyOtherSecret:
+		'Dieser Link gehört zu einem anderen Geheimnis. Fügen Sie nur den Schlüssel für diesen Link ein oder öffnen Sie den anderen Link.',
 	secretRevealed: 'Hier ist Ihr Geheimnis',
 	revealedGone:
 		'Das war die letzte Öffnung: Das Geheimnis wurde vom Server gelöscht.',

@@ -1,4 +1,6 @@
 import type { Page } from '@playwright/test'
+import { BRAND_PRESET_SEEDS } from '../src/lib/theme/presets.ts'
+import { computedContrast } from './contrast.ts'
 import { expect, test } from './fixtures.ts'
 import { createRequest, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
@@ -112,4 +114,203 @@ test('each recent row shows its status as it arrives', async ({ page }) => {
 	await expect(rows.nth(1).locator('.badge')).toHaveText('Not opened yet')
 	await expect(page.locator('ul.list')).toHaveAttribute('aria-busy', 'false')
 	expect(newer.manage).toContain('/manage#1.')
+})
+
+test('the remember checkbox is square and its outline clears 3:1 in every theme', async ({
+	page,
+}) => {
+	test.slow()
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport covers every theme',
+	)
+	await page.setViewportSize({ width: 1280, height: 900 })
+	await page.goto('/')
+	for (const [preset, seed] of Object.entries(BRAND_PRESET_SEEDS)) {
+		for (const style of ['neutral', 'material']) {
+			for (const mode of ['light', 'dark']) {
+				await page.evaluate(
+					(choice) => localStorage.setItem('sealbox.theme', choice),
+					JSON.stringify({ seed, mode, style }),
+				)
+				await createSecret(page, `remember ${preset} ${style} ${mode}`)
+				await expect
+					.poll(() =>
+						page.evaluate(() =>
+							getComputedStyle(document.documentElement)
+								.getPropertyValue('--theme-seed')
+								.trim(),
+						),
+					)
+					.toBe(seed)
+				const box = page.getByRole('checkbox', { name: 'Remember' })
+				const look = await box.evaluate((el) => {
+					const style = getComputedStyle(el)
+					const rect = el.getBoundingClientRect()
+					const card = getComputedStyle(
+						el.closest('.card') as Element,
+					).backgroundColor
+					return {
+						width: rect.width,
+						height: rect.height,
+						radius: Number.parseFloat(style.borderRadius),
+						border: style.borderTopColor,
+						card,
+					}
+				})
+				expect(look.width, `${preset} ${style} ${mode} width`).toBeCloseTo(
+					look.height,
+					0,
+				)
+				expect(
+					look.radius,
+					`${preset} ${style} ${mode} square corners`,
+				).toBeLessThanOrEqual(6)
+				const contrast = await computedContrast(page, look.border, look.card)
+				expect(
+					contrast,
+					`${preset} ${style} ${mode} checkbox outline ${look.border} on ${look.card}`,
+				).toBeGreaterThanOrEqual(3)
+			}
+		}
+	}
+})
+
+test('the password switch opens the field at once and says why Create is disabled', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('with a password')
+	await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
+	const field = page.locator('.pw')
+	await expect(field.locator('.px')).toHaveClass(/\bopen\b/)
+	await expect(page.getByLabel('Password', { exact: true })).toBeFocused()
+	await expect(field.locator('.px .l')).toBeHidden()
+	const create = page.getByRole('button', { name: 'Create link' })
+	await expect(create).toBeDisabled()
+	await expect(field.getByText('Enter a password')).toBeVisible()
+	await page.getByLabel('Password', { exact: true }).fill('correct horse')
+	await expect(create).toBeEnabled()
+	await expect(field.getByText('Enter a password')).toHaveCount(0)
+})
+
+test('a pasted link gives the key only for this secret and never leaks it', async ({
+	page,
+}) => {
+	const first = await createSecret(page, 'first secret')
+	const second = await createSecret(page, 'second secret')
+	const base = first.link.split('#')[0] ?? ''
+	const key = first.link.split('#1.')[1] ?? ''
+	const otherKey = second.link.split('#1.')[1] ?? ''
+	const calls: string[] = []
+	const consoles: string[] = []
+	page.on('request', (req) => {
+		calls.push(
+			`${req.url()}\n${JSON.stringify(req.headers())}\n${req.postData() ?? ''}`,
+		)
+	})
+	page.on('console', (msg) => consoles.push(msg.text()))
+
+	await page.goto(base)
+	await expect(
+		page.getByRole('heading', { name: 'Someone shared a secret with you' }),
+	).toBeVisible()
+	await page.locator('#key').fill(second.link)
+	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await expect(page.getByRole('alert')).toContainText('another secret')
+	expect(page.url()).not.toContain(otherKey)
+	expect(page.url()).not.toContain('#')
+	expect(calls.join('\n')).not.toContain(otherKey)
+	expect(consoles.join('\n')).not.toContain(otherKey)
+
+	await page.locator('#key').fill(first.link)
+	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await expect(
+		page.getByRole('button', { name: 'Reveal secret' }),
+	).toBeVisible()
+	expect(page.url()).not.toContain(key)
+	expect(page.url()).not.toContain('#')
+	expect(calls.join('\n')).not.toContain(key)
+	expect(consoles.join('\n')).not.toContain(key)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('.secret-box .real')).toHaveText('first secret')
+})
+
+test('before reveal the secret page names its files and their rough total size', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, 'files incoming', {
+		files: [
+			{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.alloc(100) },
+			{ name: 'two.txt', mimeType: 'text/plain', buffer: Buffer.alloc(200) },
+		],
+	})
+	await page.goto(link)
+	await expect(
+		page.getByText(/Includes 2 files, about .* in total\./),
+	).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('.file')).toHaveCount(2)
+})
+
+test('the answer page repeats the file notice when meta is loaded, with no extra request before it', async ({
+	page,
+	browser,
+	csp,
+}) => {
+	test.slow()
+	const { publicLink, privateLink } = await createRequest(page)
+	const senderContext = await csp.context(browser)
+	const sender = await senderContext.newPage()
+	await sender.goto(publicLink)
+	await expect(sender.getByRole('button', { name: 'Add files' })).toBeVisible({
+		timeout: 5000,
+	})
+	await sender.locator('#attach-input').setInputFiles([
+		{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') },
+		{ name: 'two.txt', mimeType: 'text/plain', buffer: Buffer.from('two') },
+	])
+	await sender.getByLabel('Secret', { exact: true }).fill('answer with files')
+	await touchTap(sender.getByRole('button', { name: 'Send response' }))
+	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible({
+		timeout: 20000,
+	})
+	await senderContext.close()
+
+	let metas = 0
+	page.on('request', (req) => {
+		const path = new URL(req.url()).pathname
+		if (/^\/api\/requests\/[^/]+\/response\/meta$/.test(path)) metas++
+	})
+	let firstRead = true
+	await page.route('**/api/requests/*/read', async (route) => {
+		if (firstRead) {
+			firstRead = false
+			await route.fulfill({
+				status: 503,
+				contentType: 'application/problem+json',
+				body: JSON.stringify({ status: 503, title: 'Service Unavailable' }),
+			})
+			return
+		}
+		await route.continue()
+	})
+
+	await page.goto(privateLink)
+	await expect(
+		page.getByRole('button', { name: 'Reveal answer' }),
+	).toBeVisible()
+	expect(metas, 'nothing is fetched before the reveal click').toBe(0)
+	await expect(page.getByText(/Includes 2 files/)).toHaveCount(0)
+	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await expect(page.getByRole('alert')).toContainText('could not answer')
+	expect(metas, 'the notice adds no meta request of its own').toBe(1)
+	await expect(
+		page.getByText(/Includes 2 files, about .* in total\./),
+	).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
+	await expect(
+		page.getByRole('heading', { name: 'Here is your answer' }),
+	).toBeVisible({ timeout: 20000 })
+	await expect(page.locator('.file')).toHaveCount(2)
 })

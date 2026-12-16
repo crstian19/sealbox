@@ -45,6 +45,8 @@ export const fr: Record<keyof typeof en, string> = {
 	strengthFair: 'Moyen',
 	strengthGood: 'Bon',
 	strengthStrong: 'Fort',
+	passwordRequired:
+		'Saisissez un mot de passe pour créer le lien, ou désactivez l’interrupteur du mot de passe.',
 	passwordHint:
 		'Le destinataire en aura besoin aussi. Envoyez-le par un autre canal.',
 	createButton: 'Créer le lien',
@@ -145,6 +147,8 @@ export const fr: Record<keyof typeof en, string> = {
 		'Quelqu’un vous a envoyé un secret via {name}. Il peut être ouvert {views} ; chaque ouverture consomme une vue, alors ouvrez-le quand vous êtes prêt à l’enregistrer.',
 	revealOnceLeft: 'une seule fois',
 	revealTimesLeft: '{n} fois de plus',
+	filesNoticeOne: 'Comprend 1 fichier, environ {size} au total.',
+	filesNotice: 'Comprend {n} fichiers, environ {size} au total.',
 	revealButton: 'Révéler le secret',
 	tooLargeNoFSA:
 		'Ces fichiers sont trop volumineux pour ce navigateur. Utilisez Chrome, Edge ou un autre navigateur Chromium sur ordinateur ou Android.',
@@ -164,6 +168,8 @@ export const fr: Record<keyof typeof en, string> = {
 	keyContinue: 'Continuer',
 	keyInvalid:
 		'Cela ne ressemble pas à une clé sealbox. Elle comporte 43 caractères.',
+	keyOtherSecret:
+		'Ce lien concerne un autre secret. Collez uniquement la clé de ce lien, ou ouvrez l’autre lien.',
 	secretRevealed: 'Voici votre secret',
 	revealedGone:
 		'C’était la dernière ouverture : le secret a été supprimé du serveur.',

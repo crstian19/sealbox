@@ -48,6 +48,8 @@ export const pt: Record<keyof typeof en, string> = {
 	strengthFair: 'Razoável',
 	strengthGood: 'Boa',
 	strengthStrong: 'Forte',
+	passwordRequired:
+		'Introduza uma palavra-passe para criar a ligação ou desligue o interruptor da palavra-passe.',
 	passwordHint:
 		'Quem receber também vai precisar dela. Envie-a por outro meio.',
 	createButton: 'Criar ligação',
@@ -150,6 +152,8 @@ export const pt: Record<keyof typeof en, string> = {
 		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso abra-o quando estiver pronto para o guardar.',
 	revealOnceLeft: 'uma única vez',
 	revealTimesLeft: 'mais {n} vezes',
+	filesNoticeOne: 'Inclui 1 ficheiro, cerca de {size} no total.',
+	filesNotice: 'Inclui {n} ficheiros, cerca de {size} no total.',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
 		'Estes ficheiros são demasiado grandes para este navegador. Use o Chrome, o Edge ou outro navegador Chromium no computador ou no Android.',
@@ -168,6 +172,8 @@ export const pt: Record<keyof typeof en, string> = {
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
 	keyInvalid: 'Isso não parece uma chave do sealbox. Tem 43 caracteres.',
+	keyOtherSecret:
+		'Essa ligação é de outro segredo. Cole apenas a chave desta ligação ou abra a outra ligação.',
 	secretRevealed: 'Aqui está o seu segredo',
 	revealedGone:
 		'Foi a última visualização: o segredo foi eliminado do servidor.',

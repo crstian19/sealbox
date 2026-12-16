@@ -184,6 +184,8 @@ export async function completeResponse(
 
 /** Public metadata of a completed response (§3.6, §4.3). */
 export interface ResponseMeta {
+	/** Number of declared files; 0 for a text-only response. */
+	filesCount: number
 	/** Sum of the declared padded blob sizes; 0 for a text-only response. */
 	filesPaddedTotal: number
 }
@@ -200,11 +202,12 @@ export async function fetchResponseMeta(
 	const r = await api<{
 		files?: { padded_size: number }[]
 	}>('GET', `/requests/${idText}/response/meta`, { token: readToken })
-	const filesPaddedTotal = (r.files ?? []).reduce(
+	const files = r.files ?? []
+	const filesPaddedTotal = files.reduce(
 		(sum, f) => sum + (Number(f.padded_size) || 0),
 		0,
 	)
-	return { filesPaddedTotal }
+	return { filesCount: files.length, filesPaddedTotal }
 }
 
 /** One download grant of a response file (§4.3). */

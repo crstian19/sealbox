@@ -44,6 +44,8 @@ export const en = {
 	strengthFair: 'Fair',
 	strengthGood: 'Good',
 	strengthStrong: 'Strong',
+	passwordRequired:
+		'Enter a password, or turn the password switch off, to create the link.',
 	passwordHint: 'The recipient will need it too. Send it another way.',
 	createButton: 'Create link',
 	shortcut: 'or press {keys}',
@@ -142,6 +144,8 @@ export const en = {
 		'Someone sent you a secret through {name}. It can be opened {views}; opening it uses one view, so do it when you are ready to save it.',
 	revealOnceLeft: 'once',
 	revealTimesLeft: '{n} more times',
+	filesNoticeOne: 'Includes 1 file, about {size} in total.',
+	filesNotice: 'Includes {n} files, about {size} in total.',
 	revealButton: 'Reveal secret',
 	tooLargeNoFSA:
 		'These files are too large for this browser to open. Use Chrome, Edge or another Chromium browser on desktop or Android.',
@@ -159,6 +163,8 @@ export const en = {
 	keyPlaceholder: '43 characters',
 	keyContinue: 'Continue',
 	keyInvalid: 'That does not look like a sealbox key. It has 43 characters.',
+	keyOtherSecret:
+		'That link is for another secret. Paste only the key for this link, or open the other link.',
 	secretRevealed: 'Here is your secret',
 	revealedGone:
 		'This was the last view: the secret has been deleted from the server.',

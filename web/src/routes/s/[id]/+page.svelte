@@ -21,6 +21,7 @@ import {
 	Backend,
 	downloadFile,
 	fetchMeta,
+	keyFromInput,
 	type Meta,
 	Network,
 	NotFound,
@@ -47,7 +48,7 @@ let phase = $state<Phase>('checking')
 let key: Uint8Array | null = null
 let meta = $state<Meta | null>(null)
 let keyInput = $state('')
-let keyError = $state(false)
+let keyError = $state<'' | 'invalid' | 'other'>('')
 let password = $state('')
 let passwordWrong = $state(false)
 let error = $state('')
@@ -154,7 +155,7 @@ async function useKey(raw: string) {
 	key = parseKey(raw)
 	if (!key) {
 		phase = fragmentWasGiven ? 'gone' : 'needKey'
-		keyError = !fragmentWasGiven
+		keyError = fragmentWasGiven ? '' : 'invalid'
 		return
 	}
 	await loadMeta()
@@ -213,13 +214,14 @@ function onKeyForm(e: SubmitEvent) {
  * state and keeps focus on the invalid field (the error carries the reason). */
 async function submitKey(): Promise<boolean> {
 	fragmentWasGiven = false
-	keyError = false
-	if (!parseKey(keyInput)) {
-		keyError = true
+	keyError = ''
+	const parsed = keyFromInput(keyInput, id)
+	if ('error' in parsed) {
+		keyError = parsed.error
 		await focusAfterRender(() => keyField)
 		return false
 	}
-	void useKey(keyInput)
+	void useKey(parsed.key)
 	return true
 }
 
@@ -340,10 +342,10 @@ function onManualCopy() {
 				placeholder={t('keyPlaceholder')}
 				autocomplete="off"
 				spellcheck="false"
-				aria-invalid={keyError}
+				aria-invalid={keyError !== ''}
 				aria-describedby={keyError ? 'key-error' : undefined}
 			/>
-			{#if keyError}<p id="key-error" class="hint danger" role="alert">{t('keyInvalid')}</p>{/if}
+			{#if keyError}<p id="key-error" class="hint danger" role="alert">{keyError === 'other' ? t('keyOtherSecret') : t('keyInvalid')}</p>{/if}
 		</div>
 		<div class="key-wrap" data-testid="key-submit">
 			<ActionKey
@@ -367,6 +369,14 @@ function onManualCopy() {
 						views: meta.viewsLeft === 1 ? t('revealOnceLeft') : t('revealTimesLeft', { n: meta.viewsLeft }),
 					})}
 				</p>
+				{#if meta.filesCount > 0}
+					<p class="hint">
+						{t(meta.filesCount === 1 ? 'filesNoticeOne' : 'filesNotice', {
+							n: meta.filesCount,
+							size: formatBytes(meta.filesPaddedTotal),
+						})}
+					</p>
+				{/if}
 			{/if}
 		</div>
 		{#if meta?.hasPassword}

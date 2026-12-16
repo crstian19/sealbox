@@ -270,6 +270,14 @@ function onManualCopy() {
 		<div>
 			<h1 id="open-title">{t('openTitle')}</h1>
 			<p class="lead">{t('openLead')}</p>
+			{#if meta && meta.filesCount > 0}
+				<p class="hint">
+					{t(meta.filesCount === 1 ? 'filesNoticeOne' : 'filesNotice', {
+						n: meta.filesCount,
+						size: formatBytes(meta.filesPaddedTotal),
+					})}
+				</p>
+			{/if}
 		</div>
 		{#if tooLarge}
 			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
@@ -293,6 +301,14 @@ function onManualCopy() {
 	<section class="card flow appear" aria-labelledby="open-rl-title">
 		<div>
 			<h1 id="open-rl-title">{t('openTitle')}</h1>
+			{#if meta && meta.filesCount > 0}
+				<p class="hint">
+					{t(meta.filesCount === 1 ? 'filesNoticeOne' : 'filesNotice', {
+						n: meta.filesCount,
+						size: formatBytes(meta.filesPaddedTotal),
+					})}
+				</p>
+			{/if}
 		</div>
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<ActionKey

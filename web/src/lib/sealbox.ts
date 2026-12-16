@@ -413,10 +413,42 @@ export function parseKey(raw: string): Uint8Array | null {
 	}
 }
 
+/**
+ * keyFromInput reads what the reader pasted into the split-link key field: a
+ * bare key, a fragment, or a whole link. A whole link is accepted only when
+ * its secret id is this page's; another secret's link is reported as such so
+ * a key is never tried against the wrong record.
+ */
+export function keyFromInput(
+	raw: string,
+	id: string,
+): { key: string } | { error: 'invalid' | 'other' } {
+	const value = raw.trim()
+	const hash = value.indexOf('#')
+	if (hash >= 0) {
+		const before = value.slice(0, hash)
+		let path = before
+		try {
+			path = new URL(before, 'http://sealbox.invalid').pathname
+		} catch {
+			// Not a URL: keep the raw path text for the shape check below.
+		}
+		const match = /\/s\/([A-Za-z0-9_-]{22})\/?$/.exec(path)
+		if (match) {
+			if (match[1] !== id) return { error: 'other' }
+			const after = value.slice(hash + 1)
+			return parseKey(after) ? { key: after } : { error: 'invalid' }
+		}
+	}
+	return parseKey(value) ? { key: value } : { error: 'invalid' }
+}
+
 export interface Meta {
 	desc: KDFDesc
 	hasPassword: boolean
 	viewsLeft: number
+	/** Number of declared files; 0 when no files or the field is missing. */
+	filesCount: number
 	/**
 	 * Sum of the declared padded blob sizes (spec §3.6). The reveal page
 	 * uses it to pick a sink before spending a view. 0 when no files or the
@@ -442,7 +474,8 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 				Salt: decode(m.kdf.salt),
 			}
 		: {}
-	const filesPaddedTotal = (m.files ?? []).reduce(
+	const files = m.files ?? []
+	const filesPaddedTotal = files.reduce(
 		(sum, f) => sum + (Number(f.padded_size) || 0),
 		0,
 	)
@@ -450,6 +483,7 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 		desc,
 		hasPassword: m.kdf !== null,
 		viewsLeft: m.views_left,
+		filesCount: files.length,
 		filesPaddedTotal,
 	}
 }

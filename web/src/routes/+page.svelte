@@ -74,6 +74,7 @@ const views = $derived(viewChoices[viewsIndex] ?? 1)
 const roomy = new MediaQuery('(min-width: 640px)')
 let usePassword = $state(false)
 let password = $state('')
+let passwordBox = $state<HTMLDivElement>()
 let busy = $state(false)
 let error = $state('')
 let created = $state<Created | null>(null)
@@ -162,6 +163,16 @@ function setRemembered(on: boolean) {
 	else forget(created.manageLink)
 }
 
+/** onPasswordToggle opens the password field as soon as the switch turns on,
+ * so the reader types into it instead of pressing a second closed key. */
+function onPasswordToggle(e: Event) {
+	const input = e.currentTarget as HTMLInputElement
+	usePassword = input.checked
+	if (usePassword) {
+		void focusAfterRender(() => passwordBox?.querySelector('input'))
+	}
+}
+
 // The email handover: a mailto: URL built from the link, so no server sends
 // anything and the message is the reader's own.
 let mailto = $derived(
@@ -179,13 +190,14 @@ let mailto = $derived(
 
 // Text stays optional when at least one file is attached.
 let fileViolation = $derived(limits ? checkLimits(files, limits) : null)
+let passwordMissing = $derived(usePassword && password.length === 0)
 let canSubmit = $derived(
 	limits !== null &&
 		(text.trim().length > 0 || files.length > 0) &&
 		!tooLong &&
 		!busy &&
 		fileViolation === null &&
-		(!usePassword || password.length > 0),
+		!passwordMissing,
 )
 
 /** onSubmit keeps the form's own Ctrl+Enter shortcut working: the aurora key
@@ -458,14 +470,14 @@ function reset() {
 				</div>
 				<div class="toggle-wrap">
 					<label class="password-toggle">
-						<input class="toggle toggle-primary toggle-lg" type="checkbox" bind:checked={usePassword} />
+						<input class="toggle toggle-primary toggle-lg" type="checkbox" checked={usePassword} onchange={onPasswordToggle} />
 						<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
 					</label>
 				</div>
 			</div>
 
 			{#if usePassword}
-			<div class="pw lockable" inert={busy}>
+			<div class="pw lockable" inert={busy} bind:this={passwordBox}>
 				<PasswordField
 					label={t('passwordLabel')}
 					closedLabel={t('passwordLabel')}
@@ -477,6 +489,9 @@ function reset() {
 					strength={false}
 					width={280}
 				/>
+				{#if passwordMissing}
+					<p class="hint" id="password-required">{t('passwordRequired')}</p>
+				{/if}
 				<p class="hint">{t('passwordHint')}</p>
 			</div>
 			{/if}
@@ -639,6 +654,11 @@ function reset() {
 	.pw {
 		margin-top: calc(-1 * var(--space-2));
 	}
+	/* The switch above already names the field; hide the component's own
+	 * label while the field is open so no second Password label appears. */
+	.pw :global(.px.open .l) {
+		display: none;
+	}
 	.more {
 		border-top: 1px solid var(--line);
 		margin: 0 calc(-1 * var(--space-6));
@@ -680,11 +700,17 @@ function reset() {
 	}
 	.remember .checkbox {
 		flex: none;
+		width: 1.5rem;
+		height: 1.5rem;
+		border: 2px solid var(--control-border);
+		border-radius: 0.25rem;
+		background-color: var(--surface);
+		--input-color: var(--control-border);
 	}
 	.remember .checkbox:checked {
 		background-color: var(--brand);
-		border-color: var(--brand);
-		--input-color: var(--brand-contrast);
+		border-color: var(--control-border);
+		color: var(--brand-contrast);
 	}
 	.shortcut {
 		margin-top: calc(-1 * var(--space-1));
