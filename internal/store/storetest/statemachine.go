@@ -599,9 +599,9 @@ func (sm *smState) burn(rt *rapid.T) {
 	now := sm.clk.Now()
 	err := sm.s.Burn(sm.ctx, sec.id, token)
 	recordLive := sec.state == store.StateReady || sec.state == store.StatePending
-	// The read token only exists once Complete stored its hash, and it dies
-	// with the record: after the last read only the manage token can burn.
-	if !useManage && (!recordLive || !sec.completed) {
+	// Only the manage token burns (§5): the read token is never accepted, so
+	// DELETE cannot be used as a password-guess oracle.
+	if !useManage {
 		sm.assertErr("burn with read token", err, store.ErrNotFound)
 		return
 	}

@@ -564,7 +564,10 @@ func (s *MemStore) Burn(ctx context.Context, id ID, token []byte) error {
 		}
 		return nil
 	}
-	if !hashEq(token, rec.readHash) && !hashEq(token, rec.manageHash) {
+	// Only the manage token burns (§5). The read token is derived from the
+	// link key and the password, so accepting it would turn DELETE into an
+	// uncounted password-guess oracle.
+	if !hashEq(token, rec.manageHash) {
 		return ErrNotFound
 	}
 	s.burnLocked(rec, now)

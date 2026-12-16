@@ -708,6 +708,22 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 	})
 
+	t.Run("read token never burns a live record", func(t *testing.T) {
+		// §5: only the manage token burns. Accepting the read token would turn
+		// DELETE into a password-guess oracle, so a burn with the read token on
+		// a live record must fail and leave the secret readable.
+		s, clk := setup(t, newStore)
+		ctx := t.Context()
+		rec := reserveReady(t, s, clk, 2)
+		if err := s.Burn(ctx, rec.id, rec.readToken); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("burn with read token on live record: got %v, want ErrNotFound", err)
+		}
+		// The record survives: the view count is untouched and it still reads.
+		if _, err := s.Read(ctx, rec.id, rec.readToken); err != nil {
+			t.Fatalf("read after a rejected read-token burn: %v", err)
+		}
+	})
+
 	t.Run("burn with manage token after the last read", func(t *testing.T) {
 		// §6.1: an explicit burn deletes the record, the grants and the tombstone
 		// together. After the last view the record is deleted; a burn with the
@@ -1477,7 +1493,7 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		}
 
 		// tombstone: after Burn, Exists returns false
-		if err := s.Burn(ctx, rec2.id, rec2.readToken); err != nil {
+		if err := s.Burn(ctx, rec2.id, rec2.manage); err != nil {
 			t.Fatalf("burn: %v", err)
 		}
 		exists, err = s.Exists(ctx, rec2.id)

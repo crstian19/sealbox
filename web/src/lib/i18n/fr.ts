@@ -202,7 +202,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Ce lien concerne un autre secret. Collez uniquement la clé de ce lien, ou ouvrez l’autre lien.',
 	secretRevealed: 'Voici votre secret',
 	revealedGone:
-		'C’était la dernière ouverture : le secret a été supprimé du serveur.',
+		'C’était la dernière ouverture : le secret ne peut plus être ouvert.',
 	revealedLeftOne: 'Il peut être ouvert une fois de plus avant d’expirer.',
 	revealedLeft: 'Il peut être ouvert {n} fois de plus avant d’expirer.',
 	copySecret: 'Copier le secret',
@@ -226,7 +226,7 @@ export const fr: Record<keyof typeof en, string> = {
 	manageHeading: 'État du secret',
 	stateReady: 'Pas encore ouvert',
 	stateRead: 'Ouvert',
-	stateReadGone: 'Ouvert · supprimé du serveur',
+	stateReadGone: 'Ouvert · ne peut plus être ouvert',
 	stateOpenedView: 'Ouvert · 1 ouverture restante',
 	stateOpenedViews: 'Ouvert · {n} ouvertures restantes',
 	charsLeft: 'Environ {n} caractères restants',
@@ -316,7 +316,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',
 	answerTitle: 'Voici votre réponse',
 	answerGone:
-		'C’était la seule ouverture : la réponse a été supprimée du serveur.',
+		'C’était la seule ouverture : la réponse ne peut plus être ouverte.',
 	copyAnswer: 'Copier la réponse',
 	introWhoTitle: 'Qui voit quoi',
 	introSample: 'Bonjour le monde',
