@@ -347,8 +347,10 @@ type Store interface {
 	Status(ctx context.Context, id ID, manageToken []byte) (Status, error)
 
 	// Burn deletes the record, every outstanding grant and the tombstone
-	// (§5 DELETE). Authorised by the read token or the manage token. The
-	// receipt lives until the original expiry.
+	// (§5 DELETE). Authorised by the manage token only: the read token is
+	// derived from the link key and the password, so accepting it would turn
+	// DELETE into an uncounted password-guess oracle. The receipt lives until
+	// the original expiry.
 	Burn(ctx context.Context, id ID, token []byte) error
 
 	// AdminBurn deletes a secret by id without a token, for the operator

@@ -566,7 +566,10 @@ if hasRecord then
 end
 
 if hasRecord then
-  if fields[2] ~= tokenHash and fields[3] ~= tokenHash then return {'0', ''} end
+  -- Only the manage token (mh) burns (§5): the read token (rh) is derived from
+  -- the link key and the password, so accepting it would turn DELETE into an
+  -- uncounted password-guess oracle.
+  if fields[3] ~= tokenHash then return {'0', ''} end
   -- burnLocked (§5): delete record, grants via the index, tombstone.
   freed = fields[7] or ''
   redis.call('DEL', rec)
