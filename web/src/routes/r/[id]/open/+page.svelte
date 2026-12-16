@@ -333,7 +333,8 @@ function onManualCopy() {
 	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title" tabindex="-1" bind:this={answerHeading}>{t('answerTitle')}</h1>
 		{#if answer}
-			<div class="answer-box mono" bind:this={answerBox}>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex: a scrollable text region takes focus so it can scroll by keyboard -->
+			<div class="answer-box mono" bind:this={answerBox} role="group" aria-label={t('answerBoxLabel')} tabindex="0">
 				<ScrambleText
 					as="pre"
 					text={answer}

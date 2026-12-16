@@ -38,6 +38,8 @@ export const pt: Record<keyof typeof en, string> = {
 	genUndone: 'O texto anterior foi restaurado.',
 	codeView: 'Vista de código',
 	codeViewLabel: 'Segredo como código com números de linha',
+	secretBoxLabel: 'Texto do segredo',
+	answerBoxLabel: 'Texto da resposta',
 	expiresLabel: 'Expira após',
 	viewsLabel: 'Pode ser aberto',
 	passwordLabel: 'Palavra-passe',

@@ -452,7 +452,8 @@ function onManualCopy() {
 				</label>
 			</div>
 			{#if codeView}
-				<div class="code" role="group" aria-label={t('codeViewLabel')}>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex: a scrollable text region takes focus so it can scroll by keyboard -->
+				<div class="code" role="group" aria-label={t('codeViewLabel')} tabindex="0">
 					<pre class="gutter mono" aria-hidden="true">{lineNumbers.join('\n')}</pre>
 					<div class="code-box" bind:this={codeBox}>
 						<ScrambleText
@@ -465,7 +466,8 @@ function onManualCopy() {
 					</div>
 				</div>
 			{:else}
-				<div class="secret-box mono" bind:this={secretBox}>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex: a scrollable text region takes focus so it can scroll by keyboard -->
+				<div class="secret-box mono" bind:this={secretBox} role="group" aria-label={t('secretBoxLabel')} tabindex="0">
 					<ScrambleText
 						as="pre"
 						text={secret}

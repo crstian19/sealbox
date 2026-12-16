@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, test } from './fixtures.ts'
+import { answerRequest, createRequest, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 // The behaviour half of the accessibility report: document titles, language sync, focus and
@@ -113,6 +114,32 @@ test('a second invalid key is announced again, not silently kept', async ({
 		.poll(async () => first?.evaluate((el) => el.isConnected))
 		.toBe(false)
 	await expect(alert).toContainText('does not look like')
+})
+
+test('the scrollable text boxes are named, focusable groups', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, 'line\n'.repeat(40))
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	const plain = page.getByRole('group', { name: 'Secret text' })
+	await expect(plain).toHaveAttribute('tabindex', '0')
+	await touchTap(page.getByRole('checkbox', { name: 'Code view' }))
+	const code = page.getByRole('group', {
+		name: 'Secret as code with line numbers',
+	})
+	await expect(code).toHaveAttribute('tabindex', '0')
+	await expect(plain).toHaveCount(0)
+
+	const { publicLink, privateLink } = await createRequest(page)
+	await answerRequest(page, publicLink, 'an answer')
+	await page.goto(privateLink)
+	await touchTap(
+		page.getByRole('button', { name: 'See if there is an answer' }),
+	)
+	await expect(
+		page.getByRole('group', { name: 'Answer text' }),
+	).toHaveAttribute('tabindex', '0')
 })
 
 test('the file input is hidden and never a second control', async ({

@@ -34,6 +34,8 @@ export const en = {
 	genUndone: 'Previous text restored.',
 	codeView: 'Code view',
 	codeViewLabel: 'Secret as code with line numbers',
+	secretBoxLabel: 'Secret text',
+	answerBoxLabel: 'Answer text',
 	expiresLabel: 'Expires after',
 	viewsLabel: 'Can be opened',
 	passwordLabel: 'Password',

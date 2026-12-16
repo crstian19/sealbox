@@ -35,6 +35,8 @@ export const es: Record<keyof typeof en, string> = {
 	genUndone: 'Se ha restaurado el texto anterior.',
 	codeView: 'Vista de código',
 	codeViewLabel: 'Secreto como código con números de línea',
+	secretBoxLabel: 'Texto del secreto',
+	answerBoxLabel: 'Texto de la respuesta',
 	expiresLabel: 'Caduca en',
 	viewsLabel: 'Se puede abrir',
 	passwordLabel: 'Contraseña',
