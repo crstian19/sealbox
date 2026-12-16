@@ -1,3 +1,4 @@
+import { computedContrast } from './contrast.ts'
 import { expect, type Page, test } from './fixtures.ts'
 import { answerRequest, createRequest, createSecret } from './forms.ts'
 import { selectedText } from './selection.ts'
@@ -136,3 +137,32 @@ test('a refused copy on a touch screen names no key', async ({
 	await touchTap(key)
 	await expect(key).toHaveAttribute('aria-label', /Copy the selected text/)
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+	test(`the message of a refused copy can be read in ${colorScheme}`, async ({
+		page,
+	}) => {
+		await page.emulateMedia({ colorScheme })
+		await rejectClipboard(page)
+		await create(page, 'readable failure')
+		for (const id of ['link', 'manage']) {
+			const key = page.locator(`.row:has(#${id}) button`)
+			await touchTap(key)
+			await expect(key).toHaveAttribute('aria-label', BY_HAND)
+			// The colours fade in: read the ones that stay.
+			await key.evaluate((el) => {
+				for (const a of el.getAnimations({ subtree: true }))
+					if (a instanceof CSSTransition) a.finish()
+			})
+			const { text, fill } = await key.evaluate((el) => {
+				const { color, backgroundColor } = getComputedStyle(el)
+				return { text: color, fill: backgroundColor }
+			})
+			const ratio = await computedContrast(page, text, fill)
+			expect(
+				ratio,
+				`${id}: ${text} on ${fill} is ${ratio.toFixed(2)}:1`,
+			).toBeGreaterThanOrEqual(4.5)
+		}
+	})
+}

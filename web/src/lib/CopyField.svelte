@@ -91,7 +91,9 @@ function onManualCopy(e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
 		outline-offset: 2px;
 		border-color: var(--brand);
 	}
-	.primary {
+	/* A refused copy takes the plain key: its message is drawn in the danger
+	 * colour, which cannot be read on the brand. */
+	.primary:not(:has(:global(.ck.err))) {
 		--aurora-fill: var(--brand);
 		--aurora-fill-hover: var(--brand-hover);
 		--aurora-ink: var(--brand-contrast);
