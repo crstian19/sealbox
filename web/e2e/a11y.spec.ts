@@ -110,6 +110,32 @@ test('the file input is hidden and never a second control', async ({
 	await expect.poll(() => activeId(page)).not.toBe('attach-input')
 })
 
+test('adding and removing files announces the count and keeps focus in the list', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
+	await page.locator('#attach-input').setInputFiles([
+		{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') },
+		{ name: 'two.txt', mimeType: 'text/plain', buffer: Buffer.from('two') },
+	])
+	const status = page.locator('.attach [role="status"]')
+	await expect(status).toHaveText('2 files attached.')
+	const first = page.getByRole('button', { name: 'Remove one.txt' })
+	await first.focus()
+	await page.keyboard.press('Enter')
+	await expect(page.locator('.file')).toHaveCount(1)
+	// The next Remove key takes focus instead of dropping it on the body.
+	const second = page.getByRole('button', { name: 'Remove two.txt' })
+	await expect(second).toBeFocused()
+	await expect(status).toHaveText('1 file attached.')
+	await page.keyboard.press('Enter')
+	await expect(page.locator('.file')).toHaveCount(0)
+	// With no row left, focus returns to the drop zone.
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeFocused()
+	await expect(status).toHaveText('No files attached.')
+})
+
 test('every Remove button on the recent list names its row', async ({
 	page,
 }) => {

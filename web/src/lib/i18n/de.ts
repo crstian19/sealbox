@@ -74,6 +74,9 @@ export const de: Record<keyof typeof en, string> = {
 	attachDrop: 'Dateien hier ablegen',
 	attachHint: 'Bis zu {count} Dateien, je {maxSize}. Insgesamt {maxTotal}.',
 	attachRemove: '{name} entfernen',
+	attachCountZero: 'Keine Dateien angehängt.',
+	attachCountOne: '1 Datei angehängt.',
+	attachCountMany: '{n} Dateien angehängt.',
 	fileTooBig: '{name} ist zu groß. Das Limit liegt bei {size}.',
 	fileTooMany: 'Zu viele Dateien. Das Limit liegt bei {count}.',
 	totalTooBig:

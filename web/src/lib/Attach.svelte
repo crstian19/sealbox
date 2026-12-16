@@ -3,6 +3,7 @@
 // Drop zone + file picker, a list with remove buttons, and limit validation
 // before any upload. Everything here is keyboard reachable (WCAG 2.2 AA).
 
+import { tick } from 'svelte'
 import {
 	checkLimits,
 	formatBytes,
@@ -49,11 +50,20 @@ function limitMessage(e: NonNullable<ReturnType<typeof checkLimits>>): string {
 }
 
 let input: HTMLInputElement | undefined = $state()
+let root = $state<HTMLDivElement>()
+let drop = $state<HTMLDivElement>()
 let dragOver = $state(false)
 // A picked file over the per-file limit is refused here, before the planner
 // runs: blobSize cannot hold sizes above the crypto ceiling, and a throw in
 // this handler would drop the file with no message.
 let refused = $state<string[]>([])
+const countLabel = $derived(
+	files.length === 0
+		? t('attachCountZero')
+		: files.length === 1
+			? t('attachCountOne')
+			: t('attachCountMany', { n: files.length }),
+)
 
 function onPick(e: Event) {
 	const input = e.currentTarget as HTMLInputElement
@@ -83,15 +93,21 @@ function onDrop(e: DragEvent) {
 	addFiles(Array.from(dropped))
 }
 
-function remove(index: number) {
+async function remove(index: number) {
 	files = files.filter((_, i) => i !== index)
 	onedit?.()
+	await tick()
+	// The removed row and its key are gone: keep focus in the list, and on
+	// the drop zone once the last file is removed (WCAG 2.4.3).
+	const removes = root?.querySelectorAll<HTMLButtonElement>('.remove')
+	const next = removes?.[Math.min(index, (removes?.length ?? 0) - 1)] ?? drop
+	next?.focus()
 }
 </script>
 
 <!-- Files off (max_files = 0): no control and no hint. -->
 {#if limits.max_files > 0}
-<div class="attach lockable" inert={locked}>
+<div class="attach lockable" inert={locked} bind:this={root}>
 	<!-- The group label is plain text: the file input is not a control of its
 	     own (it is hidden and never focused), so a <label for> would announce
 	     a second, focusable "Attach files" button (WCAG 2.4.7, 4.1.2). -->
@@ -102,6 +118,7 @@ function remove(index: number) {
 		class="drop {dragOver ? 'over' : ''}"
 		role="button"
 		tabindex="0"
+		bind:this={drop}
 		aria-label={t('attachButton')}
 		aria-describedby="attach-hint"
 		ondragover={(e) => { e.preventDefault(); dragOver = true }}
@@ -147,6 +164,8 @@ function remove(index: number) {
 			{/each}
 		</ul>
 	{/if}
+
+	<p class="sr-only" role="status">{countLabel}</p>
 
 	{#if violation}
 		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
