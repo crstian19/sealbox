@@ -34,12 +34,17 @@ export function shortcutKeys(): string {
 }
 
 /**
- * submitOnShortcut submits the surrounding form on Ctrl/⌘ Enter. The aurora
- * key stays the only submit control; this only forwards the keystroke.
+ * submitOnShortcut submits the surrounding form on Ctrl/⌘ Enter by pressing
+ * the form's own aurora key, so the key enters its saving phase and says what
+ * is happening while the request runs (WCAG 4.1.3). A missing or disabled key
+ * means the form cannot submit, so the shortcut does nothing.
  */
 export function submitOnShortcut(e: KeyboardEvent): void {
-	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-		e.preventDefault()
-		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
-	}
+	if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
+	e.preventDefault()
+	const form = (e.currentTarget as HTMLElement).closest('form')
+	const key = form?.querySelector<HTMLButtonElement>(
+		'[data-testid$="-submit"] button.key:not(.retry)',
+	)
+	key?.click()
 }
