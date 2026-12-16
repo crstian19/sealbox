@@ -11,10 +11,12 @@ Self-hosted, open-source one-time secret sharing. Text and files are encrypted i
 server only stores ciphertext and burns it after the last view. A "request a secret" flow uses
 post-quantum hybrid encryption (X-Wing: ML-KEM-768 + X25519).
 
-> **Status: early development.** Text secrets work end to end; files, login and the Helm chart are
-> in progress.
+> **Status: before 1.0.** Text, files, requests, login, the Helm chart and the terminal client all
+> work. The cryptographic primitives are standard, but the protocol that joins them is our own and
+> nobody outside the project has audited it yet.
 
-- Zero knowledge: keys live in the URL fragment and never reach the server.
+- End-to-end encrypted: the key lives in the URL fragment and never reaches the server. As in any web
+  app, you trust the server to send honest JavaScript; the terminal client does not need that trust.
 - Branding (name, logo, colours, custom CSS) is part of the core, not a paid tier.
 - One Go binary with the web UI embedded; Valkey/Redis for secrets, S3 or disk for files.
 - Container image and Helm chart.
