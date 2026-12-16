@@ -187,6 +187,10 @@ export const es: Record<keyof typeof en, string> = {
 	goneLead:
 		'Puede que ya se haya abierto, haya caducado o se haya borrado, o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
 	checking: 'Comprobando el enlace…',
+	notFoundTitle: 'Página no encontrada',
+	notFoundLead:
+		'No hay ninguna página en esta dirección. Comprueba el enlace o vuelve al inicio.',
+	homeLink: 'Ir a la página de inicio',
 
 	// Login UI
 	signInTitle: 'Inicia sesión para crear un secreto',

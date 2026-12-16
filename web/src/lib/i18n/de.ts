@@ -194,6 +194,10 @@ export const de: Record<keyof typeof en, string> = {
 	goneLead:
 		'Vielleicht wurde es bereits geöffnet, ist abgelaufen oder gelöscht worden, oder der Link ist unvollständig. Bitten Sie die absendende Person um einen neuen.',
 	checking: 'Link wird geprüft …',
+	notFoundTitle: 'Seite nicht gefunden',
+	notFoundLead:
+		'Unter dieser Adresse gibt es keine Seite. Prüfen Sie den Link oder kehren Sie zur Startseite zurück.',
+	homeLink: 'Zur Startseite',
 
 	signInTitle: 'Anmelden, um ein Geheimnis zu erstellen',
 	signInLead:

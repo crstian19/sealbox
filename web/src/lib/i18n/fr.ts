@@ -188,6 +188,10 @@ export const fr: Record<keyof typeof en, string> = {
 	goneLead:
 		'Il a peut-être déjà été ouvert, il a expiré, il a été supprimé ou le lien est incomplet. Demandez-en un nouveau à l’expéditeur.',
 	checking: 'Vérification du lien…',
+	notFoundTitle: 'Page introuvable',
+	notFoundLead:
+		'Aucune page à cette adresse. Vérifiez le lien ou revenez à l’accueil.',
+	homeLink: 'Retour à l’accueil',
 
 	signInTitle: 'Connectez-vous pour créer un secret',
 	signInLead:

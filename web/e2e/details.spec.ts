@@ -194,6 +194,27 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('an unknown address shows a card with a link home and no URL', async ({
+	page,
+}) => {
+	await page.goto('/no-such-page/secret-token-42')
+	await expect(
+		page.getByRole('heading', { name: 'Page not found' }),
+	).toBeVisible()
+	await expect(page).toHaveTitle(/Page not found · /)
+	await expect(page.locator('main')).toContainText(
+		'There is no page at this address.',
+	)
+	await expect(page.locator('main')).not.toContainText('secret-token-42')
+	await expect(page.locator('main')).not.toContainText('404')
+	const home = page.getByRole('link', { name: 'Go to the home page' })
+	await expect(home).toHaveAttribute('href', '/')
+	await touchTap(home)
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+})
+
 test('create and send errors say what happened and clear on edit', async ({
 	page,
 }) => {

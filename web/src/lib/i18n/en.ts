@@ -183,6 +183,10 @@ export const en = {
 	goneLead:
 		'It may have been opened already, expired or been deleted, or the link may be incomplete. Ask the sender for a new one.',
 	checking: 'Checking the link…',
+	notFoundTitle: 'Page not found',
+	notFoundLead:
+		'There is no page at this address. Check the link, or go back to the home page.',
+	homeLink: 'Go to the home page',
 
 	// Login UI
 	signInTitle: 'Sign in to create a secret',

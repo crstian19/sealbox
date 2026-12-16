@@ -193,6 +193,10 @@ export const pt: Record<keyof typeof en, string> = {
 	goneLead:
 		'Pode já ter sido aberto, ter expirado ou ter sido eliminado, ou a ligação pode estar incompleta. Peça uma nova a quem o enviou.',
 	checking: 'A verificar a ligação…',
+	notFoundTitle: 'Página não encontrada',
+	notFoundLead:
+		'Não há nenhuma página neste endereço. Verifique a ligação ou volte ao início.',
+	homeLink: 'Ir para a página inicial',
 
 	signInTitle: 'Inicie sessão para criar um segredo',
 	signInLead:
