@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/lockup-horizontal-on-dark.svg">
-    <img src="assets/lockup-horizontal-color.svg" alt="sealbox" width="300">
-  </picture>
+  <img src="assets/lockup-horizontal-badge.svg" alt="sealbox" width="320">
 </p>
 
 # sealbox
@@ -37,7 +34,7 @@ arm64 on linux and macOS, next to a `checksums.txt`.
 
 ## Run locally with Docker Compose
 
-Create a local `.env` with a random Valkey password and its connection URL, then start the stack:
+Write a random Valkey password into a gitignored `.env`, then start the stack:
 
 ```bash
 umask 077
@@ -47,26 +44,22 @@ printf 'VALKEY_PASSWORD=%s\nSEALBOX_VALKEY_URL=redis://:%s@valkey:6379/0\n' \
 docker compose up --build
 ```
 
-The password stays in the gitignored `.env` and reaches the containers as an environment file. Use
-a URL-safe value such as the hex string above: the password is embedded in the Valkey connection
-URL. Both services run read-only with all capabilities dropped and `no-new-privileges`; temporary
-directories are tmpfs mounts.
+Use a URL-safe password like the hex above, since it goes into the connection URL. Both services run
+read-only, drop all capabilities, set `no-new-privileges`, and keep temp files on tmpfs.
 
-The app answers on `http://localhost:8080`. The Dockerfile exists only for local development;
-release images come from ko (`.ko.yaml`).
+The app answers on `http://localhost:8080`. The Dockerfile is for local development only; release
+images come from ko (`.ko.yaml`).
 
 ## Configuration
 
-The server reads its settings from environment variables and from nothing else. An unset variable
-keeps its default; a set but invalid value fails the startup with an error that names the variable,
-so a typo never falls back silently.
+The server is configured through environment variables only. An unset variable keeps its default; an
+invalid one stops startup with an error naming the variable, so a typo never falls back silently.
 
-Secrets (the session key, the client secrets) belong in files or a secret store, never inline in a
-shell command, where they end up in the shell history. The variables marked "file variant" have a
-`_FILE` sibling: point it at a file and the file wins over the inline value. The file is read once
-at startup and its content is trimmed of surrounding whitespace.
+Keep secrets (the session key, client secrets) in files or a secret store, not inline in a shell
+command where they land in history. Variables marked "file variant" have a `_FILE` sibling: point it
+at a file and the file wins. It is read once at startup, with surrounding whitespace trimmed.
 
-Kubernetes users set these through the Helm chart values instead of the environment; see
+On Kubernetes, set these through the Helm chart values instead; see
 [`charts/sealbox/README.md`](charts/sealbox/README.md).
 
 ### Server and ports
@@ -85,29 +78,26 @@ Kubernetes users set these through the Helm chart values instead of the environm
 | `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://` or `valkeys://`; may carry user, password and database. Required unless `SEALBOX_DEV=true`. Never logged. |
 | `SEALBOX_VALKEY_ALLOW_EVICTION` | `false` | Starts even when Valkey's `maxmemory-policy` may drop a key. Every sealbox key carries a TTL, so any policy but `noeviction` (including every `volatile-*` one) can evict a live secret or the burn marker of a burned one. The startup reads `CONFIG GET maxmemory-policy maxmemory`; a server that blocks `CONFIG` only logs a warning. | Boolean. Leave it `false`: set `maxmemory-policy noeviction` on the Valkey server instead. |
 | `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer, the public URL and footer links, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
-| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the bytes the store holds across every client, secrets and request responses: the declared padded size of the files plus the envelope, which counts at its largest size (143,390 bytes with the default limits) from the reservation on. A reservation that would pass it answers `429` with `Retry-After`, the same bytes as every other limit, before anything is stored. The bytes come back when a secret is burned or read for the last time, when a record expires and when a response reservation lapses. Set it to about half the disk or bucket that holds the files; the server warns at start when the disk is smaller than the cap. | `0` (off), or the size of one envelope to `1125899906842624` (1 PiB). |
+| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the total bytes stored across all clients (secrets and request responses): each file's declared padded size plus the envelope, counted from the reservation on. A reservation over the cap answers `429` with `Retry-After` before anything is stored; the bytes return on burn, last read, expiry or a lapsed reservation. Set it to about half the disk or bucket; startup warns if the disk is smaller. | `0` (off), or one envelope's size to `1125899906842624` (1 PiB). |
 
-The store's Lua scripts use the `#!lua flags=...` shebang, which Redis OSS added in 7.0 and every
-Valkey release supports. Point `SEALBOX_VALKEY_URL` at Valkey or at Redis 7.0 or newer; older
-servers cannot parse the scripts.
+The store's Lua scripts use the `#!lua flags=...` shebang, added in Redis OSS 7.0 and supported by
+every Valkey release. Point `SEALBOX_VALKEY_URL` at Valkey or Redis 7.0+; older servers cannot parse
+the scripts.
 
-Set `maxmemory` on the Valkey server. When the memory in use passes 80% of it, creating a secret or a
-request and sending an answer get the uniform `503` until secrets are read, burned or expire; an
-upload that already started can still finish up to 90%. The rest stays free for rate-limit counters
-and download grants, so opening a secret never depends on how many others exist. There is no separate
-setting. Without `maxmemory` there is no such limit and the server logs a warning at startup.
+Set `maxmemory` on the Valkey server. Past 80% of it, creating a secret or request and sending an
+answer get the uniform `503` until records are read, burned or expire; an upload already in flight
+finishes up to 90%. The rest stays free for rate-limit counters and download grants, so opening a
+secret never depends on how many others exist. Without `maxmemory` there is no such limit, and
+startup logs a warning.
 
-With `maxmemory-policy noeviction` and `maxmemory` reached, reads,
-burn and the janitor keep working for existing records, while paths that create a record or upload
-bytes answer the uniform `503` until memory is freed. A full server also writes at most 20,000 file
-download grants every ten minutes; past that, opening a secret with files answers `503` without
-spending a view.
+At `maxmemory` with `noeviction`, reads, burn and the janitor keep working; only paths that create a
+record or upload bytes get the `503`. A full server also writes at most 20,000 file download grants
+every ten minutes; past that, opening a secret with files answers `503` without spending a view.
 
-`SEALBOX_MAX_STORED_BYTES` is the store's own account, not a limiter counter: the count moves in the
-same Valkey script (or under the same mutex in memory) as the record it belongs to, so two
-reservations cannot both fit into room for one. The account also returns the bytes of records that
-expired with no call in between, and the blob janitor sweeps the same entries on every run. Deleting
-a blob whose record is already gone does not count again.
+`SEALBOX_MAX_STORED_BYTES` is the store's own account, not a limiter counter: it moves in the same
+Valkey script (or memory mutex) as its record, so two reservations can't both fit into room for one.
+It reclaims the bytes of records that expired with no call in between (the blob janitor sweeps the
+same entries), and deleting a blob whose record is already gone doesn't double-count.
 
 ### Limits
 
@@ -140,25 +130,24 @@ The file limits also bound the files of a request-a-secret response.
 | `SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR` | `1073741824` (1 GiB) | Budget of bytes one client may reserve per hour, files and envelopes, shared by the secret flow and the request responses. A reservation that does not fit answers `429` with `Retry-After` before anything is stored; the reservation count limits do not bound the bytes on their own. | `0` (off), or the size of one envelope to `1099511627776` (1 TiB). Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip it. |
 | `SEALBOX_TRUSTED_PROXIES` | empty | Reverse proxies whose `X-Forwarded-For` header is trusted. | Comma-separated CIDRs or bare IPs. Empty means the header is ignored. |
 
-With `SEALBOX_VALKEY_URL` the counters live in the same Valkey as the store, so every replica counts a
-client once; no separate setting chooses the backend. Every counter key carries a TTL. At `maxmemory`
-the limiter creates at most 10,000 new keys a minute for each kind of limit, so a flood cannot push a
-full Valkey into its container limit: past that, a read from an unknown address or token passes
-without being counted, and a failed read that cannot be counted answers `503`.
+With `SEALBOX_VALKEY_URL` the counters live in the same Valkey as the store, so every replica counts
+a client once (no setting chooses the backend) and each key carries a TTL. At `maxmemory` the limiter
+creates at most 10,000 new keys a minute per limit, so a flood can't push a full Valkey into its
+container limit: past that, a read from an unknown address or token passes uncounted, and a failed
+read that can't be counted answers `503`.
 
-IPv6 clients are grouped by /64. The `/48` around each one has a second bucket with ten times the
-limit, for calls, creations and the upload budget, because one customer can hold a whole `/48`.
+IPv6 clients are grouped by /64, with a second `/48` bucket at ten times the limit (calls, creations
+and the upload budget), since one customer can hold a whole `/48`.
 
-Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live
-in memory and `SEALBOX_RATELIMIT_MAX_KEYS` bounds them. A limit check that cannot reach Valkey answers
-the same uniform `503` a store failure gets: never a pass and never a `429`.
+Without a Valkey URL (`SEALBOX_DEV`, one process) the counters live in memory, bounded by
+`SEALBOX_RATELIMIT_MAX_KEYS`. A limit check that can't reach Valkey answers the same uniform `503` a
+store failure does: never a pass, never a `429`.
 
-A few limits are fixed, because they follow from the ones above. Declared files that nobody uploads are
-forgotten after two minutes, and one address may have two full-size creations declared at a time. An
-upload must bring 32 KiB every 30 seconds and finish within ten minutes: 175 KiB/s for a 100 MiB file. A
-download link works for ten minutes and five times the size of its file, counting only the bytes that
-were sent, and one address runs 20 downloads at a time. Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip
-the limits per address.
+A few limits are fixed because they follow from the ones above: declared-but-unuploaded files are
+forgotten after two minutes; one address may have two full-size creations declared at once; an upload
+must bring 32 KiB every 30 s and finish within ten minutes (175 KiB/s for 100 MiB); a download link
+lasts ten minutes and five times its file's size, counting only bytes sent, with 20 downloads per
+address at once. Networks in `SEALBOX_RATELIMIT_EXEMPT_CIDRS` skip the per-address limits.
 
 ### Networks
 
@@ -278,25 +267,23 @@ docker compose exec sealbox /sealbox admin burn <id-or-link>
 ```
 
 The argument is a raw 22-character id or a link to the secret, request, private request or manage
-page. A link without its `#fragment` is enough: ask reporters to send only the link without the
-fragment (or just the id) and never the key fragment. If a full link with a `#fragment` is pasted,
-the fragment is dropped before parsing and is never printed. A malformed id or link is a usage error
-on stderr (exit `2`) and prints no `not found`; bad usage exits `2` too.
+page. The `#fragment` (the key) is not needed: ask reporters for the link without it, or just the id.
+A pasted fragment is dropped before parsing and never printed. A malformed id or link is a usage
+error on stderr (exit `2`), with no `not found`.
 
-The command loads the same configuration as the server, deletes the record, its grants and
-tombstones atomically in the store, gives its reserved bytes back to the stored-bytes account and
-removes its blobs. A well-formed id that does not exist prints `not found` on stdout and exits `0`;
-a burned one prints `burned` and exits `0`. If the blob cleanup fails after the store burn, it says
-`burned, but its files could not be removed now: the server removes them on its next sweep` on
-stderr and exits `1`. It opens no HTTP endpoint, needs no token, does not list ids and never logs
-the id. The terminal client's `burn` command is separate: it burns one secret through the API with
-its manage link.
+The command loads the server's configuration, deletes the record, its grants and tombstones
+atomically, returns the reserved bytes to the account and removes the blobs. A well-formed id that
+doesn't exist prints `not found` (exit `0`); a burned one prints `burned` (exit `0`). If blob cleanup
+fails after the burn, it says `burned, but its files could not be removed now: the server removes
+them on its next sweep` on stderr and exits `1`. It opens no HTTP endpoint, needs no token, lists no
+ids and never logs the id. The terminal client's `burn` is separate: it burns one secret through the
+API with its manage link.
 
 ## The terminal client
 
-`sealbox-cli` is a second client, written in Go, that talks to any sealbox server. It does not trust
-what the server sends (the browser has to trust the JavaScript it loads), and it derives every key
-locally like the web UI does.
+`sealbox-cli` is a second client, in Go, that talks to any sealbox server. Unlike the browser, which
+must trust the JavaScript it loads, it derives every key locally and never trusts what the server
+sends.
 
 ```sh
 sealbox-cli share --server https://sealbox.example --expiry 24h < secret.txt  # prints the link
@@ -389,10 +376,9 @@ go install github.com/crstian19/sealbox/cmd/sealbox-cli@latest
 
 ## Use with AI agents
 
-The main callers of `sealbox-cli` are agents, so the interface is a contract: every command takes
-`--json`, prints exactly one object on stdout, and exits with a stable code. `--json`, `--json=1`
-and `--json=True` all mean JSON; text is never HTML-escaped, so a link or a secret reads back
-unchanged.
+Agents are the main callers of `sealbox-cli`, so the interface is a contract: every command takes
+`--json`, prints exactly one object on stdout, and exits with a stable code. `--json`, `--json=1` and
+`--json=True` all mean JSON; text is never HTML-escaped, so a link or secret reads back unchanged.
 
 ```json
 {"ok": true, "result": {"link": "https://…/s/<id>#1.<key>", "expires_at": "2026-01-01T00:00:00Z", "views": 1}}
@@ -503,15 +489,14 @@ Two local file tools appear only when the operator starts the server with `--fil
 "args": ["mcp", "--server", "https://sealbox.example", "--files-dir", "/run/user/1000/sealbox-files"]
 ```
 
-MCP file access is write-only: no sealbox tool reads a local file. DIR must be a dedicated, private
-directory that holds only saved secrets, **never your home directory or a repository**. DIR must
-exist and must not be writable by group or others (`chmod 700 DIR`), and the server refuses to start
-otherwise. Every file access goes through an `os.Root` on DIR; absolute names, `..` and symlinks
-that leave DIR are refused. New files are created with mode `0600` and `O_EXCL`: an existing file or
-symlink is never overwritten or followed. The target is created before the view is spent, and room
-for the maximum text size is reserved (written as zeros, fsynced) before the read; after the read
-the content overwrites it and the file is truncated to its length. Any failure removes the file, so
-a padded zero file is never left behind.
+MCP file access is write-only: no sealbox tool reads a local file. DIR must be a dedicated private
+directory for saved secrets only, **never your home directory or a repository**. It must exist and
+must not be writable by group or others (`chmod 700 DIR`), or the server refuses to start. Every
+access goes through an `os.Root` on DIR; absolute names, `..` and symlinks leaving DIR are refused.
+Files are created with mode `0600` and `O_EXCL`, so nothing existing is overwritten or followed. The
+target is created before the view is spent; room for the maximum text size is reserved (zeros,
+fsynced) before the read, then overwritten and truncated to length. Any failure removes the file, so
+no padded zero file is left behind.
 
 Sealbox's tools cannot read saved files back, but a shell or another file tool can, so delete the
 saved file after use. To share the text of a file you already have, use
