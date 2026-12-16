@@ -85,6 +85,14 @@ function onToggle(event: ToggleEvent): void {
 		triggerEl?.focus()
 	}
 }
+
+/** onPanelFocusOut closes the panel as soon as focus moves out of it, so an
+ * open popover never stays on top of the next control (WCAG 2.4.11). */
+function onPanelFocusOut(event: FocusEvent): void {
+	const next = event.relatedTarget as Node | null
+	if (next && panelEl?.contains(next)) return
+	if (panelEl?.matches(':popover-open')) panelEl.hidePopover()
+}
 </script>
 
 {#if brandingData.themePicker}
@@ -109,6 +117,7 @@ function onToggle(event: ToggleEvent): void {
 			role="dialog"
 			bind:this={panelEl}
 			ontoggle={onToggle}
+			onfocusout={onPanelFocusOut}
 			class="panel"
 			aria-label={t('theme')}
 			data-testid="theme-panel"

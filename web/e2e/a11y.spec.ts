@@ -271,6 +271,82 @@ test('every Remove button on the recent list names its row', async ({
 	await expect(removes.first()).toContainText('Remove')
 })
 
+test('the theme panel closes when focus leaves it', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 640 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	const trigger = page.getByTestId('theme-picker')
+	const panel = page.getByTestId('theme-panel')
+	await trigger.focus()
+	await page.keyboard.press('Enter')
+	await expect(panel).toBeVisible()
+	await expect(page.getByTestId('theme-preset-blue')).toBeAttached()
+	let left = false
+	for (let i = 0; i < 30 && !left; i++) {
+		await page.keyboard.press('Tab')
+		left = await page.evaluate(
+			() => !document.activeElement?.closest('[data-testid="theme-panel"]'),
+		)
+	}
+	expect(left, 'Tab walks out of the panel').toBe(true)
+	// Leaving closes it, so it cannot hide the controls below (WCAG 2.4.11).
+	await expect(panel).toBeHidden()
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('recent rows stay above the undo bar while tabbing', async ({ page }) => {
+	test.setTimeout(60_000)
+	const rows = Array.from({ length: 12 }, (_, n) => ({
+		created_at: new Date(Date.UTC(2026, 3, 1) + n * 60_000).toISOString(),
+		expires_at: new Date(Date.UTC(2027, 0, 1)).toISOString(),
+		views: 1,
+		manage_link: `/s/${(n + 1).toString(36).padStart(22, '0')}/manage#1.${(n + 1).toString(36).padStart(43, 'c')}`,
+	}))
+	for (const viewport of [
+		{ width: 1280, height: 600 },
+		{ width: 390, height: 844 },
+	]) {
+		await page.setViewportSize(viewport)
+		await page.goto('/')
+		await page.evaluate(
+			(entries) =>
+				localStorage.setItem('sealbox.recent', JSON.stringify(entries)),
+			rows,
+		)
+		await page.goto('/recent')
+		await expect(page.locator('li.row')).toHaveCount(12)
+		await page.getByRole('button', { name: /^Remove link 1, created/ }).focus()
+		await page.keyboard.press('Enter')
+		await expect(page.locator('.undo-bar')).toBeVisible()
+		await expect(page.locator('li.row')).toHaveCount(11)
+		let checked = 0
+		for (let i = 0; i < 30; i++) {
+			const box = await page.locator('.undo-bar').boundingBox()
+			if (!box) throw new Error('no undo bar')
+			await page.keyboard.press('Tab')
+			const active = await page.evaluate(() => {
+				const el = document.activeElement
+				if (!(el instanceof HTMLElement) || !el.closest('.list')) return null
+				const r = el.getBoundingClientRect()
+				return { top: r.top, bottom: r.bottom }
+			})
+			if (!active) break
+			checked++
+			expect(
+				active.top,
+				`${viewport.width}x${viewport.height}: focused row is on screen`,
+			).toBeGreaterThanOrEqual(0)
+			expect(
+				active.bottom,
+				`${viewport.width}x${viewport.height}: focused row clears the undo bar`,
+			).toBeLessThanOrEqual(box.y + 1)
+		}
+		expect(checked).toBeGreaterThan(4)
+	}
+})
+
 test('the theme trigger exposes its state and hands focus over', async ({
 	page,
 }) => {
