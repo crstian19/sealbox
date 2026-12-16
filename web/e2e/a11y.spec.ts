@@ -378,6 +378,44 @@ test('the respond shortcut is exposed to assistive technology', async ({
 	await expect(hint).toHaveAttribute('id', 'respond-shortcut')
 })
 
+test('on a phone the value type prefix moves above the control and the value fits', async ({
+	page,
+}) => {
+	test.setTimeout(60_000)
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport check covers every language',
+	)
+	await page.setViewportSize({ width: 320, height: 800 })
+	await page.goto('/')
+	await expect(page.getByRole('button', { name: /^Value type/ })).toBeVisible()
+	for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+		await page.locator('.lang-select').selectOption(lang)
+		const prefix = page.locator('.gen .kind-prefix')
+		await expect(prefix).toBeVisible()
+		const trigger = page.locator('.gen .kind-pick button')
+		const boxes = {
+			prefix: await prefix.boundingBox(),
+			trigger: await trigger.boundingBox(),
+			val: await page.locator('.gen .kind-pick .val').boundingBox(),
+		}
+		expect(boxes.prefix?.y ?? 0).toBeLessThan(boxes.trigger?.y ?? 0)
+		const clipped = await page
+			.locator('.gen .kind-pick .val')
+			.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+		expect(clipped, `${lang}: value is not clipped`).toBe(false)
+		expect(boxes.val?.x ?? 0).toBeGreaterThanOrEqual(0)
+		expect(
+			(boxes.val?.x ?? 0) + (boxes.val?.width ?? 0),
+			`${lang}: value stays in the viewport`,
+		).toBeLessThanOrEqual(320)
+		const overflow = await page.evaluate(
+			() => (document.scrollingElement?.scrollWidth ?? 0) - window.innerWidth,
+		)
+		expect(overflow, `${lang}: no sideways scroll`).toBeLessThanOrEqual(0)
+	}
+})
+
 test('the selects name themselves with their visible value', async ({
 	page,
 }) => {

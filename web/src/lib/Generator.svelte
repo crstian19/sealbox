@@ -5,6 +5,7 @@
 // leaves the browser only if the user creates the link with it.
 import { Select } from '@crstian/aurora-ui'
 import { tick } from 'svelte'
+import { MediaQuery } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import { focusAfterRender } from '#lib/focus.ts'
 import {
@@ -38,6 +39,9 @@ let {
 
 /** KINDS and FORMATS keep the choice order the two Selects show. */
 const KINDS: Kind[] = ['password', 'passphrase', 'apiKey']
+// On a phone the prefix sits above the control, leaving the full value room
+// inside the card (WCAG 1.4.10).
+const phone = new MediaQuery('(max-width: 639px)')
 const FORMATS: ApiKeyFormat[] = ['base64url', 'hex']
 
 let kind = $state<Kind>('password')
@@ -150,11 +154,15 @@ async function undo(): Promise<void> {
 
 <div class="gen">
 	<div class="row">
-		<div class="pick">
-			<!-- The prefix keeps the closed control as wide as the widest row, so
-				the open list stays inside the card on a narrow phone. -->
+		<div class="pick kind-pick">
+			{#if phone.current}
+				<span class="field-label kind-prefix">{t('genKind')}</span>
+			{/if}
+			<!-- The prefix keeps the closed control as wide as the widest row on a
+				 wide screen; on a phone it sits above so the value is never cut. -->
 			<Select
-				label={t('genKind')}
+				label={phone.current ? '' : t('genKind')}
+				ariaLabel={phone.current ? t('genKind') : undefined}
 				options={kindOptions}
 				value={kindLabel}
 				onchange={chooseKind}
@@ -250,6 +258,14 @@ async function undo(): Promise<void> {
 	}
 	.pick {
 		min-width: 0;
+	}
+	.kind-pick {
+		display: grid;
+		gap: var(--space-2);
+		justify-items: start;
+	}
+	.kind-prefix {
+		margin-bottom: 0;
 	}
 	/* aurora measures its Select in pixels. On a phone a long translated
 	 * label and value can be wider than the card, so the control and its tray
