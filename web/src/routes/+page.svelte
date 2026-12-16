@@ -35,7 +35,7 @@ import {
 import { mailtoHref } from '#lib/share.ts'
 import {
 	approxChars,
-	SHORTCUT_KEYS,
+	shortcutKeys,
 	submitOnShortcut,
 	textBytes,
 } from '#lib/text.ts'
@@ -77,7 +77,13 @@ let password = $state('')
 let passwordBox = $state<HTMLDivElement>()
 let busy = $state(false)
 let error = $state('')
+// Bumped when the draft changes after a failure: remounting the key brings it
+// back from its failed state to the idle label.
+let actionReset = $state(0)
 let created = $state<Created | null>(null)
+// Whether the created secret was protected with a password. Only this flag
+// survives the form: the password itself is never kept after creation.
+let hadPassword = $state(false)
 let deleted = $state(false)
 // What the reader copied from the ready card.
 let copied = $state({ link: false, linkNoKey: false, key: false })
@@ -182,6 +188,7 @@ let mailto = $derived(
 					subject: t('emailSubject'),
 					intro: t('emailIntro'),
 					note: t('emailNote'),
+					passwordNote: hadPassword ? t('emailPasswordNote') : undefined,
 				},
 				created.link,
 			)
@@ -223,6 +230,7 @@ async function submit(): Promise<boolean> {
 		// The file bytes stay on disk until each upload: createSecret reads,
 		// encrypts and uploads one file at a time, so only one plaintext and
 		// one encrypted blob are in memory together (spec §3.6).
+		const protectedSecret = usePassword && password !== ''
 		const inputs: FileInput[] = files.map((f) => ({
 			fileId: f.fileId,
 			name: f.file.name,
@@ -235,7 +243,7 @@ async function submit(): Promise<boolean> {
 			text,
 			views,
 			expiry,
-			usePassword ? password : '',
+			protectedSecret ? password : '',
 			{
 				files: inputs,
 				onProgress: (done, total) => {
@@ -244,6 +252,7 @@ async function submit(): Promise<boolean> {
 				signal: cancelController.signal,
 			},
 		)
+		hadPassword = protectedSecret
 		text = ''
 		password = ''
 		files = []
@@ -273,6 +282,15 @@ function cancelUpload() {
 	cancelController?.abort()
 }
 
+/** clearFailure drops the old error and the key's failed state as soon as the
+ * person edits the draft, so the page never keeps contradicting the form. */
+function clearFailure() {
+	if (error === '' && !cancelled) return
+	error = ''
+	cancelled = false
+	actionReset++
+}
+
 /** doBurn uses the same manage capability as the manage page. The hold
  * sheet is the only caller, so a click can never delete by accident. It
  * returns the outcome so the sheet waits and leaves only when it worked. */
@@ -298,6 +316,7 @@ function reset() {
 	if (linkAtRisk && !confirmLeave()) return
 	copied = { link: false, linkNoKey: false, key: false }
 	created = null
+	hadPassword = false
 	deleted = false
 	error = ''
 	cancelled = false
@@ -326,7 +345,7 @@ function reset() {
 		<div class="head">
 			<h1 id="ready-title" tabindex="-1" bind:this={readyHeading}>{t('readyTitle')}</h1>
 			<p class="lead">
-				{t('readyLead', {
+				{t(hadPassword ? 'readyLeadPassword' : 'readyLead', {
 					views: created.views === 1 ? t('readyOnce') : t('readyTimes', { n: created.views }),
 					when: formatDateTime(created.expiresAt),
 				})}
@@ -334,6 +353,7 @@ function reset() {
 		</div>
 
 		<CopyField id="link" label={t('copyLink')} value={created.link} primary oncopied={() => (copied.link = true)} />
+		{#if hadPassword}<p class="hint">{t('readyPasswordHint')}</p>{/if}
 
 		<div class="share">
 			<QrShare text={created.link} id="qr-link" />
@@ -419,6 +439,7 @@ function reset() {
 					aria-invalid={tooLong}
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
+					oninput={clearFailure}
 					required
 				></textarea>
 				{#if tooLong}
@@ -432,7 +453,7 @@ function reset() {
 			</div>
 
 			{#if limits}
-				<Attach bind:files {limits} locked={busy} />
+				<Attach bind:files {limits} locked={busy} onedit={clearFailure} />
 			{/if}
 
 			<div class="options lockable" inert={busy}>
@@ -479,7 +500,7 @@ function reset() {
 			</div>
 
 			{#if usePassword}
-			<div class="pw lockable" inert={busy} bind:this={passwordBox}>
+			<div class="pw lockable" inert={busy} bind:this={passwordBox} oninput={clearFailure}>
 				<PasswordField
 					label={t('passwordLabel')}
 					closedLabel={t('passwordLabel')}
@@ -533,19 +554,21 @@ function reset() {
 				</div>
 			{:else}
 				<div class="key-wrap" data-testid="create-submit">
-					<ActionKey
-						label={t('createButton')}
-						savingLabel={t('creating')}
-						failedLabel={t('actionFailed')}
-						retryLabel={t('tryAgain')}
-						onrun={submit}
-						variant="primary"
-						disabled={!canSubmit}
-						ariaDescribedBy="create-shortcut"
-					/>
+					{#key actionReset}
+						<ActionKey
+							label={t('createButton')}
+							savingLabel={t('creating')}
+							failedLabel={t('actionFailed')}
+							retryLabel={t('tryAgain')}
+							onrun={submit}
+							variant="primary"
+							disabled={!canSubmit && !busy}
+							ariaDescribedBy="create-shortcut"
+						/>
+					{/key}
 				</div>
 				<p class="shortcut" id="create-shortcut">
-					{t('shortcut', { keys: SHORTCUT_KEYS })}
+					{t('shortcut', { keys: shortcutKeys() })}
 				</p>
 			{/if}
 			<p class="instead">

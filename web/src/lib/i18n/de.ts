@@ -65,6 +65,10 @@ export const de: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Auf dieser Instanz können Geheimnisse nur aus dem Firmennetz erstellt werden.',
 	tooMany: 'Zu viele Anfragen. Versuchen Sie es in {s} Sekunden noch einmal.',
+	tooManyMinute:
+		'Zu viele Anfragen. Versuchen Sie es in etwa 1 Minute noch einmal.',
+	tooManyMinutes:
+		'Zu viele Anfragen. Versuchen Sie es in etwa {n} Minuten noch einmal.',
 	attachLabel: 'Dateien anhängen',
 	attachButton: 'Dateien hinzufügen',
 	attachDrop: 'Dateien hier ablegen',
@@ -95,13 +99,17 @@ export const de: Record<keyof typeof en, string> = {
 	readyTitle: 'Ihr Link ist bereit',
 	readyLead:
 		'Jede Person mit diesem Link kann das Geheimnis {views} öffnen. Es läuft {when} ab.',
+	readyLeadPassword:
+		'Wer diesen Link und das Passwort hat, kann das Geheimnis {views} öffnen. Es läuft {when} ab.',
+	readyPasswordHint:
+		'Senden Sie das Passwort über einen anderen Weg; hier wird es nicht mehr angezeigt.',
 	readyOnce: 'einmal',
 	readyTimes: '{n} Mal',
 	copy: 'Kopieren',
 	copied: 'Kopiert',
 	copyFailed: '{key}+C drücken zum Kopieren',
 	copyFailedTouch: 'Markierten Text kopieren',
-	copyLink: 'Link',
+	copyLink: 'Link zum Senden',
 	splitTitle: 'Link und Schlüssel getrennt senden',
 	splitLead:
 		'Sicherer: Senden Sie beides über verschiedene Kanäle, zum Beispiel den Link per E-Mail und den Schlüssel per Chat.',
@@ -121,6 +129,8 @@ export const de: Record<keyof typeof en, string> = {
 	emailIntro:
 		'Ich habe ein Geheimnis mit Ihnen geteilt. Öffnen Sie diesen Link, um es zu lesen:',
 	emailNote: 'Der Link funktioniert so oft, wie ich es gewählt habe.',
+	emailPasswordNote:
+		'Es fragt nach einem Passwort, das ich Ihnen separat schicke.',
 	emailHint:
 		'Ihr E-Mail-Anbieter sieht diesen Link. Senden Sie bei einem heiklen Geheimnis Link und Schlüssel getrennt.',
 	rememberLabel: 'Auf diesem Gerät merken',
@@ -184,6 +194,10 @@ export const de: Record<keyof typeof en, string> = {
 	goneLead:
 		'Vielleicht wurde es bereits geöffnet, ist abgelaufen oder gelöscht worden, oder der Link ist unvollständig. Bitten Sie die absendende Person um einen neuen.',
 	checking: 'Link wird geprüft …',
+	notFoundTitle: 'Seite nicht gefunden',
+	notFoundLead:
+		'Unter dieser Adresse gibt es keine Seite. Prüfen Sie den Link oder kehren Sie zur Startseite zurück.',
+	homeLink: 'Zur Startseite',
 
 	signInTitle: 'Anmelden, um ein Geheimnis zu erstellen',
 	signInLead:
@@ -276,17 +290,20 @@ export const de: Record<keyof typeof en, string> = {
 		'Nur die anfragende Person kann es lesen. Es wird nach dem ersten Öffnen gelöscht.',
 	actionFailed: 'Fehler',
 	tryAgain: 'Erneut versuchen',
-	openTitle: 'Jemand hat auf Ihre Anforderung geantwortet',
+	openTitle: 'Die Antwort auf Ihre Anforderung öffnen',
 	openLead:
-		'Die Antwort lässt sich einmal öffnen und wird direkt danach gelöscht.',
-	openButton: 'Antwort aufdecken',
+		'Falls geantwortet wurde, können Sie sie einmal öffnen; danach wird sie sofort gelöscht.',
+	openButton: 'Antwort öffnen',
 	openGoneTitle: 'Diese Antwort ist nicht verfügbar',
 	openGoneLead:
-		'Vielleicht wurde noch nicht geantwortet, sie wurde schon geöffnet, oder die Anforderung ist abgelaufen.',
+		'Vielleicht wurde noch nicht geantwortet. Vielleicht wurde sie auch schon geöffnet oder die Anforderung ist abgelaufen. Sie können diesen privaten Link später erneut öffnen, um nachzusehen.',
+	checkAgain: 'Erneut prüfen',
 	brokenTitle: 'Dieser private Link ist nicht gültig',
 	brokenLead:
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
+	answerGone:
+		'Das war die einzige Öffnung: Die Antwort wurde vom Server gelöscht.',
 	copyAnswer: 'Antwort kopieren',
 	introWhoTitle: 'Wer sieht was',
 	introSample: 'Hallo, Welt',

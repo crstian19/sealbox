@@ -85,9 +85,13 @@ test('an invalid key fails the key, announces the error, keeps focus on the fiel
 	// ... focus stays with the invalid field ...
 	await expect.poll(() => activeId(page)).toBe('key')
 	// ... and the aurora key shows its failure state, never a green success
-	// (WCAG 1.4.1): its name becomes the retry label, not "Continue".
+	// (WCAG 1.4.1): the failed key says "Failed" and the working retry key
+	// says "Try again", not the other way around.
 	await expect(
 		page.locator('[data-testid="key-submit"] button').first(),
+	).toHaveAttribute('aria-label', 'Failed')
+	await expect(
+		page.locator('[data-testid="key-submit"] button.key.retry'),
 	).toHaveAttribute('aria-label', 'Try again')
 })
 

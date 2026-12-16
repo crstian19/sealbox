@@ -194,6 +194,187 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('German keyboard hints say Strg', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('sealbox.lang', 'de'))
+	await page.goto('/')
+	await expect(page.locator('.shortcut')).toContainText('Strg Enter')
+})
+
+test('the ready card names the two links apart', async ({ page }) => {
+	await createSecret(page, 'two labels')
+	await expect(page.getByLabel('Link to send', { exact: true })).toBeVisible()
+	await expect(
+		page.getByLabel('Private link for you', { exact: true }),
+	).toBeVisible()
+})
+
+test('a deleted secret no longer shows views left', async ({ page }) => {
+	const { manage } = await createSecret(page, 'deleted views', {
+		views: '3 times',
+	})
+	await page.goto(manage)
+	await expect(page.getByText('3 / 3')).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(2200)
+	await page.keyboard.up('Space')
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+	await expect(page.locator('dt', { hasText: 'Views left' })).toHaveCount(0)
+	await expect(page.getByText('3 / 3')).toHaveCount(0)
+})
+
+test('an unknown address shows a card with a link home and no URL', async ({
+	page,
+}) => {
+	await page.goto('/no-such-page/secret-token-42')
+	await expect(
+		page.getByRole('heading', { name: 'Page not found' }),
+	).toBeVisible()
+	await expect(page).toHaveTitle(/Page not found · /)
+	await expect(page.locator('main')).toContainText(
+		'There is no page at this address.',
+	)
+	await expect(page.locator('main')).not.toContainText('secret-token-42')
+	await expect(page.locator('main')).not.toContainText('404')
+	const home = page.getByRole('link', { name: 'Go to the home page' })
+	await expect(home).toHaveAttribute('href', '/')
+	await touchTap(home)
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+})
+
+test('create and send errors say what happened and clear on edit', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.route('**/api/secrets', (route) =>
+		route.abort('internetdisconnected'),
+	)
+	const secret = page.getByLabel('Secret', { exact: true })
+	await secret.fill('offline draft')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(page.getByRole('alert')).toContainText(
+		'No answer from the server',
+	)
+	await expect(page.locator('.key.retry')).toBeVisible()
+	await secret.fill('offline draft edited')
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.locator('.key.retry')).toHaveCount(0)
+
+	await page.unroute('**/api/secrets')
+	await page.route('**/api/secrets', (route) => route.fulfill({ status: 503 }))
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(page.getByRole('alert')).toContainText(
+		'The service could not answer',
+	)
+	await page.unroute('**/api/secrets')
+
+	const { publicLink } = await createRequest(page)
+	await page.goto(publicLink)
+	await page.route('**/api/requests/*/response', (route) =>
+		route.fulfill({ status: 503 }),
+	)
+	await secret.fill('answer draft')
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	await expect(page.getByRole('alert')).toContainText(
+		'The service could not answer',
+	)
+	await secret.fill('answer draft edited')
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.locator('.key.retry')).toHaveCount(0)
+})
+
+test('a failed create and a failed send keep the focus on their key', async ({
+	page,
+}) => {
+	await page.route('**/api/secrets', (route) => route.fulfill({ status: 503 }))
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('retry focus')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	const createRetry = page.locator(
+		'[data-testid="create-submit"] button.key:not(.retry)',
+	)
+	await expect(createRetry).toBeVisible()
+	await expect(createRetry).toBeFocused()
+	await page.unroute('**/api/secrets')
+
+	const { publicLink } = await createRequest(page)
+	await page.goto(publicLink)
+	await page.route('**/api/requests/*/response', (route) =>
+		route.fulfill({ status: 503 }),
+	)
+	await page.getByLabel('Secret', { exact: true }).fill('send retry focus')
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	const sendRetry = page.locator(
+		'[data-testid="send-submit"] button.key:not(.retry)',
+	)
+	await expect(sendRetry).toBeVisible()
+	await expect(sendRetry).toBeFocused()
+})
+
+test('a rate limit wait of a minute or more is written in minutes', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await page.route('**/api/secrets', (route) =>
+		route.fulfill({ status: 429, headers: { 'Retry-After': '2596' } }),
+	)
+	await page.getByLabel('Secret', { exact: true }).fill('wait')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	const alert = page.getByRole('alert')
+	await expect(alert).toContainText('about 43 minutes')
+	await expect(alert).not.toContainText('2596')
+})
+
+test('a password-protected link says so and resets with the form', async ({
+	page,
+}) => {
+	page.on('dialog', (dialog) => dialog.accept())
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('guarded')
+	await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
+	await page.getByLabel('Password', { exact: true }).fill('hunter2')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	await expect(page.locator('main')).toContainText(
+		'Whoever has this link and the password can open the secret',
+	)
+	await expect(page.locator('main')).toContainText(
+		'Send the password another way; it is not shown here anymore.',
+	)
+	await expect(page.locator('main')).not.toContainText('hunter2')
+	const href = await page
+		.getByRole('link', { name: 'Send by email' })
+		.getAttribute('href')
+	const params = new URLSearchParams(href?.slice('mailto:?'.length) ?? '')
+	expect(params.get('body')).toContain(
+		'It will ask for a password, which I am sending you separately.',
+	)
+
+	await touchTap(page.getByRole('button', { name: 'Share another secret' }))
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await page.getByLabel('Secret', { exact: true }).fill('plain')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	await expect(page.locator('main')).toContainText(
+		'Anyone with this link can open the secret',
+	)
+	await expect(page.locator('main')).not.toContainText(
+		'Send the password another way',
+	)
+})
+
 test('a pasted link gives the key only for this secret and never leaks it', async ({
 	page,
 }) => {
@@ -224,7 +405,7 @@ test('a pasted link gives the key only for this secret and never leaks it', asyn
 	expect(consoles.join('\n')).not.toContain(otherKey)
 
 	await page.locator('#key').fill(first.link)
-	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
 	await expect(
 		page.getByRole('button', { name: 'Reveal secret' }),
 	).toBeVisible()
@@ -298,11 +479,11 @@ test('the answer page repeats the file notice when meta is loaded, with no extra
 
 	await page.goto(privateLink)
 	await expect(
-		page.getByRole('button', { name: 'Reveal answer' }),
+		page.getByRole('button', { name: 'Open the answer' }),
 	).toBeVisible()
 	expect(metas, 'nothing is fetched before the reveal click').toBe(0)
 	await expect(page.getByText(/Includes 2 files/)).toHaveCount(0)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.getByRole('alert')).toContainText('could not answer')
 	expect(metas, 'the notice adds no meta request of its own').toBe(1)
 	await expect(

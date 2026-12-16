@@ -12,6 +12,7 @@ import {
 	IN_MEMORY_BUDGET,
 	saveDecrypted,
 } from '#lib/downloads.ts'
+import { rateLimitMessage } from '#lib/errors.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
@@ -136,7 +137,7 @@ async function readLink() {
 /** offerRetry shows the retry card for a failure that is no verdict on the
  * link (429, 5xx, no answer) and reports whether it did. */
 function offerRetry(err: unknown, noAnswer: Key = 'networkDown'): boolean {
-	if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+	if (err instanceof RateLimited) error = rateLimitMessage(err.retryAfter)
 	else if (err instanceof Backend) error = t('backendDown')
 	else if (err instanceof Network) error = t(noAnswer)
 	else return false
@@ -153,12 +154,13 @@ async function retry(): Promise<boolean> {
 	return error === ''
 }
 
-async function attemptReveal() {
+async function attemptReveal(keepCard = false) {
 	if (busy || !m) return
 	busy = true
 	error = ''
-	// A retry keeps the retry card mounted so its key can show the outcome.
-	if (phase !== 'retry') phase = 'revealing'
+	// A retry keeps the retry card mounted so its key can show the outcome;
+	// a check from the unavailable card keeps that card mounted too.
+	if (!keepCard && phase !== 'retry') phase = 'revealing'
 	// Until the read is sent, a lost answer cannot have spent the view.
 	let noAnswer: Key = 'networkDown'
 	try {
@@ -236,6 +238,13 @@ function reveal(e: SubmitEvent) {
 /** runReveal drives the aurora key: false shows its failure label. */
 async function runReveal(): Promise<boolean> {
 	await attemptReveal()
+	return error === ''
+}
+
+/** checkAgain tries the same private link from the unavailable card: an
+ * unanswered request may be answered later, and the view is still unspent. */
+async function checkAgain(): Promise<boolean> {
+	await attemptReveal(true)
 	return error === ''
 }
 
@@ -358,6 +367,10 @@ function onManualCopy() {
 				</ul>
 			</div>
 		{/if}
+		<!-- Its files stay on the server for a while, so this is only for text. -->
+		{#if revealedFiles.length === 0}
+			<p class="hint" role="status">{t('answerGone')}</p>
+		{/if}
 	</section>
 {:else if phase === 'reopen'}
 	<section class="card flow appear" aria-labelledby="reopen-title">
@@ -371,6 +384,17 @@ function onManualCopy() {
 		<div>
 			<h1 id="open-gone-title">{t('openGoneTitle')}</h1>
 			<p class="lead">{t('openGoneLead')}</p>
+		</div>
+		<div class="key-wrap" data-testid="open-check">
+			<ActionKey
+				label={t('checkAgain')}
+				savingLabel={t('checking')}
+				failedLabel={t('actionFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={checkAgain}
+			>
+				{#snippet icon()}<Icon name="refresh" />{/snippet}
+			</ActionKey>
 		</div>
 	</section>
 {:else}

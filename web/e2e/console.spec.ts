@@ -62,7 +62,7 @@ test('the main flows raise no console error', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Send response' }))
 	await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.locator('.answer-box .real')).toHaveText('console answer')
 	await touchTap(page.getByRole('button', { name: /^Copy answer/ }))
 	await expect(page.getByRole('button', { name: /^Copied/ })).toBeVisible()

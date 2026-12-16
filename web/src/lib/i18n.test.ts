@@ -63,6 +63,16 @@ describe('copy that names files and nominal labels', () => {
 		expect(fr.manageTitle).toBe('Lien de gestion')
 		expect(pt.manageTitle).toBe('Ligação de gestão')
 	})
+
+	it('names the link to send and the private link for you apart', () => {
+		expect(en.copyLink).toBe('Link to send')
+		expect(en.manageTitle).toBe('Private link for you')
+		expect(es.copyLink).toBe('Enlace para enviar')
+		expect(es.manageTitle).toBe('Enlace privado para ti')
+		for (const dict of [en, es, fr, de, pt]) {
+			expect(dict.copyLink).not.toBe(dict.manageTitle)
+		}
+	})
 })
 
 describe('initial language without navigator.language', () => {

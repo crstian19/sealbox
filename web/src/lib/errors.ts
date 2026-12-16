@@ -4,7 +4,28 @@
 
 import type { Key } from './i18n/en'
 import { t } from './i18n.svelte'
-import { CreateRestricted, Network, RateLimited, Unauthorized } from './sealbox'
+import {
+	Backend,
+	CreateRestricted,
+	Network,
+	RateLimited,
+	Unauthorized,
+} from './sealbox'
+
+/** rateLimitMessage says how long to wait in the unit a person uses: seconds
+ * under a minute, minutes from a minute on, with singular and plural. */
+export function rateLimitMessage(retryAfter: number): string {
+	const seconds = Number.isFinite(retryAfter)
+		? Math.max(0, Math.round(retryAfter))
+		: 60
+	if (seconds >= 60) {
+		const minutes = Math.max(1, Math.round(seconds / 60))
+		return minutes === 1
+			? t('tooManyMinute')
+			: t('tooManyMinutes', { n: minutes })
+	}
+	return t('tooMany', { s: seconds })
+}
 
 /** What the card shows after a failed create or complete. */
 export interface Failure {
@@ -27,9 +48,15 @@ export function failure(err: unknown, fallback: Key): Failure {
 	if (err instanceof CreateRestricted) {
 		return { message: t('createRestricted'), sessionExpired: false }
 	}
+	if (err instanceof Network) {
+		return { message: t('networkDown'), sessionExpired: false }
+	}
+	if (err instanceof Backend) {
+		return { message: t('backendDown'), sessionExpired: false }
+	}
 	if (err instanceof RateLimited) {
 		return {
-			message: t('tooMany', { s: err.retryAfter }),
+			message: rateLimitMessage(err.retryAfter),
 			sessionExpired: false,
 		}
 	}
@@ -42,7 +69,7 @@ export function failure(err: unknown, fallback: Key): Failure {
  * anything else is the generic "could not be deleted".
  */
 export function deleteFailure(err: unknown): string {
-	if (err instanceof RateLimited) return t('tooMany', { s: err.retryAfter })
+	if (err instanceof RateLimited) return rateLimitMessage(err.retryAfter)
 	const unanswered =
 		err instanceof Network ||
 		(err instanceof DOMException && err.name === 'TimeoutError')

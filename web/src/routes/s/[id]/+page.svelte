@@ -12,6 +12,7 @@ import {
 	IN_MEMORY_BUDGET,
 	saveDecrypted,
 } from '#lib/downloads.ts'
+import { rateLimitMessage } from '#lib/errors.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
@@ -45,6 +46,7 @@ let keyInput = $state('')
 let keyError = $state<'' | 'invalid' | 'other'>('')
 let password = $state('')
 let passwordWrong = $state(false)
+let passwordField = $state<HTMLInputElement>()
 let error = $state('')
 let secret = $state('')
 let viewsLeft = $state(0)
@@ -172,7 +174,7 @@ async function loadMeta(): Promise<boolean> {
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
-			error = t('tooMany', { s: err.retryAfter })
+			error = rateLimitMessage(err.retryAfter)
 			phase = 'retry'
 		} else if (err instanceof Backend) {
 			// A temporary backend fault is not a verdict on the link
@@ -252,7 +254,7 @@ async function reveal(): Promise<boolean> {
 		return true
 	} catch (err) {
 		if (err instanceof RateLimited) {
-			error = t('tooMany', { s: err.retryAfter })
+			error = rateLimitMessage(err.retryAfter)
 			phase = 'ready'
 		} else if (err instanceof Backend) {
 			// A temporary backend fault spent nothing: keep the form
@@ -267,8 +269,13 @@ async function reveal(): Promise<boolean> {
 		} else if (err instanceof NotFound && meta.hasPassword) {
 			// A wrong password and a secret that went away in the meantime
 			// answer alike (§5), but the metadata opens with the key alone:
-			// while it still answers, it was the password.
-			if (await loadMeta()) passwordWrong = true
+			// while it still answers, it was the password. Focus returns to
+			// the field with its text selected so the next try is one step.
+			if (await loadMeta()) {
+				passwordWrong = true
+				await focusAfterRender(() => passwordField)
+				passwordField?.select()
+			}
 		} else {
 			phase = 'gone'
 			void focusAfterRender(() => goneHeading)
@@ -344,7 +351,8 @@ function onManualCopy() {
 		<div class="key-wrap" data-testid="key-submit">
 			<ActionKey
 				label={t('keyContinue')}
-				failedLabel={t('tryAgain')}
+				failedLabel={t('actionFailed')}
+				retryLabel={t('tryAgain')}
 				onrun={submitKey}
 				disabled={!keyInput.trim()}
 			>
@@ -380,12 +388,13 @@ function onManualCopy() {
 					id="pw"
 					class="input"
 					type="password"
+					bind:this={passwordField}
 					bind:value={password}
 					autocomplete="current-password"
 					aria-invalid={passwordWrong}
 					aria-describedby="pw-hint"
 				/>
-				<p id="pw-hint" class="hint" class:danger={passwordWrong}>{passwordWrong ? t('passwordWrong') : t('passwordNeeded')}</p>
+				<p id="pw-hint" class="hint" class:danger={passwordWrong} role={passwordWrong ? 'alert' : undefined}>{passwordWrong ? t('passwordWrong') : t('passwordNeeded')}</p>
 			</div>
 		{/if}
 		{#if tooLarge}

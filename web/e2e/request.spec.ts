@@ -100,11 +100,14 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await expect(opener).not.toHaveURL(/#/)
 	// Nothing is fetched before the click: a link preview must not burn it.
 	await expect(
-		opener.getByRole('button', { name: 'Reveal answer' }),
+		opener.getByRole('button', { name: 'Open the answer' }),
 	).toBeVisible()
-	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(opener.getByRole('button', { name: 'Open the answer' }))
 	await expect(opener.locator('.answer-box .real')).toHaveText(
 		'the answer is 42',
+	)
+	await expect(opener.locator('main')).toContainText(
+		'answer has been deleted from the server',
 	)
 	// The wave over the answer is decoration: it ends and leaves the text.
 	await expect(opener.locator('.answer-box .layer')).toHaveCount(0)
@@ -126,7 +129,7 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	expect(await selectedText(opener)).toBe('is 42')
 	// One view: revealing again shows the answer is gone.
 	await opener.goto(privateLink)
-	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(opener.getByRole('button', { name: 'Open the answer' }))
 	await expect(
 		opener.getByRole('heading', { name: 'This answer is not available' }),
 	).toBeVisible()
@@ -194,7 +197,7 @@ test('a tampered public link shows the mismatch error and sends nothing', async 
 	// The request is untouched: the real private link still opens it.
 	await page.goto(privateLink)
 	await expect(
-		page.getByRole('heading', { name: 'Someone answered your request' }),
+		page.getByRole('heading', { name: 'Open the answer to your request' }),
 	).toBeVisible()
 })
 
@@ -220,9 +223,49 @@ test('the open page makes no API call before the reveal click', async ({
 	const calls = apiCalls(page)
 	await page.goto(privateLink)
 	await expect(
-		page.getByRole('button', { name: 'Reveal answer' }),
+		page.getByRole('button', { name: 'Open the answer' }),
 	).toBeVisible()
 	expect(calls).toEqual([])
+})
+
+test('the private link before an answer says so and can check again', async ({
+	page,
+	browser,
+	csp,
+}) => {
+	const { publicLink, privateLink } = await createRequest(page)
+	const calls = apiCalls(page)
+	await page.goto(privateLink)
+	await expect(
+		page.getByRole('heading', { name: 'Open the answer to your request' }),
+	).toBeVisible()
+	await expect(page.locator('main')).toContainText('If someone has answered')
+	expect(calls, 'still nothing is fetched before a press').toEqual([])
+
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
+	await expect(
+		page.getByRole('heading', { name: 'This answer is not available' }),
+	).toBeVisible()
+	await expect(page.locator('main')).toContainText(
+		'It may not have been answered yet.',
+	)
+	const check = page.getByRole('button', { name: 'Check again' })
+	await expect(check).toBeVisible()
+	await touchTap(check)
+	await expect(
+		page.getByRole('heading', { name: 'This answer is not available' }),
+	).toBeVisible()
+
+	const senderContext = await csp.context(browser)
+	const sender = await senderContext.newPage()
+	await sender.goto(publicLink)
+	await sender.getByLabel('Secret', { exact: true }).fill('late answer')
+	await touchTap(sender.getByRole('button', { name: 'Send response' }))
+	await expect(sender.getByRole('heading', { name: 'Sent' })).toBeVisible()
+	await senderContext.close()
+
+	await touchTap(page.getByRole('button', { name: 'Check again' }))
+	await expect(page.locator('.answer-box .real')).toHaveText('late answer')
 })
 
 test('the private link without its fragment cannot open anything', async ({
@@ -292,7 +335,7 @@ test('respond with text and two files, open and download the same bytes', async 
 	const openerContext = await csp.context(browser)
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
-	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(opener.getByRole('button', { name: 'Open the answer' }))
 	await expect(opener.locator('.answer-box .real')).toHaveText(
 		'the files you asked for',
 	)
@@ -315,7 +358,7 @@ test('respond with text and two files, open and download the same bytes', async 
 
 	// One view: the answer is gone after it was opened.
 	await opener.goto(privateLink)
-	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(opener.getByRole('button', { name: 'Open the answer' }))
 	await expect(
 		opener.getByRole('heading', { name: 'This answer is not available' }),
 	).toBeVisible()
@@ -352,7 +395,7 @@ test('file-only response works (no text)', async ({ page, browser, csp }) => {
 	const openerContext = await csp.context(browser)
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
-	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(opener.getByRole('button', { name: 'Open the answer' }))
 	// The {#if answer} guard hides the text block; the file list remains.
 	await expect(opener.locator('.answer-box .real')).not.toBeVisible()
 	await expect(opener.locator('.fname', { hasText: 'only.txt' })).toBeVisible()
@@ -404,7 +447,7 @@ test('a multi-chunk response file opens byte for byte', async ({
 	const openerContext = await csp.context(browser)
 	const opener = await openerContext.newPage()
 	await opener.goto(privateLink)
-	await touchTap(opener.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(opener.getByRole('button', { name: 'Open the answer' }))
 	await expect(
 		opener.locator('.fname', { hasText: 'answer.bin' }),
 	).toBeVisible()

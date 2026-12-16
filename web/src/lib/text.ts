@@ -2,6 +2,8 @@
 // byte count the §9 limit is measured in and the Ctrl/⌘ Enter shortcut. No
 // DOM beyond the event they receive.
 
+import { i18n } from './i18n.svelte'
+
 /** textBytes counts the UTF-8 bytes of s, the unit of the §9 text limit. */
 export function textBytes(s: string): number {
 	return new TextEncoder().encode(s).length
@@ -20,12 +22,16 @@ export function approxChars(s: string, n: number): number {
 	return Math.round((n * chars) / bytes)
 }
 
-/** SHORTCUT_KEYS is this platform's submit shortcut, for the hint under the
- * key. The hint is hidden where there is no keyboard to press it on. */
-export const SHORTCUT_KEYS =
-	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-		? '⌘ Enter'
-		: 'Ctrl Enter'
+/** shortcutKeys is this platform's submit shortcut, for the hint under the
+ * key: Cmd on a Mac, Strg on a German keyboard and Ctrl elsewhere. The hint
+ * is hidden where there is no keyboard to press it on. */
+export function shortcutKeys(): string {
+	const mac =
+		typeof navigator !== 'undefined' &&
+		/Mac|iPhone|iPad/.test(navigator.platform ?? '')
+	if (mac) return '⌘ Enter'
+	return i18n.lang === 'de' ? 'Strg Enter' : 'Ctrl Enter'
+}
 
 /**
  * submitOnShortcut submits the surrounding form on Ctrl/⌘ Enter. The aurora

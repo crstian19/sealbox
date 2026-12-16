@@ -83,7 +83,7 @@ test('an answer that could not be fetched can be retried', async ({ page }) => {
 	await failOnce(page, '**/api/requests/*/response/meta')
 	await failOnce(page, '**/api/requests/*/read')
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	// The metadata spends nothing, so nothing suggests it did.
 	await expect(page.getByRole('alert')).toContainText(NO_ANSWER)
 	await touchTap(retryKey(page))

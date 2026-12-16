@@ -4,6 +4,7 @@ import ActionKey from '#lib/ActionKey.svelte'
 import Attach from '#lib/Attach.svelte'
 import { brandingData } from '#lib/branding.svelte.ts'
 import { decode, marshal } from '#lib/crypto/index.ts'
+import { rateLimitMessage } from '#lib/errors.ts'
 import { type PickedFile, planFiles, readFileBytes } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
@@ -30,7 +31,7 @@ import {
 } from '#lib/sealbox.ts'
 import {
 	approxChars,
-	SHORTCUT_KEYS,
+	shortcutKeys,
 	submitOnShortcut,
 	textBytes,
 } from '#lib/text.ts'
@@ -55,6 +56,9 @@ let respondToken: Uint8Array | null = null
 let text = $state('')
 let busy = $state(false)
 let error = $state('')
+// Bumped when the draft changes after a failure: remounting the key brings it
+// back from its failed state to the idle label.
+let actionReset = $state(0)
 // The sent card's heading: the send transition lands focus here so the new
 // screen is announced (WCAG 2.4.3).
 let sentHeading = $state<HTMLHeadingElement>()
@@ -152,7 +156,7 @@ async function readLink() {
 /** offerRetry shows the retry card for a failure that is no verdict on the
  * request (429, 5xx, no answer) and reports whether it did. */
 function offerRetry(err: unknown): boolean {
-	if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+	if (err instanceof RateLimited) error = rateLimitMessage(err.retryAfter)
 	else if (err instanceof Backend) error = t('backendDown')
 	else if (err instanceof Network) error = t('networkDown')
 	else return false
@@ -350,7 +354,7 @@ async function attemptSend() {
 						: 'respondGoneLead',
 			)
 		} else if (err instanceof RateLimited) {
-			error = t('tooMany', { s: err.retryAfter })
+			error = rateLimitMessage(err.retryAfter)
 		} else if (err instanceof Backend) {
 			error = t('backendDown')
 		} else if (err instanceof Network) {
@@ -367,6 +371,14 @@ async function attemptSend() {
 function send(e: SubmitEvent) {
 	e.preventDefault()
 	attemptSend()
+}
+
+/** clearFailure drops the old error and the key's failed state as soon as the
+ * person edits the draft, so the page never keeps contradicting the form. */
+function clearFailure() {
+	if (error === '') return
+	error = ''
+	actionReset++
 }
 
 /** runSend drives the aurora key: false shows its failure label. */
@@ -413,6 +425,7 @@ async function retry(): Promise<boolean> {
 				aria-invalid={tooLong}
 				aria-describedby={tooLong ? 'respond-error' : nearLimit ? 'respond-left' : undefined}
 				onkeydown={submitOnShortcut}
+				oninput={clearFailure}
 				required
 			></textarea>
 			{#if tooLong}
@@ -422,25 +435,27 @@ async function retry(): Promise<boolean> {
 			{/if}
 		</div>
 		{#if limits}
-			<Attach limits={limits} bind:files={pickedFiles} locked={busy || claim !== null} />
+			<Attach limits={limits} bind:files={pickedFiles} locked={busy || claim !== null} onedit={clearFailure} />
 		{/if}
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		{#if claim && !busy}<p class="hint">{t('respondLocked')}</p>{/if}
 		<div class="key-wrap" data-testid="send-submit">
-			<ActionKey
-				label={t('respondButton')}
-				savingLabel={t('creating')}
-				failedLabel={t('actionFailed')}
-				retryLabel={t('tryAgain')}
-				onrun={runSend}
-				variant="primary"
-				disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
-				ariaDescribedBy="respond-shortcut"
-			/>
+			{#key actionReset}
+				<ActionKey
+					label={t('respondButton')}
+					savingLabel={t('creating')}
+					failedLabel={t('actionFailed')}
+					retryLabel={t('tryAgain')}
+					onrun={runSend}
+					variant="primary"
+					disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
+					ariaDescribedBy="respond-shortcut"
+				/>
+			{/key}
 		</div>
 		<p class="shortcut" id="respond-shortcut">
-			{t('shortcut', { keys: SHORTCUT_KEYS })}
+			{t('shortcut', { keys: shortcutKeys() })}
 		</p>
 	</form>
 {:else if phase === 'retry'}

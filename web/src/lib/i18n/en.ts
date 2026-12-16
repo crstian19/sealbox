@@ -61,6 +61,8 @@ export const en = {
 	createRestricted:
 		'Creating secrets is restricted to the company network on this instance.',
 	tooMany: 'Too many requests. Try again in {s} seconds.',
+	tooManyMinute: 'Too many requests. Try again in about 1 minute.',
+	tooManyMinutes: 'Too many requests. Try again in about {n} minutes.',
 	attachLabel: 'Attach files',
 	attachButton: 'Add files',
 	attachDrop: 'Drop files here',
@@ -90,19 +92,23 @@ export const en = {
 	readyTitle: 'Your link is ready',
 	readyLead:
 		'Anyone with this link can open the secret {views}. It expires {when}.',
+	readyLeadPassword:
+		'Whoever has this link and the password can open the secret {views}. It expires {when}.',
+	readyPasswordHint:
+		'Send the password another way; it is not shown here anymore.',
 	readyOnce: 'once',
 	readyTimes: '{n} times',
 	copy: 'Copy',
 	copied: 'Copied',
 	copyFailed: 'Press {key}+C to copy',
 	copyFailedTouch: 'Copy the selected text',
-	copyLink: 'Link',
+	copyLink: 'Link to send',
 	splitTitle: 'Send the link and the key separately',
 	splitLead:
 		'Safer: send each through a different channel, for example the link by email and the key by chat.',
 	linkNoKey: 'Link without key',
 	keyOnly: 'Key',
-	manageTitle: 'Manage link',
+	manageTitle: 'Private link for you',
 	manageLead:
 		'Keep this private link to see whether the secret was read or to delete it. It is shown only once.',
 	newSecret: 'Share another secret',
@@ -115,6 +121,8 @@ export const en = {
 	emailSubject: 'A secret for you',
 	emailIntro: 'I shared a secret with you. Open this link to read it:',
 	emailNote: 'The link works for the number of views I chose.',
+	emailPasswordNote:
+		'It will ask for a password, which I am sending you separately.',
 	emailHint:
 		'Your email provider sees this link. For a sensitive secret, send the link and the key separately.',
 	rememberLabel: 'Remember on this device',
@@ -175,6 +183,10 @@ export const en = {
 	goneLead:
 		'It may have been opened already, expired or been deleted, or the link may be incomplete. Ask the sender for a new one.',
 	checking: 'Checking the link…',
+	notFoundTitle: 'Page not found',
+	notFoundLead:
+		'There is no page at this address. Check the link, or go back to the home page.',
+	homeLink: 'Go to the home page',
 
 	// Login UI
 	signInTitle: 'Sign in to create a secret',
@@ -265,16 +277,20 @@ export const en = {
 		'Only the person who asked can read it. It is deleted after they open it once.',
 	actionFailed: 'Failed',
 	tryAgain: 'Try again',
-	openTitle: 'Someone answered your request',
-	openLead: 'The answer can be opened once and is deleted right after.',
-	openButton: 'Reveal answer',
+	openTitle: 'Open the answer to your request',
+	openLead:
+		'If someone has answered, you can open it once, and it is deleted right after.',
+	openButton: 'Open the answer',
 	openGoneTitle: 'This answer is not available',
 	openGoneLead:
-		'It may not have been answered yet, may have been opened already, or the request may have expired.',
+		'It may not have been answered yet. It may also have been opened already or the request may have expired. You can open this same private link again later to check.',
+	checkAgain: 'Check again',
 	brokenTitle: 'This private link is not valid',
 	brokenLead:
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
+	answerGone:
+		'This was the only view: the answer has been deleted from the server.',
 	copyAnswer: 'Copy answer',
 	introWhoTitle: 'Who sees what',
 	introSample: 'Hello, world',

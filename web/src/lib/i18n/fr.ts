@@ -63,6 +63,8 @@ export const fr: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Sur cette instance, la création de secrets est réservée au réseau de l’entreprise.',
 	tooMany: 'Trop de requêtes. Réessayez dans {s} secondes.',
+	tooManyMinute: 'Trop de requêtes. Réessayez dans environ 1 minute.',
+	tooManyMinutes: 'Trop de requêtes. Réessayez dans environ {n} minutes.',
 	attachLabel: 'Joindre des fichiers',
 	attachButton: 'Ajouter des fichiers',
 	attachDrop: 'Déposez les fichiers ici',
@@ -92,13 +94,17 @@ export const fr: Record<keyof typeof en, string> = {
 	readyTitle: 'Votre lien est prêt',
 	readyLead:
 		'Toute personne ayant ce lien peut ouvrir le secret {views}. Il expire le {when}.',
+	readyLeadPassword:
+		'Toute personne ayant ce lien et le mot de passe peut ouvrir le secret {views}. Il expire le {when}.',
+	readyPasswordHint:
+		'Envoyez le mot de passe par un autre canal ; il n’est plus affiché ici.',
 	readyOnce: 'une fois',
 	readyTimes: '{n} fois',
 	copy: 'Copier',
 	copied: 'Copié',
 	copyFailed: 'Appuyez sur {key}+C pour copier',
 	copyFailedTouch: 'Copiez le texte sélectionné',
-	copyLink: 'Lien',
+	copyLink: 'Lien à envoyer',
 	splitTitle: 'Envoyez le lien et la clé séparément',
 	splitLead:
 		'Plus sûr : envoyez chacun par un canal différent, par exemple le lien par e-mail et la clé par messagerie.',
@@ -117,6 +123,8 @@ export const fr: Record<keyof typeof en, string> = {
 	emailSubject: 'Un secret pour vous',
 	emailIntro: 'Je vous ai partagé un secret. Ouvrez ce lien pour le lire :',
 	emailNote: 'Le lien fonctionne pour le nombre de vues que j’ai choisi.',
+	emailPasswordNote:
+		'Il vous demandera un mot de passe, que je vous envoie séparément.',
 	emailHint:
 		'Votre fournisseur de messagerie verra ce lien. Pour un secret sensible, envoyez le lien et la clé séparément.',
 	rememberLabel: 'Mémoriser sur cet appareil',
@@ -180,6 +188,10 @@ export const fr: Record<keyof typeof en, string> = {
 	goneLead:
 		'Il a peut-être déjà été ouvert, il a expiré, il a été supprimé ou le lien est incomplet. Demandez-en un nouveau à l’expéditeur.',
 	checking: 'Vérification du lien…',
+	notFoundTitle: 'Page introuvable',
+	notFoundLead:
+		'Aucune page à cette adresse. Vérifiez le lien ou revenez à l’accueil.',
+	homeLink: 'Retour à l’accueil',
 
 	signInTitle: 'Connectez-vous pour créer un secret',
 	signInLead:
@@ -269,17 +281,20 @@ export const fr: Record<keyof typeof en, string> = {
 		'Seule la personne qui a fait la demande peut le lire. Il est supprimé après une ouverture.',
 	actionFailed: 'Échec',
 	tryAgain: 'Réessayer',
-	openTitle: 'Quelqu’un a répondu à votre demande',
+	openTitle: 'Ouvrez la réponse à votre demande',
 	openLead:
-		'La réponse peut être ouverte une fois et elle est supprimée juste après.',
-	openButton: 'Révéler la réponse',
+		'Si quelqu’un a répondu, vous pourrez l’ouvrir une fois ; elle est supprimée juste après.',
+	openButton: 'Ouvrir la réponse',
 	openGoneTitle: 'Cette réponse n’est pas disponible',
 	openGoneLead:
-		'Elle n’a peut-être pas encore de réponse, elle a déjà été ouverte ou la demande a expiré.',
+		'Elle n’a peut-être pas encore de réponse. Elle a peut-être aussi déjà été ouverte ou la demande a expiré. Vous pouvez rouvrir ce même lien privé plus tard pour vérifier.',
+	checkAgain: 'Vérifier à nouveau',
 	brokenTitle: 'Ce lien privé n’est pas valide',
 	brokenLead:
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',
 	answerTitle: 'Voici votre réponse',
+	answerGone:
+		'C’était la seule ouverture : la réponse a été supprimée du serveur.',
 	copyAnswer: 'Copier la réponse',
 	introWhoTitle: 'Qui voit quoi',
 	introSample: 'Bonjour le monde',
