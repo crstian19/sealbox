@@ -95,6 +95,26 @@ test('an invalid key fails the key, announces the error, keeps focus on the fiel
 	).toHaveAttribute('aria-label', 'Try again')
 })
 
+test('a second invalid key is announced again, not silently kept', async ({
+	page,
+}) => {
+	await page.goto('/s/0123456789abcdef0123456789ab')
+	const field = page.locator('#key')
+	const submit = page.locator('[data-testid="key-submit"] button').first()
+	await field.fill('not-a-key')
+	await touchTap(submit)
+	const alert = page.getByRole('alert')
+	await expect(alert).toContainText('does not look like')
+	const first = await page.locator('#key-error').elementHandle()
+	await field.fill('still-not-a-key')
+	await touchTap(submit)
+	// The alert node is replaced, so the live region fires a second time.
+	await expect
+		.poll(async () => first?.evaluate((el) => el.isConnected))
+		.toBe(false)
+	await expect(alert).toContainText('does not look like')
+})
+
 test('the file input is hidden and never a second control', async ({
 	page,
 }) => {

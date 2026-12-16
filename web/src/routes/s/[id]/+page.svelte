@@ -1,6 +1,6 @@
 <script lang="ts">
 import { CopyButton, ScrambleText } from '@crstian/aurora-ui'
-import { onMount } from 'svelte'
+import { onMount, tick } from 'svelte'
 import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import { brandingData } from '#lib/branding.svelte.ts'
@@ -217,6 +217,9 @@ function onKeyForm(e: SubmitEvent) {
 async function submitKey(): Promise<boolean> {
 	fragmentWasGiven = false
 	keyError = ''
+	// Clear the old alert for a frame, so a second invalid key is a real DOM
+	// change and the live region announces it again (WCAG 4.1.3).
+	await tick()
 	const parsed = keyFromInput(keyInput, id)
 	if ('error' in parsed) {
 		keyError = parsed.error
