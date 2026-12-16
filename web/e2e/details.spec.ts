@@ -194,6 +194,28 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('a deleted secret no longer shows views left', async ({ page }) => {
+	const { manage } = await createSecret(page, 'deleted views', {
+		views: '3 times',
+	})
+	await page.goto(manage)
+	await expect(page.getByText('3 / 3')).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: 'Hold to delete permanently',
+	})
+	await hold.waitFor({ state: 'visible' })
+	const box = await hold.boundingBox()
+	if (!box) throw new Error('no box for the hold key')
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+	await page.mouse.down()
+	await page.waitForTimeout(2200)
+	await page.mouse.up()
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+	await expect(page.locator('dt', { hasText: 'Views left' })).toHaveCount(0)
+	await expect(page.getByText('3 / 3')).toHaveCount(0)
+})
+
 test('an unknown address shows a card with a link home and no URL', async ({
 	page,
 }) => {

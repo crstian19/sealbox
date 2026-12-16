@@ -157,7 +157,9 @@ let canBurn = $derived(
 		</div>
 
 		<dl class="facts tabular">
-			<div><dt>{t('viewsLeft')}</dt><dd>{status.viewsLeft} / {status.viewsTotal}</dd></div>
+			{#if status.state !== 'burned'}
+				<div><dt>{t('viewsLeft')}</dt><dd>{status.viewsLeft} / {status.viewsTotal}</dd></div>
+			{/if}
 			<div><dt>{t('firstOpened')}</dt><dd>{fmt(status.firstReadAt)}</dd></div>
 			<div><dt>{t('created')}</dt><dd>{fmt(status.createdAt)}</dd></div>
 			<div><dt>{t('expires')}</dt><dd>{fmt(status.expiresAt)}</dd></div>
