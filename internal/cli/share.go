@@ -132,13 +132,15 @@ func (a *app) share(cmd *cobra.Command, o shareFlags) error {
 	// --password-file implies protection: a caller that hands over a password
 	// file wants the secret protected by it.
 	res, err := svc.Share(cmd.Context(), client.ShareOptions{
-		Text:     text,
-		Files:    files,
-		Views:    o.views,
-		Expiry:   expiry,
-		Protect:  o.password || o.passwordFile != "",
-		Password: pw,
-		Manage:   o.manage,
+		Text:       text,
+		Files:      files,
+		Views:      o.views,
+		ViewsName:  "--views",
+		Expiry:     expiry,
+		ExpiryName: "--expiry",
+		Protect:    o.password || o.passwordFile != "",
+		Password:   pw,
+		Manage:     o.manage,
 	})
 	if err != nil {
 		if errors.Is(err, client.ErrEmptySecret) {

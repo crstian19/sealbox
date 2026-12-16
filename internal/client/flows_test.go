@@ -212,7 +212,7 @@ func TestBurnUnknownOrWrongTokenIsUniformNotFound(t *testing.T) {
 func TestAnswerUnansweredMentionsTheWait(t *testing.T) {
 	ctx := context.Background()
 	c := newTestClient(t)
-	req, err := c.Request(ctx, 0)
+	req, err := c.Request(ctx, RequestOptions{})
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}

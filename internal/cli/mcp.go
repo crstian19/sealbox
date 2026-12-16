@@ -17,15 +17,18 @@ func (a *app) mcpCmd() *cobra.Command {
 		Long: `mcp speaks the Model Context Protocol on stdin and stdout, so an MCP client (a
 coding agent or a desktop assistant) can call sealbox as tools:
 
-  share_secret      seal a text secret and return the link and manage link
-  create_request    create a request-a-secret link pair
+  share_secret      seal text already in your context and return its links
+  create_request    create a request-a-secret link pair for a person who holds it
   respond_request   answer a public request link
   secret_status     read the status of a secret from its manage link
   burn_secret       burn a secret with its manage link
 
-Every tool advertises its title and annotations (read-only, idempotent,
-destructive, open world), so a client can show and gate them. Expiry and ttl
-accept a Go duration such as 24h or 48h, or whole days such as 3d or 7d.
+share_secret only seals text already in the model's context; when a person
+holds the secret use create_request, and when it is in a file use
+sealbox-cli share --text-file. Every tool advertises its title and annotations
+(read-only, idempotent, destructive, open world), so a client can show and gate
+them. Expiry and ttl accept a Go duration such as 24h or 48h, or whole days such
+as 3d or 7d.
 
 The server URL is fixed for the session: it comes from --server or
 ` + "SEALBOX_SERVER" + `, and a link that names another host is refused. The protocol
