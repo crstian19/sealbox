@@ -231,7 +231,7 @@ test('files in a request from the browser are answered by the CLI and downloaded
 	expect(stderr).toContain('2, with a note')
 
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.locator('.answer-box .real')).toHaveText(
 		'two files from a terminal',
 	)
