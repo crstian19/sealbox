@@ -184,12 +184,14 @@ let canBurn = $derived(
 					message=""
 					holdLabel={t('holdToDelete')}
 					holdHint={t('holdHint')}
+					armedLabel={t('pressAgainToDelete')}
 					doneLabel={t('stateBurned')}
 					pendingLabel={t('deleting')}
 					failedLabel={error || t('deleteFailed')}
 					cancelLabel={t('cancel')}
 					onleave={doBurn}
 					contained
+					modal
 				>
 					{#snippet icon()}<Icon name="trash" />{/snippet}
 				</ConfirmSheet>

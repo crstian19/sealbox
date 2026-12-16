@@ -21,14 +21,10 @@ let {
 }: {
 	/** Idle label, and the fallback for the other three phases. */
 	label: string
-	/** Accessible name override for rows that need context (two identical
-	 * visible labels must not announce identically). aurora's ActionButton
-	 * names itself with the visible label and takes no aria-label prop yet,
-	 * so the name is set on the rendered key once it is in the DOM. */
+	/** Accessible name for rows that need context: two identical visible labels
+	 * must not announce identically. */
 	ariaLabel?: string
-	/** id of an element describing the key (a keyboard-shortcut hint, a
-	 * context note), set as aria-describedby on the rendered key the same
-	 * way: aurora's ActionButton takes no description prop yet. */
+	/** id of an element describing the key, such as a shortcut hint. */
 	ariaDescribedBy?: string
 	savingLabel?: string
 	savedLabel?: string
@@ -51,47 +47,19 @@ let {
 /** RESET_MS is how long a key shows that it worked before it is ready again: a
  * key that stays on its check looks used up. A failure stays until it is read. */
 const RESET_MS = 1500
-
-let root = $state<HTMLElement>()
-
-// biome-ignore lint/style/noRestrictedGlobals: aurora's ActionButton names itself with the visible label and takes no aria props; the contextual name and description are set on the rendered key once the DOM has it.
-$effect(() => {
-	if (!ariaLabel && !ariaDescribedBy) return
-	const button = root?.querySelector('button')
-	if (!button) return
-	if (ariaLabel) button.setAttribute('aria-label', ariaLabel)
-	if (ariaDescribedBy) button.setAttribute('aria-describedby', ariaDescribedBy)
-})
 </script>
 
-{#if ariaLabel || ariaDescribedBy}
-	<!-- display:contents keeps the key a direct flex/grid item exactly as the
-	     unwrapped key is. -->
-	<span bind:this={root} style="display: contents">
-		<ActionButton
-			{label}
-			savingLabel={savingLabel ?? label}
-			savedLabel={savedLabel ?? label}
-			failedLabel={failedLabel ?? label}
-			retryLabel={retryLabel ?? label}
-			{icon}
-			{onrun}
-			{variant}
-			{disabled}
-			resetAfter={RESET_MS}
-		/>
-	</span>
-{:else}
-	<ActionButton
-		{label}
-		savingLabel={savingLabel ?? label}
-		savedLabel={savedLabel ?? label}
-		failedLabel={failedLabel ?? label}
-		retryLabel={retryLabel ?? label}
-		{icon}
-		{onrun}
-		{variant}
-		{disabled}
-		resetAfter={RESET_MS}
-	/>
-{/if}
+<ActionButton
+	{label}
+	{ariaLabel}
+	{ariaDescribedBy}
+	savingLabel={savingLabel ?? label}
+	savedLabel={savedLabel ?? label}
+	failedLabel={failedLabel ?? label}
+	retryLabel={retryLabel ?? label}
+	{icon}
+	{onrun}
+	{variant}
+	{disabled}
+	resetAfter={RESET_MS}
+/>

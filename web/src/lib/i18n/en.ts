@@ -208,7 +208,8 @@ export const en = {
 	cancel: 'Cancel',
 	// ConfirmSheet on the manage page: the sheet heading and the hold key.
 	holdToDelete: 'Hold to delete permanently',
-	holdHint: 'Press and hold Space or Enter.',
+	holdHint: 'Press and hold Space or Enter, or press it twice.',
+	pressAgainToDelete: 'Press again to delete',
 	deleting: 'Deleting…',
 	deleted: 'The secret has been deleted.',
 	titleDeleted: 'Secret deleted',

@@ -47,7 +47,7 @@ function onManualCopy(e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
 	<label for={id}>{label}</label>
 	<div class="row" class:primary>
 		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} oncopy={onManualCopy} />
-		<CopyButton {value} showValue={false} label={t('copy')} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={oncopy} />
+		<CopyButton {value} showValue={false} label={t('copy')} ariaLabel={`${t('copy')}: ${label}`} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={oncopy} />
 	</div>
 	<span class="sr-only" role="status">{copied ? t('copied') : ''}</span>
 </div>

@@ -215,7 +215,8 @@ export const es: Record<keyof typeof en, string> = {
 	cancel: 'Cancelar',
 	// ConfirmSheet on the manage page.
 	holdToDelete: 'Mantén pulsado para borrar',
-	holdHint: 'Mantén pulsado Espacio o Intro.',
+	holdHint: 'Mantén pulsado Espacio o Intro, o púlsalo dos veces.',
+	pressAgainToDelete: 'Pulsa otra vez para borrar',
 	deleting: 'Borrando…',
 	deleted: 'El secreto se ha borrado.',
 	titleDeleted: 'Secreto borrado',
