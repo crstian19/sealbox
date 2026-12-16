@@ -76,10 +76,9 @@ export default defineConfig({
 	// request tests from starving each other into timeouts. Locally Playwright
 	// picks half the cores.
 	workers: process.env.CI ? 3 : undefined,
-	// The heavy theme walks and download round trips can exceed 30 s when
-	// several workers share the CPU; individual assertions keep their own
-	// shorter budgets.
-	timeout: 120_000,
+	// The theme walks and the download round trips are slower on Firefox and
+	// WebKit; individual assertions keep their own shorter budgets.
+	timeout: crossBrowser ? 120_000 : 30_000,
 	use: {
 		baseURL: `http://127.0.0.1:${apiPort}`,
 		trace: 'retain-on-failure',
