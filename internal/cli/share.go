@@ -26,6 +26,7 @@ type shareFlags struct {
 	textFile     string
 	files        []string
 	manage       bool
+	maxFailed    int
 }
 
 // shareJSON is the result object of `share --json`.
@@ -95,6 +96,7 @@ needs one fails with no_prompt (exit 2) instead of hanging.
 	f.StringVar(&o.textFile, "text-file", "", "read the secret text from FILE, verbatim (- is stdin)")
 	f.StringArrayVar(&o.files, "file", nil, "attach the file at PATH (repeatable)")
 	f.BoolVar(&o.manage, "manage", false, "also print the manage link (status and burn)")
+	f.IntVar(&o.maxFailed, "max-failed", 0, "burn the secret after this many wrong password/key attempts (0 = off; server sets the cap)")
 	return cmd
 }
 
@@ -137,6 +139,7 @@ func (a *app) share(cmd *cobra.Command, o shareFlags) error {
 		Protect:    o.password || o.passwordFile != "",
 		Password:   pw,
 		Manage:     o.manage,
+		MaxFailed:  o.maxFailed,
 	})
 	if err != nil {
 		if errors.Is(err, client.ErrEmptySecret) {

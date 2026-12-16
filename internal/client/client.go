@@ -312,9 +312,10 @@ type readResponse struct {
 
 // reserveBody is the optional body of POST /api/secrets (§3.1).
 type reserveBody struct {
-	Views         int            `json:"views,omitempty"`
-	ExpirySeconds int            `json:"expiry_seconds,omitempty"`
-	Files         []declaredFile `json:"files,omitempty"`
+	Views             int            `json:"views,omitempty"`
+	ExpirySeconds     int            `json:"expiry_seconds,omitempty"`
+	MaxFailedAttempts int            `json:"max_failed_attempts,omitempty"`
+	Files             []declaredFile `json:"files,omitempty"`
 }
 
 // declaredFile is one file of a reservation: the server learns its random id

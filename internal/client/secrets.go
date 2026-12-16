@@ -47,6 +47,9 @@ type ShareOptions struct {
 	Password PasswordFunc
 	// Manage also returns the manage link (status and burn, §3.7).
 	Manage bool
+	// MaxFailed burns the secret after this many wrong read attempts (§5,
+	// opt-in). 0 leaves it off; the server caps it at its configured maximum.
+	MaxFailed int
 }
 
 // ShareResult is what one share request produced.
@@ -127,7 +130,7 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 		desc = suite1.DefaultKDF(suite1.RandomBytes(suite1.SaltSize))
 	}
 
-	res, err := c.reserveSecret(ctx, reserveBody{Views: o.Views, ExpirySeconds: expirySeconds, Files: declared})
+	res, err := c.reserveSecret(ctx, reserveBody{Views: o.Views, ExpirySeconds: expirySeconds, MaxFailedAttempts: o.MaxFailed, Files: declared})
 	if err != nil {
 		return ShareResult{}, err
 	}

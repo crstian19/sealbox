@@ -116,7 +116,7 @@ a blob whose record is already gone does not count again.
 | `SEALBOX_MAX_VIEWS` | `100` | Largest view count a new secret may ask for. | `1` to `1000`, never below `SEALBOX_DEFAULT_VIEWS`. |
 | `SEALBOX_DEFAULT_EXPIRY` | `24h` | Lifetime of a new secret when the client asks for none. | Go duration, `1s` to `720h`, never above `SEALBOX_MAX_EXPIRY`. |
 | `SEALBOX_MAX_EXPIRY` | `168h` | Longest lifetime a new secret may ask for. | Go duration, `1s` to `720h`, never below `SEALBOX_DEFAULT_EXPIRY`. |
-| `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Failed reads allowed before the secret burns. | `0` (off) to `20`. |
+| `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Upper bound on the per-secret burn-after-N-wrong-attempts a creator may request (`0` = the feature is off and the ceiling is zero). It is opt-in per secret: the web app leaves it off, and the terminal client sets it with `share --max-failed N`. A read fails on a wrong password or a wrong key, so this caps online guessing; it never fires on the right reader. | `0` (off) to `20`. |
 | `SEALBOX_MAX_FILE_BYTES` | `104857600` (100 MiB) | Largest plaintext size of one file, in bytes. | `1` to `1073741823`: the largest length whose declared padded size exists (its padding still fits the suite bound; 1 GiB does not). |
 | `SEALBOX_MAX_UPLOAD_BYTES` | `134217728` (128 MiB) | Largest total declared padded size per secret, in bytes. | `1` to `2147483648` (2 GiB). |
 | `SEALBOX_MAX_FILES` | `10` | Largest declared file count per secret. `0` means text only: secrets and request responses refuse any declared file with a `400` and the web UI hides attachments. | `0` to `50`. |
