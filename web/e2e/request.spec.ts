@@ -108,6 +108,9 @@ test('create a request, respond once, then gone; open once, then gone', async ({
 	await expect(opener.locator('.answer-box .real')).toHaveText(
 		'the answer is 42',
 	)
+	await expect(opener.locator('main')).toContainText(
+		'answer has been deleted from the server',
+	)
 	// The wave over the answer is decoration: it ends and leaves the text.
 	await expect(opener.locator('.answer-box .layer')).toHaveCount(0)
 	await expect(opener.locator('.answer-box .real')).toHaveText(

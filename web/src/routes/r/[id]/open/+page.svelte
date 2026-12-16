@@ -367,6 +367,7 @@ function onManualCopy() {
 				</ul>
 			</div>
 		{/if}
+		<p class="hint" role="status">{t('answerGone')}</p>
 	</section>
 {:else if phase === 'reopen'}
 	<section class="card flow appear" aria-labelledby="reopen-title">

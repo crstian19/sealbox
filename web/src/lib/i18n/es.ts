@@ -296,6 +296,7 @@ export const es: Record<keyof typeof en, string> = {
 	brokenLead:
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
 	answerTitle: 'Aquí tienes tu respuesta',
+	answerGone: 'Era la única vista: la respuesta se ha borrado del servidor.',
 	copyAnswer: 'Copiar respuesta',
 	introWhoTitle: 'Quién ve qué',
 	introSample: 'Hola, mundo',

@@ -301,6 +301,8 @@ export const de: Record<keyof typeof en, string> = {
 	brokenLead:
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',
 	answerTitle: 'Hier ist Ihre Antwort',
+	answerGone:
+		'Das war die einzige Öffnung: Die Antwort wurde vom Server gelöscht.',
 	copyAnswer: 'Antwort kopieren',
 	introWhoTitle: 'Wer sieht was',
 	introSample: 'Hallo, Welt',

@@ -292,6 +292,8 @@ export const fr: Record<keyof typeof en, string> = {
 	brokenLead:
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',
 	answerTitle: 'Voici votre réponse',
+	answerGone:
+		'C’était la seule ouverture : la réponse a été supprimée du serveur.',
 	copyAnswer: 'Copier la réponse',
 	introWhoTitle: 'Qui voit quoi',
 	introSample: 'Bonjour le monde',

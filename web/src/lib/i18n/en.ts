@@ -288,6 +288,8 @@ export const en = {
 	brokenLead:
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
+	answerGone:
+		'This was the only view: the answer has been deleted from the server.',
 	copyAnswer: 'Copy answer',
 	introWhoTitle: 'Who sees what',
 	introSample: 'Hello, world',

@@ -298,6 +298,7 @@ export const pt: Record<keyof typeof en, string> = {
 	brokenLead:
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',
 	answerTitle: 'Aqui está a sua resposta',
+	answerGone: 'Foi a única visualização: a resposta foi eliminada do servidor.',
 	copyAnswer: 'Copiar resposta',
 	introWhoTitle: 'Quem vê o quê',
 	introSample: 'Olá, mundo',
