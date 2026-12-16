@@ -562,6 +562,7 @@ function reset() {
 							variant="primary"
 							disabled={!canSubmit}
 							ariaDescribedBy="create-shortcut"
+							focusRetry
 						/>
 					{/key}
 				</div>

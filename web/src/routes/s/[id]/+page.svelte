@@ -52,6 +52,7 @@ let keyInput = $state('')
 let keyError = $state<'' | 'invalid' | 'other'>('')
 let password = $state('')
 let passwordWrong = $state(false)
+let passwordField = $state<HTMLInputElement>()
 let error = $state('')
 let secret = $state('')
 let viewsLeft = $state(0)
@@ -274,8 +275,13 @@ async function reveal(): Promise<boolean> {
 		} else if (err instanceof NotFound && meta.hasPassword) {
 			// A wrong password and a secret that went away in the meantime
 			// answer alike (§5), but the metadata opens with the key alone:
-			// while it still answers, it was the password.
-			if (await loadMeta()) passwordWrong = true
+			// while it still answers, it was the password. Focus returns to
+			// the field with its text selected so the next try is one step.
+			if (await loadMeta()) {
+				passwordWrong = true
+				await focusAfterRender(() => passwordField)
+				passwordField?.select()
+			}
 		} else {
 			phase = 'gone'
 			void focusAfterRender(() => goneHeading)
@@ -388,12 +394,13 @@ function onManualCopy() {
 					id="pw"
 					class="input"
 					type="password"
+					bind:this={passwordField}
 					bind:value={password}
 					autocomplete="current-password"
 					aria-invalid={passwordWrong}
 					aria-describedby="pw-hint"
 				/>
-				<p id="pw-hint" class="hint" class:danger={passwordWrong}>{passwordWrong ? t('passwordWrong') : t('passwordNeeded')}</p>
+				<p id="pw-hint" class="hint" class:danger={passwordWrong} role={passwordWrong ? 'alert' : undefined}>{passwordWrong ? t('passwordWrong') : t('passwordNeeded')}</p>
 			</div>
 		{/if}
 		{#if tooLarge}

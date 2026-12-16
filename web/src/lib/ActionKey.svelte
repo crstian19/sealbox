@@ -18,6 +18,7 @@ let {
 	onrun,
 	variant = 'default',
 	disabled = false,
+	focusRetry = false,
 }: {
 	/** Idle label, and the fallback for the other three phases. */
 	label: string
@@ -46,9 +47,30 @@ let {
 	variant?: 'default' | 'primary'
 	/** Takes no pointer, touch or keyboard input and dims the key. */
 	disabled?: boolean
+	/** Moves focus to the retry key once a failed run shows it. */
+	focusRetry?: boolean
 } = $props()
 
 let root = $state<HTMLElement>()
+
+/** focusRetryKey waits until the retry key has rendered, then focuses it so a
+ * keyboard user does not fall back to the top of the page after a failure. */
+function focusRetryKey(): void {
+	const deadline = performance.now() + 1000
+	const step = () => {
+		const button = root?.querySelector<HTMLButtonElement>('button.key.retry')
+		if (button && !button.disabled) {
+			button.focus()
+			return
+		}
+		if (performance.now() < deadline) requestAnimationFrame(step)
+	}
+	requestAnimationFrame(step)
+}
+
+function onphase(phase: string): void {
+	if (phase === 'failed' && focusRetry) focusRetryKey()
+}
 
 // biome-ignore lint/style/noRestrictedGlobals: aurora's ActionButton names itself with the visible label and takes no aria props; the contextual name and description are set on the rendered key once the DOM has it.
 $effect(() => {
@@ -60,7 +82,7 @@ $effect(() => {
 })
 </script>
 
-{#if ariaLabel || ariaDescribedBy}
+{#if ariaLabel || ariaDescribedBy || focusRetry}
 	<!-- display:contents keeps the key a direct flex/grid item exactly as the
 	     unwrapped key is. -->
 	<span bind:this={root} style="display: contents">
@@ -74,6 +96,7 @@ $effect(() => {
 			{onrun}
 			{variant}
 			{disabled}
+			onchange={onphase}
 		/>
 	</span>
 {:else}
@@ -87,5 +110,6 @@ $effect(() => {
 		{onrun}
 		{variant}
 		{disabled}
+		onchange={onphase}
 	/>
 {/if}

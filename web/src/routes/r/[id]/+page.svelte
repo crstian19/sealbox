@@ -457,6 +457,7 @@ async function retry(): Promise<boolean> {
 					variant="primary"
 					disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
 					ariaDescribedBy="respond-shortcut"
+					focusRetry
 				/>
 			{/key}
 		</div>

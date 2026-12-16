@@ -235,6 +235,32 @@ test('create and send errors say what happened and clear on edit', async ({
 	await expect(page.locator('.key.retry')).toHaveCount(0)
 })
 
+test('a failed create and a failed send focus their retry key', async ({
+	page,
+}) => {
+	await page.route('**/api/secrets', (route) => route.fulfill({ status: 503 }))
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('retry focus')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	const createRetry = page.locator(
+		'[data-testid="create-submit"] button.key.retry',
+	)
+	await expect(createRetry).toBeVisible()
+	await expect(createRetry).toBeFocused()
+	await page.unroute('**/api/secrets')
+
+	const { publicLink } = await createRequest(page)
+	await page.goto(publicLink)
+	await page.route('**/api/requests/*/response', (route) =>
+		route.fulfill({ status: 503 }),
+	)
+	await page.getByLabel('Secret', { exact: true }).fill('send retry focus')
+	await touchTap(page.getByRole('button', { name: 'Send response' }))
+	const sendRetry = page.locator('[data-testid="send-submit"] button.key.retry')
+	await expect(sendRetry).toBeVisible()
+	await expect(sendRetry).toBeFocused()
+})
+
 test('a rate limit wait of a minute or more is written in minutes', async ({
 	page,
 }) => {
