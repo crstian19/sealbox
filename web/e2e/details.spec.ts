@@ -219,7 +219,23 @@ test('a deleted secret no longer shows views left', async ({ page }) => {
 		name: 'Hold to delete permanently',
 	})
 	await hold.waitFor({ state: 'visible' })
-	const box = await hold.boundingBox()
+	// The sheet springs up: wait until the hold key stops moving before
+	// pressing it, or the pointer lands where the key used to be.
+	let box = await hold.boundingBox()
+	for (let i = 0; i < 40; i++) {
+		await page.waitForTimeout(50)
+		const next = await hold.boundingBox()
+		if (
+			box &&
+			next &&
+			Math.abs(next.x - box.x) < 0.5 &&
+			Math.abs(next.y - box.y) < 0.5
+		) {
+			box = next
+			break
+		}
+		box = next
+	}
 	if (!box) throw new Error('no box for the hold key')
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
 	await page.mouse.down()

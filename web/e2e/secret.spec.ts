@@ -124,8 +124,7 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	// A screen reader gets the real text once: the layer is not in the tree.
 	const spoken = secret.replace(/\s+/g, ' ')
 	const snapshot = await page.locator('.secret-box').ariaSnapshot()
-	expect(snapshot).toContain(spoken)
-	expect(snapshot).toHaveLength('- text: '.length + spoken.length)
+	expect(snapshot).toBe(`- group "Secret text": ${spoken}`)
 
 	// The layer is drawn on the element's own box (inset 0), not in the flow:
 	// it takes no space, so the text keeps the place it already had.
