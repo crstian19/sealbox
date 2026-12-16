@@ -58,8 +58,11 @@ func newHandler(blobs blob.Store, files secret.Config) http.Handler {
 		BlobStore:    blobs,
 		RequestStore: store.NewRequestMemory(c),
 		RequestConfig: &secret.RequestConfig{
-			MaxTextBytes: 65536,
-			MaxTTL:       30 * 24 * time.Hour,
+			MaxTextBytes:   65536,
+			MaxTTL:         30 * 24 * time.Hour,
+			MaxFiles:       files.MaxFiles,
+			MaxFileBytes:   files.MaxFileBytes,
+			MaxUploadBytes: files.MaxUploadBytes,
 		},
 	})
 	return h.Public
