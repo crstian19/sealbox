@@ -153,12 +153,13 @@ async function retry(): Promise<boolean> {
 	return error === ''
 }
 
-async function attemptReveal() {
+async function attemptReveal(keepCard = false) {
 	if (busy || !m) return
 	busy = true
 	error = ''
-	// A retry keeps the retry card mounted so its key can show the outcome.
-	if (phase !== 'retry') phase = 'revealing'
+	// A retry keeps the retry card mounted so its key can show the outcome;
+	// a check from the unavailable card keeps that card mounted too.
+	if (!keepCard && phase !== 'retry') phase = 'revealing'
 	// Until the read is sent, a lost answer cannot have spent the view.
 	let noAnswer: Key = 'networkDown'
 	try {
@@ -236,6 +237,13 @@ function reveal(e: SubmitEvent) {
 /** runReveal drives the aurora key: false shows its failure label. */
 async function runReveal(): Promise<boolean> {
 	await attemptReveal()
+	return error === ''
+}
+
+/** checkAgain tries the same private link from the unavailable card: an
+ * unanswered request may be answered later, and the view is still unspent. */
+async function checkAgain(): Promise<boolean> {
+	await attemptReveal(true)
 	return error === ''
 }
 
@@ -371,6 +379,17 @@ function onManualCopy() {
 		<div>
 			<h1 id="open-gone-title">{t('openGoneTitle')}</h1>
 			<p class="lead">{t('openGoneLead')}</p>
+		</div>
+		<div class="key-wrap" data-testid="open-check">
+			<ActionKey
+				label={t('checkAgain')}
+				savingLabel={t('checking')}
+				failedLabel={t('actionFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={checkAgain}
+			>
+				{#snippet icon()}<Icon name="refresh" />{/snippet}
+			</ActionKey>
 		</div>
 	</section>
 {:else}

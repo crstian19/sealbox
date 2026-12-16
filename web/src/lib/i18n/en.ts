@@ -264,12 +264,14 @@ export const en = {
 		'Only the person who asked can read it. It is deleted after they open it once.',
 	actionFailed: 'Failed',
 	tryAgain: 'Try again',
-	openTitle: 'Someone answered your request',
-	openLead: 'The answer can be opened once and is deleted right after.',
-	openButton: 'Reveal answer',
+	openTitle: 'Open the answer to your request',
+	openLead:
+		'If someone has answered, you can open it once, and it is deleted right after.',
+	openButton: 'See if there is an answer',
 	openGoneTitle: 'This answer is not available',
 	openGoneLead:
-		'It may not have been answered yet, may have been opened already, or the request may have expired.',
+		'It may not have been answered yet. It may also have been opened already or the request may have expired. You can open this same private link again later to check.',
+	checkAgain: 'Check again',
 	brokenTitle: 'This private link is not valid',
 	brokenLead:
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',

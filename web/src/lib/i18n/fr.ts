@@ -268,13 +268,14 @@ export const fr: Record<keyof typeof en, string> = {
 		'Seule la personne qui a fait la demande peut le lire. Il est supprimé après une ouverture.',
 	actionFailed: 'Échec',
 	tryAgain: 'Réessayer',
-	openTitle: 'Quelqu’un a répondu à votre demande',
+	openTitle: 'Ouvrez la réponse à votre demande',
 	openLead:
-		'La réponse peut être ouverte une fois et elle est supprimée juste après.',
-	openButton: 'Révéler la réponse',
+		'Si quelqu’un a répondu, vous pourrez l’ouvrir une fois ; elle est supprimée juste après.',
+	openButton: 'Voir s’il y a une réponse',
 	openGoneTitle: 'Cette réponse n’est pas disponible',
 	openGoneLead:
-		'Elle n’a peut-être pas encore de réponse, elle a déjà été ouverte ou la demande a expiré.',
+		'Elle n’a peut-être pas encore de réponse. Elle a peut-être aussi déjà été ouverte ou la demande a expiré. Vous pouvez rouvrir ce même lien privé plus tard pour vérifier.',
+	checkAgain: 'Vérifier à nouveau',
 	brokenTitle: 'Ce lien privé n’est pas valide',
 	brokenLead:
 		'La réponse ne s’ouvre qu’avec lui. Ouvrez exactement le lien privé que vous avez conservé en créant la demande.',

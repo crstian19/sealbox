@@ -83,7 +83,9 @@ test('a failed upload goes on where it stopped', async ({ page }) => {
 	expect(envelopes[1]).toBe(envelopes[0])
 
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(
+		page.getByRole('button', { name: 'See if there is an answer' }),
+	)
 	await expect(page.locator('.answer-box .real')).toHaveText('typed by hand')
 	for (const f of FILES) {
 		const download = page.waitForEvent('download')
@@ -123,7 +125,9 @@ test('a file that arrived without a reply is not stored twice', async ({
 
 	// The blob of the first try, under its own nonce, still opens.
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(
+		page.getByRole('button', { name: 'See if there is an answer' }),
+	)
 	for (const f of FILES) {
 		const download = page.waitForEvent('download')
 		await touchTap(page.getByRole('button', { name: `Download ${f.name}` }))

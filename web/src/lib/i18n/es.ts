@@ -272,12 +272,14 @@ export const es: Record<keyof typeof en, string> = {
 		'Solo la persona que lo pidió puede leerlo. Se borra cuando la abra una vez.',
 	actionFailed: 'Ha fallado',
 	tryAgain: 'Reintentar',
-	openTitle: 'Alguien ha respondido a tu petición',
-	openLead: 'La respuesta se puede abrir una vez y se borra justo después.',
-	openButton: 'Revelar respuesta',
+	openTitle: 'Abre la respuesta a tu petición',
+	openLead:
+		'Si ya han respondido, podrás abrirla una vez y se borra justo después.',
+	openButton: 'Ver si hay respuesta',
 	openGoneTitle: 'Esta respuesta no está disponible',
 	openGoneLead:
-		'Puede que aún no la hayan respondido, que ya se haya abierto o que la petición haya caducado.',
+		'Puede que aún no hayan respondido. También puede que ya se haya abierto o que la petición haya caducado. Puedes abrir este mismo enlace privado más tarde para comprobarlo.',
+	checkAgain: 'Comprobar de nuevo',
 	brokenTitle: 'Este enlace privado no es válido',
 	brokenLead:
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',

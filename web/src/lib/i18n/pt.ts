@@ -273,12 +273,14 @@ export const pt: Record<keyof typeof en, string> = {
 		'Só quem pediu o consegue ler. É eliminado depois de o abrir uma vez.',
 	actionFailed: 'Falhou',
 	tryAgain: 'Repetir',
-	openTitle: 'Alguém respondeu ao seu pedido',
-	openLead: 'A resposta pode ser aberta uma vez e é eliminada logo depois.',
-	openButton: 'Revelar resposta',
+	openTitle: 'Abrir a resposta ao seu pedido',
+	openLead:
+		'Se alguém já respondeu, pode abri-la uma vez; é eliminada logo depois.',
+	openButton: 'Ver se há resposta',
 	openGoneTitle: 'Esta resposta não está disponível',
 	openGoneLead:
-		'Pode ainda não ter sido respondida, já ter sido aberta ou o pedido pode ter expirado.',
+		'Pode ainda não ter sido respondido. Também pode já ter sido aberta ou o pedido pode ter expirado. Pode abrir esta mesma ligação privada mais tarde para verificar.',
+	checkAgain: 'Verificar novamente',
 	brokenTitle: 'Esta ligação privada não é válida',
 	brokenLead:
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',

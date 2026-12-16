@@ -215,7 +215,9 @@ test('an answer asks on both sides', async ({ page }) => {
 	expect(log.seen).toHaveLength(1)
 
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(
+		page.getByRole('button', { name: 'See if there is an answer' }),
+	)
 	await expect(heading(page, 'Here is your answer')).toBeVisible()
 	await goHome(page)
 	await expect.poll(() => log.seen).toHaveLength(2)

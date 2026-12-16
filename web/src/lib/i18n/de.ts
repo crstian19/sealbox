@@ -275,13 +275,14 @@ export const de: Record<keyof typeof en, string> = {
 		'Nur die anfragende Person kann es lesen. Es wird nach dem ersten Öffnen gelöscht.',
 	actionFailed: 'Fehler',
 	tryAgain: 'Erneut versuchen',
-	openTitle: 'Jemand hat auf Ihre Anforderung geantwortet',
+	openTitle: 'Die Antwort auf Ihre Anforderung öffnen',
 	openLead:
-		'Die Antwort lässt sich einmal öffnen und wird direkt danach gelöscht.',
-	openButton: 'Antwort aufdecken',
+		'Falls geantwortet wurde, können Sie sie einmal öffnen; danach wird sie sofort gelöscht.',
+	openButton: 'Sehen, ob es eine Antwort gibt',
 	openGoneTitle: 'Diese Antwort ist nicht verfügbar',
 	openGoneLead:
-		'Vielleicht wurde noch nicht geantwortet, sie wurde schon geöffnet, oder die Anforderung ist abgelaufen.',
+		'Vielleicht wurde noch nicht geantwortet. Vielleicht wurde sie auch schon geöffnet oder die Anforderung ist abgelaufen. Sie können diesen privaten Link später erneut öffnen, um nachzusehen.',
+	checkAgain: 'Erneut prüfen',
 	brokenTitle: 'Dieser private Link ist nicht gültig',
 	brokenLead:
 		'Die Antwort lässt sich nur damit öffnen. Öffnen Sie genau den privaten Link, den Sie beim Erstellen der Anforderung aufbewahrt haben.',

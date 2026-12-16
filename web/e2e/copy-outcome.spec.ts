@@ -96,7 +96,9 @@ test('a refused copy of the answer selects it and says how to copy', async ({
 	await answerRequest(page, publicLink, answer)
 
 	await page.goto(privateLink)
-	await touchTap(page.getByRole('button', { name: 'Reveal answer' }))
+	await touchTap(
+		page.getByRole('button', { name: 'See if there is an answer' }),
+	)
 	await expect(page.locator('.answer-box .real')).toHaveText(answer)
 	const key = page.locator('button.ck')
 	await touchTap(key)
