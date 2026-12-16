@@ -252,7 +252,10 @@ async function undo(): Promise<void> {
 		gap: var(--space-2) var(--space-3);
 		min-width: 0;
 	}
+	/* The range under a number must not push its neighbours down: every control
+	 * here is 2.75rem tall, so they line up from the top. */
 	.opts {
+		align-items: flex-start;
 		gap: var(--space-2) var(--space-4);
 	}
 	.pick {

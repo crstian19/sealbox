@@ -500,7 +500,7 @@ function onManualCopy() {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
-		margin: 0;
+		margin: var(--space-2) 0 0;
 		padding: 0;
 		list-style: none;
 	}
