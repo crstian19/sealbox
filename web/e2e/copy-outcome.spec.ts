@@ -1,5 +1,5 @@
 import { computedContrast } from './contrast.ts'
-import { expect, type Page, test } from './fixtures.ts'
+import { allowClipboard, expect, type Page, test } from './fixtures.ts'
 import { answerRequest, createRequest, createSecret } from './forms.ts'
 import { selectedText } from './selection.ts'
 import { touchTap } from './touch.ts'
@@ -13,7 +13,9 @@ import { touchTap } from './touch.ts'
 /** BY_HAND is what the key says: a touch screen has no keys to press. */
 const BY_HAND = /Press Ctrl\+C to copy|Copy the selected text/
 
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+test.beforeEach(async ({ context, browserName }) => {
+	await allowClipboard(context, browserName)
+})
 
 /** rejectClipboard makes every clipboard write fail, as a denied origin does. */
 async function rejectClipboard(page: Page) {

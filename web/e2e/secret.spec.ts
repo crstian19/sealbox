@@ -1,4 +1,10 @@
-import { expect, type Locator, type Page, test } from './fixtures.ts'
+import {
+	allowClipboard,
+	expect,
+	type Locator,
+	type Page,
+	test,
+} from './fixtures.ts'
 import { chooseViews } from './forms.ts'
 import {
 	clearSelection,
@@ -7,6 +13,10 @@ import {
 	selectedText,
 } from './selection.ts'
 import { touchTap } from './touch.ts'
+
+test.beforeEach(async ({ context, browserName }) => {
+	await allowClipboard(context, browserName)
+})
 
 async function create(
 	page: Page,
@@ -58,9 +68,6 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	// for a character of the secret.
 	const secret = 'qqqq qqqq\nqqqq\tqqqq qqqq'
 	const { link } = await create(page, secret)
-	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
-		origin: new URL(page.url()).origin,
-	})
 
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
@@ -150,8 +157,29 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	).toBe(secret)
 
 	// A copy during the wave takes the real text, not what the layer shows.
+	// Keep what the page hands to writeText: reading the clipboard back needs
+	// a Chromium-only permission, while the copy outcome and this argument
+	// prove the same thing in every engine.
+	await page.evaluate(() => {
+		const clipboard = navigator.clipboard
+		const original = clipboard.writeText.bind(clipboard)
+		let copied = ''
+		Object.defineProperty(window, '__copiedText', {
+			configurable: true,
+			get: () => copied,
+		})
+		clipboard.writeText = async (value: string) => {
+			copied = value
+			await original(value)
+		}
+	})
 	await touchTap(page.getByRole('button', { name: /^Copy secret/ }))
-	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
+	await expect(page.getByRole('button', { name: /^Copied/ })).toBeVisible()
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { __copiedText: string }).__copiedText,
+		),
+	).toBe(secret)
 
 	// The wave ends and leaves nothing behind: the same text, in the same box,
 	// in one text node, with no layer.

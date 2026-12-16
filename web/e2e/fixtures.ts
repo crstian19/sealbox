@@ -99,4 +99,16 @@ export const test = base.extend<{ csp: Csp }>({
 	},
 })
 
+/** allowClipboard grants the clipboard permissions in the one browser that
+ * has them. Firefox and WebKit reject the Chromium permission names as
+ * unknown at context creation, and a local page already allows a real click
+ * to write the clipboard there. */
+export async function allowClipboard(
+	context: BrowserContext,
+	browserName: string,
+): Promise<void> {
+	if (browserName !== 'chromium') return
+	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+}
+
 export { expect }

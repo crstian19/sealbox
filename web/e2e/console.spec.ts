@@ -1,4 +1,4 @@
-import { expect, type Page, test } from './fixtures.ts'
+import { allowClipboard, expect, type Page, test } from './fixtures.ts'
 import { createRequest, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
 
@@ -23,7 +23,9 @@ function watchProblems(page: Page): string[] {
 	return problems
 }
 
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+test.beforeEach(async ({ context, browserName }) => {
+	await allowClipboard(context, browserName)
+})
 
 test('the main flows raise no console error', async ({ page }) => {
 	const problems = watchProblems(page)

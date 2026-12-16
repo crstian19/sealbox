@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, test } from './fixtures.ts'
+import { allowClipboard, expect, test } from './fixtures.ts'
 import { createRequest, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
 
@@ -36,7 +36,9 @@ async function copyIn(page: Page, id: string) {
 	await expect(key).toHaveClass(/\bok\b/)
 }
 
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+test.beforeEach(async ({ context, browserName }) => {
+	await allowClipboard(context, browserName)
+})
 
 test('a draft asks before it is lost', async ({ page }) => {
 	const log = dialogs(page)

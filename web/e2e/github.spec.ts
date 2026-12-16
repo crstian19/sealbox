@@ -33,7 +33,8 @@ test('sign in lands back on / signed in with the email in the header', async ({
 	await expect(
 		page.getByRole('heading', { name: 'Share a secret' }),
 	).toBeVisible()
-	await expect(page.getByText(EMAIL)).toBeVisible()
+	await expect(page.locator('header .email')).toHaveText(EMAIL)
+	await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
 })
 
 test('create and reveal a secret while signed in', async ({ page }) => {
@@ -103,9 +104,10 @@ test('a GitHub user who is not an active member of the org cannot sign in', asyn
 	// The callback fails closed with the generic 403 page; the URL stays on
 	// the sealbox, no session cookie is set and the identity leaks nothing.
 	await expect(page.getByText('forbidden')).toBeVisible()
-	// Signed out: the header carries no email address.
+	// Signed out: the header carries no email address and no sign-out key.
 	await page.goto('/')
 	await expect(page.getByText(EMAIL)).not.toBeVisible()
+	await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0)
 })
 
 test('sign out clears the header and gates creation again', async ({
@@ -113,7 +115,8 @@ test('sign out clears the header and gates creation again', async ({
 }) => {
 	await page.goto('/')
 	await page.getByRole('button', { name: 'Sign in with GitHub' }).click()
-	await expect(page.getByText(EMAIL)).toBeVisible()
+	await expect(page.locator('header .email')).toHaveText(EMAIL)
+	await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
 
 	await page.getByRole('button', { name: 'Sign out' }).click()
 	await expect(page).toHaveURL(/\/$/)

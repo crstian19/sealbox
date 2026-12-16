@@ -42,6 +42,9 @@ const isClaim = (r: Request) => r.method() === 'POST'
 const isComplete = (r: Request) => r.url().endsWith('/response/complete')
 
 test('a failed upload goes on where it stopped', async ({ page }) => {
+	// The download round trip decrypts both files; under parallel workers the
+	// default 30 s budget was tight.
+	test.setTimeout(120_000)
 	const { publicLink, privateLink } = await createRequest(page)
 	await draft(page, publicLink)
 	const seen = calls(page)
@@ -97,8 +100,42 @@ test('a failed upload goes on where it stopped', async ({ page }) => {
 
 test('a file that arrived without a reply is not stored twice', async ({
 	page,
+	browserName,
 }) => {
+	test.setTimeout(120_000)
 	const { publicLink, privateLink } = await createRequest(page)
+	// WebKit drops the Blob body when route.fetch() forwards an intercepted
+	// request. Keep a copy of the encrypted upload body from the page so the
+	// test can hand it to route.fetch() explicitly there.
+	if (browserName === 'webkit') {
+		await page.addInitScript(() => {
+			const original = window.fetch.bind(window)
+			const bodies = new Map<string, string>()
+			;(
+				window as unknown as { __uploadBodies: Map<string, string> }
+			).__uploadBodies = bodies
+			window.fetch = async (input, init) => {
+				const raw =
+					typeof input === 'string'
+						? input
+						: input instanceof URL
+							? input.href
+							: input.url
+				const body = init?.body
+				if (
+					init?.method === 'PUT' &&
+					raw.includes('/response/files/') &&
+					body instanceof Blob
+				) {
+					const bytes = new Uint8Array(await body.arrayBuffer())
+					let binary = ''
+					for (const byte of bytes) binary += String.fromCharCode(byte)
+					bodies.set(new URL(raw, location.href).pathname, btoa(binary))
+				}
+				return original(input, init)
+			}
+		})
+	}
 	await draft(page, publicLink)
 	const seen = calls(page)
 	let uploads = 0
@@ -107,7 +144,24 @@ test('a file that arrived without a reply is not stored twice', async ({
 		// The first file reaches the server and its reply is lost. The second
 		// try meets an upload the server still reads, the third goes through.
 		if (uploads === 1) {
-			expect((await route.fetch()).status()).toBe(204)
+			const request = route.request()
+			const body =
+				browserName === 'webkit'
+					? Buffer.from(
+							await page.evaluate((path) => {
+								const bodies = (
+									window as unknown as {
+										__uploadBodies?: Map<string, string>
+									}
+								).__uploadBodies
+								return bodies?.get(path) ?? ''
+							}, new URL(request.url()).pathname),
+							'base64',
+						)
+					: undefined
+			expect(
+				(await route.fetch(body ? { postData: body } : undefined)).status(),
+			).toBe(204)
 			await route.abort('connectionreset')
 		} else if (uploads === 2) {
 			await route.fulfill({ status: 429, headers: { 'Retry-After': '20' } })

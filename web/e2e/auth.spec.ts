@@ -34,7 +34,8 @@ test('sign in lands back on / signed in with the email in the header', async ({
 	await expect(
 		page.getByRole('heading', { name: 'Share a secret' }),
 	).toBeVisible()
-	await expect(page.getByText(EMAIL)).toBeVisible()
+	await expect(page.locator('header .email')).toHaveText(EMAIL)
+	await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
 })
 
 test('create and reveal a secret while signed in', async ({ page }) => {
@@ -92,7 +93,8 @@ test('sign out clears the header and gates creation again', async ({
 }) => {
 	await page.goto('/')
 	await page.getByRole('button', { name: 'Sign in' }).click()
-	await expect(page.getByText(EMAIL)).toBeVisible()
+	await expect(page.locator('header .email')).toHaveText(EMAIL)
+	await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
 
 	await page.getByRole('button', { name: 'Sign out' }).click()
 	await expect(page).toHaveURL(/\/$/)
