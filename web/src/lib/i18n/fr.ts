@@ -45,6 +45,8 @@ export const fr: Record<keyof typeof en, string> = {
 	strengthFair: 'Moyen',
 	strengthGood: 'Bon',
 	strengthStrong: 'Fort',
+	passwordRequired:
+		'Saisissez un mot de passe pour créer le lien, ou désactivez l’interrupteur du mot de passe.',
 	passwordHint:
 		'Le destinataire en aura besoin aussi. Envoyez-le par un autre canal.',
 	createButton: 'Créer le lien',
@@ -102,7 +104,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Plus sûr : envoyez chacun par un canal différent, par exemple le lien par e-mail et la clé par messagerie.',
 	linkNoKey: 'Lien sans clé',
 	keyOnly: 'Clé',
-	manageTitle: 'Gérer le lien',
+	manageTitle: 'Lien de gestion',
 	manageLead:
 		'Conservez ce lien privé pour voir si le secret a été lu ou pour le supprimer. Il n’est affiché qu’une fois.',
 	newSecret: 'Partager un autre secret',
@@ -145,6 +147,8 @@ export const fr: Record<keyof typeof en, string> = {
 		'Quelqu’un vous a envoyé un secret via {name}. Il peut être ouvert {views} ; chaque ouverture consomme une vue, alors ouvrez-le quand vous êtes prêt à l’enregistrer.',
 	revealOnceLeft: 'une seule fois',
 	revealTimesLeft: '{n} fois de plus',
+	filesNoticeOne: 'Comprend 1 fichier, environ {size} au total.',
+	filesNotice: 'Comprend {n} fichiers, environ {size} au total.',
 	revealButton: 'Révéler le secret',
 	tooLargeNoFSA:
 		'Ces fichiers sont trop volumineux pour ce navigateur. Utilisez Chrome, Edge ou un autre navigateur Chromium sur ordinateur ou Android.',
@@ -164,6 +168,8 @@ export const fr: Record<keyof typeof en, string> = {
 	keyContinue: 'Continuer',
 	keyInvalid:
 		'Cela ne ressemble pas à une clé sealbox. Elle comporte 43 caractères.',
+	keyOtherSecret:
+		'Ce lien concerne un autre secret. Collez uniquement la clé de ce lien, ou ouvrez l’autre lien.',
 	secretRevealed: 'Voici votre secret',
 	revealedGone:
 		'C’était la dernière ouverture : le secret a été supprimé du serveur.',
@@ -241,7 +247,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Ce lien est le seul moyen d’ouvrir la réponse plus tard, et il n’est stocké nulle part. Conservez-le en lieu sûr.',
 	respondTitle: 'Quelqu’un vous a demandé un secret',
 	respondLead:
-		'Quelqu’un vous a demandé un secret via {name}. Ce que vous envoyez est chiffré dans ce navigateur, et seule cette personne peut l’ouvrir.',
+		'Quelqu’un vous a demandé un secret via {name}. Ce que vous envoyez, texte ou fichiers, est chiffré dans ce navigateur, et seule cette personne peut l’ouvrir.',
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',

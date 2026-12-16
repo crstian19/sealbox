@@ -12,6 +12,7 @@ import {
 	Backend,
 	burn,
 	CreateRestricted,
+	keyFromInput,
 	Network,
 	NotFound,
 	putBlob,
@@ -147,5 +148,45 @@ describe('api error mapping', () => {
 			)
 		vi.stubGlobal('fetch', fetchMock)
 		await expect(api('GET', '/limits')).resolves.toEqual({ max_files: 3 })
+	})
+})
+
+describe('keyFromInput', () => {
+	const key = 'A'.repeat(43)
+	const id = '0123456789abcdef012345'
+	const other = 'fedcba9876543210fedcba'
+
+	it.each([
+		['a bare key', key, { key }],
+		['a fragment', `1.${key}`, { key: `1.${key}` }],
+		['a hashed fragment', `#1.${key}`, { key: `#1.${key}` }],
+		[
+			'a full link of this secret',
+			`https://seal.example/s/${id}#1.${key}`,
+			{ key: `1.${key}` },
+		],
+		[
+			'a relative link of this secret',
+			`/s/${id}#1.${key}`,
+			{ key: `1.${key}` },
+		],
+		[
+			'a full link of another secret',
+			`https://seal.example/s/${other}#1.${key}`,
+			{ error: 'other' },
+		],
+		[
+			'a relative link of another secret',
+			`/s/${other}#1.${key}`,
+			{ error: 'other' },
+		],
+		[
+			'a broken key after this secret id',
+			`/s/${id}#1.short`,
+			{ error: 'invalid' },
+		],
+		['nonsense', 'not a key or a link', { error: 'invalid' }],
+	])('%s', (_, raw, want) => {
+		expect(keyFromInput(raw, id)).toEqual(want)
 	})
 })
