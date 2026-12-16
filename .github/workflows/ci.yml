@@ -287,10 +287,10 @@ jobs:
 
   browsers:
     runs-on: self-hosted-sealbox
-    # Firefox and WebKit on the focused subset: about three minutes of tests
-    # plus the build. The chromium e2e job already takes about 14 minutes, so
-    # these run in their own job and each stays under 15.
-    timeout-minutes: 15
+    # Firefox and WebKit on the focused subset. The tests take about ten minutes
+    # on these runners, and the build and the system packages of both browsers
+    # about five more.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
