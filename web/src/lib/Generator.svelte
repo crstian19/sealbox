@@ -167,7 +167,7 @@ async function undo(): Promise<void> {
 				onchange={chooseKind}
 			/>
 		</div>
-		<ActionKey label={t('genGenerate')} savedLabel={t('genDone')} onrun={generate}>
+		<ActionKey label={t('genGenerate')} onrun={generate}>
 				{#snippet icon()}<Icon name="sparkles" />{/snippet}
 			</ActionKey>
 		{#if canUndo}
