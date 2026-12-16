@@ -563,10 +563,10 @@ test.describe('interface languages', () => {
 			// The password field eye key speaks the chosen language.
 			await touchTap(page.locator('.password-toggle input'))
 			await page.getByLabel(passwordLabel, { exact: true }).fill('Abcdef123!')
-			await expect(
-				page.getByRole('button', { name: passwordShow }),
-			).toBeVisible()
-			await touchTap(page.getByRole('button', { name: passwordShow }))
+			const eye = page.getByRole('button', { name: passwordShow })
+			await expect(eye).toBeVisible()
+			await settledBox(eye)
+			await touchTap(eye)
 			await expect(
 				page.getByRole('button', { name: passwordHide }),
 			).toBeVisible()
@@ -579,6 +579,9 @@ test.describe('interface languages', () => {
  * animation. */
 async function settledBox(locator: Locator) {
 	await locator.waitFor({ state: 'visible' })
+	// A spring may be delayed (the password eye arrives after the field): let
+	// a queued delay pass before two equal reads can call it settled.
+	await locator.page().waitForTimeout(200)
 	let last = await locator.boundingBox()
 	for (let i = 0; i < 60; i++) {
 		await locator.page().waitForTimeout(50)
