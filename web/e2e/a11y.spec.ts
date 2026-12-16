@@ -299,7 +299,12 @@ test('deleting on the manage page announces the new state and focuses the headin
 
 test('forced colours keep the theme swatches and trigger dot visible', async ({
 	page,
+	browserName,
 }) => {
+	test.skip(
+		browserName === 'webkit',
+		'WebKit has no forced colours mode and no forced-color-adjust',
+	)
 	await page.emulateMedia({ forcedColors: 'active' })
 	await page.goto('/')
 	const dot = page.locator('[data-testid="theme-picker"] .dot')
