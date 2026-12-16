@@ -98,6 +98,29 @@ test('length and the symbols switch shape the password', async ({ page }) => {
 	expect(withSymbols).toHaveLength(16)
 })
 
+test('the length range is described and a clamped length or word count is announced', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const length = page.getByLabel('Length')
+	await expect(length).toHaveAttribute('aria-describedby', 'gen-length-range')
+	await expect(page.locator('#gen-length-range')).toHaveText('From 12 to 64.')
+	await length.fill('3')
+	await length.press('Tab')
+	await expect(length).toHaveValue('12')
+	const status = page.locator('.gen [role="status"]')
+	await expect(status).toHaveText('Length adjusted to 12.')
+
+	await pickOption(page, 'Value type', 'Passphrase')
+	const words = page.getByLabel('Words')
+	await expect(words).toHaveAttribute('aria-describedby', 'gen-words-range')
+	await expect(page.locator('#gen-words-range')).toHaveText('From 4 to 10.')
+	await words.fill('2')
+	await words.press('Tab')
+	await expect(words).toHaveValue('4')
+	await expect(status).toHaveText('Word count adjusted to 4.')
+})
+
 test('a generated passphrase is created, revealed and compared', async ({
 	page,
 }) => {

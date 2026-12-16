@@ -92,6 +92,30 @@ function chooseFormat(label: string): void {
 	if (i >= 0) format = FORMATS[i] ?? 'base64url'
 }
 
+/** announce writes one status message, clearing the old one for a frame so
+ * the same words are announced again (WCAG 4.1.3). */
+async function announceTo(text: string): Promise<void> {
+	announcement = ''
+	await tick()
+	announcement = text
+}
+
+/** onLengthChange clamps a typed length and says when it moved. */
+async function onLengthChange(): Promise<void> {
+	const next = clampPasswordLength(length)
+	if (next === length) return
+	length = next
+	await announceTo(t('genLengthAdjusted', { n: next }))
+}
+
+/** onWordsChange clamps a typed word count and says when it moved. */
+async function onWordsChange(): Promise<void> {
+	const next = clampWords(words)
+	if (next === words) return
+	words = next
+	await announceTo(t('genWordsAdjusted', { n: next }))
+}
+
 /** generate fills the secret field; false puts the aurora key in its failure
  * state, which only happens if the browser refuses a random source. Several
  * presses in a row keep the last text the person wrote, not a generated one. */
@@ -110,9 +134,7 @@ async function generate(): Promise<boolean> {
 	if (value !== generated) replaced = value
 	generated = next
 	value = next
-	announcement = ''
-	await tick()
-	announcement = t('genDone')
+	await announceTo(t('genDone'))
 	return true
 }
 
@@ -121,9 +143,7 @@ async function generate(): Promise<boolean> {
 async function undo(): Promise<void> {
 	value = replaced
 	replaced = ''
-	announcement = ''
-	await tick()
-	announcement = t('genUndone')
+	await announceTo(t('genUndone'))
 	await focusAfterRender(() => focusTarget?.())
 }
 </script>
@@ -162,8 +182,10 @@ async function undo(): Promise<void> {
 					min={PASSWORD_MIN}
 					max={PASSWORD_MAX}
 					bind:value={length}
-					onchange={() => (length = clampPasswordLength(length))}
+					aria-describedby="gen-length-range"
+					onchange={onLengthChange}
 				/>
+				<p class="hint range" id="gen-length-range">{t('genRange', { min: PASSWORD_MIN, max: PASSWORD_MAX })}</p>
 			</div>
 			<label class="check">
 				<input class="toggle toggle-primary" type="checkbox" bind:checked={symbols} />
@@ -180,8 +202,10 @@ async function undo(): Promise<void> {
 					min={WORDS_MIN}
 					max={WORDS_MAX}
 					bind:value={words}
-					onchange={() => (words = clampWords(words))}
+					aria-describedby="gen-words-range"
+					onchange={onWordsChange}
 				/>
+				<p class="hint range" id="gen-words-range">{t('genRange', { min: WORDS_MIN, max: WORDS_MAX })}</p>
 			</div>
 			<div class="pick">
 				<Select
@@ -244,13 +268,20 @@ async function undo(): Promise<void> {
 		}
 	}
 	.field {
-		display: flex;
+		display: grid;
+		grid-template-columns: auto auto;
 		align-items: center;
-		gap: var(--space-2);
+		justify-content: start;
+		gap: 0 var(--space-2);
 		min-width: 0;
 		font-size: var(--text-label);
 		line-height: 1.4;
 		color: var(--text-muted);
+	}
+	.field .range {
+		grid-column: 1 / -1;
+		margin-top: 2px;
+		scroll-margin-bottom: 1rem;
 	}
 	.gen-num {
 		width: 5rem;
