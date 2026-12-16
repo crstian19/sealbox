@@ -206,8 +206,7 @@ export const pt: Record<keyof typeof en, string> = {
 	keyOtherSecret:
 		'Essa ligação é de outro segredo. Cole apenas a chave desta ligação ou abra a outra ligação.',
 	secretRevealed: 'Aqui está o seu segredo',
-	revealedGone:
-		'Foi a última visualização: o segredo já não pode ser aberto.',
+	revealedGone: 'Foi a última visualização: o segredo já não pode ser aberto.',
 	revealedLeftOne: 'Pode ser aberto mais uma vez até expirar.',
 	revealedLeft: 'Pode ser aberto mais {n} vezes até expirar.',
 	copySecret: 'Copiar segredo',

@@ -194,8 +194,7 @@ export const en = {
 	keyOtherSecret:
 		'That link is for another secret. Paste only the key for this link, or open the other link.',
 	secretRevealed: 'Here is your secret',
-	revealedGone:
-		'This was the last view: the secret can no longer be opened.',
+	revealedGone: 'This was the last view: the secret can no longer be opened.',
 	revealedLeftOne: 'It can be opened one more time until it expires.',
 	revealedLeft: 'It can be opened {n} more times until it expires.',
 	copySecret: 'Copy secret',
@@ -309,8 +308,7 @@ export const en = {
 	brokenLead:
 		'The answer can only be opened with it. Open the exact private link you kept when you created the request.',
 	answerTitle: 'Here is your answer',
-	answerGone:
-		'This was the only view: the answer can no longer be opened.',
+	answerGone: 'This was the only view: the answer can no longer be opened.',
 	copyAnswer: 'Copy answer',
 	introWhoTitle: 'Who sees what',
 	introSample: 'Hello, world',
