@@ -48,6 +48,8 @@ export const pt: Record<keyof typeof en, string> = {
 	strengthFair: 'Razoável',
 	strengthGood: 'Boa',
 	strengthStrong: 'Forte',
+	passwordRequired:
+		'Introduza uma palavra-passe para criar a ligação ou desligue o interruptor da palavra-passe.',
 	passwordHint:
 		'Quem receber também vai precisar dela. Envie-a por outro meio.',
 	createButton: 'Criar ligação',
@@ -107,7 +109,7 @@ export const pt: Record<keyof typeof en, string> = {
 		'Mais seguro: envie cada uma por um meio diferente, por exemplo a ligação por e-mail e a chave por chat.',
 	linkNoKey: 'Ligação sem chave',
 	keyOnly: 'Chave',
-	manageTitle: 'Gerir ligação',
+	manageTitle: 'Ligação de gestão',
 	manageLead:
 		'Guarde esta ligação privada para ver se o segredo foi lido ou para o eliminar. Só é mostrada uma vez.',
 	newSecret: 'Partilhar outro segredo',
@@ -150,6 +152,8 @@ export const pt: Record<keyof typeof en, string> = {
 		'Alguém lhe enviou um segredo através de {name}. Pode ser aberto {views}; cada abertura gasta uma visualização, por isso abra-o quando estiver pronto para o guardar.',
 	revealOnceLeft: 'uma única vez',
 	revealTimesLeft: 'mais {n} vezes',
+	filesNoticeOne: 'Inclui 1 ficheiro, cerca de {size} no total.',
+	filesNotice: 'Inclui {n} ficheiros, cerca de {size} no total.',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
 		'Estes ficheiros são demasiado grandes para este navegador. Use o Chrome, o Edge ou outro navegador Chromium no computador ou no Android.',
@@ -168,6 +172,8 @@ export const pt: Record<keyof typeof en, string> = {
 	keyPlaceholder: '43 caracteres',
 	keyContinue: 'Continuar',
 	keyInvalid: 'Isso não parece uma chave do sealbox. Tem 43 caracteres.',
+	keyOtherSecret:
+		'Essa ligação é de outro segredo. Cole apenas a chave desta ligação ou abra a outra ligação.',
 	secretRevealed: 'Aqui está o seu segredo',
 	revealedGone:
 		'Foi a última visualização: o segredo foi eliminado do servidor.',
@@ -246,7 +252,7 @@ export const pt: Record<keyof typeof en, string> = {
 		'Esta ligação é a única forma de abrir a resposta mais tarde e não é guardada em lado nenhum. Guarde-a em local seguro.',
 	respondTitle: 'Alguém lhe pediu um segredo',
 	respondLead:
-		'Alguém lhe pediu um segredo através de {name}. O que enviar é cifrado neste navegador, e só essa pessoa o pode abrir.',
+		'Alguém lhe pediu um segredo através de {name}. O que enviar, texto ou ficheiros, é cifrado neste navegador, e só essa pessoa o pode abrir.',
 	respondButton: 'Enviar resposta',
 	respondFailed:
 		'Não foi possível enviar a resposta. Tente novamente daqui a pouco.',

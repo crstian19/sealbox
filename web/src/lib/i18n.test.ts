@@ -49,6 +49,22 @@ describe.each(Object.entries(dictionaries))('%s dictionary', (code, dict) => {
 	})
 })
 
+describe('copy that names files and nominal labels', () => {
+	it('mentions files in respondLead in every language', () => {
+		expect(en.respondLead).toContain('files')
+		expect(es.respondLead).toContain('archivos')
+		expect(fr.respondLead).toContain('fichiers')
+		expect(de.respondLead).toContain('Dateien')
+		expect(pt.respondLead).toContain('ficheiros')
+	})
+
+	it('labels the manage link as a noun in German, French and Portuguese', () => {
+		expect(de.manageTitle).toBe('Verwaltungslink')
+		expect(fr.manageTitle).toBe('Lien de gestion')
+		expect(pt.manageTitle).toBe('Ligação de gestão')
+	})
+})
+
 describe('initial language without navigator.language', () => {
 	it('falls back to English instead of throwing', async () => {
 		// Node and some test runtimes expose a navigator with no language.

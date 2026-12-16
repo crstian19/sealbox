@@ -60,32 +60,32 @@ $effect(() => {
  * limit, so a full list never spends the metadata budget in one go. */
 async function loadStatuses() {
 	busy = true
-	const next: Record<string, Status> = {}
-	const bad: Record<string, boolean> = {}
+	statuses = {}
+	failed = {}
 	const expired: string[] = []
 	let stopped = false
 	for (const entry of entries) {
+		const link = entry.manage_link
 		const target = manageTarget(entry)
 		if (!target) {
-			bad[entry.manage_link] = true
+			failed[link] = true
 			continue
 		}
 		if (stopped) {
-			bad[entry.manage_link] = true
+			failed[link] = true
 			continue
 		}
 		try {
 			const status = await fetchStatus(target.id, decode(target.token))
-			next[entry.manage_link] = status
+			// Show each row as its answer arrives, not only once every row has.
+			statuses[link] = status
 			// A secret the server already expired has nothing left to manage.
-			if (status.state === 'expired') expired.push(entry.manage_link)
+			if (status.state === 'expired') expired.push(link)
 		} catch (err) {
-			bad[entry.manage_link] = true
+			failed[link] = true
 			if (err instanceof RateLimited) stopped = true
 		}
 	}
-	statuses = next
-	failed = bad
 	busy = false
 	if (expired.length > 0) {
 		for (const link of expired) forget(link)
