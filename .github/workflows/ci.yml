@@ -285,6 +285,24 @@ jobs:
           rm -f "$tmp"
           exit "$fail"
 
+  browsers:
+    runs-on: self-hosted-sealbox
+    # Firefox and WebKit on the focused subset: about three minutes of tests
+    # plus the build. The chromium e2e job already takes about 14 minutes, so
+    # these run in their own job and each stays under 15.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.7
+      - run: just web-install build
+      # Only the two engines this job runs: Chromium stays in the e2e job.
+      - run: cd web && bunx playwright install --with-deps firefox webkit
+      - run: just web-e2e-browsers
+
   e2e:
     runs-on: self-hosted-sealbox
     # About ten minutes, and the system packages of the browser have taken five
