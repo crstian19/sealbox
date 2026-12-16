@@ -83,3 +83,33 @@ test('recent says what the manage page says, and keeps the focus', async ({
 		page.getByRole('heading', { name: 'Recent links on this device' }),
 	).toBeFocused()
 })
+
+test('each recent row shows its status as it arrives', async ({ page }) => {
+	const older = await createSecret(page, 'older row')
+	await touchTap(page.getByRole('checkbox', { name: 'Remember' }))
+	const newer = await createSecret(page, 'newer row')
+	await touchTap(page.getByRole('checkbox', { name: 'Remember' }))
+	const olderId = new URL(older.manage).pathname.split('/')[2]
+
+	let release = () => {}
+	const gate = new Promise<void>((resolve) => {
+		release = resolve
+	})
+	await page.route('**/api/secrets/*/status', async (route) => {
+		const path = new URL(route.request().url()).pathname
+		if (path.includes(`/secrets/${olderId}/`)) await gate
+		await route.fallback().catch(() => {})
+	})
+
+	await page.goto('/recent')
+	const rows = page.locator('li.row')
+	await expect(rows).toHaveCount(2)
+	// The newest row answers first: it says its state while the older call waits.
+	await expect(rows.nth(0).locator('.badge')).toHaveText('Not opened yet')
+	await expect(rows.nth(1).locator('.badge')).toHaveText('Checking the link…')
+	await expect(page.locator('ul.list')).toHaveAttribute('aria-busy', 'true')
+	release()
+	await expect(rows.nth(1).locator('.badge')).toHaveText('Not opened yet')
+	await expect(page.locator('ul.list')).toHaveAttribute('aria-busy', 'false')
+	expect(newer.manage).toContain('/manage#1.')
+})

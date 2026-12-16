@@ -245,7 +245,7 @@ export const es: Record<keyof typeof en, string> = {
 		'Este enlace es la única forma de abrir la respuesta más tarde y no se guarda en ningún sitio. Guárdalo en un lugar seguro.',
 	respondTitle: 'Alguien te ha pedido un secreto',
 	respondLead:
-		'Alguien te ha pedido un secreto a través de {name}. Lo que envíes se cifra en este navegador y solo esa persona puede abrirlo.',
+		'Alguien te ha pedido un secreto a través de {name}. Lo que envíes, texto o archivos, se cifra en este navegador y solo esa persona puede abrirlo.',
 	respondButton: 'Enviar respuesta',
 	respondFailed:
 		'No se pudo enviar la respuesta. Inténtalo de nuevo en un momento.',

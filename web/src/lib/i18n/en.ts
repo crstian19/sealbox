@@ -238,7 +238,7 @@ export const en = {
 		'This link is the only way to open the answer later, and it is not stored anywhere. Keep it somewhere safe.',
 	respondTitle: 'Someone asked you for a secret',
 	respondLead:
-		'Someone asked you for a secret through {name}. What you send is encrypted in this browser, and only they can open it.',
+		'Someone asked you for a secret through {name}. What you send, text or files, is encrypted in this browser, and only they can open it.',
 	respondButton: 'Send response',
 	respondFailed: 'The response could not be sent. Try again in a moment.',
 	respondGoneTitle: 'This request is not available',

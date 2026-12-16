@@ -102,7 +102,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Plus sûr : envoyez chacun par un canal différent, par exemple le lien par e-mail et la clé par messagerie.',
 	linkNoKey: 'Lien sans clé',
 	keyOnly: 'Clé',
-	manageTitle: 'Gérer le lien',
+	manageTitle: 'Lien de gestion',
 	manageLead:
 		'Conservez ce lien privé pour voir si le secret a été lu ou pour le supprimer. Il n’est affiché qu’une fois.',
 	newSecret: 'Partager un autre secret',
@@ -241,7 +241,7 @@ export const fr: Record<keyof typeof en, string> = {
 		'Ce lien est le seul moyen d’ouvrir la réponse plus tard, et il n’est stocké nulle part. Conservez-le en lieu sûr.',
 	respondTitle: 'Quelqu’un vous a demandé un secret',
 	respondLead:
-		'Quelqu’un vous a demandé un secret via {name}. Ce que vous envoyez est chiffré dans ce navigateur, et seule cette personne peut l’ouvrir.',
+		'Quelqu’un vous a demandé un secret via {name}. Ce que vous envoyez, texte ou fichiers, est chiffré dans ce navigateur, et seule cette personne peut l’ouvrir.',
 	respondButton: 'Envoyer la réponse',
 	respondFailed:
 		'La réponse n’a pas pu être envoyée. Réessayez dans un instant.',

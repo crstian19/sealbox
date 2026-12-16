@@ -105,7 +105,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Sicherer: Senden Sie beides über verschiedene Kanäle, zum Beispiel den Link per E-Mail und den Schlüssel per Chat.',
 	linkNoKey: 'Link ohne Schlüssel',
 	keyOnly: 'Schlüssel',
-	manageTitle: 'Link verwalten',
+	manageTitle: 'Verwaltungslink',
 	manageLead:
 		'Bewahren Sie diesen privaten Link auf, um zu sehen, ob das Geheimnis gelesen wurde, oder um es zu löschen. Er wird nur einmal angezeigt.',
 	newSecret: 'Weiteres Geheimnis teilen',
@@ -248,7 +248,7 @@ export const de: Record<keyof typeof en, string> = {
 		'Nur mit diesem Link lässt sich die Antwort später öffnen, und er wird nirgends gespeichert. Bewahren Sie ihn sicher auf.',
 	respondTitle: 'Jemand hat Sie um ein Geheimnis gebeten',
 	respondLead:
-		'Jemand hat Sie über {name} um ein Geheimnis gebeten. Was Sie senden, wird in diesem Browser verschlüsselt, und nur diese Person kann es öffnen.',
+		'Jemand hat Sie über {name} um ein Geheimnis gebeten. Was Sie senden, Text oder Dateien, wird in diesem Browser verschlüsselt, und nur diese Person kann es öffnen.',
 	respondButton: 'Antwort senden',
 	respondFailed:
 		'Die Antwort konnte nicht gesendet werden. Versuchen Sie es gleich noch einmal.',
