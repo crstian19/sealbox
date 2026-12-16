@@ -101,9 +101,7 @@ test('a download 404 after the window explains that the time is over', async ({
 		})
 	})
 	await touchTap(page.getByRole('button', { name: 'Download data.txt' }))
-	await expect(page.getByRole('alert')).toContainText(
-		'The download time is over',
-	)
+	await expect(page.getByRole('alert')).toContainText('no longer available')
 	await expect(page.getByRole('alert')).toContainText(
 		'10 minutes of revealing the secret',
 	)

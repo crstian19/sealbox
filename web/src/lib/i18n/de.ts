@@ -54,7 +54,7 @@ export const de: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Geben Sie ein Passwort ein oder schalten Sie den Passwortschalter aus, um den Link zu erstellen.',
 	passwordHint:
-		'Sie wird zum Erstellen des Links benötigt und die empfangende Person braucht sie auch. Senden Sie sie über einen anderen Weg.',
+		'Die empfangende Person braucht es auch. Senden Sie es über einen anderen Weg.',
 	createButton: 'Link erstellen',
 	shortcut: 'oder {keys} drücken',
 	creating: 'Verschlüsseln …',
@@ -176,16 +176,15 @@ export const de: Record<keyof typeof en, string> = {
 		'Dateien können 10 Minuten nach dem Aufdecken des Geheimnisses heruntergeladen werden, oder bis es am {when} abläuft.',
 	answerFilesDownloadBefore:
 		'Enthält die Antwort Dateien, können sie 10 Minuten nach dem Öffnen heruntergeladen werden.',
-	filesDownloadUntil:
-		'Dateien können bis {when} heruntergeladen werden (10 Minuten nach dem Aufdecken).',
+	filesDownloadUntil: 'Die Dateien können bis {when} heruntergeladen werden.',
 	filesDownloadSoon:
 		'Dateien können noch 1 Minute lang heruntergeladen werden.',
 	filesDownloadEnding:
 		'Dateien können noch weniger als eine Minute lang heruntergeladen werden.',
 	filesDownloadOver:
-		'Die Downloadzeit ist abgelaufen. Dateien können nur innerhalb von 10 Minuten nach dem Aufdecken des Geheimnisses heruntergeladen werden.',
+		'Die Dateien sind nicht mehr verfügbar: Die Zeit zum Herunterladen ist abgelaufen oder das Geheimnis wurde gelöscht.',
 	answerFilesDownloadOver:
-		'Die Downloadzeit ist abgelaufen. Dateien können nur innerhalb von 10 Minuten nach dem Öffnen der Antwort heruntergeladen werden.',
+		'Die Dateien sind nicht mehr verfügbar: Die 10 Minuten zum Herunterladen sind abgelaufen.',
 	revealButton: 'Geheimnis aufdecken',
 	tooLargeNoFSA:
 		'Diese Dateien sind zu groß für diesen Browser. Verwenden Sie Chrome, Edge oder einen anderen Chromium-Browser auf dem Desktop oder unter Android.',

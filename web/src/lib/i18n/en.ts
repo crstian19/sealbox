@@ -52,8 +52,7 @@ export const en = {
 	strengthStrong: 'Strong',
 	passwordRequired:
 		'Enter a password, or turn the password switch off, to create the link.',
-	passwordHint:
-		'You need it to create the link, and the recipient will need it too. Send it another way.',
+	passwordHint: 'The recipient will need it too. Send it another way.',
 	createButton: 'Create link',
 	shortcut: 'or press {keys}',
 	creating: 'Encrypting…',
@@ -168,14 +167,13 @@ export const en = {
 		'Files can be downloaded for 10 minutes after you reveal the secret, or until it expires on {when}.',
 	answerFilesDownloadBefore:
 		'If the answer includes files, they can be downloaded for 10 minutes after you open it.',
-	filesDownloadUntil:
-		'Files can be downloaded until {when} (10 minutes after reveal).',
+	filesDownloadUntil: 'Files can be downloaded until {when}.',
 	filesDownloadSoon: 'Files can be downloaded for 1 more minute.',
 	filesDownloadEnding: 'Files can be downloaded for less than a minute.',
 	filesDownloadOver:
-		'The download time is over. Files can only be downloaded within 10 minutes of revealing the secret.',
+		'The files are no longer available: the download time is over, or the secret was deleted.',
 	answerFilesDownloadOver:
-		'The download time is over. Files can only be downloaded within 10 minutes of opening the answer.',
+		'The files are no longer available: the 10 minutes to download them are over.',
 	revealButton: 'Reveal secret',
 	tooLargeNoFSA:
 		'These files are too large for this browser to open. Use Chrome, Edge or another Chromium browser on desktop or Android.',

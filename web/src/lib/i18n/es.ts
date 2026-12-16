@@ -54,7 +54,7 @@ export const es: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Escribe una contraseña para crear el enlace o desactiva el interruptor de contraseña.',
 	passwordHint:
-		'La necesitas para crear el enlace y quien lo reciba también la necesitará. Envíasela por otra vía.',
+		'Quien lo reciba también la necesitará. Envíasela por otra vía.',
 	createButton: 'Crear enlace',
 	shortcut: 'o pulsa {keys}',
 	creating: 'Cifrando…',
@@ -172,15 +172,14 @@ export const es: Record<keyof typeof en, string> = {
 		'Los archivos se pueden descargar durante 10 minutos después de revelar el secreto, o hasta que caduque el {when}.',
 	answerFilesDownloadBefore:
 		'Si la respuesta incluye archivos, se pueden descargar durante 10 minutos después de abrirla.',
-	filesDownloadUntil:
-		'Los archivos se pueden descargar hasta el {when} (10 minutos después de revelar).',
+	filesDownloadUntil: 'Los archivos se pueden descargar hasta el {when}.',
 	filesDownloadSoon: 'Los archivos se pueden descargar durante 1 minuto más.',
 	filesDownloadEnding:
 		'Los archivos se pueden descargar durante menos de un minuto.',
 	filesDownloadOver:
-		'El tiempo de descarga ha terminado. Los archivos solo se pueden descargar en los 10 minutos siguientes a revelar el secreto.',
+		'Los archivos ya no están disponibles: ha terminado el tiempo de descarga o se ha borrado el secreto.',
 	answerFilesDownloadOver:
-		'El tiempo de descarga ha terminado. Los archivos solo se pueden descargar en los 10 minutos siguientes a abrir la respuesta.',
+		'Los archivos ya no están disponibles: han pasado los 10 minutos para descargarlos.',
 	revealButton: 'Revelar secreto',
 	tooLargeNoFSA:
 		'Estos archivos son demasiado grandes para abrirlos en este navegador. Usa Chrome, Edge u otro navegador Chromium de escritorio o Android.',

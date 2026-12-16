@@ -57,7 +57,7 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Introduza uma palavra-passe para criar a ligação ou desligue o interruptor da palavra-passe.',
 	passwordHint:
-		'Precisa dela para criar a ligação e quem a receber também vai precisar. Envie-a por outro meio.',
+		'Quem receber também vai precisar dela. Envie-a por outro meio.',
 	createButton: 'Criar ligação',
 	shortcut: 'ou prima {keys}',
 	creating: 'A cifrar…',
@@ -176,16 +176,15 @@ export const pt: Record<keyof typeof en, string> = {
 		'Os ficheiros podem ser transferidos durante 10 minutos após revelar o segredo, ou até expirar em {when}.',
 	answerFilesDownloadBefore:
 		'Se a resposta incluir ficheiros, podem ser transferidos durante 10 minutos após a abrir.',
-	filesDownloadUntil:
-		'Os ficheiros podem ser transferidos até {when} (10 minutos após revelar).',
+	filesDownloadUntil: 'Os ficheiros podem ser transferidos até {when}.',
 	filesDownloadSoon:
 		'Os ficheiros podem ser transferidos durante mais 1 minuto.',
 	filesDownloadEnding:
 		'Os ficheiros podem ser transferidos durante menos de um minuto.',
 	filesDownloadOver:
-		'O tempo de transferência terminou. Os ficheiros só podem ser transferidos nos 10 minutos seguintes à revelação do segredo.',
+		'Os ficheiros já não estão disponíveis: o tempo de transferência terminou ou o segredo foi eliminado.',
 	answerFilesDownloadOver:
-		'O tempo de transferência terminou. Os ficheiros só podem ser transferidos nos 10 minutos seguintes à abertura da resposta.',
+		'Os ficheiros já não estão disponíveis: passaram os 10 minutos para os transferir.',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
 		'Estes ficheiros são demasiado grandes para este navegador. Use o Chrome, o Edge ou outro navegador Chromium no computador ou no Android.',

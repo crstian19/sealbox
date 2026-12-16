@@ -54,7 +54,7 @@ export const fr: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Saisissez un mot de passe pour créer le lien, ou désactivez l’interrupteur du mot de passe.',
 	passwordHint:
-		'Vous en avez besoin pour créer le lien et le destinataire en aura besoin aussi. Envoyez-le par un autre canal.',
+		'Le destinataire en aura besoin aussi. Envoyez-le par un autre canal.',
 	createButton: 'Créer le lien',
 	shortcut: 'ou appuyez sur {keys}',
 	creating: 'Chiffrement…',
@@ -170,16 +170,15 @@ export const fr: Record<keyof typeof en, string> = {
 		'Les fichiers peuvent être téléchargés pendant 10 minutes après la révélation du secret, ou jusqu’à son expiration le {when}.',
 	answerFilesDownloadBefore:
 		'Si la réponse contient des fichiers, ils peuvent être téléchargés pendant 10 minutes après son ouverture.',
-	filesDownloadUntil:
-		'Les fichiers peuvent être téléchargés jusqu’au {when} (10 minutes après la révélation).',
+	filesDownloadUntil: 'Les fichiers peuvent être téléchargés jusqu’au {when}.',
 	filesDownloadSoon:
 		'Les fichiers peuvent encore être téléchargés pendant 1 minute.',
 	filesDownloadEnding:
 		'Les fichiers peuvent encore être téléchargés pendant moins d’une minute.',
 	filesDownloadOver:
-		'Le délai de téléchargement est écoulé. Les fichiers ne peuvent être téléchargés que dans les 10 minutes qui suivent la révélation du secret.',
+		'Les fichiers ne sont plus disponibles : le délai de téléchargement est écoulé ou le secret a été supprimé.',
 	answerFilesDownloadOver:
-		'Le délai de téléchargement est écoulé. Les fichiers ne peuvent être téléchargés que dans les 10 minutes qui suivent l’ouverture de la réponse.',
+		'Les fichiers ne sont plus disponibles : les 10 minutes pour les télécharger sont écoulées.',
 	revealButton: 'Révéler le secret',
 	tooLargeNoFSA:
 		'Ces fichiers sont trop volumineux pour ce navigateur. Utilisez Chrome, Edge ou un autre navigateur Chromium sur ordinateur ou Android.',
