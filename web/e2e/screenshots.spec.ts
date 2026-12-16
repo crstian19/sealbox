@@ -145,7 +145,7 @@ test('daisyUI page screenshots', async ({ browser, csp }) => {
 			await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
 			await page.goto(privateLink)
 			await expect(
-				page.getByRole('button', { name: 'Reveal answer' }),
+				page.getByRole('button', { name: 'Open the answer' }),
 			).toBeVisible()
 			await shot(page, 'open-answer', device.name, scheme)
 

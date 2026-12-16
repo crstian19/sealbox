@@ -8,15 +8,17 @@ import type { FileEntry } from '#lib/crypto/index.ts'
 import { decode, unmarshal } from '#lib/crypto/index.ts'
 import {
 	canReveal,
+	downloadDeadline,
 	hasFileSystemAccess,
 	IN_MEMORY_BUDGET,
-	saveDecrypted,
+	saveDecryptedDetailed,
 } from '#lib/downloads.ts'
+import { rateLimitMessage } from '#lib/errors.ts'
 import { formatBytes, sanitiseFileName } from '#lib/files.ts'
 import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import type { Key } from '#lib/i18n/en.ts'
-import { t } from '#lib/i18n.svelte.ts'
+import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import { guardLeaving } from '#lib/leave-guard.ts'
 import {
 	fetchResponseBlob,
@@ -63,6 +65,10 @@ let error = $state('')
 let meta = $state<ResponseMeta | null>(null)
 let revealedFiles = $state<FileEntry[]>([])
 let fileGrants = $state<Map<string, Uint8Array>>(new Map())
+// When the download window ends (spec §6.1) and what the page has said about it.
+let fileExpiresAt = $state<Date | null>(null)
+let deadlineNotice = $state('')
+let downloadNotice = $state('')
 let rootKey = $state<Uint8Array | null>(null)
 let requestIdBytes: Uint8Array | null = null
 // The element that holds the revealed answer, for the copy fallback below.
@@ -113,6 +119,24 @@ $effect(() => {
 	)
 })
 
+// One polite warning a minute before the download window closes; never a
+// second-by-second countdown (WCAG 2.2.1). It only runs while files are shown.
+// biome-ignore lint/style/noRestrictedGlobals: a timer around a state-driven deadline is a side effect the DOM cannot express.
+$effect(() => {
+	const deadline = fileExpiresAt
+	if (phase !== 'revealed' || revealedFiles.length === 0 || !deadline) return
+	const left = deadline.getTime() - Date.now()
+	if (left <= 0) return
+	if (left <= 60_000) {
+		deadlineNotice = t('filesDownloadEnding')
+		return
+	}
+	const timer = setTimeout(() => {
+		deadlineNotice = t('filesDownloadSoon')
+	}, left - 60_000)
+	return () => clearTimeout(timer)
+})
+
 /** readLink parses the fragment strictly (the URL then loses it, §3.2).
  * On failure the private-link card explains that only the exact link
  * kept at creation can open the answer. */
@@ -136,7 +160,7 @@ async function readLink() {
 /** offerRetry shows the retry card for a failure that is no verdict on the
  * link (429, 5xx, no answer) and reports whether it did. */
 function offerRetry(err: unknown, noAnswer: Key = 'networkDown'): boolean {
-	if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+	if (err instanceof RateLimited) error = rateLimitMessage(err.retryAfter)
 	else if (err instanceof Backend) error = t('backendDown')
 	else if (err instanceof Network) error = t(noAnswer)
 	else return false
@@ -153,12 +177,16 @@ async function retry(): Promise<boolean> {
 	return error === ''
 }
 
-async function attemptReveal() {
+async function attemptReveal(keepCard = false) {
 	if (busy || !m) return
 	busy = true
 	error = ''
-	// A retry keeps the retry card mounted so its key can show the outcome.
-	if (phase !== 'retry') phase = 'revealing'
+	fileExpiresAt = null
+	deadlineNotice = ''
+	downloadNotice = ''
+	// A retry keeps the retry card mounted so its key can show the outcome;
+	// a check from the unavailable card keeps that card mounted too.
+	if (!keepCard && phase !== 'retry') phase = 'revealing'
 	// Until the read is sent, a lost answer cannot have spent the view.
 	let noAnswer: Key = 'networkDown'
 	try {
@@ -184,6 +212,9 @@ async function attemptReveal() {
 		answer = payload.text ?? ''
 		revealedFiles = payload.files ?? []
 		fileGrants = new Map(read.fileGrants.map((g) => [g.fileId, g.token]))
+		fileExpiresAt =
+			read.fileExpiresAt ??
+			downloadDeadline(new Date(), meta?.expiresAt ?? null)
 		rootKey = opened.root
 		requestIdBytes = requestId
 		phase = 'revealed'
@@ -209,7 +240,7 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 	const rid = requestIdBytes
 	if (!grant || !root || !rid) return false
 	const s2 = await loadSuite2()
-	const saved = await saveDecrypted(
+	const outcome = await saveDecryptedDetailed(
 		sanitiseFileName(file.name),
 		file.size,
 		async () => {
@@ -224,8 +255,13 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 			)
 		},
 	)
-	if (saved) savedFiles.add(file.id)
-	return saved
+	if (outcome === 'saved') {
+		savedFiles.add(file.id)
+		downloadNotice = ''
+		return true
+	}
+	if (outcome === 'expired') downloadNotice = t('answerFilesDownloadOver')
+	return false
 }
 
 function reveal(e: SubmitEvent) {
@@ -236,6 +272,13 @@ function reveal(e: SubmitEvent) {
 /** runReveal drives the aurora key: false shows its failure label. */
 async function runReveal(): Promise<boolean> {
 	await attemptReveal()
+	return error === ''
+}
+
+/** checkAgain tries the same private link from the unavailable card: an
+ * unanswered request may be answered later, and the view is still unspent. */
+async function checkAgain(): Promise<boolean> {
+	await attemptReveal(true)
 	return error === ''
 }
 
@@ -277,6 +320,11 @@ function onManualCopy() {
 						size: formatBytes(meta.filesPaddedTotal),
 					})}
 				</p>
+				{#if meta.expiresAt}
+					<p class="hint">{t('filesDownloadBefore', { when: formatDateTime(meta.expiresAt) })}</p>
+				{/if}
+			{:else}
+				<p class="hint">{t('answerFilesDownloadBefore')}</p>
 			{/if}
 		</div>
 		{#if tooLarge}
@@ -308,6 +356,9 @@ function onManualCopy() {
 						size: formatBytes(meta.filesPaddedTotal),
 					})}
 				</p>
+				{#if meta.expiresAt}
+					<p class="hint">{t('filesDownloadBefore', { when: formatDateTime(meta.expiresAt) })}</p>
+				{/if}
 			{/if}
 		</div>
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
@@ -324,7 +375,8 @@ function onManualCopy() {
 	<section class="card flow appear" aria-labelledby="answer-title">
 		<h1 id="answer-title" tabindex="-1" bind:this={answerHeading}>{t('answerTitle')}</h1>
 		{#if answer}
-			<div class="answer-box mono" bind:this={answerBox}>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex: a scrollable text region takes focus so it can scroll by keyboard -->
+			<div class="answer-box mono" bind:this={answerBox} role="group" aria-label={t('answerBoxLabel')} tabindex="0">
 				<ScrambleText
 					as="pre"
 					text={answer}
@@ -337,6 +389,15 @@ function onManualCopy() {
 		{#if revealedFiles.length > 0}
 			<div>
 				<h2 class="files-title">{t('filesRevealed')}</h2>
+				{#if fileExpiresAt}
+					<p class="hint" data-testid="files-deadline">
+						{t('filesDownloadUntil', { when: formatDateTime(fileExpiresAt) })}
+					</p>
+				{/if}
+				{#if deadlineNotice}<p class="hint" role="status">{deadlineNotice}</p>{/if}
+				{#if downloadNotice}
+					<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{downloadNotice}</p>
+				{/if}
 				<ul class="filelist">
 					{#each revealedFiles as file (file.id)}
 						<li class="file">
@@ -358,6 +419,10 @@ function onManualCopy() {
 				</ul>
 			</div>
 		{/if}
+		<!-- Its files stay on the server for a while, so this is only for text. -->
+		{#if revealedFiles.length === 0}
+			<p class="hint" role="status">{t('answerGone')}</p>
+		{/if}
 	</section>
 {:else if phase === 'reopen'}
 	<section class="card flow appear" aria-labelledby="reopen-title">
@@ -371,6 +436,17 @@ function onManualCopy() {
 		<div>
 			<h1 id="open-gone-title">{t('openGoneTitle')}</h1>
 			<p class="lead">{t('openGoneLead')}</p>
+		</div>
+		<div class="key-wrap" data-testid="open-check">
+			<ActionKey
+				label={t('checkAgain')}
+				savingLabel={t('checking')}
+				failedLabel={t('actionFailed')}
+				retryLabel={t('tryAgain')}
+				onrun={checkAgain}
+			>
+				{#snippet icon()}<Icon name="refresh" />{/snippet}
+			</ActionKey>
 		</div>
 	</section>
 {:else}
@@ -424,7 +500,7 @@ function onManualCopy() {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 6px;
-		margin: 0;
+		margin: var(--space-2) 0 0;
 		padding: 0;
 		list-style: none;
 	}

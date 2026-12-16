@@ -6,9 +6,26 @@
 // withdrawn unverified.
 
 import { blobSize } from './crypto/stream'
+import { NotFound } from './sealbox'
 
 /** In-memory budget: total padded size up to this goes to a Blob (spec §3.6). */
 export const IN_MEMORY_BUDGET = 64 * 1024 * 1024 // 64 MiB
+
+/** DOWNLOAD_WINDOW_MS is how long a read's file grants live (spec §6.1). */
+export const DOWNLOAD_WINDOW_MS = 10 * 60 * 1000
+
+/** downloadDeadline is the end of a read's download window: ten minutes from
+ * the reveal, or the record expiry when that comes first (spec §6.1). */
+export function downloadDeadline(now: Date, expiresAt: Date | null): Date {
+	const cap = new Date(now.getTime() + DOWNLOAD_WINDOW_MS)
+	return expiresAt !== null && expiresAt.getTime() < cap.getTime()
+		? expiresAt
+		: cap
+}
+
+/** SaveOutcome tells a saved file from a failed decrypt and a grant that has
+ * already expired (the uniform 404 after the download window). */
+export type SaveOutcome = 'saved' | 'failed' | 'expired'
 
 /** Sink the client picked for this download (spec §3.6). */
 export type Sink = 'blob' | 'file-system' | 'none'
@@ -125,18 +142,18 @@ export async function writeToFile(
  * so a cancelled picker or an unsupported browser spends nothing. Returns true
  * only when the whole plaintext verified and reached the sink.
  */
-export async function saveDecrypted(
+export async function saveDecryptedDetailed(
 	name: string,
 	size: number,
 	decrypt: () => Promise<AsyncIterable<Uint8Array>>,
-): Promise<boolean> {
+): Promise<SaveOutcome> {
 	const sink = pickSink(blobSize(size), IN_MEMORY_BUDGET, hasFileSystemAccess())
 	let handle: FileSystemFileHandle | null = null
 	if (sink === 'file-system') {
 		handle = await pickSaveFile(name)
-		if (!handle) return false
+		if (!handle) return 'failed'
 	} else if (sink === 'none') {
-		return false
+		return 'failed'
 	}
 	try {
 		const plain = await decrypt()
@@ -150,13 +167,23 @@ export async function saveDecrypted(
 				}
 			},
 		})
-		if (handle) return await writeToFile(handle, stream)
+		if (handle) return (await writeToFile(handle, stream)) ? 'saved' : 'failed'
 		saveBlob(await new Response(stream).blob(), name)
-		return true
-	} catch {
-		// An authentication or transport failure: no file is offered.
-		return false
+		return 'saved'
+	} catch (err) {
+		// A 404 after the grant window means the time to download is over;
+		// any other failure is a generic decrypt or transport failure.
+		return err instanceof NotFound ? 'expired' : 'failed'
 	}
+}
+
+/** saveDecrypted saves one file and reports only whether it worked. */
+export async function saveDecrypted(
+	name: string,
+	size: number,
+	decrypt: () => Promise<AsyncIterable<Uint8Array>>,
+): Promise<boolean> {
+	return (await saveDecryptedDetailed(name, size, decrypt)) === 'saved'
 }
 
 /** reports whether the File System Access API is available. */

@@ -98,6 +98,29 @@ test('length and the symbols switch shape the password', async ({ page }) => {
 	expect(withSymbols).toHaveLength(16)
 })
 
+test('the length range is described and a clamped length or word count is announced', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const length = page.getByLabel('Length')
+	await expect(length).toHaveAttribute('aria-describedby', 'gen-length-range')
+	await expect(page.locator('#gen-length-range')).toHaveText('From 12 to 64.')
+	await length.fill('3')
+	await length.press('Tab')
+	await expect(length).toHaveValue('12')
+	const status = page.locator('.gen > [role="status"]')
+	await expect(status).toHaveText('Length adjusted to 12.')
+
+	await pickOption(page, 'Value type', 'Passphrase')
+	const words = page.getByLabel('Words')
+	await expect(words).toHaveAttribute('aria-describedby', 'gen-words-range')
+	await expect(page.locator('#gen-words-range')).toHaveText('From 4 to 10.')
+	await words.fill('2')
+	await words.press('Tab')
+	await expect(words).toHaveValue('4')
+	await expect(status).toHaveText('Word count adjusted to 4.')
+})
+
 test('a generated passphrase is created, revealed and compared', async ({
 	page,
 }) => {
@@ -177,7 +200,7 @@ test('Generate offers Undo for text the person wrote and restores it exactly', a
 	await expect(field).toHaveValue(draft)
 	await expect(undo).toHaveCount(0)
 	await expect(field).toBeFocused()
-	await expect(page.locator('.gen [role="status"]')).toContainText(
+	await expect(page.locator('.gen > [role="status"]')).toContainText(
 		'Previous text restored.',
 	)
 })
@@ -251,4 +274,17 @@ test('Generate after Undo can be undone again', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Generate' }))
 	await touchTap(page.getByRole('button', { name: 'Undo' }))
 	await expect(field).toHaveValue('kept text')
+})
+
+test('Generate is ready again after a moment', async ({ page }) => {
+	await page.goto('/')
+	const field = page.getByLabel('Secret', { exact: true })
+	const key = page.getByRole('button', { name: 'Generate' })
+	await touchTap(key)
+	await expect(field).not.toHaveValue('')
+	const first = await field.inputValue()
+	await expect(key).toHaveClass(/\bok\b/)
+	await expect(key).not.toHaveClass(/\bok\b/, { timeout: 4000 })
+	await touchTap(key)
+	await expect(field).not.toHaveValue(first)
 })

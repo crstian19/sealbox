@@ -2,6 +2,8 @@
 // byte count the §9 limit is measured in and the Ctrl/⌘ Enter shortcut. No
 // DOM beyond the event they receive.
 
+import { i18n } from './i18n.svelte'
+
 /** textBytes counts the UTF-8 bytes of s, the unit of the §9 text limit. */
 export function textBytes(s: string): number {
 	return new TextEncoder().encode(s).length
@@ -20,20 +22,29 @@ export function approxChars(s: string, n: number): number {
 	return Math.round((n * chars) / bytes)
 }
 
-/** SHORTCUT_KEYS is this platform's submit shortcut, for the hint under the
- * key. The hint is hidden where there is no keyboard to press it on. */
-export const SHORTCUT_KEYS =
-	typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-		? '⌘ Enter'
-		: 'Ctrl Enter'
+/** shortcutKeys is this platform's submit shortcut, for the hint under the
+ * key: Cmd on a Mac, Strg on a German keyboard and Ctrl elsewhere. The hint
+ * is hidden where there is no keyboard to press it on. */
+export function shortcutKeys(): string {
+	const mac =
+		typeof navigator !== 'undefined' &&
+		/Mac|iPhone|iPad/.test(navigator.platform ?? '')
+	if (mac) return '⌘ Enter'
+	return i18n.lang === 'de' ? 'Strg Enter' : 'Ctrl Enter'
+}
 
 /**
- * submitOnShortcut submits the surrounding form on Ctrl/⌘ Enter. The aurora
- * key stays the only submit control; this only forwards the keystroke.
+ * submitOnShortcut submits the surrounding form on Ctrl/⌘ Enter by pressing
+ * the form's own aurora key, so the key enters its saving phase and says what
+ * is happening while the request runs (WCAG 4.1.3). A missing or disabled key
+ * means the form cannot submit, so the shortcut does nothing.
  */
 export function submitOnShortcut(e: KeyboardEvent): void {
-	if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-		e.preventDefault()
-		;(e.currentTarget as HTMLElement).closest('form')?.requestSubmit()
-	}
+	if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return
+	e.preventDefault()
+	const form = (e.currentTarget as HTMLElement).closest('form')
+	const key = form?.querySelector<HTMLButtonElement>(
+		'[data-testid$="-submit"] button.key:not(.retry)',
+	)
+	key?.click()
 }

@@ -38,3 +38,25 @@ test('a wrong password is still called wrong', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.getByText('That password did not work')).toBeVisible()
 })
+
+test('a wrong password returns focus to the field and is announced once', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, 'focus sample', {
+		password: 'right',
+	})
+	await page.goto(link)
+	const field = page.getByLabel('Password', { exact: true })
+	await field.fill('wrong')
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	const alert = page.getByRole('alert')
+	await expect(alert).toHaveCount(1)
+	await expect(alert).toContainText('That password did not work')
+	await expect(field).toBeFocused()
+	const selection = await field.evaluate((el: HTMLInputElement) => [
+		el.selectionStart,
+		el.selectionEnd,
+		el.value.length,
+	])
+	expect(selection).toEqual([0, 5, 5])
+})

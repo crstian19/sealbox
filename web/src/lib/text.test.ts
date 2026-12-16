@@ -1,6 +1,27 @@
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
-import { approxChars, textBytes } from './text'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { i18n } from './i18n.svelte'
+import { approxChars, shortcutKeys, textBytes } from './text'
+
+afterEach(() => {
+	vi.unstubAllGlobals()
+	i18n.lang = 'en'
+})
+
+describe('shortcutKeys', () => {
+	it('names Strg on a German keyboard and Ctrl elsewhere', () => {
+		vi.stubGlobal('navigator', { platform: 'Linux x86_64' })
+		expect(shortcutKeys()).toBe('Ctrl Enter')
+		i18n.lang = 'de'
+		expect(shortcutKeys()).toBe('Strg Enter')
+	})
+
+	it('keeps Cmd on a Mac in German too', () => {
+		vi.stubGlobal('navigator', { platform: 'MacIntel' })
+		i18n.lang = 'de'
+		expect(shortcutKeys()).toBe('⌘ Enter')
+	})
+})
 
 describe('approxChars', () => {
 	it.each([

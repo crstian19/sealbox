@@ -31,7 +31,7 @@
 	},
 	"type": "module",
 	"dependencies": {
-		"@crstian/aurora-ui": "0.0.11",
+		"@crstian/aurora-ui": "0.0.13",
 		"@hpke/core": "1.10.1",
 		"@hpke/hybridkem-x-wing": "0.7.1",
 		"@material/material-color-utilities": "0.4.0",

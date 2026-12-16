@@ -34,14 +34,20 @@ export const pt: Record<keyof typeof en, string> = {
 	genFormat: 'Formato',
 	genFormatBase64: 'Base64url',
 	genFormatHex: 'Hex',
+	genRange: 'De {min} a {max}.',
+	genLengthAdjusted: 'Comprimento ajustado para {n}.',
+	genWordsAdjusted: 'Número de palavras ajustado para {n}.',
 	genDone: 'Novo valor gerado.',
 	genUndone: 'O texto anterior foi restaurado.',
 	codeView: 'Vista de código',
 	codeViewLabel: 'Segredo como código com números de linha',
+	secretBoxLabel: 'Texto do segredo',
+	answerBoxLabel: 'Texto da resposta',
 	expiresLabel: 'Expira após',
 	viewsLabel: 'Pode ser aberto',
 	passwordLabel: 'Palavra-passe',
 	passwordOptional: 'opcional',
+	passwordMandatory: 'obrigatória',
 	passwordShow: 'Mostrar palavra-passe',
 	passwordHide: 'Ocultar palavra-passe',
 	strengthWeak: 'Fraca',
@@ -68,11 +74,18 @@ export const pt: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Nesta instância, só é possível criar segredos a partir da rede da empresa.',
 	tooMany: 'Demasiados pedidos. Tente novamente em {s} segundos.',
+	tooManyMinute:
+		'Demasiados pedidos. Tente novamente daqui a cerca de 1 minuto.',
+	tooManyMinutes:
+		'Demasiados pedidos. Tente novamente daqui a cerca de {n} minutos.',
 	attachLabel: 'Anexar ficheiros',
 	attachButton: 'Adicionar ficheiros',
 	attachDrop: 'Largue os ficheiros aqui',
 	attachHint: 'Até {count} ficheiros, {maxSize} cada. Total {maxTotal}.',
 	attachRemove: 'Remover {name}',
+	attachCountZero: 'Nenhum ficheiro anexado.',
+	attachCountOne: '1 ficheiro anexado.',
+	attachCountMany: '{n} ficheiros anexados.',
 	fileTooBig: '{name} é demasiado grande. O limite é {size}.',
 	fileTooMany: 'Demasiados ficheiros. O limite é {count}.',
 	totalTooBig: 'O tamanho total ultrapassa o limite. Remova alguns ficheiros.',
@@ -97,13 +110,17 @@ export const pt: Record<keyof typeof en, string> = {
 	readyTitle: 'A sua ligação está pronta',
 	readyLead:
 		'Qualquer pessoa com esta ligação pode abrir o segredo {views}. Expira em {when}.',
+	readyLeadPassword:
+		'Quem tiver esta ligação e a palavra-passe pode abrir o segredo {views}. Expira em {when}.',
+	readyPasswordHint:
+		'Envie a palavra-passe por outro meio; aqui já não é mostrada.',
 	readyOnce: 'uma vez',
 	readyTimes: '{n} vezes',
 	copy: 'Copiar',
 	copied: 'Copiado',
 	copyFailed: 'Prima {key}+C para copiar',
 	copyFailedTouch: 'Copie o texto selecionado',
-	copyLink: 'Ligação',
+	copyLink: 'Ligação para enviar',
 	splitTitle: 'Envie a ligação e a chave em separado',
 	splitLead:
 		'Mais seguro: envie cada uma por um meio diferente, por exemplo a ligação por e-mail e a chave por chat.',
@@ -122,6 +139,7 @@ export const pt: Record<keyof typeof en, string> = {
 	emailSubject: 'Um segredo para si',
 	emailIntro: 'Partilhei um segredo consigo. Abra esta ligação para o ler:',
 	emailNote: 'A ligação funciona o número de vezes que escolhi.',
+	emailPasswordNote: 'Vai pedir uma palavra-passe, que lhe envio em separado.',
 	emailHint:
 		'O seu fornecedor de e-mail verá esta ligação. Para um segredo sensível, envie a ligação e a chave em separado.',
 	rememberLabel: 'Memorizar neste dispositivo',
@@ -137,9 +155,9 @@ export const pt: Record<keyof typeof en, string> = {
 		'Qualquer pessoa que use este navegador vê estas ligações e pode abrir a respetiva página de gestão: mostra se um segredo foi lido e permite eliminá-lo. Nunca abre o segredo.',
 	recentEmpty: 'Ainda não há ligações guardadas neste dispositivo.',
 	recentManage: 'Gerir',
-	recentManageRow: 'Gerir este segredo, criado em {date}',
+	recentManageRow: 'Gerir ligação {n}, criada em {date}',
 	recentRemove: 'Remover',
-	recentRemoveRow: 'Remover este segredo, criado em {date}',
+	recentRemoveRow: 'Remover ligação {n}, criada em {date}',
 	recentClearAll: 'Esvaziar a lista',
 	undo: 'Desfazer',
 	recentRemoved: 'A ligação foi removida.',
@@ -154,6 +172,19 @@ export const pt: Record<keyof typeof en, string> = {
 	revealTimesLeft: 'mais {n} vezes',
 	filesNoticeOne: 'Inclui 1 ficheiro, cerca de {size} no total.',
 	filesNotice: 'Inclui {n} ficheiros, cerca de {size} no total.',
+	filesDownloadBefore:
+		'Os ficheiros podem ser transferidos durante 10 minutos após revelar o segredo, ou até expirar em {when}.',
+	answerFilesDownloadBefore:
+		'Se a resposta incluir ficheiros, podem ser transferidos durante 10 minutos após a abrir.',
+	filesDownloadUntil: 'Os ficheiros podem ser transferidos até {when}.',
+	filesDownloadSoon:
+		'Os ficheiros podem ser transferidos durante mais 1 minuto.',
+	filesDownloadEnding:
+		'Os ficheiros podem ser transferidos durante menos de um minuto.',
+	filesDownloadOver:
+		'Os ficheiros já não estão disponíveis: o tempo de transferência terminou ou o segredo foi eliminado.',
+	answerFilesDownloadOver:
+		'Os ficheiros já não estão disponíveis: passaram os 10 minutos para os transferir.',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
 		'Estes ficheiros são demasiado grandes para este navegador. Use o Chrome, o Edge ou outro navegador Chromium no computador ou no Android.',
@@ -184,6 +215,10 @@ export const pt: Record<keyof typeof en, string> = {
 	goneLead:
 		'Pode já ter sido aberto, ter expirado ou ter sido eliminado, ou a ligação pode estar incompleta. Peça uma nova a quem o enviou.',
 	checking: 'A verificar a ligação…',
+	notFoundTitle: 'Página não encontrada',
+	notFoundLead:
+		'Não há nenhuma página neste endereço. Verifique a ligação ou volte ao início.',
+	homeLink: 'Ir para a página inicial',
 
 	signInTitle: 'Inicie sessão para criar um segredo',
 	signInLead:
@@ -217,7 +252,8 @@ export const pt: Record<keyof typeof en, string> = {
 		'O servidor não respondeu, por isso o segredo pode já estar eliminado. Tente novamente para ter a certeza.',
 	cancel: 'Cancelar',
 	holdToDelete: 'Mantenha premido para eliminar',
-	holdHint: 'Mantenha Espace ou Enter premido.',
+	holdHint: 'Mantenha Espaço ou Enter premido, ou prima duas vezes.',
+	pressAgainToDelete: 'Prima outra vez para eliminar',
 	deleting: 'A eliminar…',
 	deleted: 'O segredo foi eliminado.',
 	titleDeleted: 'Segredo eliminado',
@@ -273,16 +309,19 @@ export const pt: Record<keyof typeof en, string> = {
 		'Só quem pediu o consegue ler. É eliminado depois de o abrir uma vez.',
 	actionFailed: 'Falhou',
 	tryAgain: 'Repetir',
-	openTitle: 'Alguém respondeu ao seu pedido',
-	openLead: 'A resposta pode ser aberta uma vez e é eliminada logo depois.',
-	openButton: 'Revelar resposta',
+	openTitle: 'Abrir a resposta ao seu pedido',
+	openLead:
+		'Se alguém já respondeu, pode abri-la uma vez; é eliminada logo depois.',
+	openButton: 'Abrir a resposta',
 	openGoneTitle: 'Esta resposta não está disponível',
 	openGoneLead:
-		'Pode ainda não ter sido respondida, já ter sido aberta ou o pedido pode ter expirado.',
+		'Pode ainda não ter sido respondido. Também pode já ter sido aberta ou o pedido pode ter expirado. Pode abrir esta mesma ligação privada mais tarde para verificar.',
+	checkAgain: 'Verificar novamente',
 	brokenTitle: 'Esta ligação privada não é válida',
 	brokenLead:
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',
 	answerTitle: 'Aqui está a sua resposta',
+	answerGone: 'Foi a única visualização: a resposta foi eliminada do servidor.',
 	copyAnswer: 'Copiar resposta',
 	introWhoTitle: 'Quem vê o quê',
 	introSample: 'Olá, mundo',

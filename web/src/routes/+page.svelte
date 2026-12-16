@@ -35,7 +35,7 @@ import {
 import { mailtoHref } from '#lib/share.ts'
 import {
 	approxChars,
-	SHORTCUT_KEYS,
+	shortcutKeys,
 	submitOnShortcut,
 	textBytes,
 } from '#lib/text.ts'
@@ -77,7 +77,13 @@ let password = $state('')
 let passwordBox = $state<HTMLDivElement>()
 let busy = $state(false)
 let error = $state('')
+// Bumped when the draft changes after a failure: remounting the key brings it
+// back from its failed state to the idle label.
+let actionReset = $state(0)
 let created = $state<Created | null>(null)
+// Whether the created secret was protected with a password. Only this flag
+// survives the form: the password itself is never kept after creation.
+let hadPassword = $state(false)
 let deleted = $state(false)
 // What the reader copied from the ready card.
 let copied = $state({ link: false, linkNoKey: false, key: false })
@@ -173,6 +179,20 @@ function onPasswordToggle(e: Event) {
 	}
 }
 
+// The open password field carries the same required flag and description as
+// the switch: the hint explains why it is needed and the missing notice sits
+// beside it (WCAG 3.3.1, 1.3.1).
+// biome-ignore lint/style/noRestrictedGlobals: aurora's PasswordField takes no description or required props yet, so the rendered input is wired once it exists.
+$effect(() => {
+	const input = passwordBox?.querySelector<HTMLInputElement>('input')
+	if (!input) return
+	input.required = usePassword
+	input.setAttribute(
+		'aria-describedby',
+		passwordMissing ? 'password-required password-hint' : 'password-hint',
+	)
+})
+
 // The email handover: a mailto: URL built from the link, so no server sends
 // anything and the message is the reader's own.
 let mailto = $derived(
@@ -182,6 +202,7 @@ let mailto = $derived(
 					subject: t('emailSubject'),
 					intro: t('emailIntro'),
 					note: t('emailNote'),
+					passwordNote: hadPassword ? t('emailPasswordNote') : undefined,
 				},
 				created.link,
 			)
@@ -223,6 +244,7 @@ async function submit(): Promise<boolean> {
 		// The file bytes stay on disk until each upload: createSecret reads,
 		// encrypts and uploads one file at a time, so only one plaintext and
 		// one encrypted blob are in memory together (spec §3.6).
+		const protectedSecret = usePassword && password !== ''
 		const inputs: FileInput[] = files.map((f) => ({
 			fileId: f.fileId,
 			name: f.file.name,
@@ -235,7 +257,7 @@ async function submit(): Promise<boolean> {
 			text,
 			views,
 			expiry,
-			usePassword ? password : '',
+			protectedSecret ? password : '',
 			{
 				files: inputs,
 				onProgress: (done, total) => {
@@ -244,6 +266,7 @@ async function submit(): Promise<boolean> {
 				signal: cancelController.signal,
 			},
 		)
+		hadPassword = protectedSecret
 		text = ''
 		password = ''
 		files = []
@@ -251,10 +274,12 @@ async function submit(): Promise<boolean> {
 		// transition is announced (WCAG 2.4.3, 4.1.3).
 		void focusAfterRender(() => readyHeading)
 	} catch (err) {
-		// The visitor pressed Cancel: a hint, not "could not create".
+		// The visitor pressed Cancel: a hint, not "could not create" or a
+		// failure. Remount the key so it returns to its idle label (WCAG 4.1.3).
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			cancelled = true
-			return false
+			actionReset++
+			return true
 		}
 		// Session expired mid-draft: the card keeps the text and offers Sign in.
 		const f = failure(err, 'createFailed')
@@ -271,6 +296,15 @@ async function submit(): Promise<boolean> {
 
 function cancelUpload() {
 	cancelController?.abort()
+}
+
+/** clearFailure drops the old error and the key's failed state as soon as the
+ * person edits the draft, so the page never keeps contradicting the form. */
+function clearFailure() {
+	if (error === '' && !cancelled) return
+	error = ''
+	cancelled = false
+	actionReset++
 }
 
 /** doBurn uses the same manage capability as the manage page. The hold
@@ -298,6 +332,7 @@ function reset() {
 	if (linkAtRisk && !confirmLeave()) return
 	copied = { link: false, linkNoKey: false, key: false }
 	created = null
+	hadPassword = false
 	deleted = false
 	error = ''
 	cancelled = false
@@ -326,7 +361,7 @@ function reset() {
 		<div class="head">
 			<h1 id="ready-title" tabindex="-1" bind:this={readyHeading}>{t('readyTitle')}</h1>
 			<p class="lead">
-				{t('readyLead', {
+				{t(hadPassword ? 'readyLeadPassword' : 'readyLead', {
 					views: created.views === 1 ? t('readyOnce') : t('readyTimes', { n: created.views }),
 					when: formatDateTime(created.expiresAt),
 				})}
@@ -334,6 +369,7 @@ function reset() {
 		</div>
 
 		<CopyField id="link" label={t('copyLink')} value={created.link} primary oncopied={() => (copied.link = true)} />
+		{#if hadPassword}<p class="hint">{t('readyPasswordHint')}</p>{/if}
 
 		<div class="share">
 			<QrShare text={created.link} id="qr-link" />
@@ -367,8 +403,6 @@ function reset() {
 			</div>
 		</details>
 
-		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-
 		<hr class="rule" />
 		<div class="created-actions">
 			<ActionKey label={t('newSecret')} onrun={reset}>
@@ -380,12 +414,14 @@ function reset() {
 				message=""
 				holdLabel={t('holdToDelete')}
 				holdHint={t('holdHint')}
+				armedLabel={t('pressAgainToDelete')}
 				doneLabel={t('stateBurned')}
 				pendingLabel={t('deleting')}
 				failedLabel={error || t('deleteFailed')}
 				cancelLabel={t('cancel')}
 				onleave={doBurn}
 				contained
+				modal
 			>
 				{#snippet icon()}<Icon name="trash" />{/snippet}
 			</ConfirmSheet>
@@ -417,7 +453,8 @@ function reset() {
 					aria-invalid={tooLong}
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
-					required
+					oninput={clearFailure}
+					required={files.length === 0}
 				></textarea>
 				{#if tooLong}
 					<p id="secret-error" class="hint danger">{t('tooLong', { n: Math.max(1, approxChars(text, bytes - maxText)) })}</p>
@@ -430,7 +467,7 @@ function reset() {
 			</div>
 
 			{#if limits}
-				<Attach bind:files {limits} locked={busy} />
+				<Attach bind:files {limits} locked={busy} onedit={clearFailure} />
 			{/if}
 
 			<div class="options lockable" inert={busy}>
@@ -471,13 +508,13 @@ function reset() {
 				<div class="toggle-wrap">
 					<label class="password-toggle">
 						<input class="toggle toggle-primary toggle-lg" type="checkbox" checked={usePassword} onchange={onPasswordToggle} />
-						<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
+						<span>{t('passwordLabel')}{' '}<span class="opt">({usePassword ? t('passwordMandatory') : t('passwordOptional')})</span></span>
 					</label>
 				</div>
 			</div>
 
 			{#if usePassword}
-			<div class="pw lockable" inert={busy} bind:this={passwordBox}>
+			<div class="pw lockable" inert={busy} bind:this={passwordBox} oninput={clearFailure}>
 				<PasswordField
 					label={t('passwordLabel')}
 					closedLabel={t('passwordLabel')}
@@ -492,7 +529,7 @@ function reset() {
 				{#if passwordMissing}
 					<p class="hint" id="password-required">{t('passwordRequired')}</p>
 				{/if}
-				<p class="hint">{t('passwordHint')}</p>
+				<p class="hint" id="password-hint">{t('passwordHint')}</p>
 			</div>
 			{/if}
 
@@ -531,19 +568,24 @@ function reset() {
 				</div>
 			{:else}
 				<div class="key-wrap" data-testid="create-submit">
-					<ActionKey
-						label={t('createButton')}
-						savingLabel={t('creating')}
-						failedLabel={t('actionFailed')}
-						retryLabel={t('tryAgain')}
-						onrun={submit}
-						variant="primary"
-						disabled={!canSubmit}
-						ariaDescribedBy="create-shortcut"
-					/>
+					{#key actionReset}
+						<!-- The ready heading takes focus on success and the cancelled
+						     notice has its own status, so the key adds no success message. -->
+						<ActionKey
+							label={t('createButton')}
+							savingLabel={t('creating')}
+							savedLabel=""
+							failedLabel={t('actionFailed')}
+							retryLabel={t('tryAgain')}
+							onrun={submit}
+							variant="primary"
+							disabled={!canSubmit && !busy}
+							ariaDescribedBy="create-shortcut"
+						/>
+					{/key}
 				</div>
 				<p class="shortcut" id="create-shortcut">
-					{t('shortcut', { keys: SHORTCUT_KEYS })}
+					{t('shortcut', { keys: shortcutKeys() })}
 				</p>
 			{/if}
 			<p class="instead">

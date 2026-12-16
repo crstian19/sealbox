@@ -52,6 +52,12 @@ test('a failed DELETE never shows Deleted and can be retried', async ({
 	release()
 	const dialog = page.getByRole('dialog')
 	await expect(dialog).toContainText('The secret could not be deleted')
+	// The sheet's live region says it once; no page alert repeats it.
+	await expect(
+		page
+			.locator('[role="alert"], [role="status"], [aria-live]')
+			.filter({ hasText: 'The secret could not be deleted' }),
+	).toHaveCount(1)
 	await expect(page.locator('.badge[data-state="burned"]')).toHaveCount(0)
 	await expect(page.locator('.badge[data-state="ready"]')).toHaveText(
 		'Not opened yet',
@@ -85,6 +91,11 @@ test('a failed DELETE on the created page never shows the deleted card', async (
 	await expect(page.getByRole('dialog')).toContainText(
 		'The secret could not be deleted',
 	)
+	await expect(
+		page
+			.locator('[role="alert"], [role="status"], [aria-live]')
+			.filter({ hasText: 'The secret could not be deleted' }),
+	).toHaveCount(1)
 	await expect(
 		page.getByRole('heading', { name: 'The secret has been deleted.' }),
 	).toHaveCount(0)
@@ -141,4 +152,37 @@ test('a DELETE without an answer does not claim the secret is still there', asyn
 	).toBeVisible()
 	await holdKey(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+})
+
+test('two presses delete without holding, and one press does not', async ({
+	page,
+}) => {
+	const { manage } = await createSecret(page, 'two presses')
+	await page.goto(manage)
+	await openSheet(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	await expect(
+		page.getByRole('button', { name: /Press again to delete/ }),
+	).toBeVisible()
+	// The second press counts only after a moment, so a double press is safe.
+	await page.waitForTimeout(900)
+	await expect(page.locator('.badge[data-state="burned"]')).toHaveCount(0)
+	await page.keyboard.press('Enter')
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+})
+
+test('nothing behind the delete sheet can take focus', async ({ page }) => {
+	const { manage } = await createSecret(page, 'inert page')
+	await page.goto(manage)
+	await openSheet(page, page.getByRole('button', { name: 'Delete secret now' }))
+	for (let i = 0; i < 6; i++) {
+		await page.keyboard.press('Tab')
+		expect(
+			await page.evaluate(
+				() =>
+					document.activeElement === document.body ||
+					document.activeElement?.closest('[role="dialog"], dialog') !== null,
+			),
+		).toBe(true)
+	}
 })

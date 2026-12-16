@@ -50,6 +50,16 @@ describe('mailto sharing', () => {
 		expect(body.split('\n')).toContain(link)
 	})
 
+	it('adds the password line only when there is one', () => {
+		const link = 'https://sealbox.example/s/x#1.K'
+		const note =
+			'It will ask for a password, which I am sending you separately.'
+		const withPassword = { ...share, passwordNote: note }
+		expect(emailBody(withPassword, link).endsWith(`\n\n${note}`)).toBe(true)
+		expect(parseMailto(mailtoHref(withPassword, link)).body).toContain(note)
+		expect(emailBody(share, link)).not.toContain(note)
+	})
+
 	it('leaves no bare separator from the link in the URL', () => {
 		const link = 'https://sealbox.example/r/x?a=1&b=2#2.frag/ment+plus'
 		const href = mailtoHref(share, link)

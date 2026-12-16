@@ -97,7 +97,7 @@ let auth = $derived.by(() => getMe())
 					onchange={(e) => setLang(e.currentTarget.value as Lang)}
 				>
 					{#each LANGS as lang (lang.code)}
-						<option value={lang.code}>{lang.label}</option>
+						<option value={lang.code} lang={lang.code}>{lang.label}</option>
 					{/each}
 				</select>
 			</label>

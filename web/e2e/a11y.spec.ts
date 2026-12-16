@@ -1,5 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, test } from './fixtures.ts'
+import { answerRequest, createRequest, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 // The behaviour half of the accessibility report: document titles, language sync, focus and
@@ -85,10 +86,120 @@ test('an invalid key fails the key, announces the error, keeps focus on the fiel
 	// ... focus stays with the invalid field ...
 	await expect.poll(() => activeId(page)).toBe('key')
 	// ... and the aurora key shows its failure state, never a green success
-	// (WCAG 1.4.1): its name becomes the retry label, not "Continue".
+	// (WCAG 1.4.1): the failed key says "Failed" and the working retry key
+	// says "Try again", not the other way around.
 	await expect(
 		page.locator('[data-testid="key-submit"] button').first(),
+	).toHaveAttribute('aria-label', 'Failed')
+	await expect(
+		page.locator('[data-testid="key-submit"] button.key.retry'),
 	).toHaveAttribute('aria-label', 'Try again')
+})
+
+test('a second invalid key is announced again, not silently kept', async ({
+	page,
+}) => {
+	await page.goto('/s/0123456789abcdef0123456789ab')
+	const field = page.locator('#key')
+	const submit = page.locator('[data-testid="key-submit"] button').first()
+	await field.fill('not-a-key')
+	await touchTap(submit)
+	const alert = page.getByRole('alert')
+	await expect(alert).toContainText('does not look like')
+	const first = await page.locator('#key-error').elementHandle()
+	await field.fill('still-not-a-key')
+	await touchTap(submit)
+	// The alert node is replaced, so the live region fires a second time.
+	await expect
+		.poll(async () => first?.evaluate((el) => el.isConnected))
+		.toBe(false)
+	await expect(alert).toContainText('does not look like')
+})
+
+test('the scrollable text boxes are named, focusable groups', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, 'line\n'.repeat(40))
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	const plain = page.getByRole('group', { name: 'Secret text' })
+	await expect(plain).toHaveAttribute('tabindex', '0')
+	await touchTap(page.getByRole('checkbox', { name: 'Code view' }))
+	const code = page.getByRole('group', {
+		name: 'Secret as code with line numbers',
+	})
+	await expect(code).toHaveAttribute('tabindex', '0')
+	await expect(plain).toHaveCount(0)
+
+	const { publicLink, privateLink } = await createRequest(page)
+	await answerRequest(page, publicLink, 'an answer')
+	await page.goto(privateLink)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
+	await expect(
+		page.getByRole('group', { name: 'Answer text' }),
+	).toHaveAttribute('tabindex', '0')
+})
+
+test('required flags and hints are tied to the secret, password and files', async ({
+	page,
+}) => {
+	await page.route('**/api/limits', (route) =>
+		route.fulfill({
+			json: {
+				max_text_bytes: 65536,
+				max_file_bytes: 100,
+				max_upload_bytes: 1000,
+				max_files: 1,
+			},
+		}),
+	)
+	await page.goto('/')
+	const secret = page.getByLabel('Secret', { exact: true })
+	const drop = page.getByRole('button', { name: 'Add files' })
+	await expect(drop).toBeVisible()
+	// Text is required while no file is attached, and optional once one is.
+	await expect(secret).toHaveJSProperty('required', true)
+	await page
+		.locator('#attach-input')
+		.setInputFiles([
+			{ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(120) },
+		])
+	await expect(drop).toHaveAttribute('aria-describedby', /attach-refused/)
+	const refusedText = await drop.evaluate((el) =>
+		(el.getAttribute('aria-describedby') ?? '')
+			.split(/\s+/)
+			.map((id) => document.getElementById(id)?.textContent ?? '')
+			.join(' '),
+	)
+	expect(refusedText).toContain('too large')
+	await page.locator('#attach-input').setInputFiles([
+		{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.alloc(10) },
+		{ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.alloc(10) },
+	])
+	await expect(drop).toHaveAttribute('aria-describedby', /attach-violation/)
+	await expect(secret).toHaveJSProperty('required', false)
+
+	// Turning the password on makes it required and drops "(optional)".
+	await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
+	const toggle = page.getByRole('checkbox', {
+		name: 'Password (required)',
+		exact: true,
+	})
+	await expect(toggle).toBeVisible()
+	await expect(page.locator('.password-toggle')).not.toContainText('optional')
+	const pw = page.getByLabel('Password', { exact: true })
+	await expect(pw).toHaveJSProperty('required', true)
+	await expect(pw).toHaveAttribute('aria-describedby', /password-required/)
+	const pwText = await pw.evaluate((el) =>
+		(el.getAttribute('aria-describedby') ?? '')
+			.split(/\s+/)
+			.map((id) => document.getElementById(id)?.textContent ?? '')
+			.join(' '),
+	)
+	expect(pwText).toContain('create the link')
+	expect(pwText).toContain('recipient')
+	await pw.fill('right horse battery')
+	await expect(pw).toHaveAttribute('aria-describedby', 'password-hint')
 })
 
 test('the file input is hidden and never a second control', async ({
@@ -106,6 +217,32 @@ test('the file input is hidden and never a second control', async ({
 	await expect.poll(() => activeId(page)).not.toBe('attach-input')
 })
 
+test('adding and removing files announces the count and keeps focus in the list', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible()
+	await page.locator('#attach-input').setInputFiles([
+		{ name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('one') },
+		{ name: 'two.txt', mimeType: 'text/plain', buffer: Buffer.from('two') },
+	])
+	const status = page.locator('.attach [role="status"]')
+	await expect(status).toHaveText('2 files attached.')
+	const first = page.getByRole('button', { name: 'Remove one.txt' })
+	await first.focus()
+	await page.keyboard.press('Enter')
+	await expect(page.locator('.file')).toHaveCount(1)
+	// The next Remove key takes focus instead of dropping it on the body.
+	const second = page.getByRole('button', { name: 'Remove two.txt' })
+	await expect(second).toBeFocused()
+	await expect(status).toHaveText('1 file attached.')
+	await page.keyboard.press('Enter')
+	await expect(page.locator('.file')).toHaveCount(0)
+	// With no row left, focus returns to the drop zone.
+	await expect(page.getByRole('button', { name: 'Add files' })).toBeFocused()
+	await expect(status).toHaveText('No files attached.')
+})
+
 test('every Remove button on the recent list names its row', async ({
 	page,
 }) => {
@@ -115,16 +252,146 @@ test('every Remove button on the recent list names its row', async ({
 	// Each button keeps the visible word "Remove" and carries the row's
 	// creation date in its accessible name (WCAG 4.1.2, 2.5.3).
 	const removes = page.getByRole('button', {
-		name: /Remove this secret, created/,
+		name: /Remove link [12], created/,
 	})
 	await expect(removes).toHaveCount(2)
 	const labels = await removes.evaluateAll((els) =>
 		els.map((el) => el.getAttribute('aria-label') ?? ''),
 	)
-	for (const label of labels) {
-		expect(label).toMatch(/^Remove this secret, created /)
-	}
+	// Rows made in the same minute carry their row number too (WCAG 2.4.6).
+	expect(labels.some((label) => /^Remove link 1, created /.test(label))).toBe(
+		true,
+	)
+	expect(labels.some((label) => /^Remove link 2, created /.test(label))).toBe(
+		true,
+	)
+	const manages = page.getByRole('link', {
+		name: /Manage link [12], created/,
+	})
+	await expect(manages).toHaveCount(2)
 	await expect(removes.first()).toContainText('Remove')
+})
+
+test('deleting on the manage page announces the new state and focuses the heading', async ({
+	page,
+}) => {
+	const { manage } = await createSecret(page, 'delete focus')
+	await page.goto(manage)
+	await expect(
+		page.getByRole('heading', { name: 'Secret status' }),
+	).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: /Hold to delete permanently/,
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(1900)
+	await page.keyboard.up('Space')
+	await expect(page.locator('.badge[data-state="burned"]')).toHaveText(
+		'Deleted',
+	)
+	await expect(
+		page.getByRole('heading', { name: 'Secret status' }),
+	).toBeFocused()
+	await expect(page.locator('.badge[role="status"]')).toHaveText('Deleted')
+})
+
+test('forced colours keep the theme swatches and trigger dot visible', async ({
+	page,
+}) => {
+	await page.emulateMedia({ forcedColors: 'active' })
+	await page.goto('/')
+	const dot = page.locator('[data-testid="theme-picker"] .dot')
+	await expect(dot).toHaveCSS('forced-color-adjust', 'none')
+	expect(
+		await dot.evaluate((el) => getComputedStyle(el).backgroundColor),
+	).not.toBe('rgba(0, 0, 0, 0)')
+	await page.getByTestId('theme-picker').click()
+	const swatches = page.locator('.swatch')
+	await expect(swatches).toHaveCount(8)
+	for (const swatch of await swatches.all()) {
+		await expect(swatch).toHaveCSS('forced-color-adjust', 'none')
+		expect(
+			await swatch.evaluate((el) => getComputedStyle(el).backgroundColor),
+		).not.toBe('rgba(0, 0, 0, 0)')
+	}
+})
+
+test('the theme panel closes when focus leaves it', async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 640 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	const trigger = page.getByTestId('theme-picker')
+	const panel = page.getByTestId('theme-panel')
+	await trigger.focus()
+	await page.keyboard.press('Enter')
+	await expect(panel).toBeVisible()
+	await expect(page.getByTestId('theme-preset-blue')).toBeAttached()
+	let left = false
+	for (let i = 0; i < 30 && !left; i++) {
+		await page.keyboard.press('Tab')
+		left = await page.evaluate(
+			() => !document.activeElement?.closest('[data-testid="theme-panel"]'),
+		)
+	}
+	expect(left, 'Tab walks out of the panel').toBe(true)
+	// Leaving closes it, so it cannot hide the controls below (WCAG 2.4.11).
+	await expect(panel).toBeHidden()
+	await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('recent rows stay above the undo bar while tabbing', async ({ page }) => {
+	test.setTimeout(60_000)
+	const rows = Array.from({ length: 12 }, (_, n) => ({
+		created_at: new Date(Date.UTC(2026, 3, 1) + n * 60_000).toISOString(),
+		expires_at: new Date(Date.UTC(2027, 0, 1)).toISOString(),
+		views: 1,
+		manage_link: `/s/${(n + 1).toString(36).padStart(22, '0')}/manage#1.${(n + 1).toString(36).padStart(43, 'c')}`,
+	}))
+	for (const viewport of [
+		{ width: 1280, height: 600 },
+		{ width: 390, height: 844 },
+	]) {
+		await page.setViewportSize(viewport)
+		await page.goto('/')
+		await page.evaluate(
+			(entries) =>
+				localStorage.setItem('sealbox.recent', JSON.stringify(entries)),
+			rows,
+		)
+		await page.goto('/recent')
+		await expect(page.locator('li.row')).toHaveCount(12)
+		await page.getByRole('button', { name: /^Remove link 1, created/ }).focus()
+		await page.keyboard.press('Enter')
+		await expect(page.locator('.undo-bar')).toBeVisible()
+		await expect(page.locator('li.row')).toHaveCount(11)
+		let checked = 0
+		for (let i = 0; i < 30; i++) {
+			const box = await page.locator('.undo-bar').boundingBox()
+			if (!box) throw new Error('no undo bar')
+			await page.keyboard.press('Tab')
+			const active = await page.evaluate(() => {
+				const el = document.activeElement
+				if (!(el instanceof HTMLElement) || !el.closest('.list')) return null
+				const r = el.getBoundingClientRect()
+				return { top: r.top, bottom: r.bottom }
+			})
+			if (!active) break
+			checked++
+			expect(
+				active.top,
+				`${viewport.width}x${viewport.height}: focused row is on screen`,
+			).toBeGreaterThanOrEqual(0)
+			expect(
+				active.bottom,
+				`${viewport.width}x${viewport.height}: focused row clears the undo bar`,
+			).toBeLessThanOrEqual(box.y + 1)
+		}
+		expect(checked).toBeGreaterThan(4)
+	}
 })
 
 test('the theme trigger exposes its state and hands focus over', async ({
@@ -234,6 +501,48 @@ test('the respond shortcut is exposed to assistive technology', async ({
 	await expect(hint).toHaveAttribute('id', 'respond-shortcut')
 })
 
+test('on a phone the value type prefix moves above the control and the value fits', async ({
+	page,
+}) => {
+	test.setTimeout(60_000)
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport check covers every language',
+	)
+	await page.setViewportSize({ width: 320, height: 800 })
+	await page.goto('/')
+	await expect(page.getByRole('button', { name: /^Value type/ })).toBeVisible()
+	for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+		await page.locator('.lang-select').selectOption(lang)
+		const prefix = page.locator('.gen .kind-prefix')
+		await expect(prefix).toBeVisible()
+		const trigger = page.locator('.gen .kind-pick button')
+		// The control resizes to the new language's value: wait for it to fit.
+		await expect
+			.poll(() =>
+				page
+					.locator('.gen .kind-pick .val')
+					.evaluate((el) => el.scrollWidth > el.clientWidth + 1),
+			)
+			.toBe(false)
+		const boxes = {
+			prefix: await prefix.boundingBox(),
+			trigger: await trigger.boundingBox(),
+			val: await page.locator('.gen .kind-pick .val').boundingBox(),
+		}
+		expect(boxes.prefix?.y ?? 0).toBeLessThan(boxes.trigger?.y ?? 0)
+		expect(boxes.val?.x ?? 0).toBeGreaterThanOrEqual(0)
+		expect(
+			(boxes.val?.x ?? 0) + (boxes.val?.width ?? 0),
+			`${lang}: value stays in the viewport`,
+		).toBeLessThanOrEqual(320)
+		const overflow = await page.evaluate(
+			() => (document.scrollingElement?.scrollWidth ?? 0) - window.innerWidth,
+		)
+		expect(overflow, `${lang}: no sideways scroll`).toBeLessThanOrEqual(0)
+	}
+})
+
 test('the selects name themselves with their visible value', async ({
 	page,
 }) => {
@@ -246,6 +555,23 @@ test('the selects name themselves with their visible value', async ({
 	await expect(
 		page.getByRole('button', { name: 'Value type: Random password' }),
 	).toBeVisible()
+})
+
+test('the language menu names each language in its own lang', async ({
+	page,
+}) => {
+	await page.goto('/')
+	await expect(page.locator('.lang-select')).toBeVisible()
+	const options = await page
+		.locator('.lang-select option')
+		.evaluateAll((els) => els.map((el) => [el.value, el.getAttribute('lang')]))
+	expect(options).toEqual([
+		['en', 'en'],
+		['es', 'es'],
+		['fr', 'fr'],
+		['de', 'de'],
+		['pt', 'pt'],
+	])
 })
 
 test('the document language follows the UI language from the first render', async ({
@@ -281,6 +607,9 @@ test('axe finds no violations on the undo states', async ({ page }) => {
 	const keys = page.locator('.gen .row').first().locator('button')
 	await touchTap(keys.nth(1))
 	await expect(keys.nth(2)).toBeVisible()
+	// Let the key finish morphing its saved label before axe compares the
+	// visible letters with the accessible name.
+	await expect(keys.nth(1).locator('.out')).toHaveCount(0)
 	expect(await violations(page)).toEqual([])
 
 	await page.evaluate(() => {

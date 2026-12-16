@@ -35,6 +35,10 @@ let list = $state<HTMLUListElement>()
 let undoEntries = $state<RecentEntry[] | null>(null)
 let undoKind = $state<'remove' | 'clear' | null>(null)
 let announcement = $state('')
+// The undo bar wraps on a narrow phone, so its height is measured and fed to
+// the rows' scroll margin instead of a guessed 6rem.
+let barEl = $state<HTMLDivElement>()
+let barHeight = $state(0)
 
 const notice = $derived(
 	undoKind === 'remove'
@@ -114,10 +118,17 @@ function remove(manageLink: string): void {
 		undoKind = 'remove'
 		void announce(t('recentRemoved'))
 	}
-	void focusAfterRender(() => {
-		const keys = list?.querySelectorAll<HTMLElement>('.actions button')
-		return keys?.[Math.min(index, keys.length - 1)] ?? heading
-	})
+	void focusAfterRemove(index)
+}
+
+/** focusAfterRemove keeps the next row's key visible above the undo bar.
+ * The bar is measured after it renders, then focus lands with that margin. */
+async function focusAfterRemove(index: number): Promise<void> {
+	await tick()
+	if (barEl) barHeight = barEl.getBoundingClientRect().height
+	await tick()
+	const keys = list?.querySelectorAll<HTMLElement>('.actions button')
+	;(keys?.[Math.min(index, (keys?.length ?? 0) - 1)] ?? heading)?.focus()
 }
 
 /** clearAll empties the list in one go. Storage is cleared at once; only
@@ -191,8 +202,14 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 			<a class="cta" href="/">{t('createTitle')}</a>
 		</div>
 	{:else}
-		<ul class="list" aria-busy={busy} bind:this={list}>
-			{#each entries as entry (entry.manage_link)}
+		<ul
+			class="list"
+			class:with-undo={undoKind !== null}
+			aria-busy={busy}
+			bind:this={list}
+			style:--undo-height={`${barHeight}px`}
+		>
+			{#each entries as entry, index (entry.manage_link)}
 				<li class="row">
 					<div class="facts">
 						<span class="badge badge-soft" data-state={statuses[entry.manage_link]?.state ?? 'unknown'}>{stateText(entry)}</span>
@@ -206,11 +223,11 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 						<a
 							class="cta"
 							href={entry.manage_link}
-							aria-label={t('recentManageRow', { date: fmt(entry.created_at) })}
+							aria-label={t('recentManageRow', { n: index + 1, date: fmt(entry.created_at) })}
 						>{t('recentManage')}</a>
 						<ActionKey
 							label={t('recentRemove')}
-							ariaLabel={t('recentRemoveRow', { date: fmt(entry.created_at) })}
+							ariaLabel={t('recentRemoveRow', { n: index + 1, date: fmt(entry.created_at) })}
 							onrun={() => remove(entry.manage_link)}
 						>
 							{#snippet icon()}<Icon name="x" />{/snippet}
@@ -229,7 +246,7 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 	{/if}
 
 	{#if undoKind}
-		<div class="undo-bar">
+		<div class="undo-bar" bind:this={barEl} bind:clientHeight={barHeight}>
 			<p class="hint">{notice}</p>
 			<ActionKey label={t('undo')} onrun={undoLast}>
 				{#snippet icon()}<Icon name="undo" />{/snippet}
@@ -270,6 +287,12 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 	}
 	.row:first-child {
 		border-top: none;
+	}
+	/* While the bar is pinned to the bottom, a focused row must scroll clear of
+	 * it rather than land behind it (WCAG 2.4.11). */
+	.list.with-undo a.cta,
+	.list.with-undo :global(button) {
+		scroll-margin-bottom: calc(var(--undo-height, 0px) + 1rem);
 	}
 	.facts {
 		display: grid;

@@ -5,7 +5,7 @@ import {
 	type Page,
 	test,
 } from './fixtures.ts'
-import { chooseViews } from './forms.ts'
+import { chooseViews, createSecret } from './forms.ts'
 import {
 	clearSelection,
 	doubleClickText,
@@ -131,8 +131,7 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	// A screen reader gets the real text once: the layer is not in the tree.
 	const spoken = secret.replace(/\s+/g, ' ')
 	const snapshot = await page.locator('.secret-box').ariaSnapshot()
-	expect(snapshot).toContain(spoken)
-	expect(snapshot).toHaveLength('- text: '.length + spoken.length)
+	expect(snapshot).toBe(`- group "Secret text": ${spoken}`)
 
 	// The layer is drawn on the element's own box (inset 0), not in the flow:
 	// it takes no space, so the text keeps the place it already had.
@@ -279,7 +278,7 @@ test('split delivery: link without key asks for the key', async ({ page }) => {
 	await touchTap(page.getByRole('button', { name: 'Continue' }))
 	await expect(page.getByText('does not look like a sealbox key')).toBeVisible()
 	await page.getByLabel('Key').fill(key)
-	await touchTap(page.getByRole('button', { name: 'Continue' }))
+	await touchTap(page.getByRole('button', { name: 'Try again' }))
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
 	await expect(page.locator('.secret-box .real')).toHaveText('two channels')
 })
@@ -639,3 +638,19 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 	}
 	throw new Error('tabTo: the element never took focus')
 }
+
+test('the copy keys never carry the secret or the link in the page', async ({
+	page,
+}) => {
+	const { link } = await createSecret(page, 'spoken aloud')
+	await expect(page.locator('.row:has(#link) button')).toHaveAttribute(
+		'aria-label',
+		'Copy: Link to send',
+	)
+	await page.goto(link)
+	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
+	await expect(page.locator('.secret-box .real')).toHaveText('spoken aloud')
+	const key = page.getByRole('button', { name: 'Copy secret', exact: true })
+	await expect(key).toBeVisible()
+	expect(await key.evaluate((el) => el.outerHTML)).not.toContain('spoken aloud')
+})

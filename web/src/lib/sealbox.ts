@@ -341,6 +341,7 @@ export async function readSecretFiles(
 	srv: Uint8Array
 	root: Uint8Array
 	fileGrants: { fileId: string; token: Uint8Array }[]
+	fileExpiresAt: Date | null
 	viewsLeft: number
 }> {
 	const id = decode(idText)
@@ -349,7 +350,7 @@ export async function readSecretFiles(
 		envelope: string
 		srv: string
 		views_left: number
-		file_grants: { token: string; file_id: string }[]
+		file_grants: { token: string; file_id: string; expires_at?: string }[]
 	}>('POST', `/secrets/${idText}/read`, { token: keys.readToken })
 	const payload = unmarshal(
 		await open(keys.encKey, id, desc, decode(r.envelope)),
@@ -364,6 +365,10 @@ export async function readSecretFiles(
 			fileId: g.file_id,
 			token: decode(g.token),
 		})),
+		fileExpiresAt:
+			(r.file_grants ?? [])
+				.map((g) => date(g.expires_at))
+				.find((d): d is Date => d !== null) ?? null,
 		viewsLeft: r.views_left,
 	}
 }
@@ -389,6 +394,7 @@ export async function downloadFile(
 		referrerPolicy: 'no-referrer',
 		signal,
 	})
+	if (res.status === 404) throw new NotFound()
 	if (!res.ok) throw new Error(`download failed: ${res.status}`)
 	if (!res.body) throw new Error('download: empty body')
 	return decryptFile(
@@ -455,6 +461,8 @@ export interface Meta {
 	 * field is missing.
 	 */
 	filesPaddedTotal: number
+	/** When the secret itself expires; download grants never outlive it. */
+	expiresAt: Date | null
 }
 
 /** fetchMeta reads the public metadata with the lookup token; it never burns. */
@@ -464,6 +472,7 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 	const m = await api<{
 		kdf: { m_kib: number; t: number; p: number; salt: string } | null
 		views_left: number
+		expires_at?: string
 		files?: { padded_size: number }[]
 	}>('GET', `/secrets/${idText}/meta`, { token: lookup })
 	const desc: KDFDesc = m.kdf
@@ -485,6 +494,7 @@ export async function fetchMeta(idText: string, k: Uint8Array): Promise<Meta> {
 		viewsLeft: m.views_left,
 		filesCount: files.length,
 		filesPaddedTotal,
+		expiresAt: date(m.expires_at),
 	}
 }
 
