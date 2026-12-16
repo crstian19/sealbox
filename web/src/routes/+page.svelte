@@ -260,10 +260,12 @@ async function submit(): Promise<boolean> {
 		// transition is announced (WCAG 2.4.3, 4.1.3).
 		void focusAfterRender(() => readyHeading)
 	} catch (err) {
-		// The visitor pressed Cancel: a hint, not "could not create".
+		// The visitor pressed Cancel: a hint, not "could not create" or a
+		// failure. Remount the key so it returns to its idle label (WCAG 4.1.3).
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			cancelled = true
-			return false
+			actionReset++
+			return true
 		}
 		// Session expired mid-draft: the card keeps the text and offers Sign in.
 		const f = failure(err, 'createFailed')

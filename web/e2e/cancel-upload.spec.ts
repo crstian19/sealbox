@@ -30,6 +30,12 @@ test('cancel works while the upload is finishing', async ({ page }) => {
 	await expect.poll(() => stored).toBe(true)
 	await touchTap(page.getByRole('button', { name: 'Cancel' }))
 	await expect(page.getByText('Upload cancelled')).toBeVisible()
+	// Cancelling is neither a failure nor a success: the key is idle again.
+	await expect(
+		page.locator('[data-testid="create-submit"] button.key'),
+	).toHaveAttribute('aria-label', 'Create link')
+	await expect(page.locator('button.key.err')).toHaveCount(0)
+	await expect(page.locator('button.key.retry')).toHaveCount(0)
 	// The record that was already complete is deleted.
 	expect((await burned).status()).toBe(204)
 	release()
