@@ -274,7 +274,7 @@ export const de: Record<keyof typeof en, string> = {
 	sentLead:
 		'Nur die anfragende Person kann es lesen. Es wird nach dem ersten Öffnen gelöscht.',
 	actionFailed: 'Fehler',
-	tryAgain: 'Erneut versuchen',
+	tryAgain: 'Nochmal',
 	openTitle: 'Jemand hat auf Ihre Anforderung geantwortet',
 	openLead:
 		'Die Antwort lässt sich einmal öffnen und wird direkt danach gelöscht.',

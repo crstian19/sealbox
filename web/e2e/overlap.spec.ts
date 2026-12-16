@@ -308,6 +308,57 @@ for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
 	})
 }
 
+test('the failed create tray fits a 320px phone in German', async ({
+	page,
+}) => {
+	await page.addInitScript(() => localStorage.setItem('sealbox.lang', 'de'))
+	await page.route('**/api/secrets', (route) =>
+		route.fulfill({ status: 503, json: { status: 503 } }),
+	)
+	await page.setViewportSize({ width: 320, height: 1800 })
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Geheimnis teilen' }),
+	).toBeVisible()
+	await page.locator('input[type="file"]').setInputFiles([
+		{
+			name: 'a.txt',
+			mimeType: 'text/plain',
+			buffer: Buffer.alloc(10),
+		},
+	])
+	await expect(page.locator('.file')).toHaveCount(1)
+	await touchTap(page.locator('[data-testid="create-submit"] button').first())
+	await expect(page.locator('.key.retry')).toBeVisible()
+	await settle(page)
+	const fit = await page.evaluate(() => {
+		const wrap = document.querySelector('[data-testid="create-submit"]')
+		const tray = wrap?.querySelector('.tray')
+		const card = wrap?.closest('.card')
+		if (!wrap || !tray || !card) return null
+		const cardStyle = getComputedStyle(card)
+		const padding =
+			Number.parseFloat(cardStyle.paddingLeft) +
+			Number.parseFloat(cardStyle.paddingRight)
+		const box = tray.getBoundingClientRect()
+		return {
+			trayWidth: box.width,
+			cardInner: card.clientWidth - padding,
+			scrollWidth: document.scrollingElement?.scrollWidth ?? 0,
+			innerWidth: window.innerWidth,
+		}
+	})
+	expect(fit).not.toBeNull()
+	expect(
+		fit?.scrollWidth,
+		'the page has no sideways scroll',
+	).toBeLessThanOrEqual(fit?.innerWidth ?? 0)
+	expect(
+		fit?.trayWidth,
+		`the failed tray ${fit?.trayWidth}px fits the card content ${fit?.cardInner}px`,
+	).toBeLessThanOrEqual(fit?.cardInner ?? 0)
+})
+
 // The full explainer is the longest content the create page can carry: the
 // layout checks walk it in every language at every width, from the narrowest
 // phone to a wide desktop.
