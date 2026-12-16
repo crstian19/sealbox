@@ -1,6 +1,6 @@
 // Package valkeylimit implements ratelimit.Limiter in Valkey, so a deployment
 // with several replicas counts every client once instead of once per replica
-//. The in-memory ratelimit.MemLimiter stays for dev and tests; no
+// . The in-memory ratelimit.MemLimiter stays for dev and tests; no
 // setting chooses between them, the store does.
 //
 // Every method is one Lua script: a counter is never read in Go and written

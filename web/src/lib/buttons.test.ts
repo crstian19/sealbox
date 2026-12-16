@@ -109,7 +109,7 @@ describe('buttons', () => {
 
 		expect(
 			offenders,
-			'use an aurora-ui key: ActionButton (or #lib/ActionKey.svelte), ProgressButton for work with progress, CopyButton for copy, HoldToConfirm or ConfirmSheet for a destructive action, and a link with class="cta" for navigation. A native <button> is only allowed for an icon-only control aurora cannot render: add the file to NATIVE_BUTTONS_ALLOWLIST in src/lib/buttons.test.ts only with a recorded decision in the design notes.',
+			'use an aurora-ui key: ActionButton (or #lib/ActionKey.svelte), ProgressButton for work with progress, CopyButton for copy, HoldToConfirm or ConfirmSheet for a destructive action, and a link with class="cta" for navigation. A native <button> is only allowed for an icon-only control aurora cannot render: add the file to NATIVE_BUTTONS_ALLOWLIST in src/lib/buttons.test.ts only with the reason next to it.',
 		).toEqual([])
 	})
 })

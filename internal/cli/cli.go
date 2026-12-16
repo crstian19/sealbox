@@ -132,7 +132,7 @@ func (a *app) rootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "sealbox-cli",
 		Short: "Share one-time secrets from the terminal, built to be driven by an agent",
-		Long: `sealbox-cli talks to a sealbox server (the protocol spec) without trusting the
+		Long: `sealbox-cli talks to a sealbox server without trusting the
 JavaScript it serves: every key is derived here, in Go.
 
   share     seal a text secret or files and print the one-time link

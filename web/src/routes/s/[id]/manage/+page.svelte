@@ -3,6 +3,7 @@ import { ConfirmSheet } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
 import { deleteFailure, rateLimitMessage } from '#lib/errors.ts'
+import { focusAfterRender } from '#lib/focus.ts'
 import Icon from '#lib/Icon.svelte'
 import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import {
@@ -29,6 +30,10 @@ let gone = $state(false)
 // No key in the address: the page was reloaded after it read the link.
 let reopen = $state(false)
 let error = $state('')
+let heading = $state<HTMLHeadingElement>()
+// A delete failure belongs to the sheet's own live region, never repeated in
+// the page alert (one live region per message).
+let deleteError = $state('')
 
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment:
@@ -92,13 +97,16 @@ async function refresh(): Promise<boolean> {
  * outcome so the sheet waits and leaves only when it worked. */
 async function doBurn(): Promise<boolean> {
 	if (!token) return false
-	error = ''
+	deleteError = ''
 	try {
 		await burn(id, token)
 		await load()
+		// The sheet leaves once the burn works, so the heading takes focus
+		// and the state badge announces Deleted (WCAG 2.4.3, 4.1.3).
+		void focusAfterRender(() => heading)
 		return true
 	} catch (err) {
-		error = deleteFailure(err)
+		deleteError = deleteFailure(err)
 		return false
 	}
 }
@@ -152,8 +160,8 @@ let canBurn = $derived(
 {:else if status}
 	<section class="card flow appear" aria-labelledby="manage-title">
 		<div class="head">
-			<h1 id="manage-title">{t('manageHeading')}</h1>
-			<span class="badge badge-soft" data-state={status.state}>{stateBadge()}</span>
+			<h1 id="manage-title" tabindex="-1" bind:this={heading}>{t('manageHeading')}</h1>
+			<span class="badge badge-soft" data-state={status.state} role="status">{stateBadge()}</span>
 		</div>
 
 		<dl class="facts tabular">
@@ -189,7 +197,7 @@ let canBurn = $derived(
 					armedLabel={t('pressAgainToDelete')}
 					doneLabel={t('stateBurned')}
 					pendingLabel={t('deleting')}
-					failedLabel={error || t('deleteFailed')}
+					failedLabel={deleteError || t('deleteFailed')}
 					cancelLabel={t('cancel')}
 					onleave={doBurn}
 					contained

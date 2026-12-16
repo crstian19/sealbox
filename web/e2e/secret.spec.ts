@@ -1,4 +1,10 @@
-import { expect, type Locator, type Page, test } from './fixtures.ts'
+import {
+	allowClipboard,
+	expect,
+	type Locator,
+	type Page,
+	test,
+} from './fixtures.ts'
 import { chooseViews, createSecret } from './forms.ts'
 import {
 	clearSelection,
@@ -7,6 +13,10 @@ import {
 	selectedText,
 } from './selection.ts'
 import { touchTap } from './touch.ts'
+
+test.beforeEach(async ({ context, browserName }) => {
+	await allowClipboard(context, browserName)
+})
 
 async function create(
 	page: Page,
@@ -58,9 +68,6 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	// for a character of the secret.
 	const secret = 'qqqq qqqq\nqqqq\tqqqq qqqq'
 	const { link } = await create(page, secret)
-	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
-		origin: new URL(page.url()).origin,
-	})
 
 	await page.goto(link)
 	await touchTap(page.getByRole('button', { name: 'Reveal secret' }))
@@ -124,8 +131,7 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	// A screen reader gets the real text once: the layer is not in the tree.
 	const spoken = secret.replace(/\s+/g, ' ')
 	const snapshot = await page.locator('.secret-box').ariaSnapshot()
-	expect(snapshot).toContain(spoken)
-	expect(snapshot).toHaveLength('- text: '.length + spoken.length)
+	expect(snapshot).toBe(`- group "Secret text": ${spoken}`)
 
 	// The layer is drawn on the element's own box (inset 0), not in the flow:
 	// it takes no space, so the text keeps the place it already had.
@@ -150,8 +156,29 @@ test('the reveal wave leaves the real text alone', async ({ page }) => {
 	).toBe(secret)
 
 	// A copy during the wave takes the real text, not what the layer shows.
+	// Keep what the page hands to writeText: reading the clipboard back needs
+	// a Chromium-only permission, while the copy outcome and this argument
+	// prove the same thing in every engine.
+	await page.evaluate(() => {
+		const clipboard = navigator.clipboard
+		const original = clipboard.writeText.bind(clipboard)
+		let copied = ''
+		Object.defineProperty(window, '__copiedText', {
+			configurable: true,
+			get: () => copied,
+		})
+		clipboard.writeText = async (value: string) => {
+			copied = value
+			await original(value)
+		}
+	})
 	await touchTap(page.getByRole('button', { name: /^Copy secret/ }))
-	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(secret)
+	await expect(page.getByRole('button', { name: /^Copied/ })).toBeVisible()
+	expect(
+		await page.evaluate(
+			() => (window as unknown as { __copiedText: string }).__copiedText,
+		),
+	).toBe(secret)
 
 	// The wave ends and leaves nothing behind: the same text, in the same box,
 	// in one text node, with no layer.
@@ -540,7 +567,7 @@ test.describe('interface languages', () => {
 			// The expiry Select lists duration() in the chosen language; choosing
 			// its default again closes it and leaves the form as it was.
 			await touchTap(page.getByRole('button', { name: expires }))
-			expect(await optionLabels(page)).toEqual(expiries)
+			await expect.poll(() => optionLabels(page)).toEqual(expiries)
 			await touchTap(page.getByRole('option', { name: expiries[2] ?? '' }))
 			await expect(page.getByRole('listbox')).toHaveCount(0)
 
@@ -555,7 +582,7 @@ test.describe('interface languages', () => {
 				).toEqual(views)
 			} else {
 				await touchTap(select)
-				expect(await optionLabels(page)).toEqual(views)
+				await expect.poll(() => optionLabels(page)).toEqual(views)
 				await page.keyboard.press('Escape')
 				await expect(page.getByRole('listbox')).toHaveCount(0)
 			}
@@ -563,10 +590,10 @@ test.describe('interface languages', () => {
 			// The password field eye key speaks the chosen language.
 			await touchTap(page.locator('.password-toggle input'))
 			await page.getByLabel(passwordLabel, { exact: true }).fill('Abcdef123!')
-			await expect(
-				page.getByRole('button', { name: passwordShow }),
-			).toBeVisible()
-			await touchTap(page.getByRole('button', { name: passwordShow }))
+			const eye = page.getByRole('button', { name: passwordShow })
+			await expect(eye).toBeVisible()
+			await settledBox(eye)
+			await touchTap(eye)
 			await expect(
 				page.getByRole('button', { name: passwordHide }),
 			).toBeVisible()
@@ -579,6 +606,9 @@ test.describe('interface languages', () => {
  * animation. */
 async function settledBox(locator: Locator) {
 	await locator.waitFor({ state: 'visible' })
+	// A spring may be delayed (the password eye arrives after the field): let
+	// a queued delay pass before two equal reads can call it settled.
+	await locator.page().waitForTimeout(200)
 	let last = await locator.boundingBox()
 	for (let i = 0; i < 60; i++) {
 		await locator.page().waitForTimeout(50)

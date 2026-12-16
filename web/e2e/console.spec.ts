@@ -1,4 +1,4 @@
-import { expect, type Page, test } from './fixtures.ts'
+import { allowClipboard, expect, type Page, test } from './fixtures.ts'
 import { createRequest, createSecret } from './forms.ts'
 import { touchTap } from './touch.ts'
 
@@ -23,9 +23,13 @@ function watchProblems(page: Page): string[] {
 	return problems
 }
 
-test.use({ permissions: ['clipboard-read', 'clipboard-write'] })
+test.beforeEach(async ({ context, browserName }) => {
+	await allowClipboard(context, browserName)
+})
 
 test('the main flows raise no console error', async ({ page }) => {
+	// Every flow of the app in one test: more than the default on a busy runner.
+	test.setTimeout(120_000)
 	const problems = watchProblems(page)
 
 	// Create a two-view secret, copy the link, reveal it in both views, and

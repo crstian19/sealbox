@@ -179,6 +179,20 @@ function onPasswordToggle(e: Event) {
 	}
 }
 
+// The open password field carries the same required flag and description as
+// the switch: the hint explains why it is needed and the missing notice sits
+// beside it (WCAG 3.3.1, 1.3.1).
+// biome-ignore lint/style/noRestrictedGlobals: aurora's PasswordField takes no description or required props yet, so the rendered input is wired once it exists.
+$effect(() => {
+	const input = passwordBox?.querySelector<HTMLInputElement>('input')
+	if (!input) return
+	input.required = usePassword
+	input.setAttribute(
+		'aria-describedby',
+		passwordMissing ? 'password-required password-hint' : 'password-hint',
+	)
+})
+
 // The email handover: a mailto: URL built from the link, so no server sends
 // anything and the message is the reader's own.
 let mailto = $derived(
@@ -260,10 +274,12 @@ async function submit(): Promise<boolean> {
 		// transition is announced (WCAG 2.4.3, 4.1.3).
 		void focusAfterRender(() => readyHeading)
 	} catch (err) {
-		// The visitor pressed Cancel: a hint, not "could not create".
+		// The visitor pressed Cancel: a hint, not "could not create" or a
+		// failure. Remount the key so it returns to its idle label (WCAG 4.1.3).
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			cancelled = true
-			return false
+			actionReset++
+			return true
 		}
 		// Session expired mid-draft: the card keeps the text and offers Sign in.
 		const f = failure(err, 'createFailed')
@@ -387,8 +403,6 @@ function reset() {
 			</div>
 		</details>
 
-		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-
 		<hr class="rule" />
 		<div class="created-actions">
 			<ActionKey label={t('newSecret')} onrun={reset}>
@@ -440,7 +454,7 @@ function reset() {
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
 					oninput={clearFailure}
-					required
+					required={files.length === 0}
 				></textarea>
 				{#if tooLong}
 					<p id="secret-error" class="hint danger">{t('tooLong', { n: Math.max(1, approxChars(text, bytes - maxText)) })}</p>
@@ -494,7 +508,7 @@ function reset() {
 				<div class="toggle-wrap">
 					<label class="password-toggle">
 						<input class="toggle toggle-primary toggle-lg" type="checkbox" checked={usePassword} onchange={onPasswordToggle} />
-						<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
+						<span>{t('passwordLabel')}{' '}<span class="opt">({usePassword ? t('passwordMandatory') : t('passwordOptional')})</span></span>
 					</label>
 				</div>
 			</div>
@@ -515,7 +529,7 @@ function reset() {
 				{#if passwordMissing}
 					<p class="hint" id="password-required">{t('passwordRequired')}</p>
 				{/if}
-				<p class="hint">{t('passwordHint')}</p>
+				<p class="hint" id="password-hint">{t('passwordHint')}</p>
 			</div>
 			{/if}
 
@@ -555,9 +569,12 @@ function reset() {
 			{:else}
 				<div class="key-wrap" data-testid="create-submit">
 					{#key actionReset}
+						<!-- The ready heading takes focus on success and the cancelled
+						     notice has its own status, so the key adds no success message. -->
 						<ActionKey
 							label={t('createButton')}
 							savingLabel={t('creating')}
+							savedLabel=""
 							failedLabel={t('actionFailed')}
 							retryLabel={t('tryAgain')}
 							onrun={submit}

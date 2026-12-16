@@ -65,3 +65,46 @@ test('brand css overrides the accent colour', async ({ page }) => {
 	)
 	expect(g).toBeGreaterThan(b ?? 0)
 })
+
+test('a brand stylesheet that arrives late still paints its colour', async ({
+	page,
+}) => {
+	// The first paint times out before the stylesheet arrives; when it does
+	// arrive, the palette must follow it instead of keeping the fallback.
+	await page.route('**/brand.css', async (route) => {
+		await new Promise((resolve) => setTimeout(resolve, 1500))
+		await route.continue()
+	})
+	await page.goto('/', { waitUntil: 'domcontentloaded' })
+	await page.waitForFunction(() =>
+		Boolean(
+			document.querySelector<HTMLLinkElement>('link[href="/brand.css"]')?.sheet,
+		),
+	)
+	await expect
+		.poll(() =>
+			page.evaluate(() =>
+				getComputedStyle(document.documentElement)
+					.getPropertyValue('--theme-seed')
+					.trim(),
+			),
+		)
+		.toBe('#008200')
+	const tokens = await page.evaluate(() => {
+		const style = getComputedStyle(document.documentElement)
+		return {
+			accent: style.getPropertyValue('--aurora-accent').trim(),
+			brand: style.getPropertyValue('--brand').trim(),
+		}
+	})
+	expect(tokens.accent).toMatch(/^#[0-9a-f]{6}$/)
+	const [r, g, b] = [1, 3, 5].map((i) =>
+		Number.parseInt(tokens.accent.slice(i, i + 2), 16),
+	)
+	expect(
+		g,
+		`--aurora-accent ${tokens.accent} follows the green brand`,
+	).toBeGreaterThan(r ?? 0)
+	expect(g).toBeGreaterThan(b ?? 0)
+	expect(tokens.brand).not.toBe('#4e56d3')
+})

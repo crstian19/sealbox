@@ -288,11 +288,33 @@ async function brandColour(): Promise<string | null> {
 		return null
 	const link = await brandLink()
 	if (!link) return null
+	watchBrandSheet(link)
 	if (!link.sheet) await stylesheetSettled(link)
-	const value = getComputedStyle(document.documentElement).getPropertyValue(
-		'--brand',
-	)
+	return readBrand()
+}
+
+/** readBrand reads --brand as the stylesheets resolve it. An inline --brand
+ * from an earlier paint would win the cascade, so it steps aside for the read
+ * and is painted again right after by apply(). */
+function readBrand(): string | null {
+	const root = document.documentElement
+	const inline = root.style.getPropertyValue('--brand')
+	if (inline) root.style.removeProperty('--brand')
+	const value = getComputedStyle(root).getPropertyValue('--brand')
+	if (inline) root.style.setProperty('--brand', inline)
 	return parseCssHex(value)
+}
+
+/** watchBrandSheet adopts the brand colour when the stylesheet arrives after
+ * the first paint or after the settle timeout, unless a custom seed was
+ * chosen. The fallback painted at the timeout is never final. */
+function watchBrandSheet(link: HTMLLinkElement): void {
+	link.addEventListener('load', () => {
+		const seed = readBrand()
+		if (!seed) return
+		brand.seed = seed
+		if (!hasSeedChoice || theme.seed === null) apply()
+	})
 }
 
 /** brandLink waits for the layout to mount the brand stylesheet. */

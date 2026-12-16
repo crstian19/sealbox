@@ -73,7 +73,9 @@ test('recent says what the manage page says, and keeps the focus', async ({
 
 	await page.goto('/recent')
 	await expect(page.getByText('Opened · deleted from the server')).toBeVisible()
-	const removes = page.getByRole('button', { name: /^Remove this secret/ })
+	const removes = page.getByRole('button', {
+		name: /^Remove link \d+, created/,
+	})
 	await expect(removes).toHaveCount(2)
 	await removes.first().focus()
 	await page.keyboard.press('Enter')

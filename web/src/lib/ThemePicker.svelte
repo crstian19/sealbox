@@ -85,6 +85,14 @@ function onToggle(event: ToggleEvent): void {
 		triggerEl?.focus()
 	}
 }
+
+/** onPanelFocusOut closes the panel as soon as focus moves out of it, so an
+ * open popover never stays on top of the next control (WCAG 2.4.11). */
+function onPanelFocusOut(event: FocusEvent): void {
+	const next = event.relatedTarget as Node | null
+	if (next && panelEl?.contains(next)) return
+	if (panelEl?.matches(':popover-open')) panelEl.hidePopover()
+}
 </script>
 
 {#if brandingData.themePicker}
@@ -109,6 +117,7 @@ function onToggle(event: ToggleEvent): void {
 			role="dialog"
 			bind:this={panelEl}
 			ontoggle={onToggle}
+			onfocusout={onPanelFocusOut}
 			class="panel"
 			aria-label={t('theme')}
 			data-testid="theme-panel"
@@ -292,6 +301,15 @@ function onToggle(event: ToggleEvent): void {
 	@media (max-width: 519px) {
 		.panel {
 			top: 124px;
+		}
+	}
+	/* The swatches are colour samples and the dot marks the seed: forced
+	 * colours must not paint them away (WCAG 1.4.11). */
+	@media (forced-colors: active) {
+		.swatch,
+		.dot {
+			forced-color-adjust: none;
+			border: 1px solid var(--control-border);
 		}
 	}
 </style>

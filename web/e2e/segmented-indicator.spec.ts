@@ -47,7 +47,7 @@ test('the views control has no glow line under the selected option', async ({
 	if ((await views.count()) === 0) {
 		// A phone-width card swaps the segmented control for a Select;
 		// there is no indicator to check there.
-		test.skip()
+		test.skip(true, 'a phone-width card uses a Select, not a segmented control')
 	}
 	await expect(views).toBeVisible()
 	await expectNoGlowLine(views.locator('.ind'))

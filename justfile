@@ -63,6 +63,11 @@ web-test:
 web-e2e:
     cd web && bunx playwright test
 
+# Focused end-to-end subset on Firefox and WebKit (install those browsers first)
+web-e2e-browsers:
+    cd web && SEALBOX_E2E_BROWSERS=1 SEALBOX_E2E_BROWSER=firefox bunx playwright test --project=chromium
+    cd web && SEALBOX_E2E_BROWSERS=1 SEALBOX_E2E_BROWSER=webkit bunx playwright test --project=chromium
+
 web-build:
     cd web && bun run build && touch build/.gitkeep
 

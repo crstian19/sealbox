@@ -8,10 +8,14 @@ import { describe, expect, it } from 'vitest'
 import { blobSize } from './crypto/stream'
 import {
 	canReveal,
+	DOWNLOAD_WINDOW_MS,
+	downloadDeadline,
 	IN_MEMORY_BUDGET,
 	pickSink,
 	saveDecrypted,
+	saveDecryptedDetailed,
 } from './downloads'
+import { NotFound } from './sealbox'
 
 const BUDGET = IN_MEMORY_BUDGET // 64 MiB
 const MiB = 1024 * 1024
@@ -32,6 +36,34 @@ describe('saveDecrypted', () => {
 		const ok = await saveDecrypted('big.bin', plain, fake)
 		expect(ok).toBe(false)
 		expect(decrypted).toBe(false)
+	})
+})
+
+describe('downloadDeadline', () => {
+	const now = new Date(Date.UTC(2026, 11, 16, 12, 0, 0))
+
+	it('is ten minutes from the reveal when the record lives longer', () => {
+		expect(
+			downloadDeadline(now, new Date(now.getTime() + 60 * 60_000)).getTime(),
+		).toBe(now.getTime() + DOWNLOAD_WINDOW_MS)
+	})
+
+	it('never outlives the record expiry (spec §6.1)', () => {
+		const soon = new Date(now.getTime() + 90_000)
+		expect(downloadDeadline(now, soon)).toEqual(soon)
+	})
+})
+
+describe('saveDecryptedDetailed', () => {
+	it('reports an expired grant apart from a generic failure', async () => {
+		const expired = async (): Promise<AsyncIterable<Uint8Array>> => {
+			throw new NotFound()
+		}
+		const failed = async (): Promise<AsyncIterable<Uint8Array>> => {
+			throw new Error('broken stream')
+		}
+		expect(await saveDecryptedDetailed('small.txt', 4, expired)).toBe('expired')
+		expect(await saveDecryptedDetailed('small.txt', 4, failed)).toBe('failed')
 	})
 })
 

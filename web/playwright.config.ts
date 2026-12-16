@@ -3,6 +3,36 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
+/** CROSS_BROWSER is the focused subset CI runs on Firefox and WebKit: the
+ * risky flows (suite 1, Argon2id, X-Wing, files, QR, theme, CSP, a11y) plus
+ * the brand, motion and clipboard regressions that only showed up outside
+ * Chromium. */
+const CROSS_BROWSER = [
+	'secret.spec.ts',
+	'request.spec.ts',
+	'files.spec.ts',
+	'large-files.spec.ts',
+	'share.spec.ts',
+	'theme.spec.ts',
+	'csp.spec.ts',
+	'a11y.spec.ts',
+	'branding.spec.ts',
+	'reduced-motion.spec.ts',
+	'copy-outcome.spec.ts',
+]
+
+/** SEALBOX_E2E_BROWSERS selects the focused subset and SEALBOX_E2E_BROWSER
+ * swaps the desktop engine, keeping the project name so the tests keep their
+ * desktop layout and browser assumptions. The default run stays Chromium. */
+const crossBrowser = process.env.SEALBOX_E2E_BROWSERS === '1'
+const engine = process.env.SEALBOX_E2E_BROWSER
+const desktopDevice =
+	engine === 'firefox'
+		? devices['Desktop Firefox']
+		: engine === 'webkit'
+			? devices['Desktop Safari']
+			: devices['Desktop Chrome']
+
 // Encrypted test blobs go to a throwaway directory, not the working tree.
 const blobDir = mkdtempSync(join(tmpdir(), 'sealbox-e2e-blobs-'))
 
@@ -46,6 +76,9 @@ export default defineConfig({
 	// request tests from starving each other into timeouts. Locally Playwright
 	// picks half the cores.
 	workers: process.env.CI ? 3 : undefined,
+	// The theme walks and the download round trips are slower on Firefox and
+	// WebKit; individual assertions keep their own shorter budgets.
+	timeout: crossBrowser ? 120_000 : 30_000,
 	use: {
 		baseURL: `http://127.0.0.1:${apiPort}`,
 		trace: 'retain-on-failure',
@@ -53,9 +86,10 @@ export default defineConfig({
 	projects: [
 		{
 			name: 'chromium',
-			use: { ...devices['Desktop Chrome'] },
+			use: { ...desktopDevice },
 			testIgnore:
 				/\b(auth|github|logo|preset-lock|text-only|theme-off|style|style-env|theme-preset)\.spec\.ts$/,
+			...(crossBrowser ? { testMatch: CROSS_BROWSER } : {}),
 		},
 		{
 			name: 'mobile',
@@ -66,7 +100,7 @@ export default defineConfig({
 		{
 			name: 'auth',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${authPort}`,
 			},
 			testMatch: 'auth.spec.ts',
@@ -74,7 +108,7 @@ export default defineConfig({
 		{
 			name: 'github',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${githubAuthPort}`,
 			},
 			testMatch: 'github.spec.ts',
@@ -84,7 +118,7 @@ export default defineConfig({
 			// lockup in both themes.
 			name: 'logo',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${logoPort}`,
 			},
 			testMatch: 'logo.spec.ts',
@@ -100,7 +134,7 @@ export default defineConfig({
 			// An instance whose colour is fixed: no theme picker.
 			name: 'theme-off',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${themeOffPort}`,
 			},
 			testMatch: 'theme-off.spec.ts',
@@ -109,7 +143,7 @@ export default defineConfig({
 			// The picker is off and the env fixes the instance preset.
 			name: 'preset-lock',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${lockedPort}`,
 			},
 			testMatch: 'preset-lock.spec.ts',
@@ -118,7 +152,7 @@ export default defineConfig({
 			// The unbranded default instance: neutral style by default.
 			name: 'styles',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${logoPort}`,
 			},
 			testMatch: 'style.spec.ts',
@@ -127,7 +161,7 @@ export default defineConfig({
 			// The instance whose env default style is material.
 			name: 'style-env',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${styleEnvPort}`,
 			},
 			testMatch: 'style-env.spec.ts',
@@ -136,7 +170,7 @@ export default defineConfig({
 			// The text-only instance: attach control and hint are absent.
 			name: 'text-only',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${textOnlyPort}`,
 			},
 			testMatch: 'text-only.spec.ts',
@@ -145,7 +179,7 @@ export default defineConfig({
 			// The lacre preset instance with the picker on.
 			name: 'theme-preset',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${presetPort}`,
 			},
 			testMatch: 'theme-preset.spec.ts',
@@ -154,7 +188,7 @@ export default defineConfig({
 			// An instance whose explainer is the full mode.
 			name: 'intro-full',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${introFullPort}`,
 			},
 			testMatch: 'intro.spec.ts',
@@ -163,7 +197,7 @@ export default defineConfig({
 			// An instance with the explainer turned off.
 			name: 'intro-off',
 			use: {
-				...devices['Desktop Chrome'],
+				...desktopDevice,
 				baseURL: `http://127.0.0.1:${introOffPort}`,
 			},
 			testMatch: 'intro.spec.ts',

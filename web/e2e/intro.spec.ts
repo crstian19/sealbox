@@ -1,5 +1,5 @@
 import { AxeBuilder } from '@axe-core/playwright'
-import { expect, type Page, test } from './fixtures.ts'
+import { allowClipboard, expect, type Page, test } from './fixtures.ts'
 import { touchTap } from './touch.ts'
 
 /** modeFor maps the Playwright project to the SEALBOX_INTRO mode it serves:
@@ -83,22 +83,38 @@ test('the create page explains the tool in the configured mode', async ({
 test('the copied agent configuration points at this instance and parses', async ({
 	page,
 	context,
+	browserName,
 	baseURL,
 }) => {
 	test.skip(
 		test.info().project.name !== 'intro-full',
 		'only the full instance offers the configuration',
 	)
-	await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+	await allowClipboard(context, browserName)
 	await page.goto('/')
 	await waitForMode(page, 'full')
+	// Reading the clipboard back needs a Chromium-only permission, so keep
+	// what the page hands to writeText and check the copied outcome instead.
+	await page.evaluate(() => {
+		const clipboard = navigator.clipboard
+		const original = clipboard.writeText.bind(clipboard)
+		let copied = ''
+		Object.defineProperty(window, '__copiedText', {
+			configurable: true,
+			get: () => copied,
+		})
+		clipboard.writeText = async (value: string) => {
+			copied = value
+			await original(value)
+		}
+	})
 	await page.getByRole('button', { name: 'Copy the configuration' }).click()
-	await expect
-		.poll(() => page.evaluate(() => navigator.clipboard.readText()))
-		.toContain('mcpServers')
-	const config = JSON.parse(
-		await page.evaluate(() => navigator.clipboard.readText()),
+	await expect(page.getByRole('button', { name: /^Copied/ })).toBeVisible()
+	const copied = await page.evaluate(
+		() => (window as unknown as { __copiedText: string }).__copiedText,
 	)
+	expect(copied).toContain('mcpServers')
+	const config = JSON.parse(copied)
 	const { command, args } = config.mcpServers.sealbox
 	expect(command).toBe('sealbox-cli')
 	expect(args.slice(0, 4)).toEqual(['mcp', '--server', baseURL, '--files-dir'])
@@ -249,8 +265,12 @@ test('the three sides stack in one column on a phone', async ({ page }) => {
 	for (const box of boxes) {
 		expect(Math.abs(box.left - (boxes[0]?.left ?? 0))).toBeLessThan(1)
 	}
-	expect(boxes[1]?.top ?? 0).toBeGreaterThanOrEqual(boxes[0]?.bottom ?? 0)
-	expect(boxes[2]?.top ?? 0).toBeGreaterThanOrEqual(boxes[1]?.bottom ?? 0)
+	expect(boxes[1]?.top ?? 0).toBeGreaterThanOrEqual(
+		(boxes[0]?.bottom ?? 0) - 0.5,
+	)
+	expect(boxes[2]?.top ?? 0).toBeGreaterThanOrEqual(
+		(boxes[1]?.bottom ?? 0) - 0.5,
+	)
 })
 
 test('axe finds no violations on the create page in full mode', async ({

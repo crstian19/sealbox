@@ -19,7 +19,7 @@ const (
 )
 
 // NewMemory returns an in-memory Store for development and tests. It is safe
-// for concurrent use; Read is atomic (§6.1, T15). The hard caps default to
+// for concurrent use; Read is atomic (§6.1). The hard caps default to
 // 100 000 records and 256 MiB; an in-package test that needs a tighter cap
 // sets the fields directly.
 func NewMemory(clock Clock) *MemStore {
@@ -47,7 +47,7 @@ func NewMemoryWithStoredBytes(clock Clock, bytes *StoredBytes) *MemStore {
 
 // MemStore is the in-memory backend. One mutex guards every map: the read
 // path holds it across check-and-decrement, so two concurrent readers of the
-// last view cannot both win (T15).
+// last view cannot both win.
 type MemStore struct {
 	clock      Clock
 	maxRecords int

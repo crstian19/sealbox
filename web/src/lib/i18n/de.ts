@@ -31,14 +31,20 @@ export const de: Record<keyof typeof en, string> = {
 	genFormat: 'Format',
 	genFormatBase64: 'Base64url',
 	genFormatHex: 'Hex',
+	genRange: 'Von {min} bis {max}.',
+	genLengthAdjusted: 'Länge auf {n} angepasst.',
+	genWordsAdjusted: 'Wortzahl auf {n} angepasst.',
 	genDone: 'Neuer Wert erzeugt.',
 	genUndone: 'Der vorherige Text wurde wiederhergestellt.',
 	codeView: 'Code-Ansicht',
 	codeViewLabel: 'Geheimnis als Code mit Zeilennummern',
+	secretBoxLabel: 'Geheimnistext',
+	answerBoxLabel: 'Antworttext',
 	expiresLabel: 'Läuft ab nach',
 	viewsLabel: 'Kann geöffnet werden',
 	passwordLabel: 'Passwort',
 	passwordOptional: 'optional',
+	passwordMandatory: 'erforderlich',
 	passwordShow: 'Passwort anzeigen',
 	passwordHide: 'Passwort ausblenden',
 	strengthWeak: 'Schwach',
@@ -74,6 +80,9 @@ export const de: Record<keyof typeof en, string> = {
 	attachDrop: 'Dateien hier ablegen',
 	attachHint: 'Bis zu {count} Dateien, je {maxSize}. Insgesamt {maxTotal}.',
 	attachRemove: '{name} entfernen',
+	attachCountZero: 'Keine Dateien angehängt.',
+	attachCountOne: '1 Datei angehängt.',
+	attachCountMany: '{n} Dateien angehängt.',
 	fileTooBig: '{name} ist zu groß. Das Limit liegt bei {size}.',
 	fileTooMany: 'Zu viele Dateien. Das Limit liegt bei {count}.',
 	totalTooBig:
@@ -146,9 +155,9 @@ export const de: Record<keyof typeof en, string> = {
 		'Jede Person, die diesen Browser benutzt, sieht diese Links und kann ihre Verwaltungsseite öffnen: Sie zeigt, ob ein Geheimnis gelesen wurde, und kann es löschen. Das Geheimnis selbst öffnet sie nie.',
 	recentEmpty: 'Auf diesem Gerät sind noch keine Links gespeichert.',
 	recentManage: 'Verwalten',
-	recentManageRow: 'Dieses Geheimnis verwalten, erstellt am {date}',
+	recentManageRow: 'Link {n} verwalten, erstellt am {date}',
 	recentRemove: 'Entfernen',
-	recentRemoveRow: 'Dieses Geheimnis entfernen, erstellt am {date}',
+	recentRemoveRow: 'Link {n} entfernen, erstellt am {date}',
 	recentClearAll: 'Liste leeren',
 	undo: 'Rückgängig',
 	recentRemoved: 'Der Link wurde entfernt.',
@@ -163,6 +172,19 @@ export const de: Record<keyof typeof en, string> = {
 	revealTimesLeft: 'noch {n} Mal',
 	filesNoticeOne: 'Enthält 1 Datei, insgesamt etwa {size}.',
 	filesNotice: 'Enthält {n} Dateien, insgesamt etwa {size}.',
+	filesDownloadBefore:
+		'Dateien können 10 Minuten nach dem Aufdecken des Geheimnisses heruntergeladen werden, oder bis es am {when} abläuft.',
+	answerFilesDownloadBefore:
+		'Enthält die Antwort Dateien, können sie 10 Minuten nach dem Öffnen heruntergeladen werden.',
+	filesDownloadUntil: 'Die Dateien können bis {when} heruntergeladen werden.',
+	filesDownloadSoon:
+		'Dateien können noch 1 Minute lang heruntergeladen werden.',
+	filesDownloadEnding:
+		'Dateien können noch weniger als eine Minute lang heruntergeladen werden.',
+	filesDownloadOver:
+		'Die Dateien sind nicht mehr verfügbar: Die Zeit zum Herunterladen ist abgelaufen oder das Geheimnis wurde gelöscht.',
+	answerFilesDownloadOver:
+		'Die Dateien sind nicht mehr verfügbar: Die 10 Minuten zum Herunterladen sind abgelaufen.',
 	revealButton: 'Geheimnis aufdecken',
 	tooLargeNoFSA:
 		'Diese Dateien sind zu groß für diesen Browser. Verwenden Sie Chrome, Edge oder einen anderen Chromium-Browser auf dem Desktop oder unter Android.',
@@ -289,7 +311,7 @@ export const de: Record<keyof typeof en, string> = {
 	sentLead:
 		'Nur die anfragende Person kann es lesen. Es wird nach dem ersten Öffnen gelöscht.',
 	actionFailed: 'Fehler',
-	tryAgain: 'Erneut versuchen',
+	tryAgain: 'Nochmal',
 	openTitle: 'Die Antwort auf Ihre Anforderung öffnen',
 	openLead:
 		'Falls geantwortet wurde, können Sie sie einmal öffnen; danach wird sie sofort gelöscht.',

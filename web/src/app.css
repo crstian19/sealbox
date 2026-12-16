@@ -280,10 +280,19 @@ textarea {
 	*,
 	*::before,
 	*::after {
+		/* Taking the animations away rather than shortening them keeps an
+		 * endless loop from turning at 0.01 ms in engines that leave it
+		 * pending, and stops every implicit `transition: all` from being
+		 * created at all. */
 		/* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component animation, whatever its specificity */
-		animation-duration: 0.01ms !important;
+		animation: none !important;
 		/* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component transition, whatever its specificity */
-		transition-duration: 0.01ms !important;
+		transition: none !important;
+	}
+	/* Still reads as in progress without turning: the three-quarter ring
+	 * and the live "checking" text next to it stay. */
+	.spinner {
+		border-right-color: transparent;
 	}
 }
 

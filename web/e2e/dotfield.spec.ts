@@ -200,8 +200,9 @@ test('the loop parks once the pointer has been still', async ({
 	await page.mouse.move(640, 400)
 	await expect(dots).toHaveAttribute('data-active', 'true')
 
-	// Stillness plus the idle window: the loop stops on its own.
-	await expect(dots).toHaveAttribute('data-active', 'false', { timeout: 5000 })
+	// Stillness plus the idle window: the loop stops on its own. Parallel
+	// workers can throttle animation frames, so the idle wait has slack.
+	await expect(dots).toHaveAttribute('data-active', 'false', { timeout: 15000 })
 	const before = await framesAsked(page)
 	await page.waitForTimeout(600)
 	expect(

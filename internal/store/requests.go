@@ -8,7 +8,7 @@
 // Fields: ch (H(creator_token)), rh (H(read_token)), ph (H(respond_token)),
 // pk (the X-Wing public key, base64url), env (the response envelope,
 // base64url), state (pending, open, answered), pendingUntil and expiresAt
-// (epoch ms). the protocol spec §6.1 documents the key and every field.
+// (epoch ms). §6.1 documents the key and every field.
 //
 // Error discipline matches secrets: every failure a caller can trigger
 // (unknown id, wrong token, expired, answered, not open) returns the

@@ -17,22 +17,17 @@ let {
 	/** Runs once the value is really on the clipboard. */
 	oncopied?: () => void
 } = $props()
-let copied = $state(false)
-let timer: ReturnType<typeof setTimeout> | undefined
-
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard: a copy
- * that worked is announced and counts for the guard; a refused one selects
- * the field so the reader can copy it by hand. */
+ * that worked counts for the guard; a refused one selects the field so the
+ * reader can copy it by hand. CopyButton already announces the outcome, so
+ * this field never adds a second status region. */
 function oncopy(_value: string, ok: boolean) {
-	copied = ok
-	clearTimeout(timer)
 	if (!ok) {
 		const input = document.getElementById(id) as HTMLInputElement | null
 		input?.focus()
 		input?.select()
 		return
 	}
-	timer = setTimeout(() => (copied = false), 1800)
 	oncopied?.()
 }
 
@@ -49,7 +44,6 @@ function onManualCopy(e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
 		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} oncopy={onManualCopy} />
 		<CopyButton {value} showValue={false} label={t('copy')} ariaLabel={`${t('copy')}: ${label}`} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={oncopy} />
 	</div>
-	<span class="sr-only" role="status">{copied ? t('copied') : ''}</span>
 </div>
 
 <style>

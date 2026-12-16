@@ -1,5 +1,5 @@
 // Package fsblob implements the blob.Store interface on a local filesystem
-// (§6.2 of the protocol spec): files under a root directory, keys
+// (§6.2): files under a root directory, keys
 // "sb/<secret-id-b64u>/<file-id-b64u>". Writes go to a temp file in the
 // target's own directory, fsync, then rename; rename is atomic per key, so
 // no lock serialises Put/Get across keys. Permissions 0600/0700.
