@@ -306,6 +306,22 @@ test('the selects name themselves with their visible value', async ({
 	).toBeVisible()
 })
 
+test('the language menu names each language in its own lang', async ({
+	page,
+}) => {
+	await page.goto('/')
+	const options = await page
+		.locator('.lang-select option')
+		.evaluateAll((els) => els.map((el) => [el.value, el.getAttribute('lang')]))
+	expect(options).toEqual([
+		['en', 'en'],
+		['es', 'es'],
+		['fr', 'fr'],
+		['de', 'de'],
+		['pt', 'pt'],
+	])
+})
+
 test('the document language follows the UI language from the first render', async ({
 	browser,
 }) => {
