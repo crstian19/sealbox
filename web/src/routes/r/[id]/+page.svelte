@@ -31,7 +31,7 @@ import {
 } from '#lib/sealbox.ts'
 import {
 	approxChars,
-	SHORTCUT_KEYS,
+	shortcutKeys,
 	submitOnShortcut,
 	textBytes,
 } from '#lib/text.ts'
@@ -462,7 +462,7 @@ async function retry(): Promise<boolean> {
 			{/key}
 		</div>
 		<p class="shortcut" id="respond-shortcut">
-			{t('shortcut', { keys: SHORTCUT_KEYS })}
+			{t('shortcut', { keys: shortcutKeys() })}
 		</p>
 	</form>
 {:else if phase === 'retry'}

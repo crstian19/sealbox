@@ -35,7 +35,7 @@ import {
 import { mailtoHref } from '#lib/share.ts'
 import {
 	approxChars,
-	SHORTCUT_KEYS,
+	shortcutKeys,
 	submitOnShortcut,
 	textBytes,
 } from '#lib/text.ts'
@@ -567,7 +567,7 @@ function reset() {
 					{/key}
 				</div>
 				<p class="shortcut" id="create-shortcut">
-					{t('shortcut', { keys: SHORTCUT_KEYS })}
+					{t('shortcut', { keys: shortcutKeys() })}
 				</p>
 			{/if}
 			<p class="instead">

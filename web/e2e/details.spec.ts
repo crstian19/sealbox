@@ -194,6 +194,12 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('German keyboard hints say Strg', async ({ page }) => {
+	await page.addInitScript(() => localStorage.setItem('sealbox.lang', 'de'))
+	await page.goto('/')
+	await expect(page.locator('.shortcut')).toContainText('Strg Enter')
+})
+
 test('the ready card names the two links apart', async ({ page }) => {
 	await createSecret(page, 'two labels')
 	await expect(page.getByLabel('Link to send')).toBeVisible()

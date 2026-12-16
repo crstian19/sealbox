@@ -28,6 +28,18 @@ describe('copyFailedLabel', () => {
 		i18n.lang = 'es'
 		expect(copyFailedLabel()).toBe('Pulsa Ctrl+C para copiar')
 	})
+
+	it('names Strg in German outside a Mac', () => {
+		vi.stubGlobal('navigator', { platform: 'Linux x86_64' })
+		i18n.lang = 'de'
+		expect(copyFailedLabel()).toBe('Strg+C drücken zum Kopieren')
+	})
+
+	it('keeps Cmd on a Mac in German', () => {
+		vi.stubGlobal('navigator', { platform: 'MacIntel' })
+		i18n.lang = 'de'
+		expect(copyFailedLabel()).toBe('Cmd+C drücken zum Kopieren')
+	})
 })
 
 describe('selectionHolds', () => {

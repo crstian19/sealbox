@@ -1,7 +1,7 @@
 // Clipboard helpers shared by the copy fallbacks. The leave guard stands down
 // only after a copy that worked, so the keys report the outcome they saw.
 
-import { t } from './i18n.svelte'
+import { i18n, t } from './i18n.svelte'
 
 /** copyFailedLabel tells the reader how to copy the text the fallback has
  * selected: the keys of this computer, or just the text on a touch screen,
@@ -10,7 +10,8 @@ export function copyFailedLabel(): string {
 	if (globalThis.matchMedia?.('(pointer: coarse)').matches)
 		return t('copyFailedTouch')
 	const mac = /Mac/.test(globalThis.navigator?.platform ?? '')
-	return t('copyFailed', { key: mac ? 'Cmd' : 'Ctrl' })
+	const key = mac ? 'Cmd' : i18n.lang === 'de' ? 'Strg' : 'Ctrl'
+	return t('copyFailed', { key })
 }
 
 /**
