@@ -1313,8 +1313,8 @@ func Run(t *testing.T, newStore func(t *testing.T, clock store.Clock) store.Stor
 		runStateMachine(t, newStore)
 	})
 
-	t.Run("T15: 32 goroutines race for the last view, exactly one wins", func(t *testing.T) {
-		// T15: the whole check-and-decrement runs under one mutex, so two
+	t.Run("32 goroutines race for the last view, exactly one wins", func(t *testing.T) {
+		// The whole check-and-decrement runs under one mutex, so two
 		// concurrent readers of the last view cannot both win.
 		s, clk := setup(t, newStore)
 		ctx := t.Context()

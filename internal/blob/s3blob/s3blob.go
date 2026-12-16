@@ -1,10 +1,10 @@
 // Package s3blob implements the blob.Store interface on S3-compatible object
-// storage (§6.2 of the protocol spec). Keys are object names under the configured
+// storage (§6.2). Keys are object names under the configured
 // bucket with the "sb/<secret-id-b64u>/<file-id-b64u>" shape.
 package s3blob
 
 // Package s3blob implements the blob.Store interface on S3-compatible object
-// storage (§6.2 of the protocol spec). Keys are object names under the configured
+// storage (§6.2). Keys are object names under the configured
 // bucket with the "sb/<secret-id-b64u>/<file-id-b64u>" shape.
 
 import (

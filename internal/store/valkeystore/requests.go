@@ -10,7 +10,7 @@
 //	sb:{<id>}:ql         the files of lapsed response reservations, with the
 //	                     moment the janitor may delete their blobs (§6.2)
 //
-// Record fields (the protocol spec §6.1):
+// Record fields (§6.1):
 //
 //	state            pending | open | responding | answered
 //	ch               H(creator_token), hex

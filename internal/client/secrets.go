@@ -14,7 +14,7 @@ import (
 
 // This file is the link flow (suite 1): share a text secret, open it once, and
 // read the status of a secret with its manage link. Every derivation is the
-// one of the protocol spec §3; nothing here trusts the server.
+// one of §3; nothing here trusts the server.
 
 // PasswordFunc supplies a password when one is needed. The terminal client
 // asks on /dev/tty or reads --password-file; the MCP server uses the password
