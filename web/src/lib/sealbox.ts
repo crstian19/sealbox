@@ -510,11 +510,19 @@ export async function fetchStatus(
 	}
 }
 
+/** BURN_TIMEOUT_MS caps the delete call: the confirm sheet cannot be
+ * dismissed while its promise is pending, so a silent backend must not leave
+ * it stuck open. */
+const BURN_TIMEOUT_MS = 15_000
+
 export async function burn(
 	idText: string,
 	manageToken: Uint8Array,
 ): Promise<void> {
-	await api('DELETE', `/secrets/${idText}`, { token: manageToken })
+	await api('DELETE', `/secrets/${idText}`, {
+		token: manageToken,
+		signal: AbortSignal.timeout(BURN_TIMEOUT_MS),
+	})
 }
 
 /** takeFragment reads the URL fragment once and removes it from the address bar (spec §3.2). */

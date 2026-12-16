@@ -4,7 +4,7 @@
 
 import type { Key } from './i18n/en'
 import { t } from './i18n.svelte'
-import { CreateRestricted, RateLimited, Unauthorized } from './sealbox'
+import { CreateRestricted, Network, RateLimited, Unauthorized } from './sealbox'
 
 /** What the card shows after a failed create or complete. */
 export interface Failure {
@@ -38,10 +38,13 @@ export function failure(err: unknown, fallback: Key): Failure {
 
 /**
  * deleteFailure maps a failed burn: a rate limit says how long to wait,
+ * an answer that never came cannot say whether the secret is gone, and
  * anything else is the generic "could not be deleted".
  */
 export function deleteFailure(err: unknown): string {
-	return err instanceof RateLimited
-		? t('tooMany', { s: err.retryAfter })
-		: t('deleteFailed')
+	if (err instanceof RateLimited) return t('tooMany', { s: err.retryAfter })
+	const unanswered =
+		err instanceof Network ||
+		(err instanceof DOMException && err.name === 'TimeoutError')
+	return unanswered ? t('deleteUnknown') : t('deleteFailed')
 }

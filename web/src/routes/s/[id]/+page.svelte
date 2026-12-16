@@ -4,7 +4,7 @@ import { onMount } from 'svelte'
 import { SvelteSet } from 'svelte/reactivity'
 import ActionKey from '#lib/ActionKey.svelte'
 import { brandingData } from '#lib/branding.svelte.ts'
-import { selectionHolds, writeConfirmed } from '#lib/clipboard.ts'
+import { copyFailedLabel, selectionHolds } from '#lib/clipboard.ts'
 import type { FileEntry } from '#lib/crypto/index.ts'
 import {
 	canReveal,
@@ -298,13 +298,17 @@ async function downloadOne(file: FileEntry): Promise<boolean> {
 }
 
 /** oncopy runs after CopyButton wrote (or tried to) the clipboard. When
- * the clipboard API is absent, select the revealed text so the user can copy
- * by hand, like the original fallback did. The scramble layer cannot be
- * selected, so the selection is the real text whether it is drawn or not. */
-async function onCopySecret() {
-	const el = codeView ? codeBox : secretBox
-	if (!navigator.clipboard && el) window.getSelection()?.selectAllChildren(el)
-	if (await writeConfirmed(secret)) copied = true
+ * the copy is refused, select the revealed text so the reader can copy it by
+ * hand. The scramble layer cannot be selected, so the selection is the real
+ * text whether it is drawn or not. */
+function onCopySecret(_value: string, ok: boolean) {
+	if (ok) {
+		copied = true
+		return
+	}
+	const box = codeView ? codeBox : secretBox
+	const text = box?.querySelector('.real') ?? box
+	if (text) window.getSelection()?.selectAllChildren(text)
 }
 
 /** onManualCopy counts the whole text copied by hand. */
@@ -347,7 +351,9 @@ function onManualCopy() {
 				failedLabel={t('tryAgain')}
 				onrun={submitKey}
 				disabled={!keyInput.trim()}
-			/>
+			>
+				{#snippet icon()}<Icon name="key" />{/snippet}
+			</ActionKey>
 		</div>
 	</form>
 {:else if phase === 'ready' || phase === 'revealing'}
@@ -391,7 +397,9 @@ function onManualCopy() {
 				onrun={reveal}
 				variant="primary"
 				disabled={tooLarge || (meta?.hasPassword === true && !password)}
-			/>
+			>
+				{#snippet icon()}<Icon name="eye" />{/snippet}
+			</ActionKey>
 		</div>
 	</form>
 {:else if phase === 'retry'}
@@ -401,7 +409,9 @@ function onManualCopy() {
 		</div>
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		<div class="key-wrap">
-			<ActionKey label={t('tryAgain')} savingLabel={t('checking')} onrun={retryMeta} />
+			<ActionKey label={t('tryAgain')} savingLabel={t('checking')} onrun={retryMeta}>
+				{#snippet icon()}<Icon name="refresh" />{/snippet}
+			</ActionKey>
 		</div>
 	</section>
 {:else if phase === 'revealed'}
@@ -442,7 +452,7 @@ function onManualCopy() {
 					/>
 				</div>
 			{/if}
-			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} oncopy={onCopySecret} />
+			<CopyButton value={secret} showValue={false} label={t('copySecret')} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={onCopySecret} />
 		{/if}
 		{#if revealedFiles.length > 0}
 			<div>
@@ -460,7 +470,9 @@ function onManualCopy() {
 								failedLabel={t('actionFailed')}
 								retryLabel={t('tryAgain')}
 								onrun={() => downloadOne(file)}
-							/>
+							>
+								{#snippet icon()}<Icon name="download" />{/snippet}
+							</ActionKey>
 						</li>
 					{/each}
 				</ul>

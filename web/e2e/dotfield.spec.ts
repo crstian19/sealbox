@@ -13,14 +13,10 @@ const CANVAS = 'canvas[aria-hidden="true"]'
 /**
  * KNOWN is the console noise the signed-out instance already made before the
  * field existed: auth is off, so /api/v1/me answers 404 and the client reads it
- * as "signed out", and aurora's key label animation reads the children of a ref
- * the signed-out page never mounts. Every other message fails the test, a CSP
- * violation included.
+ * as "signed out". Every other message fails the test, a CSP violation
+ * included.
  */
-const KNOWN = [
-	/status of 404 \(Not Found\) http:\/\/\S+\/api\/v1\/me$/,
-	/reading 'children'/,
-]
+const KNOWN = [/status of 404 \(Not Found\) http:\/\/\S+\/api\/v1\/me$/]
 
 /** known says whether a console line is one of those. */
 const known = (line: string): boolean =>

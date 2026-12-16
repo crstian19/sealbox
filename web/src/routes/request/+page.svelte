@@ -221,7 +221,9 @@ async function finish(): Promise<boolean> {
 					onrun={finish}
 					variant="primary"
 					disabled={busy}
-				/>
+				>
+					{#snippet icon()}<Icon name="link" />{/snippet}
+				</ActionKey>
 			</div>
 		{/if}
 	</form>
@@ -248,7 +250,9 @@ async function finish(): Promise<boolean> {
 					onrun={begin}
 					variant="primary"
 					disabled={busy}
-				/>
+				>
+					{#snippet icon()}<Icon name="plus" />{/snippet}
+				</ActionKey>
 			</div>
 		{/if}
 

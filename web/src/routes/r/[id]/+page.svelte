@@ -460,7 +460,9 @@ async function retry(): Promise<boolean> {
 			savingLabel={t('checking')}
 			failedLabel={t('actionFailed')}
 			onrun={retry}
-		/>
+		>
+			{#snippet icon()}<Icon name="refresh" />{/snippet}
+		</ActionKey>
 	</section>
 {:else if phase === 'sent'}
 	<section class="card flow appear" aria-labelledby="sent-title">

@@ -4,6 +4,7 @@
      its own saving, saved and failed labels. -->
 <script lang="ts">
 import { ActionButton } from '@crstian/aurora-ui'
+import type { Snippet } from 'svelte'
 
 let {
 	label,
@@ -13,6 +14,7 @@ let {
 	savedLabel,
 	failedLabel,
 	retryLabel,
+	icon,
 	onrun,
 	variant = 'default',
 	disabled = false,
@@ -34,6 +36,9 @@ let {
 	 * so the explanation goes in an alert, never here. */
 	failedLabel?: string
 	retryLabel?: string
+	/** Idle icon in place of aurora's upload arrow; the spinner, check and
+	 * alert stay. */
+	icon?: Snippet
 	/** Runs the action; resolve false to show the failure and the retry. */
 	// biome-ignore lint/suspicious/noConfusingVoidType: it mirrors aurora's own onrun type, where a returning handler resolves void.
 	onrun?: () => boolean | void | Promise<boolean | void>
@@ -65,6 +70,7 @@ $effect(() => {
 			savedLabel={savedLabel ?? label}
 			failedLabel={failedLabel ?? label}
 			retryLabel={retryLabel ?? label}
+			{icon}
 			{onrun}
 			{variant}
 			{disabled}
@@ -77,6 +83,7 @@ $effect(() => {
 		savedLabel={savedLabel ?? label}
 		failedLabel={failedLabel ?? label}
 		retryLabel={retryLabel ?? label}
+		{icon}
 		{onrun}
 		{variant}
 		{disabled}

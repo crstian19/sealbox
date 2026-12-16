@@ -1,6 +1,6 @@
 <script lang="ts">
 import { CopyButton } from '@crstian/aurora-ui'
-import { writeConfirmed } from './clipboard.ts'
+import { copyFailedLabel } from './clipboard.ts'
 import { t } from './i18n.svelte'
 
 let {
@@ -20,18 +20,20 @@ let {
 let copied = $state(false)
 let timer: ReturnType<typeof setTimeout> | undefined
 
-/** oncopy runs after CopyButton wrote (or tried to) the clipboard: it
- * keeps the sr-only status and, when the clipboard API is entirely
- * absent, selects the value so the user can copy by hand. */
-async function oncopy() {
-	copied = true
+/** oncopy runs after CopyButton wrote (or tried to) the clipboard: a copy
+ * that worked is announced and counts for the guard; a refused one selects
+ * the field so the reader can copy it by hand. */
+function oncopy(_value: string, ok: boolean) {
+	copied = ok
 	clearTimeout(timer)
-	timer = setTimeout(() => (copied = false), 1800)
-	if (!navigator.clipboard) {
+	if (!ok) {
 		const input = document.getElementById(id) as HTMLInputElement | null
+		input?.focus()
 		input?.select()
+		return
 	}
-	if (oncopied && (await writeConfirmed(value))) oncopied()
+	timer = setTimeout(() => (copied = false), 1800)
+	oncopied?.()
 }
 
 /** onManualCopy counts Ctrl+C on the whole value like the copy key. */
@@ -45,7 +47,7 @@ function onManualCopy(e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
 	<label for={id}>{label}</label>
 	<div class="row" class:primary>
 		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} oncopy={onManualCopy} />
-		<CopyButton {value} showValue={false} label={t('copy')} copiedLabel={t('copied')} oncopy={oncopy} />
+		<CopyButton {value} showValue={false} label={t('copy')} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={oncopy} />
 	</div>
 	<span class="sr-only" role="status">{copied ? t('copied') : ''}</span>
 </div>

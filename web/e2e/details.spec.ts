@@ -16,6 +16,15 @@ test('opening the QR code leaves the email link where it was', async ({
 }) => {
 	await page.setViewportSize({ width: 1280, height: 800 })
 	await createSecret(page, 'qr row')
+	// Wait for the card's entrance animation to finish: a half-settled scale
+	// would move the row between the two measurements.
+	await page.evaluate(async () => {
+		const finite = document.getAnimations().filter((a) => {
+			const end = a.effect?.getComputedTiming().endTime
+			return end !== undefined && Number.isFinite(end)
+		})
+		await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
+	})
 	const mail = '.share a.cta'
 	const before = await box(page, mail)
 	const row = await box(page, '#qr-link > summary')

@@ -92,6 +92,8 @@ export const en = {
 	readyTimes: '{n} times',
 	copy: 'Copy',
 	copied: 'Copied',
+	copyFailed: 'Press {key}+C to copy',
+	copyFailedTouch: 'Copy the selected text',
 	copyLink: 'Link',
 	splitTitle: 'Send the link and the key separately',
 	splitLead:
@@ -195,10 +197,13 @@ export const en = {
 	deleteNow: 'Delete secret now',
 	deleteConfirm: 'Delete it? The link will stop working for everyone.',
 	deleteFailed: 'The secret could not be deleted. Try again in a moment.',
+	deleteUnknown:
+		'The server did not answer, so the secret may be deleted already. Try again to make sure.',
 	cancel: 'Cancel',
 	// ConfirmSheet on the manage page: the sheet heading and the hold key.
 	holdToDelete: 'Hold to delete permanently',
 	holdHint: 'Press and hold Space or Enter.',
+	deleting: 'Deleting…',
 	deleted: 'The secret has been deleted.',
 	titleDeleted: 'Secret deleted',
 	deletedLead:

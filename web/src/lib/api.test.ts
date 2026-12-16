@@ -10,6 +10,7 @@ import { uploadResponseFile } from './requests'
 import {
 	api,
 	Backend,
+	burn,
 	CreateRestricted,
 	Network,
 	NotFound,
@@ -64,6 +65,14 @@ describe('api error mapping', () => {
 		await expect(
 			uploadResponseFile('x', 'y', token, new Blob([])),
 		).rejects.toMatchObject({ retryAfter: 20 })
+	})
+
+	it('gives burn a timeout so the confirm sheet cannot stay pending forever', async () => {
+		const fetchMock = stubFetch(204)
+		await burn('x', new Uint8Array(32))
+		const init = fetchMock.mock.calls[0]?.[1] as RequestInit
+		expect(init.method).toBe('DELETE')
+		expect(init.signal).toBeInstanceOf(AbortSignal)
 	})
 
 	it('maps 5xx to Backend, a retryable fault and never a verdict', async () => {

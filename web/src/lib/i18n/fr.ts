@@ -94,6 +94,8 @@ export const fr: Record<keyof typeof en, string> = {
 	readyTimes: '{n} fois',
 	copy: 'Copier',
 	copied: 'Copié',
+	copyFailed: 'Appuyez sur {key}+C pour copier',
+	copyFailedTouch: 'Copiez le texte sélectionné',
 	copyLink: 'Lien',
 	splitTitle: 'Envoyez le lien et la clé séparément',
 	splitLead:
@@ -202,9 +204,12 @@ export const fr: Record<keyof typeof en, string> = {
 		'Le supprimer ? Le lien cessera de fonctionner pour tout le monde.',
 	deleteFailed:
 		'Le secret n’a pas pu être supprimé. Réessayez dans un instant.',
+	deleteUnknown:
+		'Le serveur n’a pas répondu : le secret est peut-être déjà supprimé. Réessayez pour en être sûr.',
 	cancel: 'Annuler',
 	holdToDelete: 'Maintenez pour supprimer',
 	holdHint: 'Maintenez Espace ou Entrée enfoncée.',
+	deleting: 'Suppression…',
 	deleted: 'Le secret a été supprimé.',
 	titleDeleted: 'Secret supprimé',
 	deletedLead:

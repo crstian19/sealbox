@@ -1,18 +1,16 @@
-// Whether something really reached the clipboard. The leave guard stands down
-// only after a copy that worked, so it must not trust a key that says so.
+// Clipboard helpers shared by the copy fallbacks. The leave guard stands down
+// only after a copy that worked, so the keys report the outcome they saw.
 
-/**
- * writeConfirmed writes value and reports whether the browser took it.
- * aurora's CopyButton calls oncopy after a refused write as well, so the
- * caller repeats the write here to learn the outcome.
- */
-export async function writeConfirmed(value: string): Promise<boolean> {
-	try {
-		await navigator.clipboard.writeText(value)
-		return true
-	} catch {
-		return false
-	}
+import { t } from './i18n.svelte'
+
+/** copyFailedLabel tells the reader how to copy the text the fallback has
+ * selected: the keys of this computer, or just the text on a touch screen,
+ * which has none. */
+export function copyFailedLabel(): string {
+	if (globalThis.matchMedia?.('(pointer: coarse)').matches)
+		return t('copyFailedTouch')
+	const mac = /Mac/.test(globalThis.navigator?.platform ?? '')
+	return t('copyFailed', { key: mac ? 'Cmd' : 'Ctrl' })
 }
 
 /**
