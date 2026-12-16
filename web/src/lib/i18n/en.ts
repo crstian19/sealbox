@@ -90,6 +90,10 @@ export const en = {
 	readyTitle: 'Your link is ready',
 	readyLead:
 		'Anyone with this link can open the secret {views}. It expires {when}.',
+	readyLeadPassword:
+		'Whoever has this link and the password can open the secret {views}. It expires {when}.',
+	readyPasswordHint:
+		'Send the password another way; it is not shown here anymore.',
 	readyOnce: 'once',
 	readyTimes: '{n} times',
 	copy: 'Copy',
@@ -115,6 +119,8 @@ export const en = {
 	emailSubject: 'A secret for you',
 	emailIntro: 'I shared a secret with you. Open this link to read it:',
 	emailNote: 'The link works for the number of views I chose.',
+	emailPasswordNote:
+		'It will ask for a password, which I am sending you separately.',
 	emailHint:
 		'Your email provider sees this link. For a sensitive secret, send the link and the key separately.',
 	rememberLabel: 'Remember on this device',

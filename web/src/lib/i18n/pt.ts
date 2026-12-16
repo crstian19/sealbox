@@ -97,6 +97,10 @@ export const pt: Record<keyof typeof en, string> = {
 	readyTitle: 'A sua ligação está pronta',
 	readyLead:
 		'Qualquer pessoa com esta ligação pode abrir o segredo {views}. Expira em {when}.',
+	readyLeadPassword:
+		'Quem tiver esta ligação e a palavra-passe pode abrir o segredo {views}. Expira em {when}.',
+	readyPasswordHint:
+		'Envie a palavra-passe por outro meio; aqui já não é mostrada.',
 	readyOnce: 'uma vez',
 	readyTimes: '{n} vezes',
 	copy: 'Copiar',
@@ -122,6 +126,7 @@ export const pt: Record<keyof typeof en, string> = {
 	emailSubject: 'Um segredo para si',
 	emailIntro: 'Partilhei um segredo consigo. Abra esta ligação para o ler:',
 	emailNote: 'A ligação funciona o número de vezes que escolhi.',
+	emailPasswordNote: 'Vai pedir uma palavra-passe, que lhe envio em separado.',
 	emailHint:
 		'O seu fornecedor de e-mail verá esta ligação. Para um segredo sensível, envie a ligação e a chave em separado.',
 	rememberLabel: 'Memorizar neste dispositivo',

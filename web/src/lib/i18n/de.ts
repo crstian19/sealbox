@@ -95,6 +95,10 @@ export const de: Record<keyof typeof en, string> = {
 	readyTitle: 'Ihr Link ist bereit',
 	readyLead:
 		'Jede Person mit diesem Link kann das Geheimnis {views} öffnen. Es läuft {when} ab.',
+	readyLeadPassword:
+		'Wer diesen Link und das Passwort hat, kann das Geheimnis {views} öffnen. Es läuft {when} ab.',
+	readyPasswordHint:
+		'Senden Sie das Passwort über einen anderen Weg; hier wird es nicht mehr angezeigt.',
 	readyOnce: 'einmal',
 	readyTimes: '{n} Mal',
 	copy: 'Kopieren',
@@ -121,6 +125,8 @@ export const de: Record<keyof typeof en, string> = {
 	emailIntro:
 		'Ich habe ein Geheimnis mit Ihnen geteilt. Öffnen Sie diesen Link, um es zu lesen:',
 	emailNote: 'Der Link funktioniert so oft, wie ich es gewählt habe.',
+	emailPasswordNote:
+		'Es fragt nach einem Passwort, das ich Ihnen separat schicke.',
 	emailHint:
 		'Ihr E-Mail-Anbieter sieht diesen Link. Senden Sie bei einem heiklen Geheimnis Link und Schlüssel getrennt.',
 	rememberLabel: 'Auf diesem Gerät merken',

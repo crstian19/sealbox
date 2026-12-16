@@ -78,6 +78,9 @@ let passwordBox = $state<HTMLDivElement>()
 let busy = $state(false)
 let error = $state('')
 let created = $state<Created | null>(null)
+// Whether the created secret was protected with a password. Only this flag
+// survives the form: the password itself is never kept after creation.
+let hadPassword = $state(false)
 let deleted = $state(false)
 // What the reader copied from the ready card.
 let copied = $state({ link: false, linkNoKey: false, key: false })
@@ -182,6 +185,7 @@ let mailto = $derived(
 					subject: t('emailSubject'),
 					intro: t('emailIntro'),
 					note: t('emailNote'),
+					passwordNote: hadPassword ? t('emailPasswordNote') : undefined,
 				},
 				created.link,
 			)
@@ -223,6 +227,7 @@ async function submit(): Promise<boolean> {
 		// The file bytes stay on disk until each upload: createSecret reads,
 		// encrypts and uploads one file at a time, so only one plaintext and
 		// one encrypted blob are in memory together (spec §3.6).
+		const protectedSecret = usePassword && password !== ''
 		const inputs: FileInput[] = files.map((f) => ({
 			fileId: f.fileId,
 			name: f.file.name,
@@ -235,7 +240,7 @@ async function submit(): Promise<boolean> {
 			text,
 			views,
 			expiry,
-			usePassword ? password : '',
+			protectedSecret ? password : '',
 			{
 				files: inputs,
 				onProgress: (done, total) => {
@@ -244,6 +249,7 @@ async function submit(): Promise<boolean> {
 				signal: cancelController.signal,
 			},
 		)
+		hadPassword = protectedSecret
 		text = ''
 		password = ''
 		files = []
@@ -298,6 +304,7 @@ function reset() {
 	if (linkAtRisk && !confirmLeave()) return
 	copied = { link: false, linkNoKey: false, key: false }
 	created = null
+	hadPassword = false
 	deleted = false
 	error = ''
 	cancelled = false
@@ -326,7 +333,7 @@ function reset() {
 		<div class="head">
 			<h1 id="ready-title" tabindex="-1" bind:this={readyHeading}>{t('readyTitle')}</h1>
 			<p class="lead">
-				{t('readyLead', {
+				{t(hadPassword ? 'readyLeadPassword' : 'readyLead', {
 					views: created.views === 1 ? t('readyOnce') : t('readyTimes', { n: created.views }),
 					when: formatDateTime(created.expiresAt),
 				})}
@@ -334,6 +341,7 @@ function reset() {
 		</div>
 
 		<CopyField id="link" label={t('copyLink')} value={created.link} primary oncopied={() => (copied.link = true)} />
+		{#if hadPassword}<p class="hint">{t('readyPasswordHint')}</p>{/if}
 
 		<div class="share">
 			<QrShare text={created.link} id="qr-link" />

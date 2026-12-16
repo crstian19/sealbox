@@ -194,6 +194,50 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('a password-protected link says so and resets with the form', async ({
+	page,
+}) => {
+	page.on('dialog', (dialog) => dialog.accept())
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('guarded')
+	await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
+	await page.getByLabel('Password', { exact: true }).fill('hunter2')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	await expect(page.locator('main')).toContainText(
+		'Whoever has this link and the password can open the secret',
+	)
+	await expect(page.locator('main')).toContainText(
+		'Send the password another way; it is not shown here anymore.',
+	)
+	await expect(page.locator('main')).not.toContainText('hunter2')
+	const href = await page
+		.getByRole('link', { name: 'Send by email' })
+		.getAttribute('href')
+	const params = new URLSearchParams(href?.slice('mailto:?'.length) ?? '')
+	expect(params.get('body')).toContain(
+		'It will ask for a password, which I am sending you separately.',
+	)
+
+	await touchTap(page.getByRole('button', { name: 'Share another secret' }))
+	await expect(
+		page.getByRole('heading', { name: 'Share a secret' }),
+	).toBeVisible()
+	await page.getByLabel('Secret', { exact: true }).fill('plain')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	await expect(
+		page.getByRole('heading', { name: 'Your link is ready' }),
+	).toBeVisible()
+	await expect(page.locator('main')).toContainText(
+		'Anyone with this link can open the secret',
+	)
+	await expect(page.locator('main')).not.toContainText(
+		'Send the password another way',
+	)
+})
+
 test('a pasted link gives the key only for this secret and never leaks it', async ({
 	page,
 }) => {

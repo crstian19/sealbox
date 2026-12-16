@@ -92,6 +92,10 @@ export const fr: Record<keyof typeof en, string> = {
 	readyTitle: 'Votre lien est prêt',
 	readyLead:
 		'Toute personne ayant ce lien peut ouvrir le secret {views}. Il expire le {when}.',
+	readyLeadPassword:
+		'Toute personne ayant ce lien et le mot de passe peut ouvrir le secret {views}. Il expire le {when}.',
+	readyPasswordHint:
+		'Envoyez le mot de passe par un autre canal ; il n’est plus affiché ici.',
 	readyOnce: 'une fois',
 	readyTimes: '{n} fois',
 	copy: 'Copier',
@@ -117,6 +121,8 @@ export const fr: Record<keyof typeof en, string> = {
 	emailSubject: 'Un secret pour vous',
 	emailIntro: 'Je vous ai partagé un secret. Ouvrez ce lien pour le lire :',
 	emailNote: 'Le lien fonctionne pour le nombre de vues que j’ai choisi.',
+	emailPasswordNote:
+		'Il vous demandera un mot de passe, que je vous envoie séparément.',
 	emailHint:
 		'Votre fournisseur de messagerie verra ce lien. Pour un secret sensible, envoyez le lien et la clé séparément.',
 	rememberLabel: 'Mémoriser sur cet appareil',
