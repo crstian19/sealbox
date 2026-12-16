@@ -171,6 +171,20 @@ export const pt: Record<keyof typeof en, string> = {
 	revealTimesLeft: 'mais {n} vezes',
 	filesNoticeOne: 'Inclui 1 ficheiro, cerca de {size} no total.',
 	filesNotice: 'Inclui {n} ficheiros, cerca de {size} no total.',
+	filesDownloadBefore:
+		'Os ficheiros podem ser transferidos durante 10 minutos após revelar o segredo, ou até expirar em {when}.',
+	answerFilesDownloadBefore:
+		'Se a resposta incluir ficheiros, podem ser transferidos durante 10 minutos após a abrir.',
+	filesDownloadUntil:
+		'Os ficheiros podem ser transferidos até {when} (10 minutos após revelar).',
+	filesDownloadSoon:
+		'Os ficheiros podem ser transferidos durante mais 1 minuto.',
+	filesDownloadEnding:
+		'Os ficheiros podem ser transferidos durante menos de um minuto.',
+	filesDownloadOver:
+		'O tempo de transferência terminou. Os ficheiros só podem ser transferidos nos 10 minutos seguintes à revelação do segredo.',
+	answerFilesDownloadOver:
+		'O tempo de transferência terminou. Os ficheiros só podem ser transferidos nos 10 minutos seguintes à abertura da resposta.',
 	revealButton: 'Revelar segredo',
 	tooLargeNoFSA:
 		'Estes ficheiros são demasiado grandes para este navegador. Use o Chrome, o Edge ou outro navegador Chromium no computador ou no Android.',

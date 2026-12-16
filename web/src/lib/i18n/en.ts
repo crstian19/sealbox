@@ -163,6 +163,18 @@ export const en = {
 	revealTimesLeft: '{n} more times',
 	filesNoticeOne: 'Includes 1 file, about {size} in total.',
 	filesNotice: 'Includes {n} files, about {size} in total.',
+	filesDownloadBefore:
+		'Files can be downloaded for 10 minutes after you reveal the secret, or until it expires on {when}.',
+	answerFilesDownloadBefore:
+		'If the answer includes files, they can be downloaded for 10 minutes after you open it.',
+	filesDownloadUntil:
+		'Files can be downloaded until {when} (10 minutes after reveal).',
+	filesDownloadSoon: 'Files can be downloaded for 1 more minute.',
+	filesDownloadEnding: 'Files can be downloaded for less than a minute.',
+	filesDownloadOver:
+		'The download time is over. Files can only be downloaded within 10 minutes of revealing the secret.',
+	answerFilesDownloadOver:
+		'The download time is over. Files can only be downloaded within 10 minutes of opening the answer.',
 	revealButton: 'Reveal secret',
 	tooLargeNoFSA:
 		'These files are too large for this browser to open. Use Chrome, Edge or another Chromium browser on desktop or Android.',

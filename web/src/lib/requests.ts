@@ -188,6 +188,15 @@ export interface ResponseMeta {
 	filesCount: number
 	/** Sum of the declared padded blob sizes; 0 for a text-only response. */
 	filesPaddedTotal: number
+	/** When the request expires; download grants never outlive it. */
+	expiresAt: Date | null
+}
+
+/** parseDate reads an RFC3339 timestamp, returning null when malformed. */
+function parseDate(raw: unknown): Date | null {
+	if (typeof raw !== 'string') return null
+	const d = new Date(raw)
+	return Number.isNaN(d.getTime()) || d.getFullYear() < 2000 ? null : d
 }
 
 /**
@@ -200,6 +209,7 @@ export async function fetchResponseMeta(
 	readToken: Uint8Array,
 ): Promise<ResponseMeta> {
 	const r = await api<{
+		expires_at?: string
 		files?: { padded_size: number }[]
 	}>('GET', `/requests/${idText}/response/meta`, { token: readToken })
 	const files = r.files ?? []
@@ -207,7 +217,11 @@ export async function fetchResponseMeta(
 		(sum, f) => sum + (Number(f.padded_size) || 0),
 		0,
 	)
-	return { filesCount: files.length, filesPaddedTotal }
+	return {
+		filesCount: files.length,
+		filesPaddedTotal,
+		expiresAt: parseDate(r.expires_at),
+	}
 }
 
 /** One download grant of a response file (§4.3). */
@@ -220,6 +234,7 @@ export interface ResponseFileGrant {
 export interface ResponseRead {
 	envelope: Uint8Array
 	fileGrants: ResponseFileGrant[]
+	fileExpiresAt: Date | null
 }
 
 /**
@@ -233,7 +248,7 @@ export async function readResponse(
 ): Promise<ResponseRead> {
 	const r = await api<{
 		envelope: string
-		file_grants?: { token: string; file_id: string }[]
+		file_grants?: { token: string; file_id: string; expires_at?: string }[]
 	}>('POST', `/requests/${idText}/read`, { token: readToken })
 	return {
 		envelope: decode(r.envelope),
@@ -241,6 +256,10 @@ export async function readResponse(
 			fileId: g.file_id,
 			token: decode(g.token),
 		})),
+		fileExpiresAt:
+			(r.file_grants ?? [])
+				.map((g) => parseDate(g.expires_at))
+				.find((d): d is Date => d !== null) ?? null,
 	}
 }
 

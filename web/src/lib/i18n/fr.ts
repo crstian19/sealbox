@@ -165,6 +165,20 @@ export const fr: Record<keyof typeof en, string> = {
 	revealTimesLeft: '{n} fois de plus',
 	filesNoticeOne: 'Comprend 1 fichier, environ {size} au total.',
 	filesNotice: 'Comprend {n} fichiers, environ {size} au total.',
+	filesDownloadBefore:
+		'Les fichiers peuvent être téléchargés pendant 10 minutes après la révélation du secret, ou jusqu’à son expiration le {when}.',
+	answerFilesDownloadBefore:
+		'Si la réponse contient des fichiers, ils peuvent être téléchargés pendant 10 minutes après son ouverture.',
+	filesDownloadUntil:
+		'Les fichiers peuvent être téléchargés jusqu’au {when} (10 minutes après la révélation).',
+	filesDownloadSoon:
+		'Les fichiers peuvent encore être téléchargés pendant 1 minute.',
+	filesDownloadEnding:
+		'Les fichiers peuvent encore être téléchargés pendant moins d’une minute.',
+	filesDownloadOver:
+		'Le délai de téléchargement est écoulé. Les fichiers ne peuvent être téléchargés que dans les 10 minutes qui suivent la révélation du secret.',
+	answerFilesDownloadOver:
+		'Le délai de téléchargement est écoulé. Les fichiers ne peuvent être téléchargés que dans les 10 minutes qui suivent l’ouverture de la réponse.',
 	revealButton: 'Révéler le secret',
 	tooLargeNoFSA:
 		'Ces fichiers sont trop volumineux pour ce navigateur. Utilisez Chrome, Edge ou un autre navigateur Chromium sur ordinateur ou Android.',
