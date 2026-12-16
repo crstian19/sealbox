@@ -271,6 +271,31 @@ test('every Remove button on the recent list names its row', async ({
 	await expect(removes.first()).toContainText('Remove')
 })
 
+test('deleting on the manage page announces the new state and focuses the heading', async ({
+	page,
+}) => {
+	const { manage } = await createSecret(page, 'delete focus')
+	await page.goto(manage)
+	await expect(
+		page.getByRole('heading', { name: 'Secret status' }),
+	).toBeVisible()
+	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
+	const hold = page.getByRole('button', {
+		name: 'Hold to delete permanently',
+	})
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
+	await page.waitForTimeout(1900)
+	await page.keyboard.up('Space')
+	await expect(page.locator('.badge[data-state="burned"]')).toHaveText(
+		'Deleted',
+	)
+	await expect(
+		page.getByRole('heading', { name: 'Secret status' }),
+	).toBeFocused()
+	await expect(page.getByRole('status')).toContainText('Deleted')
+})
+
 test('the theme panel closes when focus leaves it', async ({ page }) => {
 	await page.setViewportSize({ width: 320, height: 640 })
 	await page.goto('/')
