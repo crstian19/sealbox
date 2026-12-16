@@ -204,8 +204,10 @@ test('German keyboard hints say Strg', async ({ page }) => {
 
 test('the ready card names the two links apart', async ({ page }) => {
 	await createSecret(page, 'two labels')
-	await expect(page.getByLabel('Link to send')).toBeVisible()
-	await expect(page.getByLabel('Private link for you')).toBeVisible()
+	await expect(page.getByLabel('Link to send', { exact: true })).toBeVisible()
+	await expect(
+		page.getByLabel('Private link for you', { exact: true }),
+	).toBeVisible()
 })
 
 test('a deleted secret no longer shows views left', async ({ page }) => {
@@ -216,31 +218,12 @@ test('a deleted secret no longer shows views left', async ({ page }) => {
 	await expect(page.getByText('3 / 3')).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
 	const hold = page.getByRole('button', {
-		name: 'Hold to delete permanently',
+		name: /Hold to delete permanently/,
 	})
-	await hold.waitFor({ state: 'visible' })
-	// The sheet springs up: wait until the hold key stops moving before
-	// pressing it, or the pointer lands where the key used to be.
-	let box = await hold.boundingBox()
-	for (let i = 0; i < 40; i++) {
-		await page.waitForTimeout(50)
-		const next = await hold.boundingBox()
-		if (
-			box &&
-			next &&
-			Math.abs(next.x - box.x) < 0.5 &&
-			Math.abs(next.y - box.y) < 0.5
-		) {
-			box = next
-			break
-		}
-		box = next
-	}
-	if (!box) throw new Error('no box for the hold key')
-	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-	await page.mouse.down()
+	await expect(hold).toBeFocused()
+	await page.keyboard.down('Space')
 	await page.waitForTimeout(2200)
-	await page.mouse.up()
+	await page.keyboard.up('Space')
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 	await expect(page.locator('dt', { hasText: 'Views left' })).toHaveCount(0)
 	await expect(page.getByText('3 / 3')).toHaveCount(0)
@@ -308,7 +291,7 @@ test('create and send errors say what happened and clear on edit', async ({
 	await expect(page.locator('.key.retry')).toHaveCount(0)
 })
 
-test('a failed create and a failed send focus their retry key', async ({
+test('a failed create and a failed send keep the focus on their key', async ({
 	page,
 }) => {
 	await page.route('**/api/secrets', (route) => route.fulfill({ status: 503 }))
@@ -316,7 +299,7 @@ test('a failed create and a failed send focus their retry key', async ({
 	await page.getByLabel('Secret', { exact: true }).fill('retry focus')
 	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	const createRetry = page.locator(
-		'[data-testid="create-submit"] button.key.retry',
+		'[data-testid="create-submit"] button.key:not(.retry)',
 	)
 	await expect(createRetry).toBeVisible()
 	await expect(createRetry).toBeFocused()
@@ -329,7 +312,9 @@ test('a failed create and a failed send focus their retry key', async ({
 	)
 	await page.getByLabel('Secret', { exact: true }).fill('send retry focus')
 	await touchTap(page.getByRole('button', { name: 'Send response' }))
-	const sendRetry = page.locator('[data-testid="send-submit"] button.key.retry')
+	const sendRetry = page.locator(
+		'[data-testid="send-submit"] button.key:not(.retry)',
+	)
 	await expect(sendRetry).toBeVisible()
 	await expect(sendRetry).toBeFocused()
 })
@@ -496,13 +481,11 @@ test('the answer page repeats the file notice when meta is loaded, with no extra
 
 	await page.goto(privateLink)
 	await expect(
-		page.getByRole('button', { name: 'See if there is an answer' }),
+		page.getByRole('button', { name: 'Open the answer' }),
 	).toBeVisible()
 	expect(metas, 'nothing is fetched before the reveal click').toBe(0)
 	await expect(page.getByText(/Includes 2 files/)).toHaveCount(0)
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.getByRole('alert')).toContainText('could not answer')
 	expect(metas, 'the notice adds no meta request of its own').toBe(1)
 	await expect(

@@ -242,7 +242,8 @@ export const en = {
 	cancel: 'Cancel',
 	// ConfirmSheet on the manage page: the sheet heading and the hold key.
 	holdToDelete: 'Hold to delete permanently',
-	holdHint: 'Press and hold Space or Enter.',
+	holdHint: 'Press and hold Space or Enter, or press it twice.',
+	pressAgainToDelete: 'Press again to delete',
 	deleting: 'Deleting…',
 	deleted: 'The secret has been deleted.',
 	titleDeleted: 'Secret deleted',
@@ -301,7 +302,7 @@ export const en = {
 	openTitle: 'Open the answer to your request',
 	openLead:
 		'If someone has answered, you can open it once, and it is deleted right after.',
-	openButton: 'See if there is an answer',
+	openButton: 'Open the answer',
 	openGoneTitle: 'This answer is not available',
 	openGoneLead:
 		'It may not have been answered yet. It may also have been opened already or the request may have expired. You can open this same private link again later to check.',

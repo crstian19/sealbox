@@ -255,7 +255,8 @@ export const de: Record<keyof typeof en, string> = {
 		'Der Server hat nicht geantwortet, das Geheimnis ist vielleicht schon gelöscht. Versuchen Sie es noch einmal, um sicherzugehen.',
 	cancel: 'Abbrechen',
 	holdToDelete: 'Zum Löschen gedrückt halten',
-	holdHint: 'Leertaste oder Eingabe gedrückt halten.',
+	holdHint: 'Leertaste oder Eingabe halten oder zweimal drücken.',
+	pressAgainToDelete: 'Zum Löschen erneut drücken',
 	deleting: 'Wird gelöscht…',
 	deleted: 'Das Geheimnis wurde gelöscht.',
 	titleDeleted: 'Geheimnis gelöscht',
@@ -315,7 +316,7 @@ export const de: Record<keyof typeof en, string> = {
 	openTitle: 'Die Antwort auf Ihre Anforderung öffnen',
 	openLead:
 		'Falls geantwortet wurde, können Sie sie einmal öffnen; danach wird sie sofort gelöscht.',
-	openButton: 'Sehen, ob es eine Antwort gibt',
+	openButton: 'Antwort öffnen',
 	openGoneTitle: 'Diese Antwort ist nicht verfügbar',
 	openGoneLead:
 		'Vielleicht wurde noch nicht geantwortet. Vielleicht wurde sie auch schon geöffnet oder die Anforderung ist abgelaufen. Sie können diesen privaten Link später erneut öffnen, um nachzusehen.',

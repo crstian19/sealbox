@@ -220,7 +220,6 @@ async function finish(): Promise<boolean> {
 					retryLabel={t('tryAgain')}
 					onrun={finish}
 					variant="primary"
-					disabled={busy}
 				>
 					{#snippet icon()}<Icon name="link" />{/snippet}
 				</ActionKey>
@@ -249,7 +248,6 @@ async function finish(): Promise<boolean> {
 					retryLabel={t('tryAgain')}
 					onrun={begin}
 					variant="primary"
-					disabled={busy}
 				>
 					{#snippet icon()}<Icon name="plus" />{/snippet}
 				</ActionKey>

@@ -39,13 +39,7 @@ import { setTitle } from '#lib/title.svelte.ts'
 import { page } from '$app/state'
 
 type Phase =
-	| 'checking'
-	| 'reopen'
-	| 'ready'
-	| 'retry'
-	| 'sent'
-	| 'mismatch'
-	| 'gone'
+	'checking' | 'reopen' | 'ready' | 'retry' | 'sent' | 'mismatch' | 'gone'
 
 const id = page.params.id ?? ''
 
@@ -457,7 +451,6 @@ async function retry(): Promise<boolean> {
 					variant="primary"
 					disabled={(!text.trim() && pickedFiles.length === 0) || tooLong}
 					ariaDescribedBy="respond-shortcut"
-					focusRetry
 				/>
 			{/key}
 		</div>

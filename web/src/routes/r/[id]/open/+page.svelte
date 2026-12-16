@@ -419,7 +419,10 @@ function onManualCopy() {
 				</ul>
 			</div>
 		{/if}
-		<p class="hint" role="status">{t('answerGone')}</p>
+		<!-- Its files stay on the server for a while, so this is only for text. -->
+		{#if revealedFiles.length === 0}
+			<p class="hint" role="status">{t('answerGone')}</p>
+		{/if}
 	</section>
 {:else if phase === 'reopen'}
 	<section class="card flow appear" aria-labelledby="reopen-title">

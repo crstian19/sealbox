@@ -253,7 +253,8 @@ export const pt: Record<keyof typeof en, string> = {
 		'O servidor não respondeu, por isso o segredo pode já estar eliminado. Tente novamente para ter a certeza.',
 	cancel: 'Cancelar',
 	holdToDelete: 'Mantenha premido para eliminar',
-	holdHint: 'Mantenha Espace ou Enter premido.',
+	holdHint: 'Mantenha Espaço ou Enter premido, ou prima duas vezes.',
+	pressAgainToDelete: 'Prima outra vez para eliminar',
 	deleting: 'A eliminar…',
 	deleted: 'O segredo foi eliminado.',
 	titleDeleted: 'Segredo eliminado',
@@ -312,7 +313,7 @@ export const pt: Record<keyof typeof en, string> = {
 	openTitle: 'Abrir a resposta ao seu pedido',
 	openLead:
 		'Se alguém já respondeu, pode abri-la uma vez; é eliminada logo depois.',
-	openButton: 'Ver se há resposta',
+	openButton: 'Abrir a resposta',
 	openGoneTitle: 'Esta resposta não está disponível',
 	openGoneLead:
 		'Pode ainda não ter sido respondido. Também pode já ter sido aberta ou o pedido pode ter expirado. Pode abrir esta mesma ligação privada mais tarde para verificar.',

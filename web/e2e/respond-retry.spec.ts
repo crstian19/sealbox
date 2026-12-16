@@ -83,9 +83,7 @@ test('a failed upload goes on where it stopped', async ({ page }) => {
 	expect(envelopes[1]).toBe(envelopes[0])
 
 	await page.goto(privateLink)
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	await expect(page.locator('.answer-box .real')).toHaveText('typed by hand')
 	for (const f of FILES) {
 		const download = page.waitForEvent('download')
@@ -125,9 +123,7 @@ test('a file that arrived without a reply is not stored twice', async ({
 
 	// The blob of the first try, under its own nonce, still opens.
 	await page.goto(privateLink)
-	await touchTap(
-		page.getByRole('button', { name: 'See if there is an answer' }),
-	)
+	await touchTap(page.getByRole('button', { name: 'Open the answer' }))
 	for (const f of FILES) {
 		const download = page.waitForEvent('download')
 		await touchTap(page.getByRole('button', { name: `Download ${f.name}` }))
@@ -255,8 +251,9 @@ test('a file that went away mid-send gives the draft back', async ({
 	await expect(page.getByRole('alert')).toContainText('could not be sent')
 	await expect(field(page)).toBeEditable()
 	await touchTap(page.getByRole('button', { name: 'Remove two.txt' }))
-	// Editing the draft clears the old failure and returns the key to its
-	// idle label, so the retry is the normal send key again.
+	// Editing the draft cleared the old error and the failed key.
+	await expect(page.getByRole('alert')).toHaveCount(0)
+	await expect(page.locator('button.key.retry')).toHaveCount(0)
 	await expect(sendKey(page)).toHaveAttribute('aria-label', 'Send response')
 	await touchTap(sendKey(page))
 	// The claim of the first try is still there.
