@@ -120,7 +120,7 @@ async function remove(index: number) {
 		tabindex="0"
 		bind:this={drop}
 		aria-label={t('attachButton')}
-		aria-describedby="attach-hint"
+		aria-describedby={`attach-hint${violation ? ' attach-violation' : ''}${refused.length > 0 ? ' attach-refused' : ''}`}
 		ondragover={(e) => { e.preventDefault(); dragOver = true }}
 		ondragleave={() => { dragOver = false }}
 		ondrop={onDrop}
@@ -168,10 +168,10 @@ async function remove(index: number) {
 	<p class="sr-only" role="status">{countLabel}</p>
 
 	{#if violation}
-		<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{limitMessage(violation)}</p>
+		<p class="alert alert-error alert-soft" role="alert" id="attach-violation"><Icon name="alert" />{limitMessage(violation)}</p>
 	{/if}
 	{#if refused.length > 0}
-		<div class="alert alert-error alert-soft" role="alert">
+		<div class="alert alert-error alert-soft" role="alert" id="attach-refused">
 			<Icon name="alert" />
 			<div class="refused">
 				{#each refused as name, i (i)}<p>{tooBig(name)}</p>{/each}

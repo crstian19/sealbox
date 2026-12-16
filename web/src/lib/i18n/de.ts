@@ -50,7 +50,7 @@ export const de: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Geben Sie ein Passwort ein oder schalten Sie den Passwortschalter aus, um den Link zu erstellen.',
 	passwordHint:
-		'Die empfangende Person braucht es auch. Senden Sie es über einen anderen Weg.',
+		'Sie wird zum Erstellen des Links benötigt und die empfangende Person braucht sie auch. Senden Sie sie über einen anderen Weg.',
 	createButton: 'Link erstellen',
 	shortcut: 'oder {keys} drücken',
 	creating: 'Verschlüsseln …',

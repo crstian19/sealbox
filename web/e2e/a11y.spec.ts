@@ -142,6 +142,65 @@ test('the scrollable text boxes are named, focusable groups', async ({
 	).toHaveAttribute('tabindex', '0')
 })
 
+test('required flags and hints are tied to the secret, password and files', async ({
+	page,
+}) => {
+	await page.route('**/api/limits', (route) =>
+		route.fulfill({
+			json: {
+				max_text_bytes: 65536,
+				max_file_bytes: 100,
+				max_upload_bytes: 1000,
+				max_files: 1,
+			},
+		}),
+	)
+	await page.goto('/')
+	const secret = page.getByLabel('Secret', { exact: true })
+	const drop = page.getByRole('button', { name: 'Add files' })
+	await expect(drop).toBeVisible()
+	// Text is required while no file is attached, and optional once one is.
+	await expect(secret).toHaveJSProperty('required', true)
+	await page
+		.locator('#attach-input')
+		.setInputFiles([
+			{ name: 'big.txt', mimeType: 'text/plain', buffer: Buffer.alloc(120) },
+		])
+	await expect(drop).toHaveAttribute('aria-describedby', /attach-refused/)
+	const refusedText = await drop.evaluate((el) =>
+		(el.getAttribute('aria-describedby') ?? '')
+			.split(/\s+/)
+			.map((id) => document.getElementById(id)?.textContent ?? '')
+			.join(' '),
+	)
+	expect(refusedText).toContain('too large')
+	await page.locator('#attach-input').setInputFiles([
+		{ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.alloc(10) },
+		{ name: 'b.txt', mimeType: 'text/plain', buffer: Buffer.alloc(10) },
+	])
+	await expect(drop).toHaveAttribute('aria-describedby', /attach-violation/)
+	await expect(secret).toHaveJSProperty('required', false)
+
+	// Turning the password on makes it required and drops "(optional)".
+	await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
+	const toggle = page.getByRole('checkbox', { name: 'Password', exact: true })
+	await expect(toggle).toBeVisible()
+	await expect(page.locator('.password-toggle')).not.toContainText('optional')
+	const pw = page.getByLabel('Password', { exact: true })
+	await expect(pw).toHaveJSProperty('required', true)
+	await expect(pw).toHaveAttribute('aria-describedby', /password-required/)
+	const pwText = await pw.evaluate((el) =>
+		(el.getAttribute('aria-describedby') ?? '')
+			.split(/\s+/)
+			.map((id) => document.getElementById(id)?.textContent ?? '')
+			.join(' '),
+	)
+	expect(pwText).toContain('create the link')
+	expect(pwText).toContain('recipient')
+	await pw.fill('right horse battery')
+	await expect(pw).toHaveAttribute('aria-describedby', 'password-hint')
+})
+
 test('the file input is hidden and never a second control', async ({
 	page,
 }) => {

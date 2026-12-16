@@ -53,7 +53,7 @@ export const pt: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Introduza uma palavra-passe para criar a ligação ou desligue o interruptor da palavra-passe.',
 	passwordHint:
-		'Quem receber também vai precisar dela. Envie-a por outro meio.',
+		'Precisa dela para criar a ligação e quem a receber também vai precisar. Envie-a por outro meio.',
 	createButton: 'Criar ligação',
 	shortcut: 'ou prima {keys}',
 	creating: 'A cifrar…',

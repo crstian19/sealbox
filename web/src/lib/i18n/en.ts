@@ -48,7 +48,8 @@ export const en = {
 	strengthStrong: 'Strong',
 	passwordRequired:
 		'Enter a password, or turn the password switch off, to create the link.',
-	passwordHint: 'The recipient will need it too. Send it another way.',
+	passwordHint:
+		'You need it to create the link, and the recipient will need it too. Send it another way.',
 	createButton: 'Create link',
 	shortcut: 'or press {keys}',
 	creating: 'Encrypting…',

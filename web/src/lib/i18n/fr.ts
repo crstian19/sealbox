@@ -50,7 +50,7 @@ export const fr: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Saisissez un mot de passe pour créer le lien, ou désactivez l’interrupteur du mot de passe.',
 	passwordHint:
-		'Le destinataire en aura besoin aussi. Envoyez-le par un autre canal.',
+		'Vous en avez besoin pour créer le lien et le destinataire en aura besoin aussi. Envoyez-le par un autre canal.',
 	createButton: 'Créer le lien',
 	shortcut: 'ou appuyez sur {keys}',
 	creating: 'Chiffrement…',

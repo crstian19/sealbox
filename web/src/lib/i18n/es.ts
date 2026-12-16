@@ -50,7 +50,7 @@ export const es: Record<keyof typeof en, string> = {
 	passwordRequired:
 		'Escribe una contraseña para crear el enlace o desactiva el interruptor de contraseña.',
 	passwordHint:
-		'Quien lo reciba también la necesitará. Envíasela por otra vía.',
+		'La necesitas para crear el enlace y quien lo reciba también la necesitará. Envíasela por otra vía.',
 	createButton: 'Crear enlace',
 	shortcut: 'o pulsa {keys}',
 	creating: 'Cifrando…',

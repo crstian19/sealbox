@@ -179,6 +179,20 @@ function onPasswordToggle(e: Event) {
 	}
 }
 
+// The open password field carries the same required flag and description as
+// the switch: the hint explains why it is needed and the missing notice sits
+// beside it (WCAG 3.3.1, 1.3.1).
+// biome-ignore lint/style/noRestrictedGlobals: aurora's PasswordField takes no description or required props yet, so the rendered input is wired once it exists.
+$effect(() => {
+	const input = passwordBox?.querySelector<HTMLInputElement>('input')
+	if (!input) return
+	input.required = usePassword
+	input.setAttribute(
+		'aria-describedby',
+		passwordMissing ? 'password-required password-hint' : 'password-hint',
+	)
+})
+
 // The email handover: a mailto: URL built from the link, so no server sends
 // anything and the message is the reader's own.
 let mailto = $derived(
@@ -438,7 +452,7 @@ function reset() {
 					aria-describedby={tooLong ? 'secret-error' : nearLimit ? 'secret-left' : undefined}
 					onkeydown={submitOnShortcut}
 					oninput={clearFailure}
-					required
+					required={files.length === 0}
 				></textarea>
 				{#if tooLong}
 					<p id="secret-error" class="hint danger">{t('tooLong', { n: Math.max(1, approxChars(text, bytes - maxText)) })}</p>
@@ -492,7 +506,7 @@ function reset() {
 				<div class="toggle-wrap">
 					<label class="password-toggle">
 						<input class="toggle toggle-primary toggle-lg" type="checkbox" checked={usePassword} onchange={onPasswordToggle} />
-						<span>{t('passwordLabel')} <span class="opt">({t('passwordOptional')})</span></span>
+						<span>{t('passwordLabel')}{#if !usePassword} <span class="opt">({t('passwordOptional')})</span>{/if}</span>
 					</label>
 				</div>
 			</div>
@@ -513,7 +527,7 @@ function reset() {
 				{#if passwordMissing}
 					<p class="hint" id="password-required">{t('passwordRequired')}</p>
 				{/if}
-				<p class="hint">{t('passwordHint')}</p>
+				<p class="hint" id="password-hint">{t('passwordHint')}</p>
 			</div>
 			{/if}
 
