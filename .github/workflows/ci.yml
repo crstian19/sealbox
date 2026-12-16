@@ -287,10 +287,12 @@ jobs:
 
   browsers:
     runs-on: self-hosted-sealbox
-    # Firefox and WebKit on the focused subset. The tests take about ten minutes
-    # on these runners, and the build and the system packages of both browsers
-    # about five more.
-    timeout-minutes: 25
+    # Firefox and WebKit on the focused subset. On a private repository it runs
+    # on main only: few runners, and a pull request should not wait for it.
+    if: github.event_name == 'push' || !github.event.repository.private
+    # About ten minutes, and the system packages of both browsers have taken
+    # fourteen more on a slow mirror.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
