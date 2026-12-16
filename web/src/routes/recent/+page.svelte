@@ -192,7 +192,7 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 		</div>
 	{:else}
 		<ul class="list" aria-busy={busy} bind:this={list}>
-			{#each entries as entry (entry.manage_link)}
+			{#each entries as entry, index (entry.manage_link)}
 				<li class="row">
 					<div class="facts">
 						<span class="badge badge-soft" data-state={statuses[entry.manage_link]?.state ?? 'unknown'}>{stateText(entry)}</span>
@@ -206,11 +206,11 @@ const fmt = (iso: string) => formatDateTime(new Date(iso))
 						<a
 							class="cta"
 							href={entry.manage_link}
-							aria-label={t('recentManageRow', { date: fmt(entry.created_at) })}
+							aria-label={t('recentManageRow', { n: index + 1, date: fmt(entry.created_at) })}
 						>{t('recentManage')}</a>
 						<ActionKey
 							label={t('recentRemove')}
-							ariaLabel={t('recentRemoveRow', { date: fmt(entry.created_at) })}
+							ariaLabel={t('recentRemoveRow', { n: index + 1, date: fmt(entry.created_at) })}
 							onrun={() => remove(entry.manage_link)}
 						>
 							{#snippet icon()}<Icon name="x" />{/snippet}

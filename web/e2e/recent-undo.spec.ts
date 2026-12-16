@@ -105,7 +105,9 @@ test('removing one row can be undone and merges with another tab changes', async
 		row(3, Date.UTC(2026, 3, 3)),
 	]
 	await seed(page, rows)
-	const removes = page.getByRole('button', { name: /^Remove this secret/ })
+	const removes = page.getByRole('button', {
+		name: /^Remove link \d+, created/,
+	})
 	await expect(removes).toHaveCount(3)
 	// The second row is the one created in the middle.
 	await touchTap(removes.nth(1))
@@ -142,10 +144,14 @@ test('removing one row can be undone and merges with another tab changes', async
 test('only the last removal can be undone', async ({ page }) => {
 	const rows = [row(1, Date.UTC(2026, 3, 1)), row(2, Date.UTC(2026, 3, 2))]
 	await seed(page, rows)
-	const removes = page.getByRole('button', { name: /^Remove this secret/ })
+	const removes = page.getByRole('button', {
+		name: /^Remove link \d+, created/,
+	})
 	await touchTap(removes.first())
 	await expect(page.locator('li.row')).toHaveCount(1)
-	await touchTap(page.getByRole('button', { name: /^Remove this secret/ }))
+	await touchTap(
+		page.getByRole('button', { name: /^Remove link \d+, created/ }),
+	)
 	await expect(page.locator('li.row')).toHaveCount(0)
 	await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Undo' }))
@@ -188,7 +194,7 @@ test('Undo is gone after a reload or after leaving the page', async ({
 	const rows = [row(1, Date.UTC(2026, 3, 1)), row(2, Date.UTC(2026, 3, 2))]
 	await seed(page, rows)
 	await touchTap(
-		page.getByRole('button', { name: /^Remove this secret/ }).first(),
+		page.getByRole('button', { name: /^Remove link \d+, created/ }).first(),
 	)
 	await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
 	await page.reload()
@@ -197,7 +203,7 @@ test('Undo is gone after a reload or after leaving the page', async ({
 
 	// Same after leaving the route and coming back.
 	await touchTap(
-		page.getByRole('button', { name: /^Remove this secret/ }).first(),
+		page.getByRole('button', { name: /^Remove link \d+, created/ }).first(),
 	)
 	await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
 	await page.goto('/')
@@ -234,7 +240,7 @@ test('Undo is in view after removing the first row of a long list', async ({
 		),
 	)
 	await touchTap(
-		page.getByRole('button', { name: /^Remove this secret/ }).first(),
+		page.getByRole('button', { name: /^Remove link \d+, created/ }).first(),
 	)
 	await expect(page.getByRole('button', { name: 'Undo' })).toBeInViewport({
 		ratio: 1,

@@ -119,15 +119,23 @@ test('every Remove button on the recent list names its row', async ({
 	// Each button keeps the visible word "Remove" and carries the row's
 	// creation date in its accessible name (WCAG 4.1.2, 2.5.3).
 	const removes = page.getByRole('button', {
-		name: /Remove this secret, created/,
+		name: /Remove link [12], created/,
 	})
 	await expect(removes).toHaveCount(2)
 	const labels = await removes.evaluateAll((els) =>
 		els.map((el) => el.getAttribute('aria-label') ?? ''),
 	)
-	for (const label of labels) {
-		expect(label).toMatch(/^Remove this secret, created /)
-	}
+	// Rows made in the same minute carry their row number too (WCAG 2.4.6).
+	expect(labels.some((label) => /^Remove link 1, created /.test(label))).toBe(
+		true,
+	)
+	expect(labels.some((label) => /^Remove link 2, created /.test(label))).toBe(
+		true,
+	)
+	const manages = page.getByRole('link', {
+		name: /Manage link [12], created/,
+	})
+	await expect(manages).toHaveCount(2)
 	await expect(removes.first()).toContainText('Remove')
 })
 
