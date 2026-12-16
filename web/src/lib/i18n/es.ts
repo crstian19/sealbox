@@ -65,6 +65,10 @@ export const es: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Crear secretos está restringido a la red de la empresa en esta instancia.',
 	tooMany: 'Demasiadas peticiones. Inténtalo de nuevo en {s} segundos.',
+	tooManyMinute:
+		'Demasiadas peticiones. Inténtalo de nuevo en un minuto aproximadamente.',
+	tooManyMinutes:
+		'Demasiadas peticiones. Inténtalo de nuevo en unos {n} minutos.',
 	attachLabel: 'Adjuntar archivos',
 	attachButton: 'Añadir archivos',
 	attachDrop: 'Suelta los archivos aquí',
@@ -94,19 +98,22 @@ export const es: Record<keyof typeof en, string> = {
 	readyTitle: 'Tu enlace está listo',
 	readyLead:
 		'Cualquiera con este enlace puede abrir el secreto {views}. Caduca {when}.',
+	readyLeadPassword:
+		'Quien tenga este enlace y la contraseña puede abrir el secreto {views}. Caduca {when}.',
+	readyPasswordHint: 'Envía la contraseña por otra vía; aquí ya no se muestra.',
 	readyOnce: 'una vez',
 	readyTimes: '{n} veces',
 	copy: 'Copiar',
 	copied: 'Copiado',
 	copyFailed: 'Pulsa {key}+C para copiar',
 	copyFailedTouch: 'Copia el texto seleccionado',
-	copyLink: 'Enlace',
+	copyLink: 'Enlace para enviar',
 	splitTitle: 'Envía el enlace y la clave por separado',
 	splitLead:
 		'Más seguro: manda cada uno por un canal distinto, por ejemplo el enlace por correo y la clave por chat.',
 	linkNoKey: 'Enlace sin clave',
 	keyOnly: 'Clave',
-	manageTitle: 'Enlace de gestión',
+	manageTitle: 'Enlace privado para ti',
 	manageLead:
 		'Guarda este enlace privado para ver si se ha leído o para borrarlo. Solo se muestra una vez.',
 	newSecret: 'Compartir otro secreto',
@@ -119,6 +126,7 @@ export const es: Record<keyof typeof en, string> = {
 	emailSubject: 'Un secreto para ti',
 	emailIntro: 'Te he compartido un secreto. Abre este enlace para leerlo:',
 	emailNote: 'El enlace funciona para el número de veces que elegí.',
+	emailPasswordNote: 'Te pedirá una contraseña, que te envío aparte.',
 	emailHint:
 		'Tu proveedor de correo verá este enlace. Para un secreto delicado, envía el enlace y la clave por separado.',
 	rememberLabel: 'Recordar en este dispositivo',
@@ -179,6 +187,10 @@ export const es: Record<keyof typeof en, string> = {
 	goneLead:
 		'Puede que ya se haya abierto, haya caducado o se haya borrado, o que el enlace esté incompleto. Pide uno nuevo a quien te lo envió.',
 	checking: 'Comprobando el enlace…',
+	notFoundTitle: 'Página no encontrada',
+	notFoundLead:
+		'No hay ninguna página en esta dirección. Comprueba el enlace o vuelve al inicio.',
+	homeLink: 'Ir a la página de inicio',
 
 	// Login UI
 	signInTitle: 'Inicia sesión para crear un secreto',
@@ -215,7 +227,8 @@ export const es: Record<keyof typeof en, string> = {
 	cancel: 'Cancelar',
 	// ConfirmSheet on the manage page.
 	holdToDelete: 'Mantén pulsado para borrar',
-	holdHint: 'Mantén pulsado Espacio o Intro.',
+	holdHint: 'Mantén pulsado Espacio o Intro, o púlsalo dos veces.',
+	pressAgainToDelete: 'Pulsa otra vez para borrar',
 	deleting: 'Borrando…',
 	deleted: 'El secreto se ha borrado.',
 	titleDeleted: 'Secreto borrado',
@@ -272,16 +285,19 @@ export const es: Record<keyof typeof en, string> = {
 		'Solo la persona que lo pidió puede leerlo. Se borra cuando la abra una vez.',
 	actionFailed: 'Ha fallado',
 	tryAgain: 'Reintentar',
-	openTitle: 'Alguien ha respondido a tu petición',
-	openLead: 'La respuesta se puede abrir una vez y se borra justo después.',
-	openButton: 'Revelar respuesta',
+	openTitle: 'Abre la respuesta a tu petición',
+	openLead:
+		'Si ya han respondido, podrás abrirla una vez y se borra justo después.',
+	openButton: 'Abrir la respuesta',
 	openGoneTitle: 'Esta respuesta no está disponible',
 	openGoneLead:
-		'Puede que aún no la hayan respondido, que ya se haya abierto o que la petición haya caducado.',
+		'Puede que aún no hayan respondido. También puede que ya se haya abierto o que la petición haya caducado. Puedes abrir este mismo enlace privado más tarde para comprobarlo.',
+	checkAgain: 'Comprobar de nuevo',
 	brokenTitle: 'Este enlace privado no es válido',
 	brokenLead:
 		'La respuesta solo se puede abrir con él. Abre el enlace privado exacto que guardaste al crear la petición.',
 	answerTitle: 'Aquí tienes tu respuesta',
+	answerGone: 'Era la única vista: la respuesta se ha borrado del servidor.',
 	copyAnswer: 'Copiar respuesta',
 	introWhoTitle: 'Quién ve qué',
 	introSample: 'Hola, mundo',

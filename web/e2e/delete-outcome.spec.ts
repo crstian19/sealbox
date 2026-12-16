@@ -142,3 +142,36 @@ test('a DELETE without an answer does not claim the secret is still there', asyn
 	await holdKey(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 })
+
+test('two presses delete without holding, and one press does not', async ({
+	page,
+}) => {
+	const { manage } = await createSecret(page, 'two presses')
+	await page.goto(manage)
+	await openSheet(page, page.getByRole('button', { name: 'Delete secret now' }))
+	await page.keyboard.press('Enter')
+	await expect(
+		page.getByRole('button', { name: /Press again to delete/ }),
+	).toBeVisible()
+	// The second press counts only after a moment, so a double press is safe.
+	await page.waitForTimeout(900)
+	await expect(page.locator('.badge[data-state="burned"]')).toHaveCount(0)
+	await page.keyboard.press('Enter')
+	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
+})
+
+test('nothing behind the delete sheet can take focus', async ({ page }) => {
+	const { manage } = await createSecret(page, 'inert page')
+	await page.goto(manage)
+	await openSheet(page, page.getByRole('button', { name: 'Delete secret now' }))
+	for (let i = 0; i < 6; i++) {
+		await page.keyboard.press('Tab')
+		expect(
+			await page.evaluate(
+				() =>
+					document.activeElement === document.body ||
+					document.activeElement?.closest('[role="dialog"], dialog') !== null,
+			),
+		).toBe(true)
+	}
+})

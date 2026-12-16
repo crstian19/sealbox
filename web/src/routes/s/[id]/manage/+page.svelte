@@ -2,7 +2,7 @@
 import { ConfirmSheet } from '@crstian/aurora-ui'
 import { onMount } from 'svelte'
 import ActionKey from '#lib/ActionKey.svelte'
-import { deleteFailure } from '#lib/errors.ts'
+import { deleteFailure, rateLimitMessage } from '#lib/errors.ts'
 import Icon from '#lib/Icon.svelte'
 import { formatDateTime, t } from '#lib/i18n.svelte.ts'
 import {
@@ -70,7 +70,7 @@ async function load(): Promise<boolean> {
 		status = await fetchStatus(id, token)
 		return true
 	} catch (err) {
-		if (err instanceof RateLimited) error = t('tooMany', { s: err.retryAfter })
+		if (err instanceof RateLimited) error = rateLimitMessage(err.retryAfter)
 		else if (err instanceof Backend) error = t('backendDown')
 		else if (err instanceof Network) error = t('networkDown')
 		else gone = true
@@ -157,7 +157,9 @@ let canBurn = $derived(
 		</div>
 
 		<dl class="facts tabular">
-			<div><dt>{t('viewsLeft')}</dt><dd>{status.viewsLeft} / {status.viewsTotal}</dd></div>
+			{#if status.state !== 'burned'}
+				<div><dt>{t('viewsLeft')}</dt><dd>{status.viewsLeft} / {status.viewsTotal}</dd></div>
+			{/if}
 			<div><dt>{t('firstOpened')}</dt><dd>{fmt(status.firstReadAt)}</dd></div>
 			<div><dt>{t('created')}</dt><dd>{fmt(status.createdAt)}</dd></div>
 			<div><dt>{t('expires')}</dt><dd>{fmt(status.expiresAt)}</dd></div>
@@ -184,12 +186,14 @@ let canBurn = $derived(
 					message=""
 					holdLabel={t('holdToDelete')}
 					holdHint={t('holdHint')}
+					armedLabel={t('pressAgainToDelete')}
 					doneLabel={t('stateBurned')}
 					pendingLabel={t('deleting')}
 					failedLabel={error || t('deleteFailed')}
 					cancelLabel={t('cancel')}
 					onleave={doBurn}
 					contained
+					modal
 				>
 					{#snippet icon()}<Icon name="trash" />{/snippet}
 				</ConfirmSheet>

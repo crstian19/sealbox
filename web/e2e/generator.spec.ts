@@ -177,7 +177,7 @@ test('Generate offers Undo for text the person wrote and restores it exactly', a
 	await expect(field).toHaveValue(draft)
 	await expect(undo).toHaveCount(0)
 	await expect(field).toBeFocused()
-	await expect(page.locator('.gen [role="status"]')).toContainText(
+	await expect(page.locator('.gen > [role="status"]')).toContainText(
 		'Previous text restored.',
 	)
 })

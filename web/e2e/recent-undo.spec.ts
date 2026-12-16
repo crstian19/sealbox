@@ -74,7 +74,9 @@ test('clearing says so, clears storage at once, and Undo restores the order', as
 	await expect(
 		page.getByText('No links saved on this device yet.'),
 	).toBeVisible()
-	await expect(page.getByRole('status')).toContainText('The list was cleared.')
+	await expect(page.locator('p[role="status"]')).toContainText(
+		'The list was cleared.',
+	)
 	// Storage is already gone before Undo is pressed.
 	expect(await storedLinks(page)).toBe('')
 	expect(await activeId(page)).toBe('recent-title')
@@ -82,7 +84,9 @@ test('clearing says so, clears storage at once, and Undo restores the order', as
 	await touchTap(page.getByRole('button', { name: 'Undo' }))
 	await expect(page.locator('li.row')).toHaveCount(3)
 	await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0)
-	await expect(page.getByRole('status')).toContainText('The list was restored.')
+	await expect(page.locator('p[role="status"]')).toContainText(
+		'The list was restored.',
+	)
 	expect(
 		await page
 			.locator('li.row a.cta')

@@ -68,6 +68,10 @@ export const pt: Record<keyof typeof en, string> = {
 	createRestricted:
 		'Nesta instância, só é possível criar segredos a partir da rede da empresa.',
 	tooMany: 'Demasiados pedidos. Tente novamente em {s} segundos.',
+	tooManyMinute:
+		'Demasiados pedidos. Tente novamente daqui a cerca de 1 minuto.',
+	tooManyMinutes:
+		'Demasiados pedidos. Tente novamente daqui a cerca de {n} minutos.',
 	attachLabel: 'Anexar ficheiros',
 	attachButton: 'Adicionar ficheiros',
 	attachDrop: 'Largue os ficheiros aqui',
@@ -97,13 +101,17 @@ export const pt: Record<keyof typeof en, string> = {
 	readyTitle: 'A sua ligação está pronta',
 	readyLead:
 		'Qualquer pessoa com esta ligação pode abrir o segredo {views}. Expira em {when}.',
+	readyLeadPassword:
+		'Quem tiver esta ligação e a palavra-passe pode abrir o segredo {views}. Expira em {when}.',
+	readyPasswordHint:
+		'Envie a palavra-passe por outro meio; aqui já não é mostrada.',
 	readyOnce: 'uma vez',
 	readyTimes: '{n} vezes',
 	copy: 'Copiar',
 	copied: 'Copiado',
 	copyFailed: 'Prima {key}+C para copiar',
 	copyFailedTouch: 'Copie o texto selecionado',
-	copyLink: 'Ligação',
+	copyLink: 'Ligação para enviar',
 	splitTitle: 'Envie a ligação e a chave em separado',
 	splitLead:
 		'Mais seguro: envie cada uma por um meio diferente, por exemplo a ligação por e-mail e a chave por chat.',
@@ -122,6 +130,7 @@ export const pt: Record<keyof typeof en, string> = {
 	emailSubject: 'Um segredo para si',
 	emailIntro: 'Partilhei um segredo consigo. Abra esta ligação para o ler:',
 	emailNote: 'A ligação funciona o número de vezes que escolhi.',
+	emailPasswordNote: 'Vai pedir uma palavra-passe, que lhe envio em separado.',
 	emailHint:
 		'O seu fornecedor de e-mail verá esta ligação. Para um segredo sensível, envie a ligação e a chave em separado.',
 	rememberLabel: 'Memorizar neste dispositivo',
@@ -184,6 +193,10 @@ export const pt: Record<keyof typeof en, string> = {
 	goneLead:
 		'Pode já ter sido aberto, ter expirado ou ter sido eliminado, ou a ligação pode estar incompleta. Peça uma nova a quem o enviou.',
 	checking: 'A verificar a ligação…',
+	notFoundTitle: 'Página não encontrada',
+	notFoundLead:
+		'Não há nenhuma página neste endereço. Verifique a ligação ou volte ao início.',
+	homeLink: 'Ir para a página inicial',
 
 	signInTitle: 'Inicie sessão para criar um segredo',
 	signInLead:
@@ -217,7 +230,8 @@ export const pt: Record<keyof typeof en, string> = {
 		'O servidor não respondeu, por isso o segredo pode já estar eliminado. Tente novamente para ter a certeza.',
 	cancel: 'Cancelar',
 	holdToDelete: 'Mantenha premido para eliminar',
-	holdHint: 'Mantenha Espace ou Enter premido.',
+	holdHint: 'Mantenha Espaço ou Enter premido, ou prima duas vezes.',
+	pressAgainToDelete: 'Prima outra vez para eliminar',
 	deleting: 'A eliminar…',
 	deleted: 'O segredo foi eliminado.',
 	titleDeleted: 'Segredo eliminado',
@@ -273,16 +287,19 @@ export const pt: Record<keyof typeof en, string> = {
 		'Só quem pediu o consegue ler. É eliminado depois de o abrir uma vez.',
 	actionFailed: 'Falhou',
 	tryAgain: 'Repetir',
-	openTitle: 'Alguém respondeu ao seu pedido',
-	openLead: 'A resposta pode ser aberta uma vez e é eliminada logo depois.',
-	openButton: 'Revelar resposta',
+	openTitle: 'Abrir a resposta ao seu pedido',
+	openLead:
+		'Se alguém já respondeu, pode abri-la uma vez; é eliminada logo depois.',
+	openButton: 'Abrir a resposta',
 	openGoneTitle: 'Esta resposta não está disponível',
 	openGoneLead:
-		'Pode ainda não ter sido respondida, já ter sido aberta ou o pedido pode ter expirado.',
+		'Pode ainda não ter sido respondido. Também pode já ter sido aberta ou o pedido pode ter expirado. Pode abrir esta mesma ligação privada mais tarde para verificar.',
+	checkAgain: 'Verificar novamente',
 	brokenTitle: 'Esta ligação privada não é válida',
 	brokenLead:
 		'A resposta só se abre com ela. Abra exatamente a ligação privada que guardou quando criou o pedido.',
 	answerTitle: 'Aqui está a sua resposta',
+	answerGone: 'Foi a única visualização: a resposta foi eliminada do servidor.',
 	copyAnswer: 'Copiar resposta',
 	introWhoTitle: 'Quem vê o quê',
 	introSample: 'Olá, mundo',

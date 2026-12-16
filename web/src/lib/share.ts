@@ -7,15 +7,21 @@ export interface EmailShare {
 	subject: string
 	intro: string
 	note: string
+	/** Extra line for a password-protected secret: the recipient has to ask
+	 * for the password through another channel. */
+	passwordNote?: string
 }
 
 /**
  * emailBody lays the message out: the intro line, the link alone on its own
- * line so no client wraps it, then the note. A blank line between the parts
- * keeps the link visually apart in every client.
+ * line so no client wraps it, then the note and, when there is one, the line
+ * about the password. A blank line between the parts keeps the link visually
+ * apart in every client.
  */
 export function emailBody(share: EmailShare, link: string): string {
-	return [share.intro, link, share.note].join('\n\n')
+	return [share.intro, link, share.note, share.passwordNote]
+		.filter((part): part is string => Boolean(part))
+		.join('\n\n')
 }
 
 /**
