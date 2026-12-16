@@ -1,5 +1,5 @@
-// Package blob stores the encrypted file blobs of declared files (§6.2 of
-// the protocol spec). The interface has two backends: a filesystem backend
+// Package blob stores the encrypted file blobs of declared files
+// (§6.2). The interface has two backends: a filesystem backend
 // (fsblob) for development and tests, and an S3-compatible backend
 // (s3blob) for production. The janitor sweeps blobs whose secret record is
 // gone and has no live tombstone.

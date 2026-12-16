@@ -387,7 +387,7 @@ func TestBurnWithManageToken(t *testing.T) {
 
 // TestUniform404 asserts every client-triggerable failure produces a
 // byte-identical 404: same status, same Content-Type, same JSON body
-//.
+// .
 func TestUniform404(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	_, h := testServer(t, clk, defaultTestConfig)

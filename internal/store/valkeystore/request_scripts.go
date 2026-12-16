@@ -6,7 +6,8 @@
 // The record key is sb:{<id>}:q (see requests.go); no script builds a key
 // name itself. A record script touches only the keys of that record's hash
 // tag, and the stored-bytes account (§9) moves in its own single-slot scripts,
-// so every script is single-slot and a multi-node cluster runs them (§6.1). A script that frees a reservation's bytes therefore only reports
+// so every script is single-slot and a multi-node cluster runs them (§6.1).
+// A script that frees a reservation's bytes therefore only reports
 // the account member (last slot of its reply) and the caller runs
 // releaseStoredSrc.
 

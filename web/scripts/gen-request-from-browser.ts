@@ -10,7 +10,7 @@
 // every regeneration writes fresh envelope bytes; the Go test only checks
 // that Open returns the vector's plaintext, never that the envelope matches
 // any fixed capture. That proves TS → Go the same way request.json proves
-// Go → TS (the protocol spec §7).
+// Go → TS (§7).
 
 import * as fs from 'node:fs'
 import * as path from 'node:path'
