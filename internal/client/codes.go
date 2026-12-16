@@ -170,6 +170,12 @@ var (
 	ErrHasFiles = newError(CodeRefused, 0,
 		errors.New("this secret has file attachments: open the link in a web browser"))
 
+	// ErrAnswerHasFiles is an Answer of a response with attachments, which
+	// answering to text or one output file cannot save. The check runs before
+	// the single view is spent.
+	ErrAnswerHasFiles = newError(CodeRefused, 0,
+		errors.New("this answer has file attachments: it cannot be saved as text"))
+
 	// ErrInterrupted is a transfer the caller cancelled.
 	ErrInterrupted = newError(CodeError, 0, errors.New("interrupted"))
 

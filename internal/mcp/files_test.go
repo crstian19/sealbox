@@ -10,6 +10,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crstian19/sealbox/internal/client"
+	"github.com/crstian19/sealbox/internal/localfile"
 )
 
 func TestFileToolsAreOffByDefault(t *testing.T) {
@@ -200,7 +201,7 @@ func TestSaveToolsRefusePathsOutsideTheDir(t *testing.T) {
 	shared := s.ok("share_secret", map[string]any{"text": "inside", "views": 5})
 	link := shared["link"].(string)
 
-	badNames := []string{"../outside.txt", "/etc/passwd", filepath.Join(outsideDir, "new.txt"), "a/../../b"}
+	badNames := []string{"../outside.txt", "/etc/hosts", filepath.Join(outsideDir, "new.txt"), "a/../../b"}
 	for _, name := range badNames {
 		t.Run("name/"+name, func(*testing.T) {
 			s.fails("save_secret", map[string]any{"link": link, "name": name}, client.CodeUsage)
@@ -232,5 +233,53 @@ func TestFileErrorsCarryNoContent(t *testing.T) {
 	}
 	if strings.Contains(msg, "#1.") {
 		t.Fatalf("error leaks the link key: %q", msg)
+	}
+}
+
+// read_answer and save_answer refuse an answer with files before spending the
+// single view, so the same private link still works with a file sink.
+func TestAnswerToolsRefuseFilesBeforeTheView(t *testing.T) {
+	dir := t.TempDir()
+	s := connectFiles(t, true, dir)
+	created := s.ok("create_request", map[string]any{"ttl": "48h"})
+	public := created["public_link"].(string)
+	private := created["private_link"].(string)
+
+	source := filepath.Join(t.TempDir(), "a.txt")
+	if err := os.WriteFile(source, []byte("alpha"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(source) //nolint:gosec // test opens the file it wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := s.api.Respond(context.Background(), public, "note",
+		client.ShareFile{Name: "a.txt", File: f, Size: 5}); err != nil {
+		t.Fatalf("respond with files: %v", err)
+	}
+
+	s.fails("read_answer", map[string]any{"private_link": private}, client.CodeRefused)
+	s.fails("save_answer", map[string]any{"private_link": private, "name": "answer.txt"}, client.CodeRefused)
+	if _, err := os.Stat(filepath.Join(dir, "answer.txt")); err == nil {
+		t.Fatal("a refused save_answer left a file behind")
+	}
+
+	// The view was not spent: the answer still saves into a directory.
+	recv := t.TempDir()
+	root, err := localfile.Open(recv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	res, err := s.api.AnswerToDir(context.Background(), private, root)
+	if err != nil || len(res.Files) != 1 {
+		t.Fatalf("AnswerToDir after refusals = %+v, %v", res, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(recv, "a.txt")); err != nil || string(got) != "alpha" { //nolint:gosec // test reads its own saved file
+		t.Fatalf("saved file = %q, %v", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(recv, "note.txt")); err != nil || string(got) != "note" { //nolint:gosec // test reads its own saved file
+		t.Fatalf("saved note = %q, %v", got, err)
 	}
 }

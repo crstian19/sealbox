@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -189,7 +190,7 @@ func TestOpenToDirSavesATextSecret(t *testing.T) {
 // directory, and equal names do not cost a file.
 func TestOpenToDirWithHostileNames(t *testing.T) {
 	e := newFilesEnv(t)
-	names := []string{"../../up", "/etc/passwd", ".bashrc", "a\x1b]0;x\x07b", NoteName, NoteName}
+	names := []string{"../../up", "/etc/hosts", ".bashrc", "a\x1b]0;x\x07b", NoteName, NoteName}
 	o := ShareOptions{Text: "the real note"}
 	for i, name := range names {
 		o.Files = append(o.Files, e.file(name, []byte{byte(i)}))
@@ -199,7 +200,7 @@ func TestOpenToDirWithHostileNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.wantDir(dir, map[string][]byte{
-		NoteName: []byte("the real note"), "up": {0}, "passwd": {1}, "_.bashrc": {2}, "a]0;xb": {3},
+		NoteName: []byte("the real note"), "up": {0}, "hosts": {1}, "_.bashrc": {2}, "a]0;xb": {3},
 		"note (1).txt": {4}, "note (2).txt": {5},
 	})
 	for _, f := range res.Files {
@@ -610,4 +611,29 @@ func TestCheckDeclared(t *testing.T) {
 	if err := checkDeclared([]int64{1 << 30, 1 << 20}); err != nil {
 		t.Errorf("legal sizes: %v", err)
 	}
+}
+
+// A bad key share loses the files, not the note: the view is already spent.
+func TestOpenToDirKeepsTheNoteWithoutAKeyShare(t *testing.T) {
+	e := newFilesEnv(t)
+	link := e.share(ShareOptions{Text: "note", Files: []ShareFile{e.file("f", []byte("data"))}})
+	e.intercept = func(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+		if !strings.HasSuffix(r.URL.Path, "/read") {
+			return false
+		}
+		rec := httptest.NewRecorder()
+		next.ServeHTTP(rec, r)
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Error(err)
+		}
+		body["srv"] = "short"
+		_ = json.NewEncoder(w).Encode(body)
+		return true
+	}
+	res, dir, err := e.open(link)
+	if err == nil || len(res.Failed) != 1 || res.Note == nil {
+		t.Fatalf("result = %+v, %v; want the note saved and one failed file", res, err)
+	}
+	e.wantDir(dir, map[string][]byte{NoteName: []byte("note")})
 }

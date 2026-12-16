@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -165,7 +166,13 @@ func (c *Client) Share(ctx context.Context, o ShareOptions) (ShareResult, error)
 		if err != nil {
 			return ShareResult{}, fmt.Errorf("the server sent a bad key share: %w", err)
 		}
-		up := upload{idText: res.ID, id: id, token: creatorToken, root: keys.Root, srv: srv}
+		up := upload{
+			filesURL: c.base + "/api/secrets/" + res.ID + "/files/",
+			token:    creatorToken,
+			newEncryptor: func(w io.Writer, fileID []byte, size int64) (io.WriteCloser, error) {
+				return suite1.NewFileEncryptor(keys.Root, srv, id, fileID, w, size)
+			},
+		}
 		for i, f := range o.Files {
 			if err := c.uploadFile(ctx, up, f, declared[i]); err != nil {
 				return ShareResult{}, fmt.Errorf("nothing was shared: %q: %w", f.Name, err)

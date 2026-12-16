@@ -69,7 +69,7 @@ func TestNamesStayInsideTheRoot(t *testing.T) {
 			t.Errorf("Path(%q) = %v, want ok", name, err)
 		}
 	}
-	bad := []string{"", ".", "..", "../x", "a/../b", "/etc/passwd", "a//b", "./x", `..\x`, "a\\b"}
+	bad := []string{"", ".", "..", "../x", "a/../b", "/etc/hosts", "a//b", "./x", `..\x`, "a\\b"}
 	for _, name := range bad {
 		if _, err := root.Path(name); err == nil {
 			t.Errorf("Path(%q) succeeded, want a refusal", name)

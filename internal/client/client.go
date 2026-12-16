@@ -433,7 +433,34 @@ type requestKeyResponse struct {
 
 // requestReadResponse is the answer of POST /api/requests/{id}/read (§5).
 type requestReadResponse struct {
-	Envelope string `json:"envelope"`
+	Envelope   string `json:"envelope"`
+	FileGrants []struct {
+		Token  string `json:"token"`
+		FileID string `json:"file_id"`
+	} `json:"file_grants"`
+}
+
+// requestResponseMeta is the answer of
+// GET /api/requests/{id}/response/meta (§5). It never burns.
+type requestResponseMeta struct {
+	ExpiresAt string `json:"expires_at"`
+	Files     []struct {
+		PaddedSize int64 `json:"padded_size"`
+	} `json:"files"`
+}
+
+// responseReservation is the answer of POST /api/requests/{id}/response
+// (§4.3): the upload token of the reservation and when it lapses.
+type responseReservation struct {
+	UploadToken string `json:"upload_token"`
+	ExpiresAt   string `json:"expires_at"`
+}
+
+// responseRead is one spent request view: the envelope and one download
+// grant per declared file, keyed by file id text.
+type responseRead struct {
+	envelope []byte
+	grants   map[string]string
 }
 
 // reserveRequest creates a pending request record (§4.2).
@@ -470,15 +497,48 @@ func (c *Client) sendResponse(ctx context.Context, idText string, respondToken, 
 	return c.do(ctx, http.MethodPut, "/requests/"+idText+"/response", respondToken, body, nil)
 }
 
-// readResponse spends the request's single view and returns the envelope (§5).
-func (c *Client) readResponse(ctx context.Context, idText string, readToken []byte) ([]byte, error) {
+// readResponse spends the request's single view and returns the envelope and
+// the download grants of its files (§5).
+func (c *Client) readResponse(ctx context.Context, idText string, readToken []byte) (responseRead, error) {
 	var out requestReadResponse
 	if err := c.do(ctx, http.MethodPost, "/requests/"+idText+"/read", readToken, nil, &out); err != nil {
-		return nil, err
+		return responseRead{}, err
 	}
 	envelope, err := b64uDecode(out.Envelope)
 	if err != nil {
-		return nil, errors.New("the server sent an envelope that is not base64url")
+		return responseRead{}, errors.New("the server sent an envelope that is not base64url")
 	}
-	return envelope, nil
+	grants := make(map[string]string, len(out.FileGrants))
+	for _, g := range out.FileGrants {
+		grants[g.FileID] = g.Token
+	}
+	return responseRead{envelope: envelope, grants: grants}, nil
+}
+
+// responseMeta reads the declared padded sizes of a completed response with
+// the read token (§4.3). It never burns.
+func (c *Client) responseMeta(ctx context.Context, idText string, readToken []byte) (requestResponseMeta, error) {
+	var out requestResponseMeta
+	err := c.do(ctx, http.MethodGet, "/requests/"+idText+"/response/meta", readToken, nil, &out)
+	return out, err
+}
+
+// reserveResponseFiles claims a response with files and returns its upload
+// token (§4.3 step 1). It is the first write of the response.
+func (c *Client) reserveResponseFiles(ctx context.Context, idText string, respondToken []byte, files []declaredFile) (responseReservation, error) {
+	body := struct {
+		Files []declaredFile `json:"files"`
+	}{Files: files}
+	var out responseReservation
+	err := c.do(ctx, http.MethodPost, "/requests/"+idText+"/response", respondToken, body, &out)
+	return out, err
+}
+
+// completeResponse stores the response envelope and finishes a file response
+// (§4.3 step 3), authorised by the upload token.
+func (c *Client) completeResponse(ctx context.Context, idText string, uploadToken, envelope []byte) error {
+	body := struct {
+		Envelope string `json:"envelope"`
+	}{Envelope: b64u(envelope)}
+	return c.do(ctx, http.MethodPut, "/requests/"+idText+"/response/complete", uploadToken, body, nil)
 }

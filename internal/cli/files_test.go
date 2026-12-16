@@ -29,6 +29,9 @@ func newFilesEnv(t *testing.T) *testEnv {
 		if r.Method == http.MethodPut {
 			ts.puts.Add(1)
 		}
+		if r.Method == http.MethodPost {
+			ts.posts.Add(1)
+		}
 		api.ServeHTTP(w, r)
 	}))
 	t.Cleanup(ts.Close)

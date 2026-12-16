@@ -17,14 +17,14 @@ const belowReservation = 512 << 10
 
 // withFileSizeLimit lowers RLIMIT_FSIZE so the draft reservation fails with a
 // disk-full-like error before any view is spent. It returns a restore function.
-func withFileSizeLimit(t *testing.T, limit uint64) func() {
+func withFileSizeLimit(t *testing.T) func() {
 	t.Helper()
 	var old syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &old); err != nil {
 		t.Skipf("getrlimit: %v", err)
 	}
 	signal.Ignore(syscall.SIGXFSZ)
-	low := syscall.Rlimit{Cur: limit, Max: old.Max}
+	low := syscall.Rlimit{Cur: belowReservation, Max: old.Max}
 	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &low); err != nil {
 		signal.Reset(syscall.SIGXFSZ)
 		t.Skipf("setrlimit: %v", err)
@@ -47,7 +47,7 @@ func TestOpenOutputReserveFailureBeforeTheView(t *testing.T) {
 	const text = "reserved before read"
 	link := e.share(text, "--views", "2")
 	path := filepath.Join(t.TempDir(), "out.txt")
-	restore := withFileSizeLimit(t, belowReservation)
+	restore := withFileSizeLimit(t)
 	res := e.run("", "open", link, "--output", path, "--json")
 	restore()
 	if res.err == nil {
@@ -71,7 +71,7 @@ func TestAnswerOutputReserveFailureBeforeTheView(t *testing.T) {
 	public, private, _ := e.requestLinks()
 	e.runOK("", "respond", public, "--text", answer)
 	path := filepath.Join(t.TempDir(), "answer.txt")
-	restore := withFileSizeLimit(t, belowReservation)
+	restore := withFileSizeLimit(t)
 	res := e.run("", "answer", private, "--output", path, "--json")
 	restore()
 	if res.err == nil {
@@ -90,7 +90,7 @@ func TestOpenOutputDirReserveFailureBeforeTheView(t *testing.T) {
 	e := newFilesEnv(t)
 	link := strings.TrimSpace(e.runOK("", "share", "--file", source(t, "a.txt", "alpha")).stdout)
 	dir := t.TempDir()
-	restore := withFileSizeLimit(t, belowReservation)
+	restore := withFileSizeLimit(t)
 	res := e.run("", "open", link, "--output-dir", dir, "--json")
 	restore()
 	fail := e.failureOf(res, "error")
@@ -101,6 +101,26 @@ func TestOpenOutputDirReserveFailureBeforeTheView(t *testing.T) {
 		t.Fatalf("directory = %v, %v; want it empty", list, err)
 	}
 	e.runOK("", "open", link, "--output-dir", dir)
+	wantFile(t, filepath.Join(dir, "a.txt"), "alpha")
+}
+
+// A disk without room for the declared response sizes costs no view.
+func TestAnswerOutputDirReserveFailureBeforeTheView(t *testing.T) {
+	e := newFilesEnv(t)
+	public, private, _ := e.requestLinks()
+	e.runOK("", "respond", "--file", source(t, "a.txt", "alpha"), public)
+	dir := t.TempDir()
+	restore := withFileSizeLimit(t)
+	res := e.run("", "answer", "--output-dir", dir, "--json", private)
+	restore()
+	fail := e.failureOf(res, "error")
+	if msg, _ := fail["message"].(string); !strings.Contains(msg, "no view was spent") {
+		t.Fatalf("message = %q", msg)
+	}
+	if list, err := os.ReadDir(dir); err != nil || len(list) != 0 {
+		t.Fatalf("directory = %v, %v; want it empty", list, err)
+	}
+	e.runOK("", "answer", "--output-dir", dir, private)
 	wantFile(t, filepath.Join(dir, "a.txt"), "alpha")
 }
 

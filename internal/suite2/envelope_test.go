@@ -85,6 +85,29 @@ func TestSealEnvelopesDiffer(t *testing.T) {
 	}
 }
 
+// SealWithRoot returns the same root OpenWithRoot derives, so files of a
+// response share one root with its envelope (§4.3).
+func TestSealWithRootMatchesOpenWithRoot(t *testing.T) {
+	m := fixedScalar(KeySize, 0x10)
+	requestID := fixedScalar(IDSize, 0xa0)
+	keys, err := DeriveKeys(m, requestID)
+	if err != nil {
+		t.Fatalf("DeriveKeys: %v", err)
+	}
+	payload := []byte("with files")
+	env, sentRoot, err := SealWithRoot(keys.PublicKey, keys.R, requestID, payload)
+	if err != nil {
+		t.Fatalf("SealWithRoot: %v", err)
+	}
+	got, gotRoot, err := OpenWithRoot(m, requestID, env)
+	if err != nil {
+		t.Fatalf("OpenWithRoot: %v", err)
+	}
+	if !bytes.Equal(got, payload) || !bytes.Equal(gotRoot, sentRoot) {
+		t.Fatal("SealWithRoot and OpenWithRoot disagree on payload or root")
+	}
+}
+
 // TestOpenInvalid covers every malformed or tampered input of Open; all of
 // them must return exactly the one unified ErrInvalidEnvelope sentinel
 // (§4.3), so a wrong M and a modified byte are indistinguishable.
