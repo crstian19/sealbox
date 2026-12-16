@@ -26,6 +26,8 @@ type testServer struct {
 	// puts counts every PUT the CLI sends, so a test can prove that a
 	// tampered request link sends nothing.
 	puts atomic.Int64
+	// posts counts every POST, so a test can prove a refusal declared nothing.
+	posts atomic.Int64
 	// requests counts every API call.
 	requests atomic.Int64
 }
@@ -39,6 +41,9 @@ func newTestServer(t *testing.T) *testServer {
 		ts.requests.Add(1)
 		if r.Method == http.MethodPut {
 			ts.puts.Add(1)
+		}
+		if r.Method == http.MethodPost {
+			ts.posts.Add(1)
 		}
 		h.ServeHTTP(w, r)
 	})

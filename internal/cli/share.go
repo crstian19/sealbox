@@ -113,13 +113,9 @@ func (a *app) share(cmd *cobra.Command, o shareFlags) error {
 	if err != nil {
 		return err
 	}
-	// With files the text is optional. Stdin is not read unless --text-file -
-	// asks for it: an open pipe with nothing in it looks the same as a slow note.
-	var text string
-	if len(files) == 0 || cmd.Flags().Changed("text") || o.textFile != "" {
-		if text, err = a.readText(cmd, o.text, o.textFile); err != nil {
-			return err
-		}
+	text, err := a.readOptionalText(cmd, files, o.text, o.textFile)
+	if err != nil {
+		return err
 	}
 	pw, err := a.passwordSource(o.passwordFile)
 	if err != nil {
@@ -171,6 +167,16 @@ func (a *app) share(cmd *cobra.Command, o shareFlags) error {
 		}
 		return line(cmd.ErrOrStderr(), fmt.Sprintf("Files sealed: %d, %s", len(files), note))
 	})
+}
+
+// readOptionalText reads the secret or note of a command that takes --file.
+// With files the text is optional, and stdin is not read unless --text-file -
+// asks for it: an open pipe with nothing in it looks the same as a slow note.
+func (a *app) readOptionalText(cmd *cobra.Command, files []client.ShareFile, text, textFile string) (string, error) {
+	if len(files) == 0 || cmd.Flags().Changed("text") || textFile != "" {
+		return a.readText(cmd, text, textFile)
+	}
+	return "", nil
 }
 
 // openShareFiles opens every --file once. The size is the one of the open file,

@@ -157,14 +157,20 @@ func temporary(err error) bool {
 	return code == CodeUnreachable || code == CodeRateLimited
 }
 
-// upload is what the files of one secret share: the record, the creator token
-// and the key material of §3.3.
+// upload is what the files of one creation share: the endpoint that receives
+// each blob, the token that authorises it, and how to encrypt one file of that
+// flow (§3.1 step 4, §4.3 step 2).
 type upload struct {
-	idText string
-	id     []byte
-	token  []byte
-	root   []byte
-	srv    []byte
+	// filesURL is the full URL prefix of the flow's file route, ending in
+	// "/files/"; the file id is appended.
+	filesURL string
+	token    []byte
+	// newEncryptor builds the stream encryptor of one file under the flow's
+	// key schedule. Every attempt calls it again, with a fresh nonce.
+	newEncryptor func(w io.Writer, fileID []byte, size int64) (io.WriteCloser, error)
+	// gone is the error of an upload the server no longer accepts because the
+	// record gave up on it.
+	gone error
 }
 
 // uploadFile encrypts and uploads one file (§3.1 step 4). Every attempt starts
@@ -179,6 +185,9 @@ func (c *Client) uploadFile(ctx context.Context, up upload, f ShareFile, d decla
 			return nil
 		}
 		if errors.Is(err, ErrNotFound) {
+			if up.gone != nil {
+				return up.gone
+			}
 			return errors.New("the server gave up on this secret before its files were complete")
 		}
 		if err := c.pause(ctx, failures, err); err != nil {
@@ -200,8 +209,7 @@ func (c *Client) putFile(ctx context.Context, up upload, f ShareFile, d declared
 		sealed <- err
 	}()
 
-	path := c.base + "/api/secrets/" + up.idText + "/files/" + d.FileID
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, path, &watchedBody{body, w, d.PaddedSize})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, up.filesURL+d.FileID, &watchedBody{body, w, d.PaddedSize})
 	if err == nil {
 		req.ContentLength = d.PaddedSize
 		req.Header.Set("Content-Type", "application/octet-stream")
@@ -227,7 +235,7 @@ func sealFile(w io.Writer, up upload, f ShareFile, d declaredFile) error {
 	if err != nil {
 		return err
 	}
-	enc, err := suite1.NewFileEncryptor(up.root, up.srv, up.id, fileID, w, f.Size)
+	enc, err := up.newEncryptor(w, fileID, f.Size)
 	if err != nil {
 		return err
 	}
