@@ -194,6 +194,12 @@ test('the password switch opens the field at once and says why Create is disable
 	await expect(field.getByText('Enter a password')).toHaveCount(0)
 })
 
+test('the ready card names the two links apart', async ({ page }) => {
+	await createSecret(page, 'two labels')
+	await expect(page.getByLabel('Link to send')).toBeVisible()
+	await expect(page.getByLabel('Private link for you')).toBeVisible()
+})
+
 test('a deleted secret no longer shows views left', async ({ page }) => {
 	const { manage } = await createSecret(page, 'deleted views', {
 		views: '3 times',

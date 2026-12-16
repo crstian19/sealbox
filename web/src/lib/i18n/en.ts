@@ -102,13 +102,13 @@ export const en = {
 	copied: 'Copied',
 	copyFailed: 'Press {key}+C to copy',
 	copyFailedTouch: 'Copy the selected text',
-	copyLink: 'Link',
+	copyLink: 'Link to send',
 	splitTitle: 'Send the link and the key separately',
 	splitLead:
 		'Safer: send each through a different channel, for example the link by email and the key by chat.',
 	linkNoKey: 'Link without key',
 	keyOnly: 'Key',
-	manageTitle: 'Manage link',
+	manageTitle: 'Private link for you',
 	manageLead:
 		'Keep this private link to see whether the secret was read or to delete it. It is shown only once.',
 	newSecret: 'Share another secret',

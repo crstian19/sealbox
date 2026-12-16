@@ -111,7 +111,7 @@ export const pt: Record<keyof typeof en, string> = {
 	copied: 'Copiado',
 	copyFailed: 'Prima {key}+C para copiar',
 	copyFailedTouch: 'Copie o texto selecionado',
-	copyLink: 'Ligação',
+	copyLink: 'Ligação para enviar',
 	splitTitle: 'Envie a ligação e a chave em separado',
 	splitLead:
 		'Mais seguro: envie cada uma por um meio diferente, por exemplo a ligação por e-mail e a chave por chat.',

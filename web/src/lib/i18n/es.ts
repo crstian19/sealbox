@@ -107,13 +107,13 @@ export const es: Record<keyof typeof en, string> = {
 	copied: 'Copiado',
 	copyFailed: 'Pulsa {key}+C para copiar',
 	copyFailedTouch: 'Copia el texto seleccionado',
-	copyLink: 'Enlace',
+	copyLink: 'Enlace para enviar',
 	splitTitle: 'Envía el enlace y la clave por separado',
 	splitLead:
 		'Más seguro: manda cada uno por un canal distinto, por ejemplo el enlace por correo y la clave por chat.',
 	linkNoKey: 'Enlace sin clave',
 	keyOnly: 'Clave',
-	manageTitle: 'Enlace de gestión',
+	manageTitle: 'Enlace privado para ti',
 	manageLead:
 		'Guarda este enlace privado para ver si se ha leído o para borrarlo. Solo se muestra una vez.',
 	newSecret: 'Compartir otro secreto',

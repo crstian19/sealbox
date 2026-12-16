@@ -109,7 +109,7 @@ export const de: Record<keyof typeof en, string> = {
 	copied: 'Kopiert',
 	copyFailed: '{key}+C drücken zum Kopieren',
 	copyFailedTouch: 'Markierten Text kopieren',
-	copyLink: 'Link',
+	copyLink: 'Link zum Senden',
 	splitTitle: 'Link und Schlüssel getrennt senden',
 	splitLead:
 		'Sicherer: Senden Sie beides über verschiedene Kanäle, zum Beispiel den Link per E-Mail und den Schlüssel per Chat.',
