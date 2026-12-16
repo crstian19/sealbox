@@ -387,8 +387,6 @@ function reset() {
 			</div>
 		</details>
 
-		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-
 		<hr class="rule" />
 		<div class="created-actions">
 			<ActionKey label={t('newSecret')} onrun={reset}>

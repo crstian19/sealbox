@@ -52,6 +52,12 @@ test('a failed DELETE never shows Deleted and can be retried', async ({
 	release()
 	const dialog = page.getByRole('dialog')
 	await expect(dialog).toContainText('The secret could not be deleted')
+	// The sheet's live region says it once; no page alert repeats it.
+	await expect(
+		page
+			.locator('[role="alert"], [role="status"], [aria-live]')
+			.filter({ hasText: 'The secret could not be deleted' }),
+	).toHaveCount(1)
 	await expect(page.locator('.badge[data-state="burned"]')).toHaveCount(0)
 	await expect(page.locator('.badge[data-state="ready"]')).toHaveText(
 		'Not opened yet',
@@ -85,6 +91,11 @@ test('a failed DELETE on the created page never shows the deleted card', async (
 	await expect(page.getByRole('dialog')).toContainText(
 		'The secret could not be deleted',
 	)
+	await expect(
+		page
+			.locator('[role="alert"], [role="status"], [aria-live]')
+			.filter({ hasText: 'The secret could not be deleted' }),
+	).toHaveCount(1)
 	await expect(
 		page.getByRole('heading', { name: 'The secret has been deleted.' }),
 	).toHaveCount(0)

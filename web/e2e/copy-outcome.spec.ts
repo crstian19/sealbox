@@ -39,9 +39,10 @@ test('a refused copy in a link field selects the value and keeps the guard', asy
 
 	await expect(key).toHaveAttribute('aria-label', BY_HAND)
 	await expect(page.getByRole('button', { name: /^Copied/ })).toHaveCount(0)
-	await expect(page.locator('.field:has(#link) > [role="status"]')).toHaveText(
-		'',
+	await expect(page.locator('.field:has(#link) > [role="status"]')).toHaveCount(
+		0,
 	)
+	await expect(page.locator('.field:has(#link) [role="status"]')).toHaveCount(1)
 	const selection = await field.evaluate((el: HTMLInputElement) => ({
 		start: el.selectionStart,
 		end: el.selectionEnd,
@@ -62,6 +63,15 @@ test('a refused copy in a link field selects the value and keeps the guard', asy
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible()
+})
+
+test('a successful copy is announced once, not twice', async ({ page }) => {
+	await create(page, 'copy once')
+	await touchTap(page.locator('.row:has(#link) button'))
+	await expect(page.getByRole('button', { name: /^Copied/ })).toBeVisible()
+	const field = page.locator('.field:has(#link)')
+	await expect(field.locator('[role="status"]')).toHaveCount(1)
+	await expect(field.locator('[role="status"]')).toHaveText('Copied')
 })
 
 test('a refused copy of the secret selects it in both views', async ({

@@ -29,6 +29,9 @@ let gone = $state(false)
 // No key in the address: the page was reloaded after it read the link.
 let reopen = $state(false)
 let error = $state('')
+// A delete failure belongs to the sheet's own live region, never repeated in
+// the page alert (one live region per message).
+let deleteError = $state('')
 
 onMount(() => {
 	// Opening the same link again in this tab only changes the fragment:
@@ -92,13 +95,13 @@ async function refresh(): Promise<boolean> {
  * outcome so the sheet waits and leaves only when it worked. */
 async function doBurn(): Promise<boolean> {
 	if (!token) return false
-	error = ''
+	deleteError = ''
 	try {
 		await burn(id, token)
 		await load()
 		return true
 	} catch (err) {
-		error = deleteFailure(err)
+		deleteError = deleteFailure(err)
 		return false
 	}
 }
@@ -188,7 +191,7 @@ let canBurn = $derived(
 					holdHint={t('holdHint')}
 					doneLabel={t('stateBurned')}
 					pendingLabel={t('deleting')}
-					failedLabel={error || t('deleteFailed')}
+					failedLabel={deleteError || t('deleteFailed')}
 					cancelLabel={t('cancel')}
 					onleave={doBurn}
 					contained
