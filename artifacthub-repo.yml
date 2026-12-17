@@ -1,0 +1,7 @@
+# Artifact Hub repository metadata. Pushed to the OCI registry under the
+# `artifacthub.io` tag by .github/workflows/chart-publish.yml so Artifact Hub
+# can verify ownership of oci://ghcr.io/crstian19/charts/sealbox.
+repositoryID: f367ca12-efcf-4980-af84-e2f839238d66
+owners:
+  - name: Cristian Gutierrez
+    email: cristian@crstian.me
