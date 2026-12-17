@@ -14,7 +14,7 @@ with a stable code.
 {"ok": false, "error": {"code": "not_found", "exit": 5, "message": "not found: the link is wrong, it expired, or it was already used"}}
 ```
 
-Exit codes are stable; codes and fields are added, never renamed or repurposed:
+Exit codes are stable. Codes and fields are added, never renamed or repurposed:
 
 | Exit | Meaning | `error.code` |
 |---|---|---|
@@ -29,16 +29,16 @@ Two rules keep an agent from hanging or leaking:
 
 - **Passwords never come from a flag value or the environment.** Use
   `--password-file` (mode `0600`) or let the command prompt. With `--json` it
-  never prompts; a needed password without `--password-file` fails with
+  never prompts. A needed password without `--password-file` fails with
   `no_prompt` (exit 2).
-- **Nothing is interactive.** No confirmations; a group command without a
-  subcommand exits 2.
+- **Nothing is interactive.** There are no confirmations, and a group command
+  without a subcommand exits 2.
 
 ## MCP server
 
 `sealbox-cli mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io)
 on stdin/stdout, so an MCP client can call sealbox as tools. The server URL is
-fixed for the session; a link that names another host is refused.
+fixed for the session. A link that names another host is refused.
 
 ```json
 {
@@ -79,13 +79,13 @@ only `path` and `bytes`, never the content:
 ```
 
 `DIR` must be a dedicated private directory (`chmod 700`), **never your home or a
-repository**. Every access goes through an `os.Root`; absolute names, `..` and
-symlinks leaving `DIR` are refused, and files are created `0600` with `O_EXCL`.
+repository**. Every access goes through an `os.Root`. Absolute names, `..` and
+symlinks that leave `DIR` are refused. Files are created `0600` with `O_EXCL`.
 
 The recommended flow for a model that needs a credential:
 
-1. `create_request`; send only the public link to the human who has the
-   credential and keep the private link.
+1. Call `create_request`. Send only the public link to the human who has the
+   credential, and keep the private link.
 2. The human answers through the public link.
 3. `save_answer(private_link, name)` writes the text into `DIR` and returns only
    the path.
