@@ -1,0 +1,60 @@
+---
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+---
+
+<div class="title-row">
+	<Default><slot /></Default>
+	<button type="button" class="copy-md" data-copy-md>
+		<span class="label">Copy for LLM</span>
+	</button>
+</div>
+
+<script>
+	for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-copy-md]')) {
+		const label = btn.querySelector('.label')!;
+		const original = label.textContent;
+		btn.addEventListener('click', async () => {
+			const path = location.pathname.replace(/\/$/, '');
+			const mdUrl = (path === '' ? '/index' : path) + '.md';
+			try {
+				const res = await fetch(mdUrl);
+				if (!res.ok) throw new Error(String(res.status));
+				await navigator.clipboard.writeText(await res.text());
+				label.textContent = 'Copied ✓';
+			} catch {
+				label.textContent = 'Copy failed';
+			}
+			setTimeout(() => (label.textContent = original), 1600);
+		});
+	}
+</script>
+
+<style>
+	.title-row {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: 1rem;
+		flex-wrap: wrap;
+	}
+	.copy-md {
+		margin-top: 0.4rem;
+		flex-shrink: 0;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		font-size: var(--sl-text-xs);
+		font-weight: 600;
+		padding: 0.4rem 0.7rem;
+		border: 1px solid var(--sl-color-gray-5);
+		border-radius: 0.6rem;
+		background: var(--sl-color-bg-nav);
+		color: var(--sl-color-text);
+		cursor: pointer;
+		white-space: nowrap;
+	}
+	.copy-md:hover {
+		border-color: var(--sl-color-text-accent);
+		color: var(--sl-color-text-accent);
+	}
+</style>
