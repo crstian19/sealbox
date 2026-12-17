@@ -21,12 +21,11 @@ concurrency:
 permissions:
   contents: read
 
-# Jobs run on self-hosted runners (label self-hosted-sealbox): the repo is
-# private and GitHub-hosted minutes ran out. The day the repo goes public, move back
-# to ubuntu-latest: self-hosted runners on a public repo run fork PRs.
+# Jobs run on GitHub-hosted ubuntu-latest: a public repo gets free, unlimited
+# minutes, and self-hosted runners must never run fork PRs.
 jobs:
   go:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,8 +34,8 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.12.7
-      # The self-hosted runner image has no C compiler, and `go test -race`
-      # needs cgo. Install gcc only where it is missing.
+      # `go test -race` needs cgo, so make sure a C compiler is present. It
+      # already is on ubuntu-latest; this stays defensive if the runner changes.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
       - run: just fmt-check
       - run: just go-lint
@@ -47,7 +46,7 @@ jobs:
       - run: goreleaser check
 
   integration:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -62,8 +61,8 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.12.7
-      # The self-hosted runner image has no C compiler, and `go test -race`
-      # needs cgo. Install gcc only where it is missing.
+      # `go test -race` needs cgo, so make sure a C compiler is present. It
+      # already is on ubuntu-latest; this stays defensive if the runner changes.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
       # Mirror the integration test images: copy each pinned reference into
       # the mirror by digest, only when the mirror does not hold it yet. The
@@ -158,7 +157,7 @@ jobs:
         run: rm -f "$DOCKER_CONFIG/config.json"
 
   web:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,7 +172,7 @@ jobs:
       - run: just web-build
 
   image:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,7 +181,7 @@ jobs:
       - run: docker build --pull -t sealbox:ci .
 
   chart:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -218,7 +217,7 @@ jobs:
       - run: just chart
 
   secrets:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,7 +240,7 @@ jobs:
           fi
 
   dockerfile:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,7 +252,7 @@ jobs:
 
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -286,7 +285,7 @@ jobs:
           exit "$fail"
 
   browsers:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     # Firefox and WebKit on the focused subset. On a private repository it runs
     # on main only: few runners, and a pull request should not wait for it.
     if: github.event_name == 'push' || !github.event.repository.private
@@ -306,7 +305,7 @@ jobs:
       - run: just web-e2e-browsers
 
   e2e:
-    runs-on: self-hosted-sealbox
+    runs-on: ubuntu-latest
     # About ten minutes, and the system packages of the browser have taken five
     # more on a slow mirror.
     timeout-minutes: 25
