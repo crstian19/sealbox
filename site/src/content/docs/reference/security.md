@@ -5,7 +5,7 @@ description: How sealbox encrypts secrets and why the server never sees them.
 
 sealbox encrypts every secret in the browser before it reaches the server. The
 server stores an opaque envelope and the metadata it needs to enforce the
-one-time rule — never the plaintext, never the key.
+one-time rule, never the plaintext, never the key.
 
 ## Primitives
 
@@ -17,7 +17,7 @@ sealbox composes standard, audited primitives rather than inventing ciphers:
 - **HPKE X-Wing** (ML-KEM-768 + X25519) for the hybrid, post-quantum key path.
 
 The protocol that binds these together is sealbox's own, and has not had an
-external audit yet — see `SECURITY.md` in the repository.
+external audit yet; see `SECURITY.md` in the repository.
 
 ## The one-time guarantee
 

@@ -1,6 +1,6 @@
 ---
 title: AI agents and MCP
-description: Let an agent create, request and read secrets — safely, with a stable contract.
+description: Let an agent create, request and read secrets safely, with a stable contract.
 ---
 
 Agents are the main callers of `sealbox-cli`, so the interface is a contract:
@@ -29,7 +29,7 @@ Two rules keep an agent from hanging or leaking:
 
 - **Passwords never come from a flag value or the environment.** Use
   `--password-file` (mode `0600`) or let the command prompt. With `--json` it
-  never prompts — a needed password without `--password-file` fails with
+  never prompts; a needed password without `--password-file` fails with
   `no_prompt` (exit 2).
 - **Nothing is interactive.** No confirmations; a group command without a
   subcommand exits 2.
@@ -72,7 +72,7 @@ be burned again. Enable them only when the operator wants the model to read.
 
 With `--files-dir DIR`, two write-only tools appear: `save_answer` and
 `save_secret`. They open the secret once and write it to `DIR/name`, returning
-only `path` and `bytes` — never the content:
+only `path` and `bytes`, never the content:
 
 ```json
 "args": ["mcp", "--server", "https://sealbox.example", "--files-dir", "/run/user/1000/sealbox-files"]
