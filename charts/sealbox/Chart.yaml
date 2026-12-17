@@ -2,8 +2,8 @@ apiVersion: v2
 name: sealbox
 description: Self-hosted, end-to-end encrypted one-time secret sharing
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.0 # x-releaser-pleaser-version
+appVersion: "0.1.0" # x-releaser-pleaser-version
 home: https://docs.sealbox.fyi
 icon: https://raw.githubusercontent.com/crstian19/sealbox/main/internal/server/brandicons/terminal/icon-512.png
 sources:
