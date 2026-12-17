@@ -3,8 +3,8 @@ title: Quickstart
 description: Run sealbox locally with Docker Compose in under a minute.
 ---
 
-The fastest way to try sealbox is Docker Compose: the server plus a Valkey for
-storage.
+Docker Compose runs the server and a Valkey together, the quickest way to try
+sealbox locally.
 
 ## Run it
 
@@ -22,8 +22,8 @@ Use a URL-safe password like the hex above, since it goes into the connection
 URL. Both services run read-only, drop all capabilities, set
 `no-new-privileges`, and keep temp files on tmpfs.
 
-The app answers on `http://localhost:8080`. Paste a secret, share the link — the
-first person to open it sees it, then it is gone.
+The app answers on `http://localhost:8080`. Paste a secret and share the link.
+The first person to open it sees it; then it is gone.
 
 :::note
 The Dockerfile is for local development only. Release images are built with
