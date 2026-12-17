@@ -1,0 +1,66 @@
+/* sealbox brand on top of Starlight + Rapide
+   terminal palette: ink #111111, acid green #B4F23A, paper #F5F5F0 */
+
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+:root {
+	--sl-font: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+	--sl-font-mono: 'Geist Mono Variable', ui-monospace, 'JetBrains Mono', monospace;
+
+	/* acid-green accent (dark theme default) */
+	--sl-color-accent-low: #223808;
+	--sl-color-accent: #8bc220;
+	--sl-color-accent-high: #c6f77a;
+	--sl-color-text-accent: #b4f23a;
+}
+
+/* AMOLED dark: true black page, near-black elevated surfaces, no warm tint */
+:root,
+:root[data-theme='dark'] {
+	--sl-color-bg: #000000;
+	--sl-color-bg-nav: #000000;
+	--sl-color-bg-sidebar: #000000;
+	--sl-color-black: #000000;
+	--sl-color-bg-inline-code: #141414;
+	--sl-color-gray-7: #0a0a0a;
+	--sl-color-gray-6: #161616;
+	--sl-color-hairline: #1c1c1c;
+	--sl-color-hairline-shade: #141414;
+
+	/* crisp white text on true black */
+	--sl-color-white: #ffffff;
+	--sl-color-text: #f1f1f1;
+	--sl-color-text-accent: #b4f23a;
+	--sl-color-gray-1: #f4f4f4;
+	--sl-color-gray-2: #e6e6e6;
+	--sl-color-gray-3: #c4c4c4;
+}
+
+/* light theme: darken the green so links keep contrast on paper */
+:root[data-theme='light'] {
+	--sl-color-accent-low: #e4f6bf;
+	--sl-color-accent: #5c8a16;
+	--sl-color-accent-high: #30480a;
+	--sl-color-text-accent: #466d10;
+
+	--sl-color-bg: #f5f5f0;
+	--sl-color-bg-nav: #efefe8;
+	--sl-color-bg-sidebar: #efefe8;
+}
+
+/* wordmark energy on the headings */
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+.site-title {
+	font-weight: 700;
+	letter-spacing: -0.02em;
+}
+
+/* hero CTA buttons in acid green */
+.hero .action.primary {
+	background: var(--sl-color-text-accent);
+	color: #111111;
+	border-color: var(--sl-color-text-accent);
+}
