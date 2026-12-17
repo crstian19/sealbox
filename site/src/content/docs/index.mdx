@@ -3,7 +3,7 @@ title: sealbox
 description: Self-hosted, open-source one-time secret sharing with end-to-end encryption.
 template: splash
 hero:
-  tagline: Share a secret once. Text and files are encrypted in your browser; the server only stores ciphertext and burns it after the last view.
+  tagline: Share a secret once. It is encrypted in your browser, and the server burns it after the last view.
   actions:
     - text: Quickstart
       link: /guides/quickstart/
@@ -36,12 +36,14 @@ our own and nobody outside the project has audited it yet.
 		Name, logo, colours and custom CSS are part of the core, not a paid tier.
 	</Card>
 	<Card title="One binary, self-hosted" icon="laptop">
-		One Go binary with the web UI embedded; Valkey/Redis for secrets, S3 or disk
-		for files. Container image and Helm chart included.
+		One Go binary with the web UI embedded. Valkey or Redis holds the secrets.
+		S3 or local disk holds the files. A container image and a Helm chart come
+		with it.
 	</Card>
 	<Card title="Terminal client" icon="seti:shell">
-		`sealbox-cli` derives every key locally and never trusts what the server
-		sends, unlike the browser, which must trust the JavaScript it loads.
+		`sealbox-cli` derives every key locally. It never trusts what the server
+		sends, unlike the browser, which runs whatever JavaScript the server hands
+		it.
 	</Card>
 	<Card title="Built for AI agents" icon="rocket">
 		A stable `--json` contract and an MCP server let an agent create, request

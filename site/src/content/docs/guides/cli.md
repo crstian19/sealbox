@@ -23,8 +23,8 @@ sealbox-cli burn "$manage_link"                                              # b
 ```
 
 `--expiry` and `--ttl` accept a Go duration such as `24h`, or whole days such as
-`3d` or `7d`. The secret text and the links meant for piping go to stdout;
-labels, prompts and errors go to stderr.
+`3d` or `7d`. The secret text and the links meant for piping go to stdout.
+Labels, prompts and errors go to stderr.
 
 A password is mixed into the key before anything is uploaded, so a wrong one is
 simply a wrong read token and does not burn the secret.
@@ -32,14 +32,14 @@ simply a wrong read token and does not burn the secret.
 ## Files
 
 `share --file PATH` and `respond --file PATH` (repeat for more files) stream
-regular files one encrypted chunk at a time; `open --output-dir DIR` and
+regular files one encrypted chunk at a time. `open --output-dir DIR` and
 `answer --output-dir DIR` save them again.
 
 - The recipient sees the base name and the size, never the path.
 - `DIR` must exist and must not be writable by group or others. Nothing is
-  overwritten; a taken name gets a number (e.g. `report (1).pdf`). All files are
-  mode `0600`.
-- A file gets its final name only after its last byte is verified; until then it
+  overwritten. A taken name gets a number, for example `report (1).pdf`. All
+  files are mode `0600`.
+- A file gets its final name only after its last byte is verified. Until then it
   is a hidden `.sealbox-*.partial`.
 
 ## Install
@@ -63,5 +63,5 @@ With a Go toolchain:
 go install github.com/crstian19/sealbox/cmd/sealbox-cli@latest
 ```
 
-Agents are the main callers of `sealbox-cli`; see [AI agents and MCP](/guides/mcp/)
+Agents are the main callers of `sealbox-cli`. See [AI agents and MCP](/guides/mcp/)
 for the `--json` contract and the MCP server.

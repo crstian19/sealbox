@@ -43,7 +43,7 @@ reserved bytes to the account, and removes the blobs.
 |---|---|---|
 | Well-formed id that does not exist | `not found` | 0 |
 | Already burned | `burned` | 0 |
-| Burned, but blob cleanup failed | message; files removed on the next sweep | 1 |
+| Burned, but blob cleanup failed | message, and the files are removed on the next sweep | 1 |
 | Malformed id or link | usage error on stderr, no `not found` | 2 |
 
 It opens no HTTP endpoint, needs no token, lists no ids and never logs the id.
