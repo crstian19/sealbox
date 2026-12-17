@@ -1,0 +1,37 @@
+---
+title: sealbox
+description: Self-hosted one-time secret sharing with end-to-end encryption.
+template: splash
+hero:
+  tagline: Share a secret once. It is encrypted in the browser, opened a single time, and then it is gone.
+  actions:
+    - text: Quickstart
+      link: /guides/quickstart/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/crstian19/sealbox
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Why sealbox
+
+<CardGrid stagger>
+	<Card title="End-to-end encrypted" icon="approve-check">
+		Secrets are encrypted in the browser. The server only ever stores an opaque
+		envelope it cannot read.
+	</Card>
+	<Card title="Opened once" icon="seti:lock">
+		The view is spent atomically before the bytes are sent. There is no "read it
+		twice" window.
+	</Card>
+	<Card title="Self-hosted" icon="laptop">
+		One Go binary, a Valkey, and your own storage. Nothing leaves your infra.
+	</Card>
+	<Card title="CLI and MCP" icon="seti:shell">
+		Share from the terminal, or let an AI agent create and read secrets through
+		the Model Context Protocol.
+	</Card>
+</CardGrid>
