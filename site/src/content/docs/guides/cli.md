@@ -4,7 +4,7 @@ description: Share and read secrets from the shell with sealbox-cli.
 ---
 
 `sealbox-cli` is a second client, in Go, that talks to any sealbox server.
-Unlike the browser — which must trust the JavaScript it loads — it derives every
+Unlike the browser, which must trust the JavaScript it loads, it derives every
 key locally and never trusts what the server sends.
 
 ## Usage
@@ -37,7 +37,7 @@ regular files one encrypted chunk at a time; `open --output-dir DIR` and
 
 - The recipient sees the base name and the size, never the path.
 - `DIR` must exist and must not be writable by group or others. Nothing is
-  overwritten — a taken name gets a number, e.g. `report (1).pdf`. All files are
+  overwritten; a taken name gets a number (e.g. `report (1).pdf`). All files are
   mode `0600`.
 - A file gets its final name only after its last byte is verified; until then it
   is a hidden `.sealbox-*.partial`.
@@ -63,5 +63,5 @@ With a Go toolchain:
 go install github.com/crstian19/sealbox/cmd/sealbox-cli@latest
 ```
 
-Agents are the main callers of `sealbox-cli` — see [AI agents and MCP](/guides/mcp/)
+Agents are the main callers of `sealbox-cli`; see [AI agents and MCP](/guides/mcp/)
 for the `--json` contract and the MCP server.
