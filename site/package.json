@@ -18,5 +18,8 @@
     "sharp": "^0.35.3",
     "starlight-openapi": "^0.27.2",
     "starlight-theme-rapide": "^0.7.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.175.0"
   }
 }
