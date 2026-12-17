@@ -3,9 +3,11 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightOpenAPI, { openAPISidebarGroups } from 'starlight-openapi';
 import starlightThemeRapide from 'starlight-theme-rapide';
+import starlightLlmsTxt from 'starlight-llms-txt';
 
 // https://astro.build/config
 export default defineConfig({
+	site: 'https://docs.sealbox.fyi',
 	integrations: [
 		starlight({
 			title: 'sealbox',
@@ -17,9 +19,17 @@ export default defineConfig({
 			},
 			favicon: '/favicon.svg',
 			customCss: ['./src/styles/sealbox.css'],
+			components: {
+				PageTitle: './src/components/PageTitle.astro',
+			},
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/crstian19/sealbox' }],
 			plugins: [
 				starlightThemeRapide(),
+				starlightLlmsTxt({
+					projectName: 'sealbox',
+					description:
+						'Self-hosted, open-source one-time secret sharing with end-to-end encryption.',
+				}),
 				starlightOpenAPI([
 					{
 						base: 'api',
