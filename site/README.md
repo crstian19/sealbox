@@ -20,8 +20,21 @@ bun run dev
 bun run build   # static output in site/dist/
 ```
 
-Pushes to `main` that touch `site/**` are built and deployed to Cloudflare Pages
-by `.github/workflows/docs.yml`.
+## Deploy
+
+The site is a Cloudflare Pages project **connected to this repository** (Git
+integration), so Cloudflare builds and deploys it itself — no CI workflow or API
+token. Build settings:
+
+| Setting | Value |
+|---|---|
+| Production branch | `main` |
+| Root directory | `site` |
+| Build command | `bun run build` |
+| Build output directory | `dist` |
+
+Every push to `main` deploys production; every pull request gets its own preview
+URL.
 
 ## Updating the API reference
 
