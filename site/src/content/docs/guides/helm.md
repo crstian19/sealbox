@@ -36,7 +36,7 @@ the most used keys:
 | `auth.publicURL` | `""` | Public `https` URL (required when login is on). |
 | `audit.mode` | `off` | Audit log: `off`, `stdout` or `file`. |
 
-Login and S3 secrets go through `auth.existingSecret` and the S3 blob values —
+Login and S3 secrets go through `auth.existingSecret` and the S3 blob values,
 never inline. See the full table in
 [`charts/sealbox/README.md`](https://github.com/crstian19/sealbox/blob/main/charts/sealbox/README.md)
 and the meaning of each setting in the [configuration reference](/reference/configuration/).
