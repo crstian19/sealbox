@@ -1,0 +1,35 @@
+name: chart-publish
+
+# Packages the Helm chart and pushes it to GHCR as an OCI artifact, so it can be
+# installed with `helm install ... oci://ghcr.io/crstian19/charts/sealbox` and
+# listed on Artifact Hub. Runs on every release tag, and on demand to backfill.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+
+      - name: Package and push the chart to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm package charts/sealbox --destination "$RUNNER_TEMP"
+          helm push "$RUNNER_TEMP"/sealbox-*.tgz oci://ghcr.io/crstian19/charts
+          helm registry logout ghcr.io
