@@ -106,16 +106,21 @@ Login to create is optional. Reading a secret never needs it. Both modes need
 | `SEALBOX_AUTH` | `off` | Login mode for creating a secret. | `off`, `oidc` or `github`. |
 | `SEALBOX_PUBLIC_URL` | empty | Public URL of the instance, the base of the OAuth redirect. `https` adds HSTS. | `https` URL (`http` only with `SEALBOX_DEV=true`). Required when login is on. |
 | `SEALBOX_AUTH_ALLOWED_DOMAINS` | empty | Email domains allowed to log in. | Comma-separated, exact, lowercase. Empty allows any. |
-| `SEALBOX_SESSION_KEY` | empty | Base64 key that signs the session cookie. | ≥ 32 bytes decoded. File variant: `SEALBOX_SESSION_KEY_FILE`. |
+| `SEALBOX_SESSION_KEY` | empty | Base64 key that signs the session cookie. | At least 32 bytes once decoded. Has a `SEALBOX_SESSION_KEY_FILE` variant. |
+| `SEALBOX_SESSION_KEY_FILE` | empty | Path to a file holding the base64 session key. | Wins over `SEALBOX_SESSION_KEY`. The file holds the base64 text. |
 | `SEALBOX_SESSION_TTL` | `12h` | Absolute lifetime of a session (idle sessions also expire after 2h). | Positive Go duration, ≤ `168h`. |
 | `SEALBOX_OIDC_ISSUER` | empty | OIDC issuer URL. | `https` URL. Required for `oidc`. |
 | `SEALBOX_OIDC_CLIENT_ID` | empty | OIDC client id. | Required for `oidc`. |
-| `SEALBOX_OIDC_CLIENT_SECRET` | empty | OIDC client secret. | File variant: `SEALBOX_OIDC_CLIENT_SECRET_FILE`. |
+| `SEALBOX_OIDC_CLIENT_SECRET` | empty | OIDC client secret. | Required for `oidc`. Has a `SEALBOX_OIDC_CLIENT_SECRET_FILE` variant. |
+| `SEALBOX_OIDC_CLIENT_SECRET_FILE` | empty | Path to a file holding the OIDC client secret. | Wins over `SEALBOX_OIDC_CLIENT_SECRET`. |
 | `SEALBOX_OIDC_SCOPES` | `openid email profile` | Scopes requested from the provider. | Space-separated. |
 | `SEALBOX_GITHUB_CLIENT_ID` | empty | GitHub OAuth app client id. | Required for `github`. |
-| `SEALBOX_GITHUB_CLIENT_SECRET` | empty | GitHub OAuth app secret. | File variant: `SEALBOX_GITHUB_CLIENT_SECRET_FILE`. |
+| `SEALBOX_GITHUB_CLIENT_SECRET` | empty | GitHub OAuth app secret. | Required for `github`. Has a `SEALBOX_GITHUB_CLIENT_SECRET_FILE` variant. |
+| `SEALBOX_GITHUB_CLIENT_SECRET_FILE` | empty | Path to a file holding the GitHub app secret. | Wins over `SEALBOX_GITHUB_CLIENT_SECRET`. |
 | `SEALBOX_GITHUB_ORGS` | empty | GitHub organizations a user must belong to. | Comma-separated. Needs this or `SEALBOX_GITHUB_ALLOW_ANY=true`. |
 | `SEALBOX_GITHUB_ALLOW_ANY` | `false` | Allows any GitHub user when `SEALBOX_GITHUB_ORGS` is empty. | Boolean. |
+| `SEALBOX_GITHUB_URL` | `https://github.com` | Base URL of the GitHub web service, for login and token exchange. | `https` URL. Only allowed with `SEALBOX_DEV=true`, since an override an attacker controls would hand them the OAuth code. |
+| `SEALBOX_GITHUB_API_URL` | `https://api.github.com` | Base URL of the GitHub REST API. | `https` URL. Only allowed with `SEALBOX_DEV=true`. |
 
 ## Request a secret
 
