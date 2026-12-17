@@ -10,7 +10,8 @@ sources:
   - https://github.com/crstian19/sealbox
 keywords:
   - secret-sharing
-  - one-time-secret
+  - ephemeral-secrets
+  - burn-after-reading
   - password-sharing
   - end-to-end-encryption
   - self-hosted
