@@ -1,6 +1,36 @@
 apiVersion: v2
 name: sealbox
-description: Helm chart for sealbox — self-hosted secret sharing with end-to-end encryption
+description: Self-hosted, end-to-end encrypted one-time secret sharing
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
+home: https://docs.sealbox.fyi
+icon: https://raw.githubusercontent.com/crstian19/sealbox/main/internal/server/brandicons/terminal/icon-512.png
+sources:
+  - https://github.com/crstian19/sealbox
+keywords:
+  - secret-sharing
+  - one-time-secret
+  - password-sharing
+  - end-to-end-encryption
+  - self-hosted
+  - security
+maintainers:
+  - name: Cristian Gutierrez
+    url: https://github.com/crstian19
+    email: cristian@crstian.me
+annotations:
+  artifacthub.io/license: AGPL-3.0-or-later
+  artifacthub.io/links: |
+    - name: Documentation
+      url: https://docs.sealbox.fyi
+    - name: Source
+      url: https://github.com/crstian19/sealbox
+    - name: Report a vulnerability
+      url: https://github.com/crstian19/sealbox/security/policy
+  artifacthub.io/images: |
+    - name: sealbox
+      image: ghcr.io/crstian19/sealbox:0.1.0
+  artifacthub.io/changes: |
+    - kind: added
+      description: First public release of the sealbox chart

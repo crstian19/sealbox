@@ -1,0 +1,14 @@
+# Patterns to ignore when building packages.
+.DS_Store
+.git/
+.gitignore
+.idea/
+.vscode/
+*.swp
+*.bak
+*.orig
+*.tmproj
+# Chart development only, not shipped in the package.
+tests/
+ci/
+*.tgz
