@@ -37,8 +37,18 @@ export default defineConfig({
 					],
 				},
 				{
+					label: 'Guides',
+					items: [
+						{ label: 'Deploy with Helm', slug: 'guides/helm' },
+						{ label: 'Terminal client', slug: 'guides/cli' },
+						{ label: 'AI agents and MCP', slug: 'guides/mcp' },
+						{ label: 'Take down a link', slug: 'guides/admin' },
+					],
+				},
+				{
 					label: 'Reference',
 					items: [
+						{ label: 'Configuration', slug: 'reference/configuration' },
 						{ label: 'Security model', slug: 'reference/security' },
 						...openAPISidebarGroups,
 					],
