@@ -1,11 +1,11 @@
 ---
 title: AI agents and MCP
-description: Let an agent create, request and read secrets safely, with a stable contract.
+description: Let an agent create, request, and read secrets safely, with a stable contract.
 ---
 
-Agents are the main callers of `sealbox-cli`, so the interface is a contract:
-every command takes `--json`, prints exactly one object on stdout, and exits
-with a stable code.
+Agents are the main callers of `sealbox-cli`, so its interface is a contract,
+not a convenience. Every command takes `--json`, prints exactly one object on
+stdout, and exits with a stable code.
 
 ## The JSON contract
 
@@ -14,31 +14,33 @@ with a stable code.
 {"ok": false, "error": {"code": "not_found", "exit": 5, "message": "not found: the link is wrong, it expired, or it was already used"}}
 ```
 
-Exit codes are stable. Codes and fields are added, never renamed or repurposed:
+Exit codes don't change. New codes and fields get added over time, but nothing is
+ever renamed or repurposed:
 
 | Exit | Meaning | `error.code` |
 |---|---|---|
-| 0 | success | — |
+| 0 | success | none |
 | 1 | any other failure | `error`, `unreachable` |
 | 2 | the caller can fix it | `usage`, `invalid_link`, `no_prompt` |
-| 5 | uniform not found: wrong link/key/password, expired, burned, already used | `not_found` |
+| 5 | the uniform not found: wrong link, key, or password, expired, burned, or already used | `not_found` |
 | 6 | refused | `key_mismatch`, `plain_http`, `login_required`, `wrong_host`, `refused` |
-| 7 | rate limited (`retry_after` seconds in the error) | `rate_limited` |
+| 7 | rate limited, with `retry_after` seconds in the error | `rate_limited` |
 
 Two rules keep an agent from hanging or leaking:
 
 - **Passwords never come from a flag value or the environment.** Use
-  `--password-file` (mode `0600`) or let the command prompt. With `--json` it
-  never prompts. A needed password without `--password-file` fails with
-  `no_prompt` (exit 2).
+  `--password-file` (mode `0600`), or let the command prompt. Under `--json` it
+  won't prompt at all. A needed password with no `--password-file` fails with
+  `no_prompt` (exit 2) instead of waiting for a human who isn't there.
 - **Nothing is interactive.** There are no confirmations, and a group command
-  without a subcommand exits 2.
+  with no subcommand just exits 2.
 
 ## MCP server
 
 `sealbox-cli mcp` speaks the [Model Context Protocol](https://modelcontextprotocol.io)
-on stdin/stdout, so an MCP client can call sealbox as tools. The server URL is
-fixed for the session. A link that names another host is refused.
+over stdin and stdout, so an MCP client can call sealbox as a set of tools. You
+pin the server URL for the session, and a link that points somewhere else gets
+refused.
 
 ```json
 {
@@ -51,44 +53,46 @@ fixed for the session. A link that names another host is refused.
 }
 ```
 
-Default tools: `share_secret`, `create_request`, `respond_request`,
-`secret_status` and `burn_secret`. None of them put secret content into the
+The default tools are `share_secret`, `create_request`, `respond_request`,
+`secret_status`, and `burn_secret`. None of them put secret content into the
 model's context.
 
 ## Reading secrets (opt-in)
 
-Two tools put a secret **into the model's context and the provider's logs**:
-`open_secret` and `read_answer`. They are off by default and only appear with
-`--allow-read`:
+Two tools do put a secret into the model's context, and therefore into the
+provider's logs: `open_secret` and `read_answer`. They stay off unless you start
+the server with `--allow-read`:
 
 ```json
 "args": ["mcp", "--server", "https://sealbox.example", "--allow-read"]
 ```
 
-Reading burns a view, and a secret that passed through a model's context cannot
-be burned again. Enable them only when the operator wants the model to read.
+Reading burns a view, and a secret that has passed through a model's context
+can't be burned back out of it. Turn these on only when you actually want the
+model to read secrets.
 
 ## Use a secret without reading it
 
-With `--files-dir DIR`, two write-only tools appear: `save_answer` and
-`save_secret`. They open the secret once and write it to `DIR/name`, returning
-only `path` and `bytes`, never the content:
+Start the server with `--files-dir DIR` and two write-only tools show up:
+`save_answer` and `save_secret`. They open a secret once and write it to
+`DIR/name`, handing back only the `path` and `bytes`, never the content:
 
 ```json
 "args": ["mcp", "--server", "https://sealbox.example", "--files-dir", "/run/user/1000/sealbox-files"]
 ```
 
-`DIR` must be a dedicated private directory (`chmod 700`), **never your home or a
-repository**. Every access goes through an `os.Root`. Absolute names, `..` and
-symlinks that leave `DIR` are refused. Files are created `0600` with `O_EXCL`.
+`DIR` has to be a dedicated private directory (`chmod 700`), never your home or a
+repository. Every write goes through an `os.Root`. Absolute names, `..`, and
+symlinks that leave `DIR` are refused, and files are created `0600` with
+`O_EXCL`.
 
-The recommended flow for a model that needs a credential:
+So a model that needs a credential can work like this:
 
-1. Call `create_request`. Send only the public link to the human who has the
+1. Call `create_request`. Send only the public link to the person who has the
    credential, and keep the private link.
-2. The human answers through the public link.
-3. `save_answer(private_link, name)` writes the text into `DIR` and returns only
+2. They paste the secret into the public link.
+3. `save_answer(private_link, name)` writes the text into `DIR` and returns just
    the path.
-4. The model uses the file with its own tools, without its content entering the
-   conversation.
-5. The model deletes the file when done.
+4. The model points its own tools at that file, as a credentials file or an env
+   file, without the secret ever showing up in the conversation.
+5. The model deletes the file when it's done.
