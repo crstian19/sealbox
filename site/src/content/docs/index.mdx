@@ -3,7 +3,7 @@ title: sealbox
 description: Self-hosted, open-source one-time secret sharing with end-to-end encryption.
 template: splash
 hero:
-  tagline: Share a secret once. It is encrypted in your browser, and the server burns it after the last view.
+  tagline: Send a password or a file that opens exactly once. It's encrypted in your browser before it ever leaves your machine, so sealbox only holds ciphertext it can't read.
   actions:
     - text: Quickstart
       link: /guides/quickstart/
@@ -17,44 +17,34 @@ hero:
 import { Card, CardGrid } from '@astrojs/starlight/components';
 
 :::caution[Status: before 1.0]
-Text, files, requests, login, the Helm chart and the terminal client all work.
-The cryptographic primitives are standard, but the protocol that joins them is
-our own and nobody outside the project has audited it yet.
+Text, files, requests, login, the Helm chart, and the terminal client all work today. The crypto is built from standard pieces, but the protocol that joins them is our own and nobody outside the project has audited it yet.
 :::
 
 <CardGrid stagger>
 	<Card title="End-to-end encrypted" icon="approve-check">
-		The key lives in the URL fragment and never reaches the server. The server
-		only ever stores ciphertext it cannot read.
+		The encryption key rides in the link's `#fragment`, the one part of a URL your browser never sends to a server. So sealbox keeps your ciphertext and never gets the key to open it.
 	</Card>
 	<Card title="Opened once" icon="seti:lock">
-		The view is spent atomically before the bytes are sent, then the record is
-		burned. A "request a secret" flow adds post-quantum hybrid encryption
-		(X-Wing: ML-KEM-768 + X25519).
+		Opening a secret spends its view and burns the record in the same step, so there's no "read it twice" window. When you need someone to send you a secret instead, the request flow adds post-quantum encryption (X-Wing: ML-KEM-768 + X25519).
 	</Card>
 	<Card title="Yours to brand" icon="seti:pipeline">
-		Name, logo, colours and custom CSS are part of the core, not a paid tier.
+		Name, logo, colours, and custom CSS are part of the core, not a paid tier. Make it look like your own tool.
 	</Card>
 	<Card title="One binary, self-hosted" icon="laptop">
-		One Go binary with the web UI embedded. Valkey or Redis holds the secrets.
-		S3 or local disk holds the files. A container image and a Helm chart come
-		with it.
+		It's one Go binary with the web UI baked in. Valkey or Redis holds the secrets, S3 or local disk holds the files, and a container image and a Helm chart come with it.
 	</Card>
 	<Card title="Terminal client" icon="seti:shell">
-		`sealbox-cli` derives every key locally. It never trusts what the server
-		sends, unlike the browser, which runs whatever JavaScript the server hands
-		it.
+		`sealbox-cli` derives every key on your own machine and never trusts what the server says. The browser has to run whatever JavaScript the server hands it. The CLI doesn't.
 	</Card>
 	<Card title="Built for AI agents" icon="rocket">
-		A stable `--json` contract and an MCP server let an agent create, request
-		and read secrets safely, even without ever seeing the plaintext.
+		A stable `--json` contract and an MCP server let an agent create, request, and read secrets. It can even hand a credential to a tool without the secret ever entering the model's context.
 	</Card>
 </CardGrid>
 
 ## Where to next
 
-- [Quickstart](/guides/quickstart/) — run it locally with Docker Compose.
-- [Deploy with Helm](/guides/helm/) — run it on Kubernetes.
-- [Configuration](/reference/configuration/) — every environment variable.
-- [Security model](/reference/security/) — how the encryption works.
-- [API reference](/api/) — the HTTP surface, from the OpenAPI document.
+- [Quickstart](/guides/quickstart/): run it locally with Docker Compose.
+- [Deploy with Helm](/guides/helm/): run it on Kubernetes.
+- [Configuration](/reference/configuration/): every environment variable.
+- [Security model](/reference/security/): how the encryption actually works.
+- [API reference](/api/): the HTTP surface, straight from the OpenAPI document.

@@ -3,9 +3,10 @@ title: Terminal client
 description: Share and read secrets from the shell with sealbox-cli.
 ---
 
-`sealbox-cli` is a second client, in Go, that talks to any sealbox server.
-Unlike the browser, which must trust the JavaScript it loads, it derives every
-key locally and never trusts what the server sends.
+`sealbox-cli` is a second client, written in Go, that talks to any sealbox
+server. The browser has to trust the JavaScript the server sends it. The CLI
+doesn't. It derives every key on your own machine and never takes the server's
+word for anything.
 
 ## Usage
 
@@ -22,30 +23,33 @@ sealbox-cli status "$manage_link"                                            # s
 sealbox-cli burn "$manage_link"                                              # burn it early
 ```
 
-`--expiry` and `--ttl` accept a Go duration such as `24h`, or whole days such as
-`3d` or `7d`. The secret text and the links meant for piping go to stdout.
-Labels, prompts and errors go to stderr.
+`--expiry` and `--ttl` take a Go duration like `24h`, or whole days like `3d` or
+`7d`. Anything meant for a pipe (the secret text, the links) goes to stdout.
+Labels, prompts, and errors go to stderr, so a pipe stays clean.
 
-A password is mixed into the key before anything is uploaded, so a wrong one is
-simply a wrong read token and does not burn the secret.
+A password gets mixed into the key before anything is uploaded. A wrong password
+is just a wrong read token, so a bad guess reads nothing and never burns the
+secret.
 
 ## Files
 
-`share --file PATH` and `respond --file PATH` (repeat for more files) stream
-regular files one encrypted chunk at a time. `open --output-dir DIR` and
-`answer --output-dir DIR` save them again.
+`share --file PATH` and `respond --file PATH` stream regular files one encrypted
+chunk at a time (repeat `--file` for more). `open --output-dir DIR` and
+`answer --output-dir DIR` save them again on the other end.
+
+A few things worth knowing:
 
 - The recipient sees the base name and the size, never the path.
-- `DIR` must exist and must not be writable by group or others. Nothing is
-  overwritten. A taken name gets a number, for example `report (1).pdf`. All
-  files are mode `0600`.
-- A file gets its final name only after its last byte is verified. Until then it
-  is a hidden `.sealbox-*.partial`.
+- `DIR` has to exist and must not be writable by group or others. Nothing gets
+  overwritten. A name that's already taken gets a number, like `report (1).pdf`,
+  and every file lands as mode `0600`.
+- A file only gets its real name once its last byte checks out. Until then it's a
+  hidden `.sealbox-*.partial`, which is all a killed transfer leaves behind.
 
 ## Install
 
 The release archives are static binaries (`CGO_ENABLED=0`), so they run anywhere
-with no runtime:
+with no runtime to install:
 
 ```sh
 version=1.2.3   # the release tag without the "v"
@@ -57,11 +61,11 @@ tar -xzf "sealbox-cli_${version}_linux_amd64.tar.gz" sealbox-cli
 ./sealbox-cli --version
 ```
 
-With a Go toolchain:
+Or, if you have a Go toolchain:
 
 ```sh
 go install github.com/crstian19/sealbox/cmd/sealbox-cli@latest
 ```
 
-Agents are the main callers of `sealbox-cli`. See [AI agents and MCP](/guides/mcp/)
-for the `--json` contract and the MCP server.
+Agents are the main callers of `sealbox-cli`. Head over to
+[AI agents and MCP](/guides/mcp/) for the `--json` contract and the MCP server.

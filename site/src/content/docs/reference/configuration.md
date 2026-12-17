@@ -3,24 +3,25 @@ title: Configuration
 description: Every environment variable the sealbox server reads.
 ---
 
-The server is configured through environment variables only. An unset variable
-keeps its default. An invalid one stops startup with an error that names the
-variable, so a typo never falls back silently.
+sealbox is configured entirely through environment variables. Leave one unset
+and it keeps its default. Set one to something invalid and the server refuses to
+start, with an error that names the variable, so a typo never slips through as a
+silent fallback.
 
-Keep secrets (the session key, client secrets) in files or a secret store, not
-inline in a shell command where they land in history. Variables marked "file
-variant" have a `_FILE` sibling: point it at a file and the file wins. It is read
-once at startup, with surrounding whitespace trimmed.
+Keep secrets (the session key, the client secrets) in a file or a secret store,
+not inline in a shell command where they'd land in your history. Any variable
+marked "file variant" has a `_FILE` sibling: point that at a file and the file
+wins. The file is read once at startup, with surrounding whitespace trimmed.
 
-On Kubernetes, set these through the Helm chart values instead. See
+On Kubernetes, set all of this through the Helm chart values instead. See
 [Deploy with Helm](/guides/helm/).
 
 ## Server and ports
 
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
-| `SEALBOX_ADDR` | `:8080` | Listen address of the HTTP server. | `host:port`; must differ from `SEALBOX_METRICS_ADDR` unless the port is `0`. |
-| `SEALBOX_METRICS_ADDR` | `:9090` | Listen address of the Prometheus `/metrics` listener, kept apart so metrics never ride the public ingress. | `host:port`; must differ from `SEALBOX_ADDR` unless the port is `0`. |
+| `SEALBOX_ADDR` | `:8080` | Listen address of the HTTP server. | `host:port`. Must differ from `SEALBOX_METRICS_ADDR` unless the port is `0`. |
+| `SEALBOX_METRICS_ADDR` | `:9090` | Listen address of the Prometheus `/metrics` listener, kept apart so metrics never ride the public ingress. | `host:port`. Must differ from `SEALBOX_ADDR` unless the port is `0`. |
 | `SEALBOX_LOG_LEVEL` | `info` | Log verbosity. | `debug`, `info`, `warn` or `error`, any case. |
 | `SEALBOX_SHUTDOWN_DRAIN` | `5s` | How long `/readyz` answers 503 before the listeners close, so the load balancer stops routing to this replica first. | Go duration, `0s` to `60s`. |
 
@@ -28,10 +29,10 @@ On Kubernetes, set these through the Helm chart values instead. See
 
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
-| `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://` or `valkeys://`; may carry user, password and database. Required unless `SEALBOX_DEV=true`. Never logged. |
+| `SEALBOX_VALKEY_URL` | empty | Connection URL of the Valkey (or Redis) store. | `redis://`, `rediss://`, `valkey://`, or `valkeys://`, and it may carry a user, password, and database. Required unless `SEALBOX_DEV=true`. Never logged. |
 | `SEALBOX_VALKEY_ALLOW_EVICTION` | `false` | Starts even when Valkey's `maxmemory-policy` may drop a key. Every sealbox key carries a TTL, so any policy but `noeviction` can evict a live secret or a burn marker. | Boolean. Leave it `false`: set `maxmemory-policy noeviction` on the Valkey server instead. |
 | `SEALBOX_DEV` | `false` | Development mode: allows the in-memory store without Valkey, plain `http` for the OIDC issuer and public URL, and the GitHub URL overrides. | Boolean. **Never in production**: data is lost on restart and the `https` checks are relaxed. |
-| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the total bytes stored across all clients. A reservation over the cap answers `429` with `Retry-After` before anything is stored; the bytes return on burn, last read, expiry or a lapsed reservation. | `0` (off), or one envelope's size to `1125899906842624` (1 PiB). |
+| `SEALBOX_MAX_STORED_BYTES` | `107374182400` (100 GiB) | Cap on the total bytes stored across all clients. A reservation over the cap answers `429` with `Retry-After` before anything is stored. The bytes return on burn, last read, expiry, or a lapsed reservation. | `0` (off), or one envelope's size to `1125899906842624` (1 PiB). |
 
 Point `SEALBOX_VALKEY_URL` at Valkey or Redis **7.0+**: the store's Lua scripts
 use the `#!lua flags=…` shebang, which older servers cannot parse. Set
@@ -46,7 +47,7 @@ use the `#!lua flags=…` shebang, which older servers cannot parse. Set
 | `SEALBOX_MAX_VIEWS` | `100` | Largest view count a new secret may ask for. | `1` to `1000`, never below `SEALBOX_DEFAULT_VIEWS`. |
 | `SEALBOX_DEFAULT_EXPIRY` | `24h` | Lifetime of a new secret when the client asks for none. | Go duration, `1s` to `720h`, never above `SEALBOX_MAX_EXPIRY`. |
 | `SEALBOX_MAX_EXPIRY` | `168h` | Longest lifetime a new secret may ask for. | Go duration, `1s` to `720h`, never below `SEALBOX_DEFAULT_EXPIRY`. |
-| `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Ceiling on the per-secret burn-after-N-wrong-attempts a creator may request (`0` = off). Opt-in per secret: the web app leaves it off; the terminal client sets it with `share --max-failed N`. Caps online guessing; never fires on the right reader. | `0` (off) to `20`. |
+| `SEALBOX_MAX_FAILED_ATTEMPTS` | `0` | Ceiling on the per-secret burn-after-N-wrong-attempts a creator may request (`0` = off). Opt-in per secret. The web app leaves it off, and the terminal client sets it with `share --max-failed N`. It caps online guessing and never fires on the right reader. | `0` (off) to `20`. |
 | `SEALBOX_MAX_FILE_BYTES` | `104857600` (100 MiB) | Largest plaintext size of one file, in bytes. | `1` to `1073741823`. |
 | `SEALBOX_MAX_UPLOAD_BYTES` | `134217728` (128 MiB) | Largest total declared padded size per secret, in bytes. | `1` to `2147483648` (2 GiB). |
 | `SEALBOX_MAX_FILES` | `10` | Largest declared file count per secret. `0` means text only. | `0` to `50`. |
@@ -60,7 +61,7 @@ use the `#!lua flags=…` shebang, which older servers cannot parse. Set
 | `SEALBOX_PENDING_PER_IP` | `5` | Concurrent pending records allowed per IP, and concurrent file uploads. | `1` to `100`. |
 | `SEALBOX_READ_PER_MINUTE` | `10` | Reads allowed per token and IP per minute. | `1` to `1000`. |
 | `SEALBOX_FAILED_READS_PER_MINUTE` | `5` | Failed reads allowed per `(id, client IP)` per minute. | `1` to `100`. |
-| `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` | Failed reads allowed per id per minute across every client. Bounds a distributed guesser; applied only on failed reads. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
+| `SEALBOX_FAILED_READS_PER_ID_PER_MINUTE` | `50` | Failed reads allowed per id per minute across every client. Bounds a distributed guesser, and applies only on failed reads. Must be above `SEALBOX_FAILED_READS_PER_MINUTE`. | `1` to `1000`. |
 | `SEALBOX_META_PER_MINUTE` | `60` | Status requests allowed per IP per minute. | `1` to `10000`. |
 | `SEALBOX_RATELIMIT_MAX_KEYS` | `100000` | Cap on the keys the in-memory limiter keeps (only without `SEALBOX_VALKEY_URL`). | `1000` to `10000000`. |
 | `SEALBOX_UPLOAD_BYTES_PER_IP_PER_HOUR` | `1073741824` (1 GiB) | Byte budget one client may reserve per hour, files and envelopes. | `0` (off), or one envelope to `1099511627776` (1 TiB). |
@@ -74,7 +75,7 @@ they live in memory.
 
 | Variable | Default | What it does | Constraints |
 |---|---|---|---|
-| `SEALBOX_CREATE_ALLOWED_CIDRS` | empty | Networks allowed to create a secret or request. Outside them, creation returns `403`; reading and managing stay open. Combines with login. | Comma-separated CIDRs or bare IPs. Empty allows everyone. |
+| `SEALBOX_CREATE_ALLOWED_CIDRS` | empty | Networks allowed to create a secret or request. Outside them, creation returns `403`, and reading and managing stay open. Combines with login. | Comma-separated CIDRs or bare IPs. Empty allows everyone. |
 | `SEALBOX_RATELIMIT_EXEMPT_CIDRS` | empty | Networks that skip the per-IP creation and read limits (a proxy or shared NAT). Failed-attempt counters still apply. | Comma-separated CIDRs or bare IPs. Empty exempts nobody. |
 
 ## Files and blob storage
@@ -84,7 +85,7 @@ they live in memory.
 | `SEALBOX_BLOB_BACKEND` | `fs` | Backend that holds the encrypted files. | `fs` or `s3`. |
 | `SEALBOX_BLOB_DIR` | empty (working dir) | Root directory of the `fs` backend. | Absolute path to an existing, writable directory. |
 | `SEALBOX_JANITOR_INTERVAL` | `5m` | How often the janitor sweeps blobs whose secret is gone. | Go duration, `0s` (off) to `1h`. |
-| `SEALBOX_S3_ENDPOINT` | empty | S3 endpoint. | `host:port`; required with `s3`. |
+| `SEALBOX_S3_ENDPOINT` | empty | S3 endpoint. | `host:port`. Required with `s3`. |
 | `SEALBOX_S3_BUCKET` | empty | S3 bucket. | Required with `s3`. |
 | `SEALBOX_S3_REGION` | empty | S3 region. | Optional. |
 | `SEALBOX_S3_USE_SSL` | `true` | Uses HTTPS for S3. | Boolean. |
@@ -132,7 +133,7 @@ Login to create is optional. Reading a secret never needs it. Both modes need
 | `SEALBOX_BRAND_CSS` | empty | Stylesheet overriding the `--brand*` custom properties. | ≤ 32 KiB. |
 | `SEALBOX_BRAND_PRESET` | `terminal` | Default colour preset (theme seed + favicon/app icons): `terminal` (acid green `#B4F23A`), `lacre` (wax red `#E0412F`), `ciruela` (pink `#FF7A9A`). | `terminal`, `lacre` or `ciruela`. |
 | `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header. `false` locks the palette and style to the instance defaults. | Boolean. |
-| `SEALBOX_THEME_STYLE` | `neutral` | Default theme style. `neutral` uses the brand colour only as accent; `material` tints the whole UI from the seed. | `neutral` or `material`. |
+| `SEALBOX_THEME_STYLE` | `neutral` | Default theme style. `neutral` uses the brand colour only as an accent. `material` tints the whole UI from the seed. | `neutral` or `material`. |
 | `SEALBOX_INTRO` | `short` | Explainer below the create form: `full`, `short` or `off`. | `full`, `short` or `off`. |
 | `SEALBOX_DEFAULT_LANG` | `en` | Default UI language. | `en`, `es`, `fr`, `de` or `pt`. |
 | `SEALBOX_FOOTER_LINKS` | empty | Footer links. | Up to 5 `Label\|https://url` entries. |
