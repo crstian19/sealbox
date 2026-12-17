@@ -4,7 +4,7 @@ description: Every environment variable the sealbox server reads.
 ---
 
 The server is configured through environment variables only. An unset variable
-keeps its default; an invalid one stops startup with an error naming the
+keeps its default. An invalid one stops startup with an error that names the
 variable, so a typo never falls back silently.
 
 Keep secrets (the session key, client secrets) in files or a secret store, not
@@ -12,7 +12,7 @@ inline in a shell command where they land in history. Variables marked "file
 variant" have a `_FILE` sibling: point it at a file and the file wins. It is read
 once at startup, with surrounding whitespace trimmed.
 
-On Kubernetes, set these through the Helm chart values instead; see
+On Kubernetes, set these through the Helm chart values instead. See
 [Deploy with Helm](/guides/helm/).
 
 ## Server and ports
@@ -97,7 +97,7 @@ answer the uniform `404`.
 
 ## Login
 
-Login to create is optional; reading a secret never needs it. Both modes need
+Login to create is optional. Reading a secret never needs it. Both modes need
 `SEALBOX_PUBLIC_URL` and `SEALBOX_SESSION_KEY`.
 
 | Variable | Default | What it does | Constraints |

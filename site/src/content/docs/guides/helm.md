@@ -29,8 +29,8 @@ the most used keys:
 | Key | Default | What it does |
 |---|---|---|
 | `replicas` | `1` | Number of server replicas. |
-| `config.maxFiles` | `10` | Declared files per secret; `0` means text only. |
-| `config.maxStoredBytes` | `5368709120` | Global byte cap for the store; keep it near half the blob volume. |
+| `config.maxFiles` | `10` | Declared files per secret. `0` means text only. |
+| `config.maxStoredBytes` | `5368709120` | Global byte cap for the store. Keep it near half the blob volume. |
 | `blob.backend` | `fs` | Blob store: `fs` or `s3`. |
 | `auth.mode` | `off` | Login to create: `off`, `oidc` or `github`. |
 | `auth.publicURL` | `""` | Public `https` URL (required when login is on). |
