@@ -1,5 +1,18 @@
 # Changelog
 
+## [v0.2.0](https://github.com/crstian19/sealbox/releases/tag/v0.2.0)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.1.0...v0.2.0)
+
+### Features
+
+- **helm**: external store via discrete fields (Dragonfly, Redis, KeyDB) (#27) ([a621e19](https://github.com/crstian19/sealbox/commit/a621e19b9f07b21379195dc0288f43b2333a00cb))
+
+### Bug Fixes
+
+- **ci**: capture helm push stdout to parse the chart digest (#23) ([a6322ec](https://github.com/crstian19/sealbox/commit/a6322ec310f14f2830c4723b62fe43679391e0e1))
+- **brand**: regenerate app icons, the raster set was blank (#26) ([028e654](https://github.com/crstian19/sealbox/commit/028e654245a0ef8bfb79b7d6d4935c6555b16456))
+
 ## [v0.1.0](https://github.com/crstian19/sealbox/releases/tag/v0.1.0)
 
 ### Features
