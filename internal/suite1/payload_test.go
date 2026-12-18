@@ -141,6 +141,8 @@ func TestUnmarshalPayloadStrict(t *testing.T) {
 		{"kind text with files rejected", []byte(`{"kind":"text","files":[{"id":"` + b64u16() + `","name":"a","type":"t","size":1}]}`), ErrInvalidPayload},
 		{"file id with padding rejected", []byte(`{"kind":"files","files":[{"id":"` + base64.URLEncoding.EncodeToString(make([]byte, IDSize)) + `","name":"a","type":"t","size":1}]}`), ErrInvalidPayload},
 		{"file id wrong length rejected", []byte(`{"kind":"files","files":[{"id":"` + base64.RawURLEncoding.EncodeToString(make([]byte, IDSize-1)) + `","name":"a","type":"t","size":1}]}`), ErrInvalidPayload},
+		{"file id with non-canonical trailing bits rejected", []byte(`{"kind":"files","files":[{"id":"AAAAAAAAAAAAAAAAAAAAAB","name":"a","type":"t","size":1}]}`), ErrInvalidPayload},
+		{"file id with embedded newline rejected", []byte("{\"kind\":\"files\",\"files\":[{\"id\":\"AAAAAAAAAA\\nAAAAAAAAAAAw\",\"name\":\"a\",\"type\":\"t\",\"size\":1}]}"), ErrInvalidPayload},
 		{"negative size rejected", []byte(`{"kind":"files","files":[{"id":"` + b64u16() + `","name":"a","type":"t","size":-1}]}`), ErrInvalidPayload},
 		{"empty name rejected", []byte(`{"kind":"files","files":[{"id":"` + b64u16() + `","name":"","type":"t","size":1}]}`), ErrInvalidPayload},
 		{"valid files ok", []byte(validFilesJSON(3)), nil},
