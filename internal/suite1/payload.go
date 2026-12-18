@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // Kind identifies the payload type (§3.4).
@@ -125,7 +126,14 @@ func UnmarshalPayload(data []byte) (Payload, error) {
 
 // validateFileEntry enforces the per-entry rules of §3.4.
 func validateFileEntry(f FileEntry) error {
-	id, err := base64.RawURLEncoding.DecodeString(f.ID)
+	// Reject the id the way every other id parser in the codebase does
+	// (internal/secret/api.go b64u, internal/blob/key.go): no line break (the
+	// base64 decoder would silently skip "\r"/"\n"), and Strict() so non-zero
+	// trailing bits do not decode to a canonical id under a different text.
+	if strings.ContainsAny(f.ID, "\r\n") {
+		return fmt.Errorf("%w: file id %q has a line break", ErrInvalidPayload, f.ID)
+	}
+	id, err := base64.RawURLEncoding.Strict().DecodeString(f.ID)
 	if err != nil || len(id) != IDSize {
 		return fmt.Errorf("%w: file id %q is not %d base64url bytes without padding", ErrInvalidPayload, f.ID, IDSize)
 	}

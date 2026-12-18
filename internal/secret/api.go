@@ -1019,6 +1019,14 @@ func (h *handler) read(ctx context.Context, in *readInput) (*readOutput, error) 
 			return nil, err
 		}
 	}
+	// The failed-attempt counters and the per-id ceiling guard this route
+	// only, on purpose. The read token is the one token whose entropy an
+	// attacker can grind down: with a password it is HKDF(K, password), so the
+	// cap bounds online password guessing (§9, T4). The lookup, manage and
+	// grant tokens on the sibling routes are full 32-byte random values, so
+	// counting failures there would not raise the guessing bar (2^256) and
+	// would instead give a party who knows only the id more surface to run the
+	// per-id ceiling down and deny the recipient. So the gap is deliberate.
 	failedIPKey, failedIDKey := failedKeys(ctx, id, "read")
 	if err := checkClientFailed(ctx, h.rl, h.rlCfg, failedIPKey); err != nil {
 		return nil, err
