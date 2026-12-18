@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Backfill: sign an already-published image tag without rebuilding it, so a
+  # release cut before image signing existed can still get a signature.
+  workflow_dispatch:
+    inputs:
+      sign_image_tag:
+        description: "Existing image tag to sign (e.g. 0.1.0), no rebuild"
+        required: true
+        default: "0.1.0"
 
 # One build per ref: a push to main must never cancel a tag build.
 concurrency:
@@ -80,6 +88,28 @@ jobs:
           while read -r ref; do
             [ -n "$ref" ] && cosign sign --yes "$ref"
           done < "$RUNNER_TEMP/image-refs.txt"
+
+  # Sign an already-published image by tag, triggered manually. No rebuild, so
+  # the released digest is unchanged; cosign resolves the tag to that digest and
+  # signs it with the workflow's keyless identity, matching the build-time path.
+  sign-image:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the existing image with cosign (keyless)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.sign_image_tag }}
+        run: |
+          echo "$GITHUB_TOKEN" | cosign login ghcr.io --username "${{ github.actor }}" --password-stdin
+          cosign sign --yes "ghcr.io/${{ github.repository }}:${TAG}"
 
   # The CLI binaries, built by GoReleaser from .goreleaser.yaml. Tags only: a
   # push to main ships the image, not an archive nobody can pin.
