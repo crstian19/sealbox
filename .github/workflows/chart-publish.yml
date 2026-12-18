@@ -39,9 +39,9 @@ jobs:
         run: |
           echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
           helm package charts/sealbox --destination "$RUNNER_TEMP"
-          # helm push prints the pushed digest on stderr; capture it so cosign
-          # signs the exact artifact by digest rather than a mutable tag.
-          helm push "$RUNNER_TEMP"/sealbox-*.tgz oci://ghcr.io/crstian19/charts 2> "$RUNNER_TEMP/push.log"
+          # helm push prints the "Digest:" line on stdout; capture stdout and
+          # stderr so cosign signs the exact artifact by digest, not a mutable tag.
+          helm push "$RUNNER_TEMP"/sealbox-*.tgz oci://ghcr.io/crstian19/charts > "$RUNNER_TEMP/push.log" 2>&1
           cat "$RUNNER_TEMP/push.log"
           digest="$(grep -oE 'sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push.log" | head -1)"
           if [ -z "$digest" ]; then
