@@ -8,15 +8,17 @@ tests:
     asserts:
       - isKind:
           of: Deployment
-      - equal:
+      # The default tag is the chart appVersion, so pin the image name and the
+      # shape of the tag instead of a literal version that every release bumps.
+      - matchRegex:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/crstian19/sealbox:0.1.0
+          pattern: ^ghcr\.io/crstian19/sealbox:[0-9]+\.[0-9]+\.[0-9]+$
 
   - it: should use image digest when set
     set:
       valkey.bundled.enabled: true
       image.digest: sha256:abc123
     asserts:
-      - equal:
+      - matchRegex:
           path: spec.template.spec.containers[0].image
-          value: ghcr.io/crstian19/sealbox:0.1.0@sha256:abc123
+          pattern: ^ghcr\.io/crstian19/sealbox:[0-9]+\.[0-9]+\.[0-9]+@sha256:abc123$
