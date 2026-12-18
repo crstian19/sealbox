@@ -18,6 +18,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Keyless cosign signing exchanges this job's OIDC token for a short-lived
+      # Fulcio certificate, so no signing key is stored anywhere.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,14 +30,34 @@ jobs:
 
       - uses: oras-project/setup-oras@22ce207df3b08e061f537244349aac6ae1d214f6 # v1
 
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Package and push the chart to GHCR
+        id: push
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
           helm package charts/sealbox --destination "$RUNNER_TEMP"
-          helm push "$RUNNER_TEMP"/sealbox-*.tgz oci://ghcr.io/crstian19/charts
+          # helm push prints the pushed digest on stderr; capture it so cosign
+          # signs the exact artifact by digest rather than a mutable tag.
+          helm push "$RUNNER_TEMP"/sealbox-*.tgz oci://ghcr.io/crstian19/charts 2> "$RUNNER_TEMP/push.log"
+          cat "$RUNNER_TEMP/push.log"
+          digest="$(grep -oE 'sha256:[0-9a-f]{64}' "$RUNNER_TEMP/push.log" | head -1)"
+          if [ -z "$digest" ]; then
+            echo "could not parse pushed chart digest" >&2
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           helm registry logout ghcr.io
+
+      - name: Sign the chart with cosign (keyless)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          echo "$GITHUB_TOKEN" | cosign login ghcr.io --username "${{ github.actor }}" --password-stdin
+          cosign sign --yes "ghcr.io/crstian19/charts/sealbox@${DIGEST}"
 
       - name: Push the Artifact Hub repository metadata
         env:

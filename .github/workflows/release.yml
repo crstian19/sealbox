@@ -21,6 +21,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Keyless cosign signing exchanges this job's OIDC token for a short-lived
+      # Fulcio certificate, so no signing key is stored anywhere.
+      id-token: write
     env:
       KO_DOCKER_REPO: ghcr.io/${{ github.repository }}
     steps:
@@ -31,6 +34,8 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           version: 2026.12.7
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - run: just web-install web-build
 
@@ -61,7 +66,20 @@ jobs:
           fi
           # .ko.yaml reads VERSION from the environment for the -X ldflag.
           export VERSION="$version"
-          ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" --sbom=spdx ./cmd/sealbox
+          # --image-refs records the pushed image by digest so the signing step
+          # below targets the exact artifact rather than a mutable tag.
+          ko build --bare --platform=linux/amd64,linux/arm64 --tags="$tags" --sbom=spdx \
+            --image-refs="$RUNNER_TEMP/image-refs.txt" ./cmd/sealbox
+
+      - name: Sign the image with cosign (keyless)
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        run: |
+          # ko writes one ref per build; sign each by digest. The GHCR login from
+          # the previous step lives in DOCKER_CONFIG, which cosign also reads.
+          while read -r ref; do
+            [ -n "$ref" ] && cosign sign --yes "$ref"
+          done < "$RUNNER_TEMP/image-refs.txt"
 
   # The CLI binaries, built by GoReleaser from .goreleaser.yaml. Tags only: a
   # push to main ships the image, not an archive nobody can pin.
