@@ -88,6 +88,16 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		logger.Info("audit log", "mode", cfg.Audit.Mode, "record_ip", cfg.Audit.RecordIP)
 	}
 
+	// max_failed_attempts burns a secret after N wrong read tokens. A wrong
+	// token needs only the secret id, which travels in the URL path and so
+	// reaches access logs and proxies, not the link key in the fragment. Anyone
+	// who learns the id can therefore trigger the burn, so threat T2 ("someone
+	// with only the id cannot burn") does not hold while this is on. Warn the
+	// operator who turned it on.
+	if cfg.Secret.MaxFailedAttempts > 0 {
+		logger.Warn("secret: SEALBOX_MAX_FAILED_ATTEMPTS is set, so anyone who learns a secret's id (from access logs or a proxy) can burn it with wrong read attempts, not only the link holder", "max_failed_attempts", cfg.Secret.MaxFailedAttempts)
+	}
+
 	// Valkey is the production store (§6.1). The URL may carry credentials;
 	// only its scheme and host are logged, never the URL itself.
 	var vkClient valkey.Client

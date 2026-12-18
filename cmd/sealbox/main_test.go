@@ -193,6 +193,44 @@ func TestRunDevInMemoryStarts(t *testing.T) {
 	}
 }
 
+// TestRunWarnsOnMaxFailedAttempts asserts the server warns at startup that an
+// enabled max_failed_attempts lets anyone who learns a secret id burn it (the
+// T2 trade-off), and stays silent when the feature is off.
+func TestRunWarnsOnMaxFailedAttempts(t *testing.T) {
+	start := func(t *testing.T, extra map[string]string) string {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		logs := &syncBuffer{}
+		done := make(chan error, 1)
+		env := map[string]string{
+			"SEALBOX_ADDR":           "127.0.0.1:0",
+			"SEALBOX_METRICS_ADDR":   "127.0.0.1:0",
+			"SEALBOX_SHUTDOWN_DRAIN": "0s",
+			"SEALBOX_DEV":            "true",
+		}
+		for k, v := range extra {
+			env[k] = v
+		}
+		go func() { done <- run(ctx, envOf(env), logs) }()
+		listeningAddrs(t, logs)
+		cancel()
+		if err := <-done; err != nil {
+			t.Fatalf("run returned %v, want nil", err)
+		}
+		return logs.String()
+	}
+
+	const warn = "SEALBOX_MAX_FAILED_ATTEMPTS is set"
+
+	if on := start(t, map[string]string{"SEALBOX_MAX_FAILED_ATTEMPTS": "5"}); !strings.Contains(on, warn) {
+		t.Errorf("with the feature on, logs missing the burn-by-id warning:\n%s", on)
+	}
+	if off := start(t, nil); strings.Contains(off, warn) {
+		t.Errorf("with the feature off, logs should not warn:\n%s", off)
+	}
+}
+
 // TestRunTextOnlyStartsWithoutBlobBackend asserts that with SEALBOX_MAX_FILES=0
 // and no blob env var the server starts with no blob store or janitor and
 // reports the file limit as zero.
