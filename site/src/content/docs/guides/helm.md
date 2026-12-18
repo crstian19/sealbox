@@ -60,7 +60,7 @@ valkey:
     db: 0
     tls: false
     existingSecret: sealbox-store
-    existingSecretPasswordKey: redis-password
+    passwordKey: redis-password
 ```
 
 Create that Secret yourself, so no password ever lands in your values:

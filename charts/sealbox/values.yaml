@@ -89,6 +89,15 @@ config:
 # -- Extra environment variables for the sealbox container (list of EnvVar).
 extraEnv: []
 
+# -- Extra volumes for the pod (list of Volume), e.g. a Secret with a private
+# CA bundle. Mount them with extraVolumeMounts.
+extraVolumes: []
+
+# -- Extra volume mounts for the sealbox container (list of VolumeMount). Pair
+# with extraVolumes. To trust a private CA for a TLS store or S3, mount the CA
+# here and point SSL_CERT_FILE at it with extraEnv.
+extraVolumeMounts: []
+
 # Login to create. Auth is off by default: reading a secret never needs a
 # login. Every auth secret (session key, provider client secret) is read from
 # an existing Secret; the chart never writes one into a ConfigMap.
@@ -308,7 +317,7 @@ valkey:
     # the Secret at container start and never appears in values or a ConfigMap.
     existingSecret: ""
     # -- Key inside external.existingSecret holding the password.
-    existingSecretPasswordKey: redis-password
+    passwordKey: redis-password
 
 service:
   # -- Main HTTP service type.

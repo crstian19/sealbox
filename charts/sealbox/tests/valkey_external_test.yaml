@@ -25,7 +25,7 @@ tests:
       valkey.external.host: dragonfly.dragonfly.svc.cluster.local
       valkey.external.db: 3
       valkey.external.existingSecret: sealbox-store
-      valkey.external.existingSecretPasswordKey: dragonfly-password
+      valkey.external.passwordKey: dragonfly-password
     asserts:
       - contains:
           path: spec.template.spec.containers[0].env

@@ -20,6 +20,8 @@
     "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] },
     "imagePullSecrets": { "type": "array", "items": { "type": "object" } },
     "extraEnv": { "type": "array", "items": { "type": "object" } },
+    "extraVolumes": { "type": "array", "items": { "type": "object" } },
+    "extraVolumeMounts": { "type": "array", "items": { "type": "object" } },
     "config": {
       "type": "object",
       "additionalProperties": false,
@@ -217,7 +219,7 @@
             "username": { "type": "string" },
             "tls": { "type": "boolean" },
             "existingSecret": { "type": "string" },
-            "existingSecretPasswordKey": { "type": "string", "minLength": 1 }
+            "passwordKey": { "type": "string", "minLength": 1 }
           }
         }
       }

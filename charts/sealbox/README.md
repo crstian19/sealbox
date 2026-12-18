@@ -46,6 +46,8 @@ The following table lists the configurable parameters.
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
 | config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `callsPerMinute` limits the calls that name a secret or a request per client (default 300). `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
 | extraEnv | list | `[]` | Extra environment variables for the container. |
+| extraVolumes | list | `[]` | Extra pod volumes, e.g. a Secret with a private CA bundle. |
+| extraVolumeMounts | list | `[]` | Extra container volume mounts, paired with `extraVolumes`. |
 | auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
 | auth.publicURL | string | `""` | Public https URL of the instance (required when auth is on). |
 | auth.existingSecret | string | `""` | Secret holding the session key and the client secret (required when auth is on). |
@@ -112,7 +114,7 @@ The following table lists the configurable parameters.
 | valkey.external.username | string | `""` | Username for ACL auth. Empty uses the default user. |
 | valkey.external.tls | bool | `false` | Connect over TLS (`rediss://`). |
 | valkey.external.existingSecret | string | `""` | Secret holding the external store password. Empty connects with no password. The password never goes in values. |
-| valkey.external.existingSecretPasswordKey | string | `redis-password` | Key inside `valkey.external.existingSecret` holding the password. |
+| valkey.external.passwordKey | string | `redis-password` | Key inside `valkey.external.existingSecret` holding the password. |
 | service.type | string | `ClusterIP` | Main HTTP service type. |
 | service.port | int | `8080` | Main service port. |
 | service.annotations | object | `{}` | Annotations for the main HTTP service. |
@@ -182,7 +184,7 @@ valkey:
     db: 0
     tls: false
     existingSecret: sealbox-store         # omit for a store with auth disabled
-    existingSecretPasswordKey: redis-password
+    passwordKey: redis-password
 ```
 
 Create the Secret out of band (for GitOps, from your secret manager with an `ExternalSecret`), so no password is ever committed:
@@ -199,6 +201,22 @@ Two things the store must satisfy:
 - **Lua.** The read-and-decrement and the quota checks are single atomic `EVAL` scripts. Dragonfly, Redis, KeyDB and Valkey all run them. A single instance is the expected setup.
 
 When `networkPolicy.enabled` is true the chart only opens egress to the bundled Valkey, so for an external store add a rule with `networkPolicy.extraEgress` that reaches your store's host and port.
+
+When `tls` is true the server verifies the certificate against the system trust store. For a store (or an S3 endpoint) signed by a private CA, mount the CA bundle with `extraVolumes`/`extraVolumeMounts` and point the server at it with `extraEnv`:
+
+```yaml
+extraVolumes:
+  - name: store-ca
+    secret:
+      secretName: store-ca
+extraVolumeMounts:
+  - name: store-ca
+    mountPath: /etc/ssl/store-ca
+    readOnly: true
+extraEnv:
+  - name: SSL_CERT_FILE
+    value: /etc/ssl/store-ca/ca.crt
+```
 
 Set `valkey.bundled.password` to choose the bundled Valkey password; when empty, it is generated on first install and kept stable across upgrades using the `lookup` Helm function. The server requires that password and its probes authenticate with it. Changing the password on an existing release updates the Secret; restart the Valkey pod so it reloads the new value.
 

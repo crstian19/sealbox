@@ -75,7 +75,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.valkey.external.existingSecret }}
-                  key: {{ .Values.valkey.external.existingSecretPasswordKey | quote }}
+                  key: {{ .Values.valkey.external.passwordKey | quote }}
             {{- end }}
             - name: SEALBOX_VALKEY_URL
               value: {{ include "sealbox.valkey.externalURL" . | quote }}
@@ -155,6 +155,9 @@ spec:
               mountPath: {{ include "sealbox.brand.dir" $ }}
               readOnly: true
             {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -170,6 +173,9 @@ spec:
         - name: brand
           configMap:
             name: {{ . }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
