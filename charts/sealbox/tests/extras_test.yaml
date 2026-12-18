@@ -1,0 +1,47 @@
+suite: extra env and volumes
+templates:
+  - deployment.yaml
+release:
+  name: test
+  namespace: test
+tests:
+  - it: adds extra env, volumes and volume mounts
+    set:
+      extraEnv:
+        - name: SSL_CERT_FILE
+          value: /etc/ssl/store-ca/ca.crt
+      extraVolumes:
+        - name: store-ca
+          secret:
+            secretName: store-ca
+      extraVolumeMounts:
+        - name: store-ca
+          mountPath: /etc/ssl/store-ca
+          readOnly: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SSL_CERT_FILE
+            value: /etc/ssl/store-ca/ca.crt
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: store-ca
+            mountPath: /etc/ssl/store-ca
+            readOnly: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: store-ca
+            secret:
+              secretName: store-ca
+
+  - it: renders no extra volumes by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: store-ca
+            secret:
+              secretName: store-ca

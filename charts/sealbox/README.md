@@ -46,6 +46,8 @@ The following table lists the configurable parameters.
 | config.rateLimitExemptCIDRs | list | `[]` | CIDRs (or bare IPs) that skip the per-IP creation and read rate limits; empty exempts nobody. |
 | config.rateLimit | object | `{}` | Per-IP rate limits; unset keys keep the server defaults. `callsPerMinute` limits the calls that name a secret or a request per client (default 300). `uploadBytesPerIPPerHour` sets the hourly budget of declared padded bytes per client (default 1 GiB, 0 = off). |
 | extraEnv | list | `[]` | Extra environment variables for the container. |
+| extraVolumes | list | `[]` | Extra pod volumes, e.g. a Secret with a private CA bundle. |
+| extraVolumeMounts | list | `[]` | Extra container volume mounts, paired with `extraVolumes`. |
 | auth.mode | string | `off` | Login to create: `off`, `oidc` or `github`. |
 | auth.publicURL | string | `""` | Public https URL of the instance (required when auth is on). |
 | auth.existingSecret | string | `""` | Secret holding the session key and the client secret (required when auth is on). |
@@ -106,8 +108,13 @@ The following table lists the configurable parameters.
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
 | valkey.allowEviction | bool | `false` | Start even when the Valkey maxmemory-policy may evict a key; set the policy to `noeviction` instead. |
-| valkey.existingSecret | string | `""` | Existing Secret holding the Valkey URL. |
-| valkey.urlKey | string | `url` | Key inside the existing Secret that holds the URL. |
+| valkey.external.host | string | `""` | Host of the external store. Required when `valkey.bundled.enabled` is false. |
+| valkey.external.port | int | `6379` | Port of the external store. |
+| valkey.external.db | int | `0` | Database index the store uses. |
+| valkey.external.username | string | `""` | Username for ACL auth. Empty uses the default user. |
+| valkey.external.tls | bool | `false` | Connect over TLS (`rediss://`). |
+| valkey.external.existingSecret | string | `""` | Secret holding the external store password. Empty connects with no password. The password never goes in values. |
+| valkey.external.passwordKey | string | `redis-password` | Key inside `valkey.external.existingSecret` holding the password. |
 | service.type | string | `ClusterIP` | Main HTTP service type. |
 | service.port | int | `8080` | Main service port. |
 | service.annotations | object | `{}` | Annotations for the main HTTP service. |
@@ -161,7 +168,55 @@ The following table lists the configurable parameters.
 
 ## Valkey
 
-By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled=false` and provide an existing Secret with `valkey.existingSecret` to use an external Valkey instance.
+By default a bundled Valkey StatefulSet is deployed. To use your own store instead, set `valkey.bundled.enabled=false` and fill in `valkey.external.*` (see "External store" below).
+
+### External store (Dragonfly, Redis, KeyDB)
+
+The server talks to the store over the Redis protocol and runs a few atomic Lua scripts, so any Redis-compatible server works in place of the bundled Valkey: an external Valkey, Redis, KeyDB, or Dragonfly. The chart builds the connection URL from discrete fields, so host, port and db stay in `values.yaml` and only the password lives in a Secret.
+
+```yaml
+valkey:
+  bundled:
+    enabled: false
+  external:
+    host: dragonfly.dragonfly.svc.cluster.local
+    port: 6379
+    db: 0
+    tls: false
+    existingSecret: sealbox-store         # omit for a store with auth disabled
+    passwordKey: redis-password
+```
+
+Create the Secret out of band (for GitOps, from your secret manager with an `ExternalSecret`), so no password is ever committed:
+
+```bash
+kubectl create secret generic sealbox-store --from-literal=redis-password=PASSWORD
+```
+
+The chart assembles `redis://:$(password)@host:port/db` (or `rediss://` when `tls` is true, and a `username` prefix for ACL auth) and injects the password through an env var at container start, so the rendered manifest holds no secret.
+
+Two things the store must satisfy:
+
+- **No eviction.** Every sealbox key carries a TTL, so an evicting policy can drop a live secret, a grant or a burn marker. The server reads `CONFIG GET maxmemory-policy` at startup and refuses to run unless it is `noeviction`, the same check it applies to the bundled Valkey. Dragonfly's default is fine; if you run it in cache mode, or any store with an evicting policy, set `valkey.allowEviction=true` to accept it. A store that blocks `CONFIG` only logs a warning, so check the policy yourself there.
+- **Lua.** The read-and-decrement and the quota checks are single atomic `EVAL` scripts. Dragonfly, Redis, KeyDB and Valkey all run them. A single instance is the expected setup.
+
+When `networkPolicy.enabled` is true the chart only opens egress to the bundled Valkey, so for an external store add a rule with `networkPolicy.extraEgress` that reaches your store's host and port.
+
+When `tls` is true the server verifies the certificate against the system trust store. For a store (or an S3 endpoint) signed by a private CA, mount the CA bundle with `extraVolumes`/`extraVolumeMounts` and point the server at it with `extraEnv`:
+
+```yaml
+extraVolumes:
+  - name: store-ca
+    secret:
+      secretName: store-ca
+extraVolumeMounts:
+  - name: store-ca
+    mountPath: /etc/ssl/store-ca
+    readOnly: true
+extraEnv:
+  - name: SSL_CERT_FILE
+    value: /etc/ssl/store-ca/ca.crt
+```
 
 Set `valkey.bundled.password` to choose the bundled Valkey password; when empty, it is generated on first install and kept stable across upgrades using the `lookup` Helm function. The server requires that password and its probes authenticate with it. Changing the password on an existing release updates the Secret; restart the Valkey pod so it reloads the new value.
 

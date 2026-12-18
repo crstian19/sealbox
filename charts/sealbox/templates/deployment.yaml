@@ -60,12 +60,25 @@ spec:
                   key: {{ .Values.valkey.bundled.passwordKey | quote }}
             - name: SEALBOX_VALKEY_URL
               value: {{ printf "redis://:$(VALKEY_PASSWORD)@%s:6379/0" (include "sealbox.valkey.name" .) | quote }}
-            {{- else }}
+            {{- else if .Values.valkey.bundled.enabled }}
             - name: SEALBOX_VALKEY_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ include "sealbox.valkey.secretName" . }}
-                  key: {{ include "sealbox.valkey.urlKey" . }}
+                  name: {{ include "sealbox.valkey.name" . }}
+                  key: url
+            {{- else }}
+            # External store: host, port and db come from values; only the
+            # password comes from a Secret, injected here and interpolated into
+            # the URL at container start so no secret is baked into the manifest.
+            {{- if .Values.valkey.external.existingSecret }}
+            - name: VALKEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.valkey.external.existingSecret }}
+                  key: {{ .Values.valkey.external.passwordKey | quote }}
+            {{- end }}
+            - name: SEALBOX_VALKEY_URL
+              value: {{ include "sealbox.valkey.externalURL" . | quote }}
             {{- end }}
             {{- if ne .Values.auth.mode "off" }}
             - name: SEALBOX_SESSION_KEY
@@ -142,6 +155,9 @@ spec:
               mountPath: {{ include "sealbox.brand.dir" $ }}
               readOnly: true
             {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
@@ -157,6 +173,9 @@ spec:
         - name: brand
           configMap:
             name: {{ . }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
