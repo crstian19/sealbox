@@ -35,6 +35,35 @@ export interface BrandConfig {
  * already carries the wordmark. */
 export const DEFAULT_BRAND_NAME = 'sealbox'
 
+/**
+ * parseFooterLinks keeps only entries whose label is a non-empty string and
+ * whose url is an absolute http(s) URL. The layout binds url straight into an
+ * href, so an entry carrying another scheme (javascript:, data:, …) must never
+ * reach the DOM — footer links point at the operator's own sites, so unlike a
+ * manage link they are not origin-restricted, only scheme-restricted.
+ */
+export function parseFooterLinks(
+	raw: unknown,
+): { label: string; url: string }[] {
+	if (!Array.isArray(raw)) return []
+	const links: { label: string; url: string }[] = []
+	for (const entry of raw) {
+		if (typeof entry !== 'object' || entry === null) continue
+		const { label, url } = entry as { label?: unknown; url?: unknown }
+		if (typeof label !== 'string' || !label) continue
+		if (typeof url !== 'string') continue
+		let parsed: URL
+		try {
+			parsed = new URL(url)
+		} catch {
+			continue
+		}
+		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue
+		links.push({ label, url })
+	}
+	return links
+}
+
 // Exported directly: $state allows mutating properties but not reassigning
 // the whole object when exported. The layout reads from this object.
 export const brandingData = $state<BrandConfig>({
@@ -65,8 +94,7 @@ export async function loadBranding(): Promise<void> {
 		}
 		brandingData.hasLogo = Boolean(data.hasLogo)
 		brandingData.hasFavicon = Boolean(data.hasFavicon)
-		if (Array.isArray(data.footerLinks))
-			brandingData.footerLinks = data.footerLinks
+		brandingData.footerLinks = parseFooterLinks(data.footerLinks)
 		brandingData.brandPreset = parseBrandPreset(data.brandPreset)
 		brandingData.hasBrandCSS = Boolean(data.hasBrandCSS)
 		brandingData.themePicker = data.themePicker !== false
