@@ -8,9 +8,9 @@ on:
 # The mirror registry CI pulls the integration test images from. The tests
 # rewrite the upstream reference to this registry when the variable is set
 # (testctr.Mirror in internal/testctr/mirror.go). Private packages under the
-# repo path: the GITHUB_TOKEN of the job below, with packages: write, is the
-# credential that copies and pulls them; a package outside the repo path is
-# not in that token's scope.
+# repo path: the mirror job's GITHUB_TOKEN, with packages: write, copies them
+# in; the integration job pulls them with a read-only token. A package outside
+# the repo path is not in either token's scope.
 env:
   TEST_IMAGE_MIRROR: ghcr.io/crstian19/sealbox/test-images
 
@@ -45,25 +45,25 @@ jobs:
       # The release config is code: keep it valid on every PR, not on the tag.
       - run: goreleaser check
 
-  integration:
+  # Mirroring holds the only packages: write token in CI, so it stands alone
+  # and runs no project or PR code: it copies the pinned test images into the
+  # repo mirror and nothing else. The integration job below runs the test
+  # binary (project and PR code) with a read-only token, so code that executes
+  # in CI can never reach a credential that could push to ghcr.io.
+  mirror:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     permissions:
       contents: read
-      # Not least privilege for its own sake: ghcr.io package write is what
-      # lets the runner push a test image into the mirror below. Read is not
-      # enough to copy.
+      # ghcr.io package write is what lets the runner copy a test image into
+      # the mirror; read is not enough to copy. This job runs no project or PR
+      # code, only the mirror script below, so the write token is never exposed
+      # to a test binary.
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
-        with:
-          version: 2026.12.7
-      # `go test -race` needs cgo, so make sure a C compiler is present. It
-      # already is on ubuntu-latest; this stays defensive if the runner changes.
-      - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
       # Mirror the integration test images: copy each pinned reference into
       # the mirror by digest, only when the mirror does not hold it yet. The
       # references are read from the test files that rewrite them through
@@ -74,14 +74,11 @@ jobs:
       # basenames of the pinned images unique.
       - name: Mirror test images
         env:
-          # The login below writes here instead of ~/.docker/config.json,
-          # where the next job on the persistent runner (or the PR code this
-          # job runs) could read the packages: write token. The docker CLI
-          # and testcontainers both honour DOCKER_CONFIG, so the mirror push
-          # and the authenticated test pulls keep working; the config is
-          # removed in the last step of the job. The runner context is not
-          # available in a job-level env, so every step that touches the
-          # config names the path.
+          # The login below writes here instead of ~/.docker/config.json; this
+          # job runs nothing else, the config lives in the job's temp dir, and
+          # it is removed in the last step. The runner context is not available
+          # in a job-level env, so every step that touches the config names the
+          # path.
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -120,6 +117,36 @@ jobs:
               docker buildx imagetools inspect "$dst" >/dev/null 2>&1 || exit 1
             }
           done
+      # The write token must not outlive the job: remove the file the login
+      # wrote, whatever the job did.
+      - name: Remove the job docker config
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
+        run: rm -f "$DOCKER_CONFIG/config.json"
+
+  integration:
+    # The mirror job must copy the pinned images into the mirror before the
+    # tests pull them.
+    needs: mirror
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Read-only on purpose: this job runs the test binary (project and PR
+      # code), so it must never hold a token that can push to ghcr.io. Read is
+      # enough to pull the mirrored test images the mirror job populated.
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        with:
+          version: 2026.12.7
+      # `go test -race` needs cgo, so make sure a C compiler is present. It
+      # already is on ubuntu-latest; this stays defensive if the runner changes.
+      - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
       - name: Log the daemon in to the mirror
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
@@ -128,7 +155,8 @@ jobs:
         # The daemon never reads the config for a pull: the tests send the
         # credential from it in the request (testctr.registryAuth, and the
         # same lookup inside testcontainers-go). Writing it to the job's
-        # DOCKER_CONFIG is what makes that lookup find it.
+        # DOCKER_CONFIG is what makes that lookup find it. The token is
+        # read-only, so a test that reads it cannot push to the registry.
       - run: just test-integration
         env:
           # The credential the login step wrote, which testctr and
@@ -148,8 +176,7 @@ jobs:
           # A daemon that will not answer must not hide the second dump.
           docker info || true
           docker images || true
-      # The credential must not outlive the job on the persistent runner:
-      # remove the one file the logins wrote, whatever the job did.
+      # Remove the one file the login wrote, whatever the job did.
       - name: Remove the job docker config
         if: always()
         env:
