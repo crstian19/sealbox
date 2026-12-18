@@ -288,12 +288,27 @@ valkey:
         memory: 64Mi
       limits:
         memory: 256Mi
-  # -- Existing Secret holding the Valkey URL under `valkey.urlKey`, e.g.
-  # redis://:password@host:6379/0. Required when bundled is disabled.
-  # When set, the bundled StatefulSet is not deployed.
-  existingSecret: ""
-  # -- Key inside the existing Secret that holds the Valkey URL.
-  urlKey: url
+  # External Redis-compatible store (Valkey, Redis, KeyDB, Dragonfly), used when
+  # bundled.enabled is false. The chart builds the connection URL from these
+  # fields, so host, port and db stay in values and only the password lives in a
+  # Secret. No secret value is ever written into values or a ConfigMap.
+  external:
+    # -- Host of the external store. Required when bundled.enabled is false.
+    host: ""
+    # -- Port of the external store.
+    port: 6379
+    # -- Database index the store uses.
+    db: 0
+    # -- Username for ACL auth. Empty uses the default user.
+    username: ""
+    # -- Connect over TLS (rediss://). The server verifies the certificate.
+    tls: false
+    # -- Existing Secret holding the external store password. Empty connects
+    # with no password (a store with auth disabled). The password is read from
+    # the Secret at container start and never appears in values or a ConfigMap.
+    existingSecret: ""
+    # -- Key inside external.existingSecret holding the password.
+    existingSecretPasswordKey: redis-password
 
 service:
   # -- Main HTTP service type.

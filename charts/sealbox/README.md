@@ -106,8 +106,13 @@ The following table lists the configurable parameters.
 | valkey.bundled.persistence.size | string | `1Gi` | PVC storage request. |
 | valkey.bundled.persistence.storageClass | string | `""` | Storage class for PVC. |
 | valkey.allowEviction | bool | `false` | Start even when the Valkey maxmemory-policy may evict a key; set the policy to `noeviction` instead. |
-| valkey.existingSecret | string | `""` | Existing Secret holding the Valkey URL. |
-| valkey.urlKey | string | `url` | Key inside the existing Secret that holds the URL. |
+| valkey.external.host | string | `""` | Host of the external store. Required when `valkey.bundled.enabled` is false. |
+| valkey.external.port | int | `6379` | Port of the external store. |
+| valkey.external.db | int | `0` | Database index the store uses. |
+| valkey.external.username | string | `""` | Username for ACL auth. Empty uses the default user. |
+| valkey.external.tls | bool | `false` | Connect over TLS (`rediss://`). |
+| valkey.external.existingSecret | string | `""` | Secret holding the external store password. Empty connects with no password. The password never goes in values. |
+| valkey.external.existingSecretPasswordKey | string | `redis-password` | Key inside `valkey.external.existingSecret` holding the password. |
 | service.type | string | `ClusterIP` | Main HTTP service type. |
 | service.port | int | `8080` | Main service port. |
 | service.annotations | object | `{}` | Annotations for the main HTTP service. |
@@ -161,7 +166,39 @@ The following table lists the configurable parameters.
 
 ## Valkey
 
-By default a bundled Valkey StatefulSet is deployed. Set `valkey.bundled.enabled=false` and provide an existing Secret with `valkey.existingSecret` to use an external Valkey instance.
+By default a bundled Valkey StatefulSet is deployed. To use your own store instead, set `valkey.bundled.enabled=false` and fill in `valkey.external.*` (see "External store" below).
+
+### External store (Dragonfly, Redis, KeyDB)
+
+The server talks to the store over the Redis protocol and runs a few atomic Lua scripts, so any Redis-compatible server works in place of the bundled Valkey: an external Valkey, Redis, KeyDB, or Dragonfly. The chart builds the connection URL from discrete fields, so host, port and db stay in `values.yaml` and only the password lives in a Secret.
+
+```yaml
+valkey:
+  bundled:
+    enabled: false
+  external:
+    host: dragonfly.dragonfly.svc.cluster.local
+    port: 6379
+    db: 0
+    tls: false
+    existingSecret: sealbox-store         # omit for a store with auth disabled
+    existingSecretPasswordKey: redis-password
+```
+
+Create the Secret out of band (for GitOps, from your secret manager with an `ExternalSecret`), so no password is ever committed:
+
+```bash
+kubectl create secret generic sealbox-store --from-literal=redis-password=PASSWORD
+```
+
+The chart assembles `redis://:$(password)@host:port/db` (or `rediss://` when `tls` is true, and a `username` prefix for ACL auth) and injects the password through an env var at container start, so the rendered manifest holds no secret.
+
+Two things the store must satisfy:
+
+- **No eviction.** Every sealbox key carries a TTL, so an evicting policy can drop a live secret, a grant or a burn marker. The server reads `CONFIG GET maxmemory-policy` at startup and refuses to run unless it is `noeviction`, the same check it applies to the bundled Valkey. Dragonfly's default is fine; if you run it in cache mode, or any store with an evicting policy, set `valkey.allowEviction=true` to accept it. A store that blocks `CONFIG` only logs a warning, so check the policy yourself there.
+- **Lua.** The read-and-decrement and the quota checks are single atomic `EVAL` scripts. Dragonfly, Redis, KeyDB and Valkey all run them. A single instance is the expected setup.
+
+When `networkPolicy.enabled` is true the chart only opens egress to the bundled Valkey, so for an external store add a rule with `networkPolicy.extraEgress` that reaches your store's host and port.
 
 Set `valkey.bundled.password` to choose the bundled Valkey password; when empty, it is generated on first install and kept stable across upgrades using the `lookup` Helm function. The server requires that password and its probes authenticate with it. Changing the password on an existing release updates the Secret; restart the Valkey pod so it reloads the new value.
 

@@ -126,22 +126,19 @@ app.kubernetes.io/name: valkey
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
-{{/* Secret name for Valkey URL */}}
-{{- define "sealbox.valkey.secretName" -}}
-{{- if .Values.valkey.existingSecret }}
-{{- .Values.valkey.existingSecret }}
-{{- else }}
-{{- include "sealbox.valkey.name" . }}
-{{- end }}
-{{- end }}
-
-{{/* Valkey key inside the URL secret */}}
-{{- define "sealbox.valkey.urlKey" -}}
-{{- if .Values.valkey.existingSecret }}
-{{- .Values.valkey.urlKey | quote }}
-{{- else }}
-{{- "url" | quote }}
-{{- end }}
+{{/* Connection URL for an external store, built from valkey.external. When an
+existingSecret is set, the password is injected through the VALKEY_PASSWORD env
+var (defined before this value in the container), so no secret appears here. */}}
+{{- define "sealbox.valkey.externalURL" -}}
+{{- $e := .Values.valkey.external -}}
+{{- $scheme := ternary "rediss" "redis" $e.tls -}}
+{{- $auth := "" -}}
+{{- if $e.existingSecret -}}
+{{- $auth = printf "%s:$(VALKEY_PASSWORD)@" $e.username -}}
+{{- else if $e.username -}}
+{{- $auth = printf "%s@" $e.username -}}
+{{- end -}}
+{{- printf "%s://%s%s:%d/%d" $scheme $auth $e.host (int $e.port) (int $e.db) -}}
 {{- end }}
 
 {{/* Name of the Secret holding the bundled Valkey password: the existing

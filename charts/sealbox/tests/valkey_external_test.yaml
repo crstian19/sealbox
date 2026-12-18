@@ -1,0 +1,77 @@
+suite: external store
+templates:
+  - deployment.yaml
+  - valkey-statefulset.yaml
+  - valkey-secret.yaml
+release:
+  name: test
+  namespace: test
+tests:
+  - it: deploys no bundled Valkey when the external store is used
+    set:
+      valkey.bundled.enabled: false
+      valkey.external.host: dragonfly.dragonfly.svc.cluster.local
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: valkey-statefulset.yaml
+      - hasDocuments:
+          count: 0
+        template: valkey-secret.yaml
+
+  - it: builds the URL from the fields and the password from the Secret
+    set:
+      valkey.bundled.enabled: false
+      valkey.external.host: dragonfly.dragonfly.svc.cluster.local
+      valkey.external.db: 3
+      valkey.external.existingSecret: sealbox-store
+      valkey.external.existingSecretPasswordKey: dragonfly-password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VALKEY_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: sealbox-store
+                key: dragonfly-password
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_VALKEY_URL
+            value: "redis://:$(VALKEY_PASSWORD)@dragonfly.dragonfly.svc.cluster.local:6379/3"
+        template: deployment.yaml
+
+  - it: omits the password when no Secret is given and keeps it out of values
+    set:
+      valkey.bundled.enabled: false
+      valkey.external.host: cache.internal
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: VALKEY_PASSWORD
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_VALKEY_URL
+            value: "redis://cache.internal:6379/0"
+        template: deployment.yaml
+
+  - it: uses rediss and the username for a TLS ACL connection
+    set:
+      valkey.bundled.enabled: false
+      valkey.external.host: cache.internal
+      valkey.external.port: 6380
+      valkey.external.tls: true
+      valkey.external.username: sealbox
+      valkey.external.existingSecret: sealbox-store
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SEALBOX_VALKEY_URL
+            value: "rediss://sealbox:$(VALKEY_PASSWORD)@cache.internal:6380/0"
+        template: deployment.yaml

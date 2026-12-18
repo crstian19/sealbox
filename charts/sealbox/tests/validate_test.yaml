@@ -172,10 +172,17 @@ tests:
       - failedTemplate:
           errorPattern: "metrics.port and service.port must differ"
 
+  - it: requires an external host when the bundled Valkey is off
+    set:
+      valkey.bundled.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "valkey.bundled.enabled is false and valkey.external.host is empty"
+
   - it: rejects an existing bundled password Secret while the bundled Valkey is off
     set:
       valkey.bundled.enabled: false
-      valkey.existingSecret: external-valkey-url
+      valkey.external.host: cache.internal
       valkey.bundled.existingSecret: external-valkey-password
     asserts:
       - failedTemplate:

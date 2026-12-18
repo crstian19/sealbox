@@ -4,11 +4,8 @@ includes "sealbox.validate" (configmap.yaml does), so an impossible
 combination fails the render instead of crash-looping the pod on startup.
 */}}
 {{- define "sealbox.validate" -}}
-{{- if and (not .Values.valkey.bundled.enabled) (not .Values.valkey.existingSecret) }}
-{{- fail "valkey.bundled.enabled is false and valkey.existingSecret is empty: set valkey.existingSecret to a Secret holding the Valkey URL, or enable the bundled Valkey with valkey.bundled.enabled=true" }}
-{{- end }}
-{{- if and .Values.valkey.bundled.enabled .Values.valkey.existingSecret }}
-{{- fail "valkey.existingSecret is set and valkey.bundled.enabled is true: pick one source for the Valkey URL (existing secret OR bundled Valkey), not both" }}
+{{- if and (not .Values.valkey.bundled.enabled) (not .Values.valkey.external.host) }}
+{{- fail "valkey.bundled.enabled is false and valkey.external.host is empty: set valkey.external.host to your Redis-compatible store, or enable the bundled Valkey with valkey.bundled.enabled=true" }}
 {{- end }}
 {{- if and .Values.valkey.bundled.existingSecret (not .Values.valkey.bundled.enabled) }}
 {{- fail "valkey.bundled.existingSecret is set but valkey.bundled.enabled is false: enable the bundled Valkey or remove the reference" }}
