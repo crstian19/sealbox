@@ -31,6 +31,7 @@ function isDaisyButton(token: string): boolean {
 const NATIVE_BUTTONS_ALLOWLIST: Record<string, number> = {
 	'src/lib/Attach.svelte': 1, // remove a file from the list
 	'src/lib/ThemePicker.svelte': 2, // open the picker, pick a preset
+	'src/lib/ThemeToggle.svelte': 1, // switch between light and dark
 }
 
 /** NATIVE_BUTTON matches the opening tag of a native button component. */

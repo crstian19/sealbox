@@ -137,7 +137,7 @@ Login to create is optional. Reading a secret never needs it. Both modes need
 | `SEALBOX_BRAND_FAVICON` | empty | Path to the favicon file. | png, webp or svg, ≤ 64 KiB. |
 | `SEALBOX_BRAND_CSS` | empty | Stylesheet overriding the `--brand*` custom properties. | ≤ 32 KiB. |
 | `SEALBOX_BRAND_PRESET` | `terminal` | Default colour preset (theme seed + favicon/app icons): `terminal` (acid green `#B4F23A`), `lacre` (wax red `#E0412F`), `ciruela` (pink `#FF7A9A`). | `terminal`, `lacre` or `ciruela`. |
-| `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header. `false` locks the palette and style to the instance defaults. | Boolean. |
+| `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header. `false` locks the palette and style to the instance defaults. The light and dark button stays. | Boolean. |
 | `SEALBOX_THEME_STYLE` | `neutral` | Default theme style. `neutral` uses the brand colour only as an accent. `material` tints the whole UI from the seed. | `neutral` or `material`. |
 | `SEALBOX_INTRO` | `short` | Explainer below the create form: `full`, `short` or `off`. | `full`, `short` or `off`. |
 | `SEALBOX_DEFAULT_LANG` | `en` | UI language for visitors whose browser lists none of the supported ones. | `en`, `es`, `fr`, `de` or `pt`. |
