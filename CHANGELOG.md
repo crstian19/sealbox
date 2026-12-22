@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.4.0](https://github.com/crstian19/sealbox/releases/tag/v0.4.0)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.3.1...v0.4.0)
+
+### Features
+
+- **web**: follow the browser's whole list of languages (#50) ([22362a3](https://github.com/crstian19/sealbox/commit/22362a363d3a4cba29c50c551b6dc7e98fd12d6e))
+- **web**: add a light and dark button with a tooltip to the header (#51) ([5e0feba](https://github.com/crstian19/sealbox/commit/5e0febad53c006dda62e2b0abd3a34157967e0e0))
+
 ## [v0.3.1](https://github.com/crstian19/sealbox/releases/tag/v0.3.1)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.3.0...v0.3.1)
