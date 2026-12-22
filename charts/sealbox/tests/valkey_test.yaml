@@ -87,6 +87,8 @@ tests:
             - noeviction
             - "--maxmemory"
             - 192mb
+            - "--save"
+            - ""
             - "--appendonly"
             - "yes"
             - "--appendfsync"
