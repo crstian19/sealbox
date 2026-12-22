@@ -28,19 +28,26 @@ export function isLang(v: string): v is Lang {
 	return Object.hasOwn(dictionaries, v)
 }
 
+/** baseLang is the language of a browser tag without its region: es-MX is es. */
+function baseLang(tag: string): string {
+	return tag.toLowerCase().split('-')[0] ?? ''
+}
+
 /**
  * pickLang chooses the interface language: the visitor's saved choice, then
- * the browser language when sealbox has it, then the instance default the
- * operator configured (SEALBOX_DEFAULT_LANG), then English.
+ * the first language of the browser's list that sealbox has, then the instance
+ * default the operator configured (SEALBOX_DEFAULT_LANG), then English.
  */
 export function pickLang(
 	saved: string | null,
-	browser: string,
+	browser: readonly string[],
 	fallback: string,
 ): Lang {
 	if (saved && isLang(saved)) return saved
-	const base = browser.toLowerCase().split('-')[0] ?? ''
-	if (isLang(base)) return base
+	for (const tag of browser) {
+		const base = baseLang(tag)
+		if (isLang(base)) return base
+	}
 	return isLang(fallback) ? fallback : 'en'
 }
 
@@ -53,13 +60,16 @@ function savedLang(): string | null {
 	}
 }
 
-function browserLang(): string {
+/** browserLangs is the reader's list of languages, most wanted first. */
+function browserLangs(): readonly string[] {
+	if (typeof navigator === 'undefined') return []
+	if (navigator.languages?.length) return navigator.languages
 	// Node and some test runtimes expose a navigator without a language.
-	return typeof navigator !== 'undefined' ? (navigator.language ?? '') : ''
+	return navigator.language ? [navigator.language] : []
 }
 
 function initialLang(): Lang {
-	return pickLang(savedLang(), browserLang(), 'en')
+	return pickLang(savedLang(), browserLangs(), 'en')
 }
 
 export const i18n = $state({ lang: initialLang() })
@@ -86,7 +96,7 @@ export function setLang(lang: Lang): void {
  * own choice still wins on the next visit.
  */
 export function applyDefaultLang(fallback: string): void {
-	const lang = pickLang(savedLang(), browserLang(), fallback)
+	const lang = pickLang(savedLang(), browserLangs(), fallback)
 	if (lang === i18n.lang) return
 	i18n.lang = lang
 	if (typeof document !== 'undefined') document.documentElement.lang = lang
@@ -94,16 +104,16 @@ export function applyDefaultLang(fallback: string): void {
 
 /**
  * dateLocale is the locale dates are written in: the language of the UI, with
- * the regional habits of the browser (en-GB, es-MX) when both speak the same
+ * the regional habits of the browser (en-GB, es-MX) when its list has that
  * language.
  */
-export function dateLocale(lang: Lang, browser: string): string {
-	return browser.toLowerCase().split('-')[0] === lang ? browser : lang
+export function dateLocale(lang: Lang, browser: readonly string[]): string {
+	return browser.find((tag) => baseLang(tag) === lang) ?? lang
 }
 
 /** formatDateTime writes a date and time in the current language. */
 export function formatDateTime(date: Date): string {
-	return new Intl.DateTimeFormat(dateLocale(i18n.lang, browserLang()), {
+	return new Intl.DateTimeFormat(dateLocale(i18n.lang, browserLangs()), {
 		dateStyle: 'medium',
 		timeStyle: 'short',
 	}).format(date)
