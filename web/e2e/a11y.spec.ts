@@ -375,25 +375,33 @@ test('recent rows stay above the undo bar while tabbing', async ({ page }) => {
 		await expect(page.locator('li.row')).toHaveCount(11)
 		let checked = 0
 		for (let i = 0; i < 30; i++) {
-			const box = await page.locator('.undo-bar').boundingBox()
-			if (!box) throw new Error('no undo bar')
 			await page.keyboard.press('Tab')
-			const active = await page.evaluate(() => {
-				const el = document.activeElement
-				if (!(el instanceof HTMLElement) || !el.closest('.list')) return null
-				const r = el.getBoundingClientRect()
-				return { top: r.top, bottom: r.bottom }
-			})
-			if (!active) break
+			const inList = await page.evaluate(
+				() => document.activeElement?.closest('.list') != null,
+			)
+			if (!inList) break
 			checked++
-			expect(
-				active.top,
-				`${viewport.width}x${viewport.height}: focused row is on screen`,
-			).toBeGreaterThanOrEqual(0)
-			expect(
-				active.bottom,
-				`${viewport.width}x${viewport.height}: focused row clears the undo bar`,
-			).toBeLessThanOrEqual(box.y + 1)
+			// WebKit moves the focus first and scrolls a frame later, so the
+			// position that counts is the one the page settles on.
+			await expect
+				.poll(
+					() =>
+						page.evaluate(() => {
+							const row = document.activeElement?.getBoundingClientRect()
+							const bar = document
+								.querySelector('.undo-bar')
+								?.getBoundingClientRect()
+							if (!row || !bar) return 'no focused row or undo bar'
+							if (row.top < 0) return `starts at ${row.top}, off screen`
+							if (row.bottom > bar.top + 1)
+								return `ends at ${row.bottom}, under the bar at ${bar.top}`
+							return 'clear'
+						}),
+					{
+						message: `${viewport.width}x${viewport.height}: focused row ${checked} clears the undo bar`,
+					},
+				)
+				.toBe('clear')
 		}
 		expect(checked).toBeGreaterThan(4)
 	}
