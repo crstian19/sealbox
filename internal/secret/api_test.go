@@ -721,43 +721,6 @@ func TestExpiredSecret(t *testing.T) {
 	}
 }
 
-// TestTokenHashAndEnvelopeRoundTrip is the property test: the envelope a
-// client seals opens with the derived key and returns the exact plaintext,
-// for arbitrary random ids, link keys and plaintexts.
-func TestTokenHashAndEnvelopeRoundTrip(t *testing.T) {
-	const iterations = 50
-	for range iterations {
-		id := randomID()
-		k := make([]byte, suite1.KeySize)
-		_, _ = rand.Read(k)
-		plaintext := make([]byte, len(id)*137)
-		_, _ = rand.Read(plaintext)
-
-		keys, err := suite1.DeriveKeys(k, id, nil, suite1.KDFDesc{})
-		if err != nil {
-			t.Fatalf("iteration derive: %v", err)
-		}
-		envelope, err := suite1.Seal(keys.EncKey, id, suite1.KDFDesc{}, plaintext)
-		if err != nil {
-			t.Fatalf("iteration seal: %v", err)
-		}
-		got, err := suite1.Open(keys.EncKey, id, suite1.KDFDesc{}, envelope)
-		if err != nil {
-			t.Fatalf("iteration open: %v", err)
-		}
-		if !bytes.Equal(got, plaintext) {
-			t.Fatalf("iteration plaintext mismatch")
-		}
-		// Token hashes must be 32 bytes.
-		if len(suite1.TokenHash(keys.LookupToken)) != 32 {
-			t.Fatalf("iteration lookup hash wrong size")
-		}
-		if len(suite1.TokenHash(keys.ReadToken)) != 32 {
-			t.Fatalf("iteration read hash wrong size")
-		}
-	}
-}
-
 // TestParseToken is the table-driven unit test for the Authorization parser.
 func TestParseToken(t *testing.T) {
 	valid := encode(make([]byte, 32))

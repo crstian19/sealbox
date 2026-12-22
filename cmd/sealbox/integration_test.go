@@ -14,68 +14,15 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/suite1"
 	"github.com/crstian19/sealbox/internal/testctr"
 )
-
-// newValkeyAddr starts a Valkey container with the compose.yaml image digest
-// and returns its host:port. It skips when Docker is unavailable, and fails
-// when the CI env is set (integration must not silently pass without Valkey).
-func newValkeyAddr(t *testing.T) string {
-	t.Helper()
-	return newValkeyAddrWithArgs(t)
-}
-
-// newValkeyAddrWithArgs starts a Valkey container with extra server arguments,
-// for tests that need a configuration the default one does not have (an
-// eviction policy, an ACL user that may not run CONFIG).
-func newValkeyAddrWithArgs(t *testing.T, args ...string) string {
-	t.Helper()
-	ctx := t.Context()
-
-	testctr.Pull(ctx, t, testctr.ValkeyImage)
-
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        testctr.ValkeyImage,
-			ExposedPorts: []string{"6379/tcp"},
-			WaitingFor:   wait.ForLog("Ready to accept connections"),
-			Cmd:          append([]string{"valkey-server"}, args...),
-		},
-		Started: true,
-	})
-	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Docker not available in CI: %v", err)
-		}
-		t.Skipf("Docker not available: %v", err)
-	}
-	t.Cleanup(func() {
-		// The test context is already cancelled when cleanups run.
-		if err := container.Terminate(context.WithoutCancel(ctx)); err != nil {
-			t.Logf("terminate container: %v", err)
-		}
-	})
-
-	host, err := container.Host(ctx)
-	if err != nil {
-		t.Fatalf("container host: %v", err)
-	}
-	port, err := container.MappedPort(ctx, "6379")
-	if err != nil {
-		t.Fatalf("container port: %v", err)
-	}
-	return net.JoinHostPort(host, port.Port())
-}
 
 // limiterKeys returns every rate-limit counter key in Valkey.
 func limiterKeys(t *testing.T, addr string) []string {
@@ -217,7 +164,7 @@ func readSecret(t *testing.T, baseURL string, client *http.Client, id, readToken
 // TestRunAgainstValkeyRoundTrip runs the server against a real Valkey and
 // pushes a random text payload through the full HTTP round trip.
 func TestRunAgainstValkeyRoundTrip(t *testing.T) {
-	valkeyAddr := newValkeyAddr(t)
+	valkeyAddr := testctr.StartValkey(t)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -360,7 +307,7 @@ func TestRunAgainstValkeyRoundTrip(t *testing.T) {
 // maxmemory-policy can evict a key: the startup fails with the setting to
 // change, and the process never serves (spec §6.1).
 func TestRunRefusesUnsafeEvictionPolicy(t *testing.T) {
-	valkeyAddr := newValkeyAddrWithArgs(t, "--maxmemory-policy", "allkeys-lru")
+	valkeyAddr := testctr.StartValkey(t, "--maxmemory-policy", "allkeys-lru")
 	logs := &syncBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -392,7 +339,7 @@ func TestRunRefusesUnsafeEvictionPolicy(t *testing.T) {
 // SEALBOX_VALKEY_ALLOW_EVICTION=true: the same policy starts the server with a
 // warning instead of an error.
 func TestRunAllowsUnsafeEvictionPolicyWithOverride(t *testing.T) {
-	valkeyAddr := newValkeyAddrWithArgs(t, "--maxmemory-policy", "allkeys-lru")
+	valkeyAddr := testctr.StartValkey(t, "--maxmemory-policy", "allkeys-lru")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	logs := &syncBuffer{}
@@ -419,7 +366,7 @@ func TestRunAllowsUnsafeEvictionPolicyWithOverride(t *testing.T) {
 // TestRunContinuesWhenConfigIsBlocked checks a managed Valkey that denies
 // CONFIG: the server warns and keeps serving instead of refusing to start.
 func TestRunContinuesWhenConfigIsBlocked(t *testing.T) {
-	valkeyAddr := newValkeyAddrWithArgs(t, "--user", "noconfig", "on", ">pw", "~*", "+@all", "-config|get")
+	valkeyAddr := testctr.StartValkey(t, "--user", "noconfig", "on", ">pw", "~*", "+@all", "-config|get")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	logs := &syncBuffer{}

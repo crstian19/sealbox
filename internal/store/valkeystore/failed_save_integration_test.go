@@ -18,6 +18,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 // failSave runs a background save that cannot succeed and waits until the
@@ -45,7 +46,7 @@ func failSave(t *testing.T, client valkey.Client) {
 
 func TestValkeyLookupsAfterFailedSave(t *testing.T) {
 	// The server user cannot write to /, so the save fails.
-	addr := startValkeyContainer(t, "valkey-server", "--dir", "/", "--save", "3600 1")
+	addr := testctr.StartValkey(t, "--dir", "/", "--save", "3600 1")
 	client := newTestValkeyClient(t, addr, valkey.ClientOption{})
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	st := valkeystore.New(client, clk)

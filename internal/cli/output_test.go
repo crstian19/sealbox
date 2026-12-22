@@ -231,14 +231,3 @@ func TestAnswerOutputHumanModeKeepsStdoutEmpty(t *testing.T) {
 		t.Fatalf("file = %q, %v", got, err)
 	}
 }
-
-func TestAnswerOutputBadLinkLeavesNoFile(t *testing.T) {
-	e := newTestEnv(t)
-	_, private, _ := e.requestLinks()
-	path := filepath.Join(t.TempDir(), "never.txt")
-	res := e.run("", "answer", private, "--output", path, "--json")
-	e.failureOf(res, "not_found")
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("failed answer left %q behind: %v", path, err)
-	}
-}

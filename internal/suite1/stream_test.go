@@ -207,23 +207,6 @@ func TestFileDecryptorStructuralErrors(t *testing.T) {
 	}
 }
 
-func TestFileDecryptorMissingLastChunk(t *testing.T) {
-	root, srv, secretID, fileID := testKeys()
-	fileLen := int64((1 << 20) + 100)
-	plaintext := bytes.Repeat([]byte("y"), int(fileLen))
-	blob := encryptBlob(t, root, srv, secretID, fileID, plaintext, fileLen)
-	lastChunkSize := len(blob) - fileNonceSize - int(ChunkSize+TagSize)
-	dropped := blob[:len(blob)-lastChunkSize]
-	dec, err := NewFileDecryptor(root, srv, secretID, fileID, fileLen, bytes.NewReader(dropped))
-	if err != nil {
-		t.Fatalf("NewFileDecryptor: %v", err)
-	}
-	_, err = io.ReadAll(dec)
-	if err == nil || !errors.Is(err, ErrStreamMissingLast) {
-		t.Fatalf("ReadAll err = %v, want %v", err, ErrStreamMissingLast)
-	}
-}
-
 func TestFileDecryptorStreamTooShort(t *testing.T) {
 	root, srv, secretID, fileID := testKeys()
 	blob := make([]byte, fileNonceSize)

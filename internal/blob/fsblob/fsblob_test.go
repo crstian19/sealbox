@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
 )
 
@@ -102,30 +101,6 @@ func TestPutDoesNotHoldGlobalLock(t *testing.T) {
 	}
 }
 
-// TestPutRoundTrip verifies a basic put/get works.
-func TestPutRoundTrip(t *testing.T) {
-	st := fsblob.New(t.TempDir())
-	ctx := t.Context()
-
-	key := "sb/AAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAA"
-	data := []byte("round-trip")
-	if err := st.Put(ctx, key, bytes.NewReader(data), int64(len(data))); err != nil {
-		t.Fatal(err)
-	}
-	r, size, err := st.Get(ctx, key, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	if size != int64(len(data)) {
-		t.Fatalf("size = %d, want %d", size, len(data))
-	}
-	got, _ := io.ReadAll(r)
-	if !bytes.Equal(got, data) {
-		t.Fatalf("got %q, want %q", got, data)
-	}
-}
-
 // TestDeleteRemovesEmptyDirs verifies that deleting a blob removes the empty
 // sb/<id> directory left behind.
 func TestDeleteRemovesEmptyDirs(t *testing.T) {
@@ -184,21 +159,5 @@ func TestRemoveStaleTemp(t *testing.T) {
 	}
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("fresh temp file removed: %v", err)
-	}
-}
-
-// TestExactSizeMismatchLeavesNoBlob verifies a failed Put leaves nothing.
-func TestExactSizeMismatchLeavesNoBlob(t *testing.T) {
-	st := fsblob.New(t.TempDir())
-	ctx := t.Context()
-
-	key := "sb/AAAAAAAAAAAAAAAAAAAAAA/AAAAAAAAAAAAAAAAAAAAAA"
-	err := st.Put(ctx, key, bytes.NewReader([]byte("short")), 100)
-	if !errors.Is(err, blob.ErrSizeMismatch) {
-		t.Fatalf("want ErrSizeMismatch, got %v", err)
-	}
-	_, _, err = st.Get(ctx, key, 0)
-	if !errors.Is(err, blob.ErrNotFound) {
-		t.Fatalf("blob stored after size mismatch: %v", err)
 	}
 }

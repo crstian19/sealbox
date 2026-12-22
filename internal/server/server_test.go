@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -364,20 +365,23 @@ func TestReadinessWithReadyHook(t *testing.T) {
 }
 
 func TestReadinessReadyHookTimeout(t *testing.T) {
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	h := New(Deps{
-		Logger: logger,
-		SPA:    spaStub,
-		Store:  store.NewMemory(storetestClock{}),
-		Ready: func(ctx context.Context) error {
-			<-ctx.Done()
-			return ctx.Err()
-		},
+	// A bubble, so the two seconds of the deadline pass at once.
+	synctest.Test(t, func(t *testing.T) {
+		var logs bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logs, nil))
+		h := New(Deps{
+			Logger: logger,
+			SPA:    spaStub,
+			Store:  store.NewMemory(storetestClock{}),
+			Ready: func(ctx context.Context) error {
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		})
+		if got := get(t, h.Public, "/readyz").Code; got != http.StatusServiceUnavailable {
+			t.Fatalf("readyz with a timed-out hook = %d, want 503", got)
+		}
 	})
-	if got := get(t, h.Public, "/readyz").Code; got != http.StatusServiceUnavailable {
-		t.Fatalf("readyz with a timed-out hook = %d, want 503", got)
-	}
 }
 
 func TestBrandRoutes(t *testing.T) {

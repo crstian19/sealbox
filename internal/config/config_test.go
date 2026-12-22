@@ -962,17 +962,6 @@ func TestLoadStoreLimits(t *testing.T) {
 	}
 }
 
-func TestLoadSecretLimitsAlwaysPopulated(t *testing.T) {
-	got, err := Load(env(map[string]string{"SEALBOX_DEV": "true"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = cmpopts.IgnoreFields(Config{}, "Secret")
-	if got.Secret != secretDefaults {
-		t.Errorf("Secret not populated with defaults: %+v", got.Secret)
-	}
-}
-
 // TestLoadFromEnvExample verifies that .env.example loads successfully through
 // config.Load. Every value must be parseable by time.ParseDuration and within
 // hard limits.

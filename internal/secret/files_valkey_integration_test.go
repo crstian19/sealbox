@@ -4,6 +4,7 @@ package secret
 
 import (
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,7 @@ func TestValkeyOutageAnswers503(t *testing.T) {
 	if err := client.Do(t.Context(), client.B().ClientPause().Timeout(20000).All().Build()).Error(); err != nil {
 		t.Fatalf("client pause: %v", err)
 	}
+	var wg sync.WaitGroup
 	for name, call := range map[string]func() (int, string){
 		"download": func() (int, string) { w := s.get("198.51.100.1", "", 0); return w.Code, w.Body.String() },
 		"upload": func() (int, string) {
@@ -64,10 +66,14 @@ func TestValkeyOutageAnswers503(t *testing.T) {
 			return rec.Code, rec.Body.String()
 		},
 	} {
-		start := time.Now()
-		code, body := call()
-		if took := time.Since(start); code != http.StatusServiceUnavailable || body != uniform503 || took > 8*time.Second {
-			t.Errorf("%s during an outage: %d %q after %s", name, code, body, took)
-		}
+		// Side by side: each one waits for the whole deadline of its route.
+		wg.Go(func() {
+			start := time.Now()
+			code, body := call()
+			if took := time.Since(start); code != http.StatusServiceUnavailable || body != uniform503 || took > 8*time.Second {
+				t.Errorf("%s during an outage: %d %q after %s", name, code, body, took)
+			}
+		})
 	}
+	wg.Wait()
 }
