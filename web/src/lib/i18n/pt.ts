@@ -374,4 +374,6 @@ export const pt: Record<keyof typeof en, string> = {
 	themeLight: 'Claro',
 	themeDark: 'Escuro',
 	themeSystem: 'Sistema',
+	themeToDark: 'Mudar para o tema escuro',
+	themeToLight: 'Mudar para o tema claro',
 }

@@ -257,3 +257,155 @@ test('returns to the brand colour', async ({ page }) => {
 		'true',
 	)
 })
+
+test('the header button switches between light and dark and keeps the choice', async ({
+	page,
+}) => {
+	const scheme = () =>
+		page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)
+	await page.emulateMedia({ colorScheme: 'dark' })
+	await page.goto('/')
+	const toggle = page.getByTestId('theme-toggle')
+	// Nobody chose yet: the page and the button follow the system.
+	await expect(toggle).toHaveAccessibleName('Switch to light theme')
+	await expect.poll(scheme).toBe('dark')
+	await page.emulateMedia({ colorScheme: 'light' })
+	await expect(toggle).toHaveAccessibleName('Switch to dark theme')
+
+	await toggle.click()
+	await expect.poll(scheme).toBe('dark')
+	await expect(toggle).toHaveAccessibleName('Switch to light theme')
+	await page.reload()
+	await expect.poll(scheme).toBe('dark')
+	await expect(toggle).toHaveAccessibleName('Switch to light theme')
+
+	// The keyboard works too, and the panel shows the same choice.
+	await toggle.focus()
+	await page.keyboard.press('Enter')
+	await expect.poll(scheme).toBe('light')
+	await page.getByTestId('theme-picker').click()
+	await expect(
+		page.getByRole('radio', { name: 'Light', exact: true }),
+	).toHaveAttribute('aria-checked', 'true')
+})
+
+test('the header controls stay in one row on a narrow phone', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport walk covers every width',
+	)
+	for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+		await page.setViewportSize({ width: 320, height: 700 })
+		await page.goto('/')
+		await page.locator('header select').selectOption(lang)
+		await expect(page.locator('html')).toHaveAttribute('lang', lang)
+		await expect(page.getByTestId('theme-toggle')).toBeVisible()
+		for (const width of [320, 360, 390]) {
+			await page.setViewportSize({ width, height: 700 })
+			const rows = await page.evaluate(
+				() =>
+					new Set(
+						[...document.querySelectorAll('header .controls > *')].map((el) =>
+							Math.round(el.getBoundingClientRect().top),
+						),
+					).size,
+			)
+			expect(rows, `${lang} at ${width}px`).toBe(1)
+		}
+	}
+})
+
+test('the header tooltips open on hover and focus, close with Escape and stay in the page', async ({
+	page,
+	isMobile,
+}) => {
+	await page.goto('/')
+	const toggle = page.getByTestId('theme-toggle')
+	const tip = page.getByTestId('tooltip').first()
+	await expect(tip).toBeHidden()
+	// The words are the button's own name, never announced twice.
+	await expect(tip).toHaveAttribute('aria-hidden', 'true')
+	await expect(tip).toHaveText((await toggle.getAttribute('aria-label')) ?? '')
+
+	if (isMobile) {
+		// A tap switches the theme and leaves no tooltip behind.
+		await toggle.tap()
+		await expect(tip).toBeHidden()
+	} else {
+		await toggle.hover()
+		await expect(tip).toBeVisible()
+		// The pointer can move onto it (WCAG 1.4.13).
+		await tip.locator('.bubble').hover()
+		await page.waitForTimeout(400)
+		await expect(tip).toBeVisible()
+		await page.keyboard.press('Escape')
+		await expect(tip).toBeHidden()
+		await page.mouse.move(5, 400)
+	}
+
+	await page.locator('header .recent').focus()
+	await page.keyboard.press('Tab')
+	await expect(toggle).toBeFocused()
+	await expect(tip).toBeVisible()
+	for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+		await page.locator('header select').selectOption(lang)
+		await page.locator('header .recent').focus()
+		await page.keyboard.press('Tab')
+		await expect(tip).toBeVisible()
+		const box = await tip.locator('.bubble').boundingBox()
+		const width = await page.evaluate(() => window.innerWidth)
+		expect(box?.x ?? -1, `${lang}: left edge`).toBeGreaterThanOrEqual(0)
+		expect(
+			(box?.x ?? 0) + (box?.width ?? 0),
+			`${lang}: right edge`,
+		).toBeLessThanOrEqual(width)
+	}
+	await page.keyboard.press('Tab')
+	await expect(tip).toBeHidden()
+	const picker = page.getByTestId('tooltip').nth(1)
+	await expect(picker).toBeVisible()
+	// The open panel says it all: its tooltip steps aside.
+	await page.keyboard.press('Enter')
+	await expect(page.getByTestId('theme-panel')).toBeVisible()
+	await expect(picker).toBeHidden()
+})
+
+test('the tooltips never widen a signed-in phone page', async ({ page }) => {
+	await page.route('**/api/v1/me', (route) =>
+		route.fulfill({
+			json: { authMode: 'oidc', authenticated: true, email: 'ana@example.com' },
+		}),
+	)
+	const sideways = () =>
+		page.evaluate(
+			() =>
+				(document.scrollingElement?.scrollWidth ?? 0) -
+				document.documentElement.clientWidth,
+		)
+	for (const width of [320, 390, 414, 660]) {
+		await page.setViewportSize({ width, height: 700 })
+		await page.goto('/')
+		await expect(page.locator('header .controls .px')).toBeVisible()
+		for (const lang of ['en', 'es', 'fr', 'de', 'pt']) {
+			await page.locator('header select').selectOption(lang)
+			await expect(page.locator('html')).toHaveAttribute('lang', lang)
+			await expect.poll(sideways, `${lang} ${width}px closed`).toBe(0)
+			await page.locator('header .controls button.key').focus()
+			await page.keyboard.press('Tab')
+			const tip = page.getByTestId('tooltip').first()
+			await expect(tip).toBeVisible()
+			await expect.poll(sideways, `${lang} ${width}px open`).toBe(0)
+			await expect
+				.poll(
+					async () => {
+						const box = await tip.boundingBox()
+						return box && box.x >= 0 && box.x + box.width <= width
+					},
+					{ message: `${lang} ${width}px: the bubble is inside the page` },
+				)
+				.toBe(true)
+		}
+	}
+})

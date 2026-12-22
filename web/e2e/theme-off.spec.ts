@@ -23,7 +23,9 @@ test('hides the picker', async ({ page }) => {
 	await expect(
 		page.getByRole('button', { name: 'Theme', exact: true }),
 	).toHaveCount(0)
-	// The language switch is still there: only the picker is gone.
+	// The language and the light and dark switches are still there: only the
+	// picker is gone.
+	await expect(page.getByTestId('theme-toggle')).toBeVisible()
 	await expect(page.getByRole('combobox')).toHaveCount(1)
 })
 

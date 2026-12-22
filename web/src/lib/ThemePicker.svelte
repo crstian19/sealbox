@@ -8,6 +8,7 @@ import { tick } from 'svelte'
 import { brandingData } from '#lib/branding.svelte.ts'
 import type { Key } from '#lib/i18n/en.ts'
 import { t } from '#lib/i18n.svelte.ts'
+import Tooltip from '#lib/Tooltip.svelte'
 import { PRESETS } from '#lib/theme/presets.ts'
 import { THEME_STYLES, type ThemeStyle } from '#lib/theme/styles.ts'
 import {
@@ -97,19 +98,20 @@ function onPanelFocusOut(event: FocusEvent): void {
 
 {#if brandingData.themePicker}
 	<div class="picker">
+		<Tooltip text={t('theme')} disabled={open}>
 		<button
 			type="button"
 			class="trigger"
 			bind:this={triggerEl}
 			popovertarget={PANEL_ID}
 			aria-label={t('theme')}
-			title={t('theme')}
 			aria-expanded={open}
 			aria-controls={PANEL_ID}
 			data-testid="theme-picker"
 		>
 			<span class="dot" aria-hidden="true"></span>
 		</button>
+		</Tooltip>
 
 		<div
 			id={PANEL_ID}

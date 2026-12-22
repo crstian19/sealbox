@@ -12,6 +12,7 @@ import Icon from '#lib/Icon.svelte'
 import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
 import Logo from '#lib/Logo.svelte'
 import ThemePicker from '#lib/ThemePicker.svelte'
+import ThemeToggle from '#lib/ThemeToggle.svelte'
 import { initTheme } from '#lib/theme/theme.svelte.ts'
 import { docTitle } from '#lib/title.svelte.ts'
 
@@ -88,6 +89,7 @@ let auth = $derived.by(() => getMe())
 			{:else if auth && !auth.authenticated}
 				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
 			{/if}
+			<ThemeToggle />
 			<ThemePicker />
 			<label class="lang">
 				<span class="sr-only">{t('language')}</span>
@@ -200,7 +202,7 @@ let auth = $derived.by(() => getMe())
 		font-weight: 500;
 	}
 	/* The way back to the manage links kept in this browser: a 44 px target on
-	 * every width, with room for the label even on the smallest phone. */
+	 * every width. The narrowest phones show the icon alone. */
 	.recent {
 		display: inline-flex;
 		align-items: center;
@@ -365,6 +367,13 @@ let auth = $derived.by(() => getMe())
 		}
 		.lang-select {
 			min-width: 6.5rem;
+		}
+	}
+	/* Below this the four controls need a third row in most languages. The link
+	 * keeps its accessible name. */
+	@media (max-width: 389px) {
+		.recent-label {
+			display: none;
 		}
 	}
 </style>

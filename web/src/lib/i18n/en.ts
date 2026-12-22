@@ -364,6 +364,8 @@ export const en = {
 	themeLight: 'Light',
 	themeDark: 'Dark',
 	themeSystem: 'System',
+	themeToDark: 'Switch to dark theme',
+	themeToLight: 'Switch to light theme',
 } as const
 
 export type Key = keyof typeof en
