@@ -72,7 +72,7 @@ test('recent says what the manage page says, and keeps the focus', async ({
 	).toBeVisible()
 
 	await page.goto('/recent')
-	await expect(page.getByText('Opened · deleted from the server')).toBeVisible()
+	await expect(page.getByText('Opened · can no longer be opened')).toBeVisible()
 	const removes = page.getByRole('button', {
 		name: /^Remove link \d+, created/,
 	})
