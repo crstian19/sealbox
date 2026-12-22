@@ -72,6 +72,33 @@ tests:
             - ping
         documentIndex: 0
 
+  - it: should enable durable AOF when bundled persistence is on
+    set:
+      valkey.bundled.enabled: true
+      valkey.bundled.persistence.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - valkey-server
+            - "--requirepass"
+            - "$(VALKEY_PASSWORD)"
+            - "--maxmemory-policy"
+            - noeviction
+            - "--maxmemory"
+            - 192mb
+            - "--save"
+            - ""
+            - "--appendonly"
+            - "yes"
+            - "--appendfsync"
+            - "always"
+        documentIndex: 0
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "no"
+        documentIndex: 0
+
   - it: should set maxmemory from valkey.bundled.maxmemory
     set:
       valkey.bundled.enabled: true

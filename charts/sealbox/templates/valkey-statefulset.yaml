@@ -50,7 +50,23 @@ spec:
             # uniform 503 lets the client retry once space frees up.
             - "--maxmemory"
             - {{ .Values.valkey.bundled.maxmemory | quote }}
-            {{- if not .Values.valkey.bundled.persistence.enabled }}
+            {{- if .Values.valkey.bundled.persistence.enabled }}
+            # Make writes durable so a crash cannot roll a burned or
+            # already-read secret back to readable. AOF with an fsync on every
+            # write is the single source of truth: an RDB snapshot is minutes
+            # old and appendfsync everysec loses up to a second of writes,
+            # either of which reopens the one-time guarantee the Lua
+            # read-and-decrement provides. --save "" keeps RDB snapshots off so
+            # only the AOF-rewrite fork competes with the memory limit.
+            - "--save"
+            - ""
+            - "--appendonly"
+            - "yes"
+            - "--appendfsync"
+            - "always"
+            {{- else }}
+            # No volume: an OOM kill or restart already loses every secret, so
+            # write nothing to disk rather than keep state that cannot survive.
             - "--save"
             - ""
             - "--appendonly"

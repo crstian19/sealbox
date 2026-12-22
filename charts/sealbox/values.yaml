@@ -283,8 +283,17 @@ valkey:
     # counters and grants always have room: 192mb holds from about 800 of the
     # largest to at least 50,000 short ones. "0" keeps it unlimited.
     maxmemory: 192mb
-    # -- Persist Valkey data on a PVC. When false Valkey runs with
-    # --save "" --appendonly no (cache mode, data lost on restart).
+    # -- Persist Valkey data on a PVC. When true Valkey runs append-only with
+    # --save "" --appendonly yes --appendfsync always: every write is fsynced
+    # before it returns, so a crash cannot resurrect a read or burned secret.
+    # This costs write latency, and RDB snapshots stay off so only the AOF
+    # holds the data. When false Valkey runs --save "" --appendonly no (cache
+    # mode, data lost on restart).
+    # Upgrade note: enabling AOF starts Valkey from an empty append-only file
+    # and does not import an existing dump.rdb, so a release that already ran
+    # with persistence on under an older, RDB-only chart version drops its
+    # stored data on the first restart after the upgrade. For one-time secrets
+    # this only loses in-flight entries that were about to expire.
     persistence:
       enabled: false
       # -- PVC storage request when persistence is enabled.

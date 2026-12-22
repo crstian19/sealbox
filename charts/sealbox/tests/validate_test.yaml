@@ -195,3 +195,10 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "valkey.bundled.existingSecret and valkey.bundled.password are mutually exclusive"
+
+  - it: accepts the global values Helm injects into a parent chart
+    set:
+      global:
+        imageRegistry: registry.example.com
+    asserts:
+      - notFailedTemplate: {}

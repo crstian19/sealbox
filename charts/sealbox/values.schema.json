@@ -5,6 +5,7 @@
   "additionalProperties": false,
   "required": [],
   "properties": {
+    "global": { "type": "object" },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
     "replicas": { "type": "integer", "minimum": 1 },
