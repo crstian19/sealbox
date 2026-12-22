@@ -384,12 +384,13 @@ function onManualCopy() {
 			/>
 			{#if keyError}<p id="key-error" class="hint danger" role="alert">{keyError === 'other' ? t('keyOtherSecret') : t('keyInvalid')}</p>{/if}
 		</div>
-		<div class="key-wrap" data-testid="key-submit">
+		<div class="key-wrap main-key" data-testid="key-submit">
 			<ActionKey
 				label={t('keyContinue')}
 				failedLabel={t('actionFailed')}
 				retryLabel={t('tryAgain')}
 				onrun={submitKey}
+				variant="primary"
 				disabled={!keyInput.trim()}
 			>
 				{#snippet icon()}<Icon name="key" />{/snippet}
@@ -440,7 +441,7 @@ function onManualCopy() {
 			<p class="alert alert-error alert-soft" role="alert" id="too-large"><Icon name="alert" />{t('tooLargeNoFSA')}</p>
 		{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
-		<div class="key-wrap" data-testid="reveal-submit">
+		<div class="key-wrap main-key" data-testid="reveal-submit">
 			<ActionKey
 				label={t('revealButton')}
 				savingLabel={t('revealing')}

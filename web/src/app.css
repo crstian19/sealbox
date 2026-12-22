@@ -246,6 +246,46 @@ a {
 .file .key {
 	max-width: 100%;
 }
+/* The one main action of a card closes it from edge to edge. aurora sizes a key
+ * to its label with inline widths and offsets, so they are overridden here. */
+.key-wrap.main-key {
+	display: block;
+	margin-top: var(--space-2);
+}
+.key-wrap.main-key .px,
+.key-wrap.main-key .tray {
+	/* biome-ignore lint/complexity/noImportantStyles: the library sets the width inline */
+	width: 100% !important;
+}
+.key-wrap.main-key .key {
+	/* biome-ignore lint/complexity/noImportantStyles: the library sets the width inline; 10px is the tray's own 5px inset on both sides */
+	width: calc(100% - 10px) !important;
+}
+.key-wrap.main-key .face {
+	/* biome-ignore lint/complexity/noImportantStyles: the library sets the offset inline */
+	left: 50% !important;
+	transform: translate(-50%, -50%);
+}
+/* After a failure the message key and Retry share the row. */
+.key-wrap.main-key .tray:has(.retry) {
+	display: flex;
+	gap: 6px;
+	padding: 5px;
+}
+.key-wrap.main-key .tray:has(.retry) .key {
+	position: relative;
+	flex: 1 1 0;
+	min-width: 0;
+	/* biome-ignore lint/complexity/noImportantStyles: the library places both keys inline */
+	transform: none !important;
+}
+/* Nothing to send yet: a tint of the brand still shows where the form ends, and
+ * the full fill arrives once the form is ready. */
+.key-wrap.main-key .key.off {
+	background-color: color-mix(in oklch, var(--brand) 28%, var(--surface));
+	color: var(--text-muted);
+	opacity: 1;
+}
 
 /* A navigation that reads as an action but stays a link: aurora keys run
  * actions, they never navigate. */

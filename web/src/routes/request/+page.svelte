@@ -212,7 +212,7 @@ async function finish(): Promise<boolean> {
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-wrap" data-testid="ttl-submit">
+			<div class="key-wrap main-key" data-testid="ttl-submit">
 				<ActionKey
 					label={t('requestTtlButton')}
 					savingLabel={t('creating')}
@@ -240,7 +240,7 @@ async function finish(): Promise<boolean> {
 				<Icon name="shield" />{t('signInButton')}
 			</a>
 		{:else}
-			<div class="key-wrap" data-testid="request-submit">
+			<div class="key-wrap main-key" data-testid="request-submit">
 				<ActionKey
 					label={t('createRequestButton')}
 					savingLabel={t('creating')}
@@ -265,6 +265,8 @@ async function finish(): Promise<boolean> {
 	.quiet {
 		display: inline-flex;
 		align-items: center;
+		align-self: center;
+		justify-self: center;
 		min-height: 2.75rem;
 		font-size: var(--text-body);
 		color: var(--text-faint);
