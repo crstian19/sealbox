@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.3.1](https://github.com/crstian19/sealbox/releases/tag/v0.3.1)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.3.0...v0.3.1)
+
+### Bug Fixes
+
+- **web**: make the main action of each card easy to find (#42) ([af72064](https://github.com/crstian19/sealbox/commit/af72064e6ab431c38b6043e7482c6d08770d93b8))
+- **web**: rest the wordmark on the seal's baseline (#43) ([ce31fdb](https://github.com/crstian19/sealbox/commit/ce31fdbf9da9ba98b534e21c2e01d04b73cc356c))
+
 ## [v0.3.0](https://github.com/crstian19/sealbox/releases/tag/v0.3.0)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.2.0...v0.3.0)
