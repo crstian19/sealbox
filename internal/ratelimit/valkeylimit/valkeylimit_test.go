@@ -3,6 +3,7 @@
 package valkeylimit_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -30,12 +31,11 @@ func newValkeyClient(t *testing.T, cmd ...string) valkey.Client {
 	t.Helper()
 	ctx := t.Context()
 
-	image := testctr.Mirror("valkey/valkey:9.1@sha256:27dd9c06d1b21ee6043699c635a9a2ce8f0d17d32c826190f9fdfcab83bf8508")
-	testctr.Pull(ctx, t, image)
+	testctr.Pull(ctx, t, testctr.ValkeyImage)
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        image,
+			Image:        testctr.ValkeyImage,
 			Cmd:          cmd,
 			ExposedPorts: []string{"6379/tcp"},
 			WaitingFor:   wait.ForLog("Ready to accept connections"),
@@ -49,7 +49,8 @@ func newValkeyClient(t *testing.T, cmd ...string) valkey.Client {
 		t.Skipf("Docker not available: %v", err)
 	}
 	t.Cleanup(func() {
-		if err := container.Terminate(ctx); err != nil {
+		// The test context is already cancelled when cleanups run.
+		if err := container.Terminate(context.WithoutCancel(ctx)); err != nil {
 			t.Logf("terminate container: %v", err)
 		}
 	})

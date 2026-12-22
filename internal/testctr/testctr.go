@@ -6,13 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/moby/moby/api/pkg/authconfig"
 	"github.com/moby/moby/client"
 	"github.com/testcontainers/testcontainers-go"
 )
@@ -76,7 +74,7 @@ func pullImage(ctx context.Context, t *testing.T, image string) error {
 		}
 	}()
 
-	return pull(ctx, image, dockerRepo{provider: provider, logf: t.Logf}, wait, t.Logf)
+	return pull(ctx, image, dockerRepo{provider: provider}, wait, t.Logf)
 }
 
 // repo is the part of the daemon pull needs: fetch an image, and tell whether
@@ -86,28 +84,14 @@ type repo interface {
 	has(ctx context.Context, image string) error
 }
 
-// dockerRepo is the daemon behind a test provider.
+// dockerRepo is the daemon behind a test provider. The test images are public,
+// so it pulls without credentials.
 type dockerRepo struct {
 	provider *testcontainers.DockerProvider
-	// logf reports what the pull does not fail on, like a pull without
-	// credentials for the registry.
-	logf func(string, ...any)
 }
 
 func (r dockerRepo) pull(ctx context.Context, image string) error {
-	// A daemon pull authenticates with the credential the client sends in the
-	// request and nothing else: a login only writes the docker config, which the
-	// daemon never reads for a pull. Without this header a private registry
-	// answers unauthorized however the daemon is logged in.
-	registry, auth, err := registryAuth(ctx, image)
-	if err != nil {
-		// A registry the config has no entry for is pulled anonymously, which is
-		// what a public image needs. Only the registry goes to the log: the error
-		// can carry what the credential helper said, and a helper holds tokens.
-		r.logf("pull %s: no credentials for %s, pulling anonymously", image, registry)
-	}
-
-	stream, err := r.provider.Client().ImagePull(ctx, image, client.ImagePullOptions{RegistryAuth: auth})
+	stream, err := r.provider.Client().ImagePull(ctx, image, client.ImagePullOptions{})
 	if err != nil {
 		// The request failed before any progress: no daemon, no auth, a 5xx.
 		return err
@@ -122,27 +106,6 @@ func (r dockerRepo) pull(ctx context.Context, image string) error {
 func (r dockerRepo) has(ctx context.Context, image string) error {
 	_, err := r.provider.Client().ImageInspect(ctx, image)
 	return err
-}
-
-// registryAuth returns the registry a pull of image goes to and the credential
-// the daemon needs for it, encoded for the X-Registry-Auth header.
-//
-// The credential is read from the docker config, the file `docker login` writes
-// and the one testcontainers-go reads for its own pulls, through its helper for
-// exactly this. An encoded value that is empty means an anonymous pull: the
-// config has no entry for the registry, and a public registry needs none.
-func registryAuth(ctx context.Context, image string) (registry, encoded string, err error) {
-	registry, auth, err := testcontainers.DockerImageAuth(ctx, image)
-	if err != nil {
-		return registry, "", fmt.Errorf("look up the credential for %s: %w", registry, err)
-	}
-
-	encoded, err = authconfig.Encode(auth)
-	if err != nil {
-		return registry, "", fmt.Errorf("encode the credential: %w", err)
-	}
-
-	return registry, encoded, nil
 }
 
 // pullMessage is the part of a daemon pull message that reports a failure. The
