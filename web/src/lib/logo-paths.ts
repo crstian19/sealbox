@@ -14,7 +14,9 @@ export const LOCKUP_TRANSFORM =
 	'translate(4.0,4.0) scale(0.25296) translate(-74,-444)'
 export const INNER_TRANSFORM =
 	'translate(0.000000,1500.000000) scale(0.100000,-0.100000)'
-export const WORDMARK_TRANSFORM = 'translate(400.6,258.0)'
+/** WORDMARK_TRANSFORM rests the letters on the line of the seal's belly and
+ * tail; the flipper alone reaches below it. */
+export const WORDMARK_TRANSFORM = 'translate(400.6,251.0)'
 
 /** BODY_PATH is the seal's body and head; the wordmark uses its own path. */
 export const BODY_PATH =

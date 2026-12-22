@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { FILES, logoFile, logoWidth, RATIO, type Variant } from './logo'
-import { BODY_PATH, FLIPPER_PATH, WORDMARK_PATH } from './logo-paths'
+import {
+	BODY_PATH,
+	FLIPPER_PATH,
+	WORDMARK_PATH,
+	WORDMARK_TRANSFORM,
+} from './logo-paths'
 
 /** STATIC is the directory the server embeds and serves, resolved from this
  * file so the test does not depend on the working directory. */
@@ -81,6 +86,27 @@ describe('logo files', () => {
 		expect(lockup[0]).toBe(BODY_PATH)
 		expect(lockup[1]).toBe(FLIPPER_PATH)
 		expect(lockup[2]).toBe(WORDMARK_PATH)
+	})
+
+	it('rests the wordmark on the same line in every copy of the lockup', () => {
+		// The seal's belly and tail end near y = 252. A wordmark lined up with
+		// the flipper tip (y = 260) looks as if it had slipped below the seal.
+		expect(WORDMARK_TRANSFORM).toBe('translate(400.6,251.0)')
+		const root = fileURLToPath(new URL('../../..', import.meta.url))
+		for (const file of [
+			'web/static/logo/lockup-horizontal-color.svg',
+			'web/static/logo/lockup-horizontal-on-dark.svg',
+			'web/static/logo/lockup-horizontal-badge.svg',
+			'assets/lockup-horizontal-color.svg',
+			'assets/lockup-horizontal-on-dark.svg',
+			'assets/lockup-horizontal-badge.svg',
+			'site/src/assets/sealbox-lockup-light.svg',
+			'site/src/assets/sealbox-lockup-dark.svg',
+		]) {
+			expect(readFileSync(`${root}/${file}`, 'utf8'), file).toContain(
+				`transform="${WORDMARK_TRANSFORM}"`,
+			)
+		}
 	})
 
 	it('rounds the width so the mark stays crisp', () => {
