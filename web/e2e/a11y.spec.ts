@@ -605,6 +605,24 @@ test('the document language follows the UI language from the first render', asyn
 	await context.close()
 })
 
+test('a browser that prefers a language we lack gets its next one', async ({
+	browser,
+}) => {
+	const context = await browser.newContext()
+	await context.addInitScript(() => {
+		Object.defineProperty(navigator, 'languages', {
+			get: () => ['ca-ES', 'es-ES', 'en'],
+		})
+	})
+	const page = await context.newPage()
+	await page.goto('/')
+	await expect(
+		page.getByRole('heading', { name: 'Comparte un secreto' }),
+	).toBeVisible()
+	await expect(page.locator('html')).toHaveAttribute('lang', 'es')
+	await context.close()
+})
+
 test('axe finds no violations on the undo states', async ({ page }) => {
 	const violations = async (scan: Page) =>
 		(

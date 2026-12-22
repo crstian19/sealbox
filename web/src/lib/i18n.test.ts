@@ -106,6 +106,23 @@ describe('document language sync (WCAG 3.1.1)', () => {
 		}
 	})
 
+	it('reads the whole list, so a second language sealbox has is used', async () => {
+		vi.resetModules()
+		vi.stubGlobal('navigator', {
+			language: 'ca-ES',
+			languages: ['ca-ES', 'es-ES', 'en'],
+		})
+		const doc = { documentElement: { lang: 'en' } }
+		vi.stubGlobal('document', doc)
+		try {
+			const mod = await import('./i18n.svelte.ts')
+			expect(mod.i18n.lang).toBe('es')
+			expect(doc.documentElement.lang).toBe('es')
+		} finally {
+			vi.unstubAllGlobals()
+		}
+	})
+
 	it('follows setLang', async () => {
 		vi.resetModules()
 		vi.stubGlobal('navigator', {})
@@ -138,12 +155,17 @@ describe('document language sync (WCAG 3.1.1)', () => {
 describe('pickLang', () => {
 	it.each([
 		// saved, browser, instance default, expected
-		['de', 'fr-FR', 'es', 'de'],
-		[null, 'fr-FR', 'es', 'fr'],
-		[null, 'ja-JP', 'es', 'es'],
-		[null, '', 'pt', 'pt'],
-		[null, 'ja', 'xx', 'en'],
-		['xx', 'ja', 'es', 'es'],
+		['de', ['fr-FR'], 'es', 'de'],
+		[null, ['fr-FR'], 'es', 'fr'],
+		[null, ['ja-JP'], 'es', 'es'],
+		[null, [], 'pt', 'pt'],
+		[null, ['ja'], 'xx', 'en'],
+		['xx', ['ja'], 'es', 'es'],
+		// The first language sealbox has wins, not the first of the list.
+		[null, ['ca-ES', 'es-ES', 'en'], 'en', 'es'],
+		[null, ['gl', 'pt-BR', 'es'], 'en', 'pt'],
+		[null, ['ja', 'ko'], 'fr', 'fr'],
+		['en', ['ca', 'es'], 'de', 'en'],
 	])(
 		'saved %s, browser %s, default %s → %s',
 		(saved, browser, fallback, want) => {
@@ -181,10 +203,11 @@ describe('instance default language', () => {
 
 describe('dates', () => {
 	it('keeps the regional habits only when the browser speaks the UI language', () => {
-		expect(dateLocale('en', 'en-GB')).toBe('en-GB')
-		expect(dateLocale('es', 'es-MX')).toBe('es-MX')
-		expect(dateLocale('es', 'en-US')).toBe('es')
-		expect(dateLocale('de', '')).toBe('de')
+		expect(dateLocale('en', ['en-GB'])).toBe('en-GB')
+		expect(dateLocale('es', ['es-MX'])).toBe('es-MX')
+		expect(dateLocale('es', ['ca-ES', 'es-MX'])).toBe('es-MX')
+		expect(dateLocale('es', ['en-US'])).toBe('es')
+		expect(dateLocale('de', [])).toBe('de')
 	})
 
 	it('writes the month in the language of the UI, not of the browser', () => {

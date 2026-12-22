@@ -140,7 +140,7 @@ Login to create is optional. Reading a secret never needs it. Both modes need
 | `SEALBOX_THEME_PICKER` | `true` | Theme picker in the header. `false` locks the palette and style to the instance defaults. | Boolean. |
 | `SEALBOX_THEME_STYLE` | `neutral` | Default theme style. `neutral` uses the brand colour only as an accent. `material` tints the whole UI from the seed. | `neutral` or `material`. |
 | `SEALBOX_INTRO` | `short` | Explainer below the create form: `full`, `short` or `off`. | `full`, `short` or `off`. |
-| `SEALBOX_DEFAULT_LANG` | `en` | Default UI language. | `en`, `es`, `fr`, `de` or `pt`. |
+| `SEALBOX_DEFAULT_LANG` | `en` | UI language for visitors whose browser lists none of the supported ones. | `en`, `es`, `fr`, `de` or `pt`. |
 | `SEALBOX_FOOTER_LINKS` | empty | Footer links. | Up to 5 `Label\|https://url` entries. |
 
 The sealbox mark stays in the footer whatever the branding.
