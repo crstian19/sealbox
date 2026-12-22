@@ -39,22 +39,36 @@ test('opening the QR code leaves the email link where it was', async ({
 	expect(Math.abs((await box(page, mail)).y - before.y)).toBeLessThan(2)
 })
 
-test('the shortcut sits under the send key on a wide screen', async ({
-	page,
-}) => {
+test('the shortcut sits centred under the send key', async ({ page }) => {
 	test.skip(test.info().project.name === 'mobile', 'hidden without a keyboard')
 	const { publicLink } = await createRequest(page)
-	await page.setViewportSize({ width: 1280, height: 800 })
 	await page.goto(publicLink)
-	await expect(page.locator('#respond-shortcut')).toHaveCSS(
-		'text-align',
-		'left',
-	)
-	await page.setViewportSize({ width: 390, height: 800 })
-	await expect(page.locator('#respond-shortcut')).toHaveCSS(
-		'text-align',
-		'center',
-	)
+	await expect(page.locator('#respond-shortcut')).toBeVisible()
+	// The key spans the card with its label in the middle: the hint is
+	// centred under it at every width.
+	for (const width of [1280, 390]) {
+		await page.setViewportSize({ width, height: 800 })
+		await expect
+			.poll(
+				() =>
+					page.evaluate(() => {
+						const hint = document.querySelector('#respond-shortcut')
+						const key = document.querySelector(
+							'[data-testid="send-submit"] button.key',
+						)
+						if (!hint || !key) return Number.NaN
+						const text = document.createRange()
+						text.selectNodeContents(hint)
+						const middle = (r: DOMRect) => r.left + r.width / 2
+						return Math.abs(
+							middle(text.getBoundingClientRect()) -
+								middle(key.getBoundingClientRect()),
+						)
+					}),
+				{ message: `the hint is centred under the key at ${width}px` },
+			)
+			.toBeLessThan(2)
+	}
 })
 
 test('recent says what the manage page says, and keeps the focus', async ({

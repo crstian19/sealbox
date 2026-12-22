@@ -166,6 +166,74 @@ test('the create form keeps the same order at every width', async ({
 	}
 })
 
+test('the Create key closes the form across the card and keeps the brand fill to itself', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'one viewport walk covers every width',
+	)
+	await page.goto('/')
+	const key = page.locator('[data-testid="create-submit"] button.key')
+	await expect(key).toBeDisabled()
+	await page.getByLabel('Secret', { exact: true }).fill('wide key')
+	await expect(key).toBeEnabled()
+	for (const width of [320, 390, 768, 1440]) {
+		await page.setViewportSize({ width, height: 900 })
+		// 10px is the tray's own inset, 5px on each side.
+		await expect
+			.poll(
+				() =>
+					key.evaluate((el) => {
+						const field = document.querySelector('#secret')
+						return Math.round(
+							(field?.getBoundingClientRect().width ?? 0) -
+								el.getBoundingClientRect().width,
+						)
+					}),
+				{ message: `the key is as wide as the secret field at ${width}px` },
+			)
+			.toBe(10)
+	}
+	const fill = (selector: string) =>
+		page
+			.locator(selector)
+			.evaluate((el) => getComputedStyle(el).backgroundColor)
+	await expect
+		.poll(() => fill('.options .ind'), {
+			message: 'a chosen option does not wear the fill of the main action',
+		})
+		.not.toBe(await fill('[data-testid="create-submit"] button.key'))
+})
+
+test('the main key spans the card on the reveal, key and request pages', async ({
+	page,
+}) => {
+	const inset = (id: string) =>
+		page.locator(`[data-testid="${id}"]`).evaluate((wrap) => {
+			const key = wrap.querySelector('button.key')
+			return Math.round(
+				wrap.getBoundingClientRect().width -
+					(key?.getBoundingClientRect().width ?? 0),
+			)
+		})
+	const id = 'A'.repeat(22)
+	await page.goto(`/s/${id}`)
+	await expect(page.getByTestId('key-submit')).toBeVisible()
+	await expect.poll(() => inset('key-submit')).toBe(10)
+	await page.goto('/request')
+	await expect(page.getByTestId('request-submit')).toBeVisible()
+	await expect.poll(() => inset('request-submit')).toBe(10)
+	await page.goto('/')
+	await page.getByLabel('Secret', { exact: true }).fill('wide reveal')
+	await touchTap(page.getByRole('button', { name: 'Create link' }))
+	const link = await page.locator('#link').inputValue()
+	page.on('dialog', (dialog) => dialog.accept())
+	await page.goto(link)
+	await expect(page.getByTestId('reveal-submit')).toBeVisible()
+	await expect.poll(() => inset('reveal-submit')).toBe(10)
+})
+
 test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	test.setTimeout(120_000)
 	test.skip(

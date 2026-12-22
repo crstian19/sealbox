@@ -98,6 +98,39 @@ test('length and the symbols switch shape the password', async ({ page }) => {
 	expect(withSymbols).toHaveLength(16)
 })
 
+test('the generator controls share one centre line and the range stays readable', async ({
+	page,
+}) => {
+	test.skip(
+		test.info().project.name !== 'chromium',
+		'a phone stacks the generator in rows',
+	)
+	await page.goto('/')
+	const range = page.locator('#gen-length-range')
+	await expect(range).toBeVisible()
+	const centres = () =>
+		page.evaluate(() => {
+			const middle = (selector: string) => {
+				const box = document.querySelector(selector)?.getBoundingClientRect()
+				return box ? box.top + box.height / 2 : Number.NaN
+			}
+			const line = middle('.kind-pick .tray')
+			return [
+				'.pick-row .key',
+				'#gen-length',
+				'#gen-length-range',
+				'.check .toggle',
+			].map((selector) => Math.abs(Math.round(middle(selector) - line)))
+		})
+	await expect.poll(centres).toEqual([0, 0, 0, 0])
+	// The text itself, not only its box, has room.
+	expect(
+		await range.evaluate(
+			(el) => el.clientWidth >= el.scrollWidth && el.clientWidth > 40,
+		),
+	).toBe(true)
+})
+
 test('the length range is described and a clamped length or word count is announced', async ({
 	page,
 }) => {

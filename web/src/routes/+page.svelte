@@ -567,7 +567,7 @@ function reset() {
 					</ActionKey>
 				</div>
 			{:else}
-				<div class="key-wrap" data-testid="create-submit">
+				<div class="key-wrap main-key" data-testid="create-submit">
 					{#key actionReset}
 						<!-- The ready heading takes focus on success and the cancelled
 						     notice has its own status, so the key adds no success message. -->
@@ -669,6 +669,15 @@ function reset() {
 	.option {
 		min-width: 0;
 	}
+	/* The chosen view count is a setting, not the next step: a neutral pill
+	 * leaves the brand fill to the Create key. The extra classes outrank the
+	 * brand pill the layout gives every segmented control. */
+	.wide :global(.px .tray .ind.plain) {
+		background: var(--text-muted);
+	}
+	.wide :global(.px .tray .seg.on .st) {
+		color: var(--surface);
+	}
 	.password-toggle {
 		display: inline-flex;
 		align-items: center;
@@ -755,16 +764,11 @@ function reset() {
 		color: var(--brand-contrast);
 	}
 	.shortcut {
-		margin-top: calc(-1 * var(--space-1));
+		margin-top: calc(-1 * var(--space-2));
 		text-align: center;
 		font-size: var(--text-caption);
 		line-height: 1.45;
 		color: var(--text-faint);
-	}
-	@media (min-width: 640px) {
-		.shortcut {
-			text-align: left;
-		}
 	}
 	@media (hover: none) {
 		.shortcut {
@@ -847,11 +851,6 @@ function reset() {
 			display: inline-flex;
 			align-items: center;
 			min-height: 2.75rem;
-		}
-	}
-	@media (min-width: 640px) {
-		.instead {
-			justify-content: flex-start;
 		}
 	}
 	@media (hover: hover) {

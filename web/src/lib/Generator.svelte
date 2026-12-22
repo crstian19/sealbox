@@ -192,7 +192,7 @@ async function undo(): Promise<void> {
 					aria-describedby="gen-length-range"
 					onchange={onLengthChange}
 				/>
-				<p class="hint range" id="gen-length-range">{t('genRange', { min: PASSWORD_MIN, max: PASSWORD_MAX })}</p>
+				<p class="hint bounds" id="gen-length-range">{t('genRange', { min: PASSWORD_MIN, max: PASSWORD_MAX })}</p>
 			</div>
 			<label class="check">
 				<input class="toggle toggle-primary" type="checkbox" bind:checked={symbols} />
@@ -212,7 +212,7 @@ async function undo(): Promise<void> {
 					aria-describedby="gen-words-range"
 					onchange={onWordsChange}
 				/>
-				<p class="hint range" id="gen-words-range">{t('genRange', { min: WORDS_MIN, max: WORDS_MAX })}</p>
+				<p class="hint bounds" id="gen-words-range">{t('genRange', { min: WORDS_MIN, max: WORDS_MAX })}</p>
 			</div>
 			<div class="pick">
 				<Select
@@ -241,7 +241,7 @@ async function undo(): Promise<void> {
 	.gen {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: flex-end;
+		align-items: center;
 		gap: var(--space-3) var(--space-5);
 		min-width: 0;
 	}
@@ -260,10 +260,7 @@ async function undo(): Promise<void> {
 			flex-basis: 100%;
 		}
 	}
-	/* The range under a number must not push its neighbours down: every control
-	 * here is 2.75rem tall, so they line up from the top. */
 	.opts {
-		align-items: flex-start;
 		gap: var(--space-2) var(--space-4);
 	}
 	.pick {
@@ -294,26 +291,33 @@ async function undo(): Promise<void> {
 		}
 	}
 	.field {
-		display: grid;
-		grid-template-columns: auto auto;
+		display: flex;
 		align-items: center;
-		justify-content: start;
-		gap: 0 var(--space-2);
+		gap: var(--space-2);
 		min-width: 0;
 		font-size: var(--text-label);
 		line-height: 1.4;
 		color: var(--text-muted);
 	}
-	.field .range {
-		grid-column: 1 / -1;
-		margin-top: 2px;
+	.field .bounds {
+		margin-top: 0;
+		white-space: nowrap;
 		scroll-margin-bottom: 1rem;
 	}
+	/* As tall and as round as the aurora controls it shares the row with. The
+	 * browser's own stepper is dropped: it pushes the number off centre. */
 	.gen-num {
-		width: 5rem;
-		min-height: 2.75rem;
+		width: 4.5rem;
+		height: 54px;
+		border-radius: 12px;
+		appearance: textfield;
 		text-align: center;
 		font-variant-numeric: tabular-nums;
+	}
+	.gen-num::-webkit-inner-spin-button,
+	.gen-num::-webkit-outer-spin-button {
+		appearance: none;
+		margin: 0;
 	}
 	.check {
 		display: inline-flex;

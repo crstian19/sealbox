@@ -440,7 +440,7 @@ async function retry(): Promise<boolean> {
 		{#if progress}<p class="hint" role="status">{progress}</p>{/if}
 		{#if error}<p class="alert alert-error alert-soft" role="alert"><Icon name="alert" />{error}</p>{/if}
 		{#if claim && !busy}<p class="hint">{t('respondLocked')}</p>{/if}
-		<div class="key-wrap" data-testid="send-submit">
+		<div class="key-wrap main-key" data-testid="send-submit">
 			{#key actionReset}
 				<ActionKey
 					label={t('respondButton')}
@@ -524,11 +524,6 @@ async function retry(): Promise<boolean> {
 		font-size: var(--text-caption);
 		line-height: 1.45;
 		color: var(--text-faint);
-	}
-	@media (min-width: 640px) {
-		.shortcut {
-			text-align: left;
-		}
 	}
 	@media (hover: none) {
 		.shortcut {
