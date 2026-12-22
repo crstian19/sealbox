@@ -1,18 +1,9 @@
-import { expect, type Page, test } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
+import { token } from './theme.ts'
 
 // The instance runs with SEALBOX_BRAND_PRESET=lacre and the picker on: a
 // change to the appearance or style must not freeze the implicit preset seed
 // in storage, so reloading keeps following the operator's preset.
-
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
 
 test('a mode-only change keeps following the instance preset on reload', async ({
 	page,

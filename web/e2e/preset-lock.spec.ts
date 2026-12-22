@@ -1,19 +1,9 @@
-import { expect, type Page, test } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
+import { token } from './theme.ts'
 
 // The locked instance runs with SEALBOX_THEME_PICKER=false and
 // SEALBOX_BRAND_PRESET=lacre: no picker, and a stored choice cannot change
 // the palette away from the env preset.
-
-/** token reads one custom property the palette set on <html>. */
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
 
 test('picker disabled locks the palette to the env preset', async ({
 	page,

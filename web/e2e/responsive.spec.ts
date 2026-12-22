@@ -1,22 +1,9 @@
 import { expect, type Page, test } from './fixtures.ts'
+import { holdToDelete } from './forms.ts'
+import { settle } from './motion.ts'
 import { touchTap } from './touch.ts'
 
 const WIDTHS = [320, 360, 390, 768, 1280]
-
-/** settle waits for the page's finite animations (the card settling in) so a
- * tap never aims at an element that is still moving. */
-async function settle(page: Page): Promise<void> {
-	await page.evaluate(async () => {
-		const finite = document.getAnimations().filter((a) => {
-			const timing = a.effect?.getComputedTiming()
-			return (
-				timing !== undefined &&
-				Number.isFinite(timing.endTime ?? Number.POSITIVE_INFINITY)
-			)
-		})
-		await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
-	})
-}
 
 /** Exercise every reachable page at all required widths. */
 async function checkWidths(page: Page, pageName: string): Promise<void> {
@@ -320,13 +307,7 @@ test('all pages fit 320, 360, 390, 768 and 1280 pixels', async ({ page }) => {
 	await page.getByLabel('Secret', { exact: true }).fill('delete responsively')
 	await touchTap(page.getByRole('button', { name: 'Create link' }))
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(2200)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 	await expect(
 		page.getByRole('heading', { name: 'The secret has been deleted.' }),
 	).toBeVisible()

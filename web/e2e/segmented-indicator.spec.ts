@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import type { Locator } from '@playwright/test'
+import { contrastRatio } from '../src/lib/theme/contrast.ts'
 import { expect, test } from './fixtures.ts'
+import { openPanel } from './theme.ts'
 
 // aurora's SegmentedControl draws a glow line under the selected segment by
 // default ('line'); both controls in the app pass indicator="plain", which
@@ -143,24 +145,6 @@ async function sampleControl(control: Locator): Promise<Colors> {
 	})
 }
 
-/** luminance is the WCAG relative luminance of one opaque sRGB color. */
-function luminance([r, g, b]: [number, number, number]): number {
-	const channel = (value: number): number => {
-		const c = value / 255
-		return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-	}
-	return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
-}
-
-/** contrast is the WCAG 2.2 ratio between two opaque sRGB colors. */
-function contrast(
-	a: [number, number, number],
-	b: [number, number, number],
-): number {
-	const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-	return (light + 0.05) / (dark + 0.05)
-}
-
 /** expectPair asserts one painted pair clears its bar, naming both colors
  * in the failure so a regression is readable at a glance. */
 function expectPair(
@@ -170,7 +154,7 @@ function expectPair(
 	background: [number, number, number],
 	minimum: number,
 ): void {
-	const ratio = contrast(foreground, background)
+	const ratio = contrastRatio(`rgb(${foreground})`, `rgb(${background})`)
 	expect(
 		ratio,
 		`${name}: ${label} contrast ${ratio.toFixed(2)}:1 (need ${minimum}:1), fg rgb(${foreground}) on bg rgb(${background})`,
@@ -201,16 +185,6 @@ function checkContrast(name: string, colors: Colors): void {
 		colors.tray,
 		MIN_LABEL,
 	)
-}
-
-/** openPanel opens the theme picker. */
-async function openPanel(page: import('@playwright/test').Page) {
-	const trigger = page.getByRole('button', { name: 'Theme', exact: true })
-	await expect(trigger).toBeVisible()
-	await trigger.click()
-	const panel = page.getByTestId('theme-panel')
-	await expect(panel).toBeVisible()
-	return panel
 }
 
 /** STYLES are the two theme styles the controls must stay readable in. */

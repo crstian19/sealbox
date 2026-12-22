@@ -29,7 +29,8 @@ export async function chooseViews(page: Page, label: string): Promise<void> {
 	await expect(page.getByRole('listbox')).toHaveCount(0)
 }
 
-/** createSecret shares text (and files) and returns its two links. */
+/** createSecret shares text (and files) and returns every link of the ready
+ * card; remember ticks the box that keeps the manage link in this browser. */
 export async function createSecret(
 	page: Page,
 	text: string,
@@ -37,8 +38,9 @@ export async function createSecret(
 		views?: string
 		password?: string
 		files?: { name: string; mimeType: string; buffer: Buffer }[]
+		remember?: boolean
 	} = {},
-): Promise<{ link: string; manage: string }> {
+): Promise<{ link: string; linkNoKey: string; key: string; manage: string }> {
 	await page.goto('/')
 	await page.getByLabel('Secret', { exact: true }).fill(text)
 	if (opts.files) {
@@ -54,18 +56,37 @@ export async function createSecret(
 	await expect(
 		page.getByRole('heading', { name: 'Your link is ready' }),
 	).toBeVisible({ timeout: 20000 })
+	if (opts.remember) {
+		await touchTap(page.getByText('Remember on this device'))
+		await expect(
+			page.getByText('Adds the manage link to this browser'),
+		).toBeVisible()
+	}
 	return {
 		link: await page.locator('#link').inputValue(),
+		linkNoKey: await page.locator('#link-no-key').inputValue(),
+		key: await page.locator('#key-only').inputValue(),
 		manage: await page.locator('#manage').inputValue(),
 	}
 }
 
-/** createRequest opens a request and returns its two links. */
+/** createRequest opens a request and returns its two links; ttl picks how long
+ * it stays open. */
 export async function createRequest(
 	page: Page,
+	ttl?: string,
 ): Promise<{ publicLink: string; privateLink: string }> {
 	await page.goto('/request')
 	await touchTap(page.getByRole('button', { name: 'Create request' }))
+	await expect(
+		page.getByRole('heading', {
+			name: 'How long should the request stay open?',
+		}),
+	).toBeVisible()
+	if (ttl) {
+		await touchTap(page.getByRole('button', { name: /^Expires after/ }))
+		await touchTap(page.getByRole('option', { name: ttl }))
+	}
 	await touchTap(page.getByRole('button', { name: 'Create the links' }))
 	await expect(
 		page.getByRole('heading', { name: 'Your request links are ready' }),
@@ -86,4 +107,16 @@ export async function answerRequest(
 	await page.getByLabel('Secret', { exact: true }).fill(text)
 	await touchTap(page.getByRole('button', { name: 'Send response' }))
 	await expect(page.getByRole('heading', { name: 'Sent' })).toBeVisible()
+}
+
+/** holdToDelete holds Space on the key of the open delete sheet until the page
+ * asks the server to delete, however slowly the bar fills on a busy machine. */
+export async function holdToDelete(page: Page): Promise<void> {
+	await expect(
+		page.getByRole('button', { name: /Hold to delete permanently/ }),
+	).toBeFocused()
+	const asked = page.waitForRequest((r) => r.method() === 'DELETE')
+	await page.keyboard.down('Space')
+	await asked
+	await page.keyboard.up('Space')
 }

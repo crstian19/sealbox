@@ -1,4 +1,5 @@
 import { expect, type Page, test } from './fixtures.ts'
+import { applied, token } from './theme.ts'
 
 // The sealbox mark on an instance with no branding (the `logo` project in
 // playwright.config.ts): the header carries the horizontal lockup inline and
@@ -6,23 +7,6 @@ import { expect, type Page, test } from './fixtures.ts'
 // (ink on light, paper on dark) while the flipper follows the theme primary.
 
 const HEADER = 'header a.brand'
-
-/** token reads one custom property the palette set on <html>. */
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
-
-/** applied waits for the palette: --theme-seed only exists once the theme read
- * the brand colour and painted. */
-async function applied(page: Page): Promise<void> {
-	await expect.poll(() => token(page, '--theme-seed')).toMatch(/^#[0-9a-f]{6}$/)
-}
 
 /** fills reads the computed fill of one part of the inline mark and the
  * primary token resolved to the same rgb form the browser reports. */

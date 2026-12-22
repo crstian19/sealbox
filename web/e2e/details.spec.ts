@@ -2,7 +2,8 @@ import type { Page } from '@playwright/test'
 import { BRAND_PRESET_SEEDS } from '../src/lib/theme/presets.ts'
 import { computedContrast } from './contrast.ts'
 import { expect, test } from './fixtures.ts'
-import { createRequest, createSecret } from './forms.ts'
+import { createRequest, createSecret, holdToDelete } from './forms.ts'
+import { settle } from './motion.ts'
 import { touchTap } from './touch.ts'
 
 /** Small things that moved, sat apart or said less than another page. */
@@ -20,13 +21,7 @@ test('opening the QR code leaves the email link where it was', async ({
 	await createSecret(page, 'qr row')
 	// Wait for the card's entrance animation to finish: a half-settled scale
 	// would move the row between the two measurements.
-	await page.evaluate(async () => {
-		const finite = document.getAnimations().filter((a) => {
-			const end = a.effect?.getComputedTiming().endTime
-			return end !== undefined && Number.isFinite(end)
-		})
-		await Promise.all(finite.map((a) => a.finished.catch(() => undefined)))
-	})
+	await settle(page)
 	const mail = '.share a.cta'
 	const before = await box(page, mail)
 	const row = await box(page, '#qr-link > summary')
@@ -231,13 +226,7 @@ test('a deleted secret no longer shows views left', async ({ page }) => {
 	await page.goto(manage)
 	await expect(page.getByText('3 / 3')).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(2200)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 	await expect(page.locator('dt', { hasText: 'Views left' })).toHaveCount(0)
 	await expect(page.getByText('3 / 3')).toHaveCount(0)

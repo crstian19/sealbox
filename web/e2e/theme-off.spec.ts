@@ -1,20 +1,10 @@
-import { expect, type Page, test } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
+import { token } from './theme.ts'
 
 // The instance that fixes its colour (SEALBOX_THEME_PICKER=false, green brand
 // stylesheet) and brings its own logo and favicon: the user gets no picker, the
 // palette still comes from the brand colour, and the company artwork replaces
 // the sealbox one, so a company keeps its identity.
-
-/** token reads one custom property the palette set on <html>. */
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
 
 test('hides the picker', async ({ page }) => {
 	await page.goto('/')

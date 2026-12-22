@@ -1,6 +1,11 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { expect, type Page, test } from './fixtures.ts'
-import { answerRequest, createRequest, createSecret } from './forms.ts'
+import {
+	answerRequest,
+	createRequest,
+	createSecret,
+	holdToDelete,
+} from './forms.ts'
 import { touchTap } from './touch.ts'
 
 // The behaviour half of the accessibility report: document titles, language sync, focus and
@@ -281,13 +286,7 @@ test('deleting on the manage page announces the new state and focuses the headin
 		page.getByRole('heading', { name: 'Secret status' }),
 	).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(1900)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toHaveText(
 		'Deleted',
 	)

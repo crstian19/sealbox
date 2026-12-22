@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from './fixtures.ts'
-import { createSecret } from './forms.ts'
+import { createSecret, holdToDelete } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 /**
@@ -7,13 +7,6 @@ import { touchTap } from './touch.ts'
  * not Deleted, it can be retried, and Escape closes a hold before it completes
  * without the pending frame still firing later.
  */
-
-/** holdKey holds the focused hold key past the hold time. */
-async function holdKey(page: Page) {
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(1900)
-	await page.keyboard.up('Space')
-}
 
 async function openSheet(page: Page, trigger: Locator) {
 	await touchTap(trigger)
@@ -65,12 +58,7 @@ test('a failed DELETE never shows Deleted and can be retried', async ({
 
 	// The secret is still there, and a retry deletes it for real.
 	await page.unroute(/\/api\/secrets\/[^/]+$/)
-	await expect(
-		page.getByRole('button', { name: /Hold to delete permanently/ }),
-	).toBeVisible()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(1900)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 	await page.goto(link)
 	await expect(
@@ -87,7 +75,7 @@ test('a failed DELETE on the created page never shows the deleted card', async (
 		return route.fulfill({ status: 500 })
 	})
 	await openSheet(page, page.getByRole('button', { name: 'Delete secret now' }))
-	await holdKey(page)
+	await holdToDelete(page)
 	await expect(page.getByRole('dialog')).toContainText(
 		'The secret could not be deleted',
 	)
@@ -141,16 +129,13 @@ test('a DELETE without an answer does not claim the secret is still there', asyn
 	})
 	await page.goto(manage)
 	await openSheet(page, page.getByRole('button', { name: 'Delete secret now' }))
-	await holdKey(page)
+	await holdToDelete(page)
 	await expect(page.getByRole('dialog')).toContainText(
 		'the secret may be deleted already',
 	)
 	// Trying again settles it.
 	await page.unroute(/\/api\/secrets\/[^/]+$/)
-	await expect(
-		page.getByRole('button', { name: /Hold to delete permanently/ }),
-	).toBeVisible()
-	await holdKey(page)
+	await holdToDelete(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 })
 

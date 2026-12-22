@@ -1,40 +1,13 @@
 import { BRAND_PRESET_SEEDS } from '../src/lib/theme/presets.ts'
 import { computedContrast } from './contrast.ts'
-import { expect, type Page, test } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
+import { settle } from './motion.ts'
+import { applied } from './theme.ts'
 
 // The visual half of the accessibility work: type scale, control borders and
 // targets. The rule each test encodes is read from rendered styles, not from
 // source, so a regression in a token or a component style fails the same way
 // the audit measured it.
-
-/** applied waits for the generated palette to land on <html>. */
-async function applied(page: Page): Promise<void> {
-	await expect
-		.poll(() =>
-			page.evaluate(() =>
-				getComputedStyle(document.documentElement)
-					.getPropertyValue('--theme-seed')
-					.trim(),
-			),
-		)
-		.toMatch(/^#[0-9a-f]{6}$/)
-}
-
-/** settle waits for the finite transitions the theme repaint starts. */
-async function settle(page: Page): Promise<void> {
-	await page.evaluate(async () => {
-		const finite = document.getAnimations().filter((animation) => {
-			const timing = animation.effect?.getComputedTiming()
-			return (
-				timing !== undefined &&
-				Number.isFinite(timing.endTime ?? Number.POSITIVE_INFINITY)
-			)
-		})
-		await Promise.all(
-			finite.map((animation) => animation.finished.catch(() => undefined)),
-		)
-	})
-}
 
 test('typography is rem-based, no visible text drops below 14 px and controls use 16 px', async ({
 	page,
