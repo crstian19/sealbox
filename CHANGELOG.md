@@ -1,5 +1,19 @@
 # Changelog
 
+## [v0.3.0](https://github.com/crstian19/sealbox/releases/tag/v0.3.0)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.2.0...v0.3.0)
+
+### Features
+
+- warn that max_failed_attempts lets an id-holder burn a secret (#30) ([2516948](https://github.com/crstian19/sealbox/commit/2516948b1ac726e9ac1c89bdfe70c6355d1677d1))
+
+### Bug Fixes
+
+- harden CI checkout token persistence and branding footer link validation (#28) ([6ef6563](https://github.com/crstian19/sealbox/commit/6ef6563f1e21bf3707703db467bb927d99a3c7d9))
+- **suite1**: strict manifest file-id decoding + document the failed-attempt scope (#32) ([a5e66a1](https://github.com/crstian19/sealbox/commit/a5e66a1be5226ddec93c2325effab07971ca268c))
+- **helm**: usable as a subchart and durable Valkey persistence (#36) ([44be3e0](https://github.com/crstian19/sealbox/commit/44be3e0a1a935b033d375cbf3a9db6fbc479aeec))
+
 ## [v0.2.0](https://github.com/crstian19/sealbox/releases/tag/v0.2.0)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.1.0...v0.2.0)
