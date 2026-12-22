@@ -4,6 +4,7 @@ package s3blob_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -11,7 +12,8 @@ import (
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	tcminio "github.com/testcontainers/testcontainers-go/modules/minio"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/crstian19/sealbox/internal/blob"
 	"github.com/crstian19/sealbox/internal/blob/blobtest"
@@ -19,19 +21,19 @@ import (
 	"github.com/crstian19/sealbox/internal/testctr"
 )
 
-// TestS3Conformance runs the shared blob conformance suite against a real
-// MinIO container. It is behind the integration build tag and fails (not
+// TestS3Conformance runs the shared blob conformance suite against a real S3
+// server in a container. It is behind the integration build tag and fails (not
 // skips) when CI is set and Docker is missing.
 func TestS3Conformance(t *testing.T) {
-	endpoint, bucket, cleanup := startMinIO(t)
+	endpoint, bucket, cleanup := startS3(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
 		Endpoint:  endpoint,
 		Bucket:    bucket,
 		Region:    "us-east-1",
-		AccessKey: "minioadmin",
-		SecretKey: "minioadmin",
+		AccessKey: testAccessKey,
+		SecretKey: testSecretKey,
 		UseSSL:    false,
 	})
 	if err != nil {
@@ -45,15 +47,15 @@ func TestS3Conformance(t *testing.T) {
 // ErrSizeMismatch and stores nothing.
 func TestS3ExactSizeMismatch(t *testing.T) {
 	ctx := t.Context()
-	endpoint, bucket, cleanup := startMinIO(t)
+	endpoint, bucket, cleanup := startS3(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
 		Endpoint:  endpoint,
 		Bucket:    bucket,
 		Region:    "us-east-1",
-		AccessKey: "minioadmin",
-		SecretKey: "minioadmin",
+		AccessKey: testAccessKey,
+		SecretKey: testSecretKey,
 		UseSSL:    false,
 	})
 	if err != nil {
@@ -75,15 +77,15 @@ func TestS3ExactSizeMismatch(t *testing.T) {
 // return ErrSizeMismatch and delete the stored object.
 func TestS3ExtraBytesRejected(t *testing.T) {
 	ctx := t.Context()
-	endpoint, bucket, cleanup := startMinIO(t)
+	endpoint, bucket, cleanup := startS3(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
 		Endpoint:  endpoint,
 		Bucket:    bucket,
 		Region:    "us-east-1",
-		AccessKey: "minioadmin",
-		SecretKey: "minioadmin",
+		AccessKey: testAccessKey,
+		SecretKey: testSecretKey,
 		UseSSL:    false,
 	})
 	if err != nil {
@@ -105,15 +107,15 @@ func TestS3ExtraBytesRejected(t *testing.T) {
 // TestS3PutGetRoundTrip is a focused test for the S3 backend.
 func TestS3PutGetRoundTrip(t *testing.T) {
 	ctx := t.Context()
-	endpoint, bucket, cleanup := startMinIO(t)
+	endpoint, bucket, cleanup := startS3(t)
 	defer cleanup()
 
 	st, err := s3blob.New(s3blob.Config{
 		Endpoint:  endpoint,
 		Bucket:    bucket,
 		Region:    "us-east-1",
-		AccessKey: "minioadmin",
-		SecretKey: "minioadmin",
+		AccessKey: testAccessKey,
+		SecretKey: testSecretKey,
 		UseSSL:    false,
 	})
 	if err != nil {
@@ -150,8 +152,8 @@ func TestS3NetworkErrorNotSizeMismatch(t *testing.T) {
 		Endpoint:  "127.0.0.1:1",
 		Bucket:    "nope",
 		Region:    "us-east-1",
-		AccessKey: "minioadmin",
-		SecretKey: "minioadmin",
+		AccessKey: testAccessKey,
+		SecretKey: testSecretKey,
 		UseSSL:    false,
 	})
 	if err != nil {
@@ -168,53 +170,65 @@ func TestS3NetworkErrorNotSizeMismatch(t *testing.T) {
 	}
 }
 
-// startMinIO starts a MinIO container and returns the endpoint, bucket name
-// and a cleanup function. It fails (not skips) when CI is set and Docker is
-// missing; otherwise it skips with a message.
-func startMinIO(t *testing.T) (endpoint, bucket string, cleanup func()) {
+// s3Image is a small S3 gateway that keeps the objects in a directory. The
+// backend talks plain S3, so any server that speaks it can stand here.
+const s3Image = "ghcr.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158"
+
+// The credentials of the throwaway server.
+const (
+	testAccessKey = "sealbox-test"
+	testSecretKey = "sealbox-test-secret" //nolint:gosec // G101: a throwaway container on this machine
+)
+
+// startS3 starts an S3 server and returns its endpoint, a bucket and a cleanup
+// function. It skips the test when Docker is unavailable and fails when CI is
+// set, since the suite must not pass without its server.
+func startS3(t *testing.T) (endpoint, bucket string, cleanup func()) {
 	t.Helper()
 	ctx := t.Context()
 
-	if os.Getenv("CI") == "true" {
-		// In CI, Docker must be available; fail hard if it is not.
-		if _, err := os.Stat("/var/run/docker.sock"); err != nil {
-			t.Fatal("CI=true but Docker is not available")
-		}
-	}
+	const port = "7070/tcp"
+	testctr.Pull(ctx, t, s3Image)
 
-	// The image is pinned by digest, so nothing can stand in for it: pull it
-	// first and let a failed pull report itself instead of a missing image.
-	image := testctr.Mirror("cgr.dev/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e")
-	testctr.Pull(ctx, t, image)
-
-	ctr, err := tcminio.Run(ctx, image)
-	if err != nil {
-		if os.Getenv("CI") == "true" {
-			t.Fatalf("start MinIO in CI: %v", err)
-		}
-		t.Skipf("MinIO not available: %v", err)
-	}
-
-	connStr, err := ctr.ConnectionString(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	endpoint = connStr
-
-	// Create a bucket.
-	bucket = "sealbox-test"
-	mcli, err := minio.New(endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4("minioadmin", "minioadmin", ""),
-		Secure: false,
+	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+		ContainerRequest: testcontainers.ContainerRequest{
+			Image: s3Image,
+			Cmd:   []string{"posix", "/tmp"},
+			Env: map[string]string{
+				"ROOT_ACCESS_KEY": testAccessKey,
+				"ROOT_SECRET_KEY": testSecretKey,
+			},
+			ExposedPorts: []string{port},
+			WaitingFor:   wait.ForListeningPort(port),
+		},
+		Started: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		if os.Getenv("CI") != "" {
+			t.Fatalf("start the S3 server in CI: %v", err)
+		}
+		t.Skipf("Docker not available: %v", err)
 	}
-	if err := mcli.MakeBucket(ctx, bucket, minio.MakeBucketOptions{}); err != nil {
+	cleanup = func() { _ = ctr.Terminate(context.WithoutCancel(ctx)) }
+
+	endpoint, err = ctr.PortEndpoint(ctx, port, "")
+	if err != nil {
+		cleanup()
 		t.Fatal(err)
 	}
 
-	return endpoint, bucket, func() {
-		_ = ctr.Terminate(ctx)
+	bucket = "sealbox-test"
+	cli, err := minio.New(endpoint, &minio.Options{
+		Creds: credentials.NewStaticV4(testAccessKey, testSecretKey, ""),
+	})
+	if err != nil {
+		cleanup()
+		t.Fatal(err)
 	}
+	if err := cli.MakeBucket(ctx, bucket, minio.MakeBucketOptions{Region: "us-east-1"}); err != nil {
+		cleanup()
+		t.Fatal(err)
+	}
+
+	return endpoint, bucket, cleanup
 }

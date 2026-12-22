@@ -5,15 +5,6 @@ on:
   push:
     branches: [main]
 
-# The mirror registry CI pulls the integration test images from. The tests
-# rewrite the upstream reference to this registry when the variable is set
-# (testctr.Mirror in internal/testctr/mirror.go). Private packages under the
-# repo path: the mirror job's GITHUB_TOKEN, with packages: write, copies them
-# in; the integration job pulls them with a read-only token. A package outside
-# the repo path is not in either token's scope.
-env:
-  TEST_IMAGE_MIRROR: ghcr.io/crstian19/sealbox/test-images
-
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -45,98 +36,9 @@ jobs:
       # The release config is code: keep it valid on every PR, not on the tag.
       - run: goreleaser check
 
-  # Mirroring holds the only packages: write token in CI, so it stands alone
-  # and runs no project or PR code: it copies the pinned test images into the
-  # repo mirror and nothing else. The integration job below runs the test
-  # binary (project and PR code) with a read-only token, so code that executes
-  # in CI can never reach a credential that could push to ghcr.io.
-  mirror:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      # ghcr.io package write is what lets the runner copy a test image into
-      # the mirror; read is not enough to copy. This job runs no project or PR
-      # code, only the mirror script below, so the write token is never exposed
-      # to a test binary.
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # Mirror the integration test images: copy each pinned reference into
-      # the mirror by digest, only when the mirror does not hold it yet. The
-      # references are read from the test files that rewrite them through
-      # testctr.Mirror, the one source of truth, and the name under the
-      # mirror is the last path element, the name testctr.Mirror rewrites
-      # to. That name is a bare basename, so two upstream paths ending in
-      # the same basename would collide on one mirror name: keep the
-      # basenames of the pinned images unique.
-      - name: Mirror test images
-        env:
-          # The login below writes here instead of ~/.docker/config.json; this
-          # job runs nothing else, the config lives in the job's temp dir, and
-          # it is removed in the last step. The runner context is not available
-          # in a job-level env, so every step that touches the config names the
-          # path.
-          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Only the files that rewrite their pins through testctr.Mirror:
-          # its table test carries fixture references that exist in no
-          # registry.
-          files=$(git ls-files '*_test.go' | xargs grep -l 'testctr.Mirror(')
-          # The pattern is the grammar testctr.Mirror accepts: a registry
-          # host with an optional port, at least one path element, an
-          # optional tag, then a digest. The tag class is the one Docker
-          # allows; splitRef itself drops whatever follows the last colon.
-          # A reference outside the grammar is not rewritten by Mirror, so
-          # it is not mirrored here either; it stays upstream.
-          refs=$(printf '%s\n' "$files" | xargs grep -hoE '"[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9.-]+)+(:[A-Za-z0-9._-]+)?@[A-Za-z0-9=_-]+:[A-Za-z0-9=_-]+"' | tr -d '"' | sort -u)
-          if [ -z "$refs" ]; then
-            echo "no digest-pinned test image found" >&2
-            exit 1
-          fi
-          # The login writes to this job's temp config (DOCKER_CONFIG above),
-          # never to ~/.docker/config.json.
-          mkdir -m 700 -p "$DOCKER_CONFIG"
-          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          for ref in $refs; do
-            # The mirror name is the last path element of the upstream path,
-            # without its tag or digest, the name testctr.Mirror rewrites to.
-            name="${ref##*/}"; name="${name%%@*}"; name="${name%%:*}"
-            dst="$TEST_IMAGE_MIRROR/$name@${ref##*@}"
-            if docker buildx imagetools inspect "$dst" >/dev/null 2>&1; then
-              echo "mirror already has $dst"
-              continue
-            fi
-            # A failed copy is fine when the mirror already holds the digest
-            # (an upstream registry can refuse pulls, like on 2026-12-13).
-            docker buildx imagetools create -t "$dst" "$ref" || {
-              docker buildx imagetools inspect "$dst" >/dev/null 2>&1 || exit 1
-            }
-          done
-      # The write token must not outlive the job: remove the file the login
-      # wrote, whatever the job did.
-      - name: Remove the job docker config
-        if: always()
-        env:
-          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-        run: rm -f "$DOCKER_CONFIG/config.json"
-
   integration:
-    # The mirror job must copy the pinned images into the mirror before the
-    # tests pull them.
-    needs: mirror
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: read
-      # Read-only on purpose: this job runs the test binary (project and PR
-      # code), so it must never hold a token that can push to ghcr.io. Read is
-      # enough to pull the mirrored test images the mirror job populated.
-      packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,26 +49,12 @@ jobs:
       # `go test -race` needs cgo, so make sure a C compiler is present. It
       # already is on ubuntu-latest; this stays defensive if the runner changes.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
-      - name: Log the daemon in to the mirror
-        env:
-          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-        # The daemon never reads the config for a pull: the tests send the
-        # credential from it in the request (testctr.registryAuth, and the
-        # same lookup inside testcontainers-go). Writing it to the job's
-        # DOCKER_CONFIG is what makes that lookup find it. The token is
-        # read-only, so a test that reads it cannot push to the registry.
       - run: just test-integration
         env:
-          # The credential the login step wrote, which testctr and
-          # testcontainers read for the mirror pulls.
-          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
           # The runner is thrown away after the job, so testcontainers' reaper
           # (Ryuk) has nothing to clean, and its start-up races made container
           # tests fail at random.
           TESTCONTAINERS_RYUK_DISABLED: "true"
-          SEALBOX_TEST_IMAGE_MIRROR: ${{ env.TEST_IMAGE_MIRROR }}
       # A pull can fail for a reason the test only gets to report as a retry
       # (see internal/testctr): the daemon's own view of what reached it
       # belongs next to the failing test, not only in the log store.
@@ -176,12 +64,6 @@ jobs:
           # A daemon that will not answer must not hide the second dump.
           docker info || true
           docker images || true
-      # Remove the one file the login wrote, whatever the job did.
-      - name: Remove the job docker config
-        if: always()
-        env:
-          DOCKER_CONFIG: ${{ runner.temp }}/docker-config
-        run: rm -f "$DOCKER_CONFIG/config.json"
 
   web:
     runs-on: ubuntu-latest
