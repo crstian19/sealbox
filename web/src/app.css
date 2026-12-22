@@ -283,7 +283,7 @@ a {
  * the full fill arrives once the form is ready. */
 .key-wrap.main-key .key.off {
 	background-color: color-mix(in oklch, var(--brand) 28%, var(--surface));
-	color: var(--text-muted);
+	color: var(--text);
 	opacity: 1;
 }
 
