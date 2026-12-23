@@ -1,5 +1,14 @@
 # Changelog
 
+## [v0.4.2](https://github.com/crstian19/sealbox/releases/tag/v0.4.2)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.1...v0.4.2)
+
+### Bug Fixes
+
+- **server**: log why a request failed when the store is down (#59) ([010de2e](https://github.com/crstian19/sealbox/commit/010de2e2aa8250467fbb0688b7a83cf22c503c84))
+- **deps**: update module github.com/valkey-io/valkey-go to v1.0.81 (#48) ([fe3a12d](https://github.com/crstian19/sealbox/commit/fe3a12db803d8602a48029845b62b1d57889a96b))
+
 ## [v0.4.1](https://github.com/crstian19/sealbox/releases/tag/v0.4.1)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.0...v0.4.1)
