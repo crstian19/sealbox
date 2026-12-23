@@ -13,8 +13,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,60 +24,64 @@ import (
 
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
-// usedMemory returns Valkey's used_memory in bytes.
-func usedMemory(t *testing.T, client valkey.Client) int64 {
-	t.Helper()
-	info, err := client.Do(t.Context(), client.B().Info().Section("memory").Build()).ToString()
-	if err != nil {
-		t.Fatalf("info memory: %v", err)
-	}
-	for _, line := range strings.Split(info, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "used_memory:") {
-			n, err := strconv.ParseInt(strings.TrimPrefix(line, "used_memory:"), 10, 64)
-			if err != nil {
-				t.Fatalf("parse %q: %v", line, err)
-			}
-			return n
-		}
-	}
-	t.Fatalf("used_memory missing from INFO memory:\n%s", info)
-	return 0
-}
-
-// setMaxmemory sets the server limit in bytes; 0 means unlimited.
-func setMaxmemory(t *testing.T, client valkey.Client, bytes int64) {
-	t.Helper()
-	cmd := client.B().ConfigSet().ParameterValue().ParameterValue("maxmemory", strconv.FormatInt(bytes, 10)).Build()
-	if err := client.Do(t.Context(), cmd).Error(); err != nil {
-		t.Fatalf("config set maxmemory %d: %v", bytes, err)
-	}
-}
-
-// fillToMaxmemory puts the server one byte over its limit, so every write
-// that needs memory is refused, and proves it with a probe write.
+// fillToMaxmemory puts the server just over its limit, so every write that
+// needs memory is refused, and proves it with a probe write. It measures again
+// before each try: the server frees buffers on its own, and walking down from
+// one old measure took seconds, long enough for a test's records to expire. Only
+// for a test that then frees room; to keep the server full, set the limit to 1.
 func fillToMaxmemory(t *testing.T, client valkey.Client) {
 	t.Helper()
-	used := usedMemory(t, client)
-	limit := used - 64
-	for limit > 0 {
-		setMaxmemory(t, client, limit)
-		err := client.Do(t.Context(), client.B().Set().Key("sb:__oom_probe").Value("1").Build()).Error()
+	const probe = "sb:__oom_probe"
+	for below := int64(64); below <= 1<<20; below += 64 {
+		testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)-below)
+		err := client.Do(t.Context(), client.B().Set().Key(probe).Value("1").Build()).Error()
 		if err != nil {
 			if !strings.Contains(strings.ToLower(err.Error()), "oom") {
 				t.Fatalf("the probe write failed with %v, want an OOM error", err)
 			}
 			return
 		}
-		// The probe fit under the limit: remove it and tighten the limit.
-		if err := client.Do(t.Context(), client.B().Del().Key("sb:__oom_probe").Build()).Error(); err != nil {
+		if err := client.Do(t.Context(), client.B().Del().Key(probe).Build()).Error(); err != nil {
 			t.Fatalf("delete the probe key: %v", err)
 		}
-		limit -= 64
 	}
 	t.Fatal("could not put the server at maxmemory")
+}
+
+// dropClient deletes the ballast key before the first change of the limit, so
+// the memory drops right after it was measured. It counts the changes.
+type dropClient struct {
+	valkey.Client
+	limits int
+}
+
+func (c *dropClient) Do(ctx context.Context, cmd valkey.Completed) valkey.ValkeyResult {
+	if slices.Contains(cmd.Commands(), "maxmemory") {
+		if c.limits++; c.limits == 1 {
+			if err := c.Client.Do(ctx, c.B().Del().Key("ballast").Build()).Error(); err != nil {
+				panic(err)
+			}
+		}
+	}
+	return c.Client.Do(ctx, cmd)
+}
+
+// TestFillToMaxmemoryFollowsADrop frees 4 MiB during the fill, as the server
+// does with its own buffers. Walking down all of it takes 65,536 tries.
+func TestFillToMaxmemoryFollowsADrop(t *testing.T) {
+	client, _, _ := newTestValkey(t)
+	if err := client.Do(t.Context(), client.B().Set().Key("ballast").Value(strings.Repeat("x", 4<<20)).Build()).Error(); err != nil {
+		t.Fatalf("set ballast: %v", err)
+	}
+
+	drop := &dropClient{Client: client}
+	fillToMaxmemory(t, drop)
+	if drop.limits > 5_000 {
+		t.Fatalf("the fill took %d tries", drop.limits)
+	}
 }
 
 // tokenFor derives a deterministic 32-byte token for a test label and id.
@@ -177,7 +181,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 	baseTime := clk.Now()
 
 	t.Run("reads spends frees and add refusals", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
@@ -256,7 +260,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 			t.Fatalf("mark ready response uploaded: %v", err)
 		}
 
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 
 		// Meta and status are plain reads behind the read-side limiter at the
 		// HTTP layer; the store scripts must work too.
@@ -467,7 +471,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 	})
 
 	t.Run("burn frees room for create", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
@@ -484,7 +488,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 	})
 
 	t.Run("janitor reclaim and expiry free room", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
@@ -496,7 +500,7 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 			t.Fatalf("reserve stored: fits=%v err=%v", fits, err)
 		}
 		clk.Advance(2 * time.Hour)
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 		if err := secrets.(store.Reclaimer).ReclaimExpired(ctx); err != nil {
 			t.Fatalf("janitor reclaim at maxmemory: %v", err)
 		}
@@ -509,15 +513,15 @@ func TestValkeyStoreFullReadsAndRefusals(t *testing.T) {
 
 		// Expiry frees the record physically and the next reservation
 		// reclaims its account entry before counting its own bytes.
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		oldFile := fileID(0x66)
-		newReadySecret(ctx, t, secrets, 1, time.Second,
+		newReadySecret(ctx, t, secrets, 1, 2*time.Second,
 			[]store.DeclaredFile{{FileID: oldFile, PaddedSize: 256}}, bytes.Repeat([]byte{0x33}, 1<<20))
 		fillToMaxmemory(t, client)
-		time.Sleep(1500 * time.Millisecond)
-		clk.Advance(2 * time.Second)
+		time.Sleep(2500 * time.Millisecond)
+		clk.Advance(3 * time.Second)
 		if _, err := secrets.Reserve(ctx, store.Reservation{
 			Views: 1, Expiry: 24 * time.Hour,
 			Files: []store.DeclaredFile{{FileID: fileID(0x67), PaddedSize: 256}},
@@ -540,16 +544,16 @@ func TestValkeyStoreFullReadMemoryBounded(t *testing.T) {
 	baseTime := clk.Now()
 
 	t.Run("50 non-last reads", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
 
 		env := bytes.Repeat([]byte{0x5A}, 64<<10)
 		secret := newReadySecret(ctx, t, secrets, 100, 24*time.Hour, nil, env)
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 
-		before := usedMemory(t, client)
+		before := testctr.UsedMemory(t, client)
 		for i := range 50 {
 			res, err := secrets.Read(ctx, secret.id, secret.read)
 			if err != nil {
@@ -562,21 +566,21 @@ func TestValkeyStoreFullReadMemoryBounded(t *testing.T) {
 				t.Fatalf("read %d returned a different envelope", i+1)
 			}
 		}
-		growth := usedMemory(t, client) - before
+		growth := testctr.UsedMemory(t, client) - before
 		if growth > 100<<10 {
 			t.Fatalf("50 reads grew used_memory by %d bytes, want at most %d", growth, 100<<10)
 		}
 	})
 
 	t.Run("last view grant re-fetch", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		secrets := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
 
 		env := bytes.Repeat([]byte{0x6B}, 64<<10)
 		secret := newReadySecret(ctx, t, secrets, 1, 24*time.Hour, nil, env)
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 
 		res, err := secrets.Read(ctx, secret.id, secret.read)
 		if err != nil {
@@ -595,7 +599,7 @@ func TestValkeyStoreFullReadMemoryBounded(t *testing.T) {
 	})
 
 	t.Run("request response read", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		requests := valkeystore.NewRequestsWithMaxStoredBytes(client, clk, 0)
@@ -612,7 +616,7 @@ func TestValkeyStoreFullReadMemoryBounded(t *testing.T) {
 		if err := requests.CompleteResponse(ctx, req.id, res.UploadToken, env); err != nil {
 			t.Fatalf("complete response: %v", err)
 		}
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 
 		read, err := requests.ReadResponse(ctx, req.id, req.read)
 		if err != nil {
@@ -690,12 +694,12 @@ func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
 	baseTime := clk.Now()
 
 	t.Run("secret read", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		run := valkeystore.NewWithMaxStoredBytes(client, clk, 0)
 		secret := newReadySecret(ctx, t, run, 2, 24*time.Hour, nil, bytes.Repeat([]byte{0x3C}, 16<<10))
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 
 		recKey := "sb:{" + secret.id.String() + "}:s"
 		rcptKey := "sb:{" + secret.id.String() + "}:r"
@@ -739,7 +743,7 @@ func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
 	})
 
 	t.Run("request response read", func(t *testing.T) {
-		setMaxmemory(t, client, 0)
+		testctr.SetMaxmemory(t, client, 0)
 		flushTestDB(t, client)
 		clk.now = baseTime
 		requests := valkeystore.NewRequestsWithMaxStoredBytes(client, clk, 0)
@@ -755,7 +759,7 @@ func TestValkeyStoreFullReadFirstAttemptChangesNothing(t *testing.T) {
 		if err := requests.CompleteResponse(ctx, req.id, res.UploadToken, bytes.Repeat([]byte{0x3D}, 16<<10)); err != nil {
 			t.Fatalf("complete response: %v", err)
 		}
-		fillToMaxmemory(t, client)
+		testctr.SetMaxmemory(t, client, 1)
 
 		recKey := "sb:{" + req.id.String() + "}:q"
 		prefix := "sb:{" + req.id.String() + "}:"
@@ -802,8 +806,8 @@ func TestValkeyStoreFullBoundsFileGrants(t *testing.T) {
 	}
 	many := newReadySecret(ctx, t, st, 1000, 24*time.Hour, declared, []byte{0x01})
 	text := newReadySecret(ctx, t, st, 1, 24*time.Hour, nil, []byte{0x02})
-	fillToMaxmemory(t, client)
-	before := usedMemory(t, client)
+	testctr.SetMaxmemory(t, client, 1)
+	before := testctr.UsedMemory(t, client)
 
 	for i := range budget / files {
 		if _, err := st.Read(ctx, many.id, many.read); err != nil {
@@ -813,7 +817,7 @@ func TestValkeyStoreFullBoundsFileGrants(t *testing.T) {
 	if _, err := st.Read(ctx, many.id, many.read); !errors.Is(err, store.ErrFull) {
 		t.Fatalf("read past the budget = %v, want ErrFull", err)
 	}
-	growth := usedMemory(t, client) - before
+	growth := testctr.UsedMemory(t, client) - before
 	t.Logf("growth past maxmemory: %d bytes for %d grants (%d each)", growth, budget, growth/budget)
 	if 2*growth > 16<<20 {
 		t.Fatalf("two windows of grants would take %d bytes, more than a quarter of the 64 MiB headroom", 2*growth)

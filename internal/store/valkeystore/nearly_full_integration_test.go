@@ -14,6 +14,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 func TestValkeyNearlyFullTakesNoNewContent(t *testing.T) {
@@ -61,7 +62,7 @@ func TestValkeyNearlyFullTakesNoNewContent(t *testing.T) {
 
 	// Short of maxmemory, so Valkey itself refuses nothing.
 	counted := storedCounterOf(ctx, t, client)
-	setMaxmemory(t, client, usedMemory(t, client)*100/83)
+	testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)*100/83)
 	for name, add := range adds {
 		if finishing[name] {
 			continue
@@ -70,7 +71,7 @@ func TestValkeyNearlyFullTakesNoNewContent(t *testing.T) {
 			t.Errorf("%s at 83%% = %v, want ErrFull", name, err)
 		}
 	}
-	setMaxmemory(t, client, usedMemory(t, client)*100/93)
+	testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)*100/93)
 	for name, add := range adds {
 		if err := add(); !errors.Is(err, store.ErrFull) {
 			t.Errorf("%s on a nearly full server = %v, want ErrFull", name, err)
@@ -101,28 +102,28 @@ func TestValkeyNearlyFullTakesNoNewContent(t *testing.T) {
 	}
 
 	// A record accepted earlier finishes past 80%: its files may be uploaded.
-	setMaxmemory(t, client, usedMemory(t, client)*100/83)
+	testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)*100/83)
 	for name := range finishing {
 		if err := adds[name](); err != nil {
 			t.Errorf("%s at 83%%: %v", name, err)
 		}
 	}
 	// Under 80% the refused calls go through.
-	setMaxmemory(t, client, usedMemory(t, client)*100/70)
+	testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)*100/70)
 	for _, name := range []string{"reserve", "reserve request", "respond"} {
 		if err := adds[name](); err != nil {
 			t.Errorf("%s under the threshold: %v", name, err)
 		}
 	}
 	// A server that evicts makes its own room.
-	setMaxmemory(t, client, usedMemory(t, client)*100/93)
+	testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)*100/93)
 	setValkeyConfig(t, client, "maxmemory-policy", "allkeys-lru")
 	if err := adds["reserve"](); err != nil {
 		t.Errorf("reserve on a server that evicts: %v", err)
 	}
 	setValkeyConfig(t, client, "maxmemory-policy", "noeviction")
 	// Without a maxmemory there is nothing to measure against.
-	setMaxmemory(t, client, 0)
+	testctr.SetMaxmemory(t, client, 0)
 	if err := adds["reserve"](); err != nil {
 		t.Errorf("reserve without maxmemory: %v", err)
 	}
@@ -133,7 +134,7 @@ func TestValkeyNearlyFullTakesNoNewContent(t *testing.T) {
 func TestValkeyWithoutInfoTakesNewContent(t *testing.T) {
 	client, st, _ := newTestValkey(t)
 	ctx := t.Context()
-	setMaxmemory(t, client, usedMemory(t, client)*100/82)
+	testctr.SetMaxmemory(t, client, testctr.UsedMemory(t, client)*100/82)
 	if err := client.Do(ctx, client.B().Arbitrary("ACL", "SETUSER", "default", "-info").Build()).Error(); err != nil {
 		t.Fatalf("acl setuser: %v", err)
 	}

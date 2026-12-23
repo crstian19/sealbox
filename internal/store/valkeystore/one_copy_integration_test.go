@@ -21,6 +21,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/store"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 // secretKeys returns every key of one secret, sorted.
@@ -45,7 +46,7 @@ func TestValkeyOneEnvelopeCopy(t *testing.T) {
 		t.Fatalf("warm-up read: %v", err)
 	}
 	sec := newReadySecret(ctx, t, st, views, time.Hour, nil, env)
-	before := usedMemory(t, client)
+	before := testctr.UsedMemory(t, client)
 
 	grants := make([][]byte, 0, views)
 	for i := range views {
@@ -55,7 +56,7 @@ func TestValkeyOneEnvelopeCopy(t *testing.T) {
 		}
 		grants = append(grants, res.EnvelopeGrant.Token)
 	}
-	growth := usedMemory(t, client) - before
+	growth := testctr.UsedMemory(t, client) - before
 	t.Logf("%d reads of a %d-byte envelope: %d bytes", views, len(env), growth)
 	if growth > 100<<10 {
 		t.Fatalf("%d reads grew Valkey by %d bytes, less than one envelope was expected", views, growth)
@@ -166,17 +167,17 @@ func TestValkeyFullLastViewsDoNotGrow(t *testing.T) {
 	for i := range ready {
 		ready[i] = newReadySecret(ctx, t, st, 1, time.Hour, nil, bytes.Repeat([]byte{0x01}, 286))
 	}
-	fillToMaxmemory(t, client)
+	testctr.SetMaxmemory(t, client, 1)
 	if _, err := st.Read(ctx, ready[0].id, ready[0].read); err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	before := usedMemory(t, client)
+	before := testctr.UsedMemory(t, client)
 	for _, s := range ready[1:] {
 		if _, err := st.Read(ctx, s.id, s.read); err != nil {
 			t.Fatalf("read: %v", err)
 		}
 	}
-	growth := usedMemory(t, client) - before
+	growth := testctr.UsedMemory(t, client) - before
 	t.Logf("%d last views on a full server: %d bytes (%d each)", secrets-1, growth, growth/(secrets-1))
 	if growth > 0 {
 		t.Fatalf("last views grew a full server by %d bytes", growth)

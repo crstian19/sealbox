@@ -14,6 +14,7 @@ import (
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 func TestValkeyOneAddressCreatesABoundedNumberOfCounters(t *testing.T) {
@@ -39,7 +40,7 @@ func TestValkeyOneAddressCreatesABoundedNumberOfCounters(t *testing.T) {
 	}
 	// The first address loads the scripts, so the second measures keys only.
 	flood("198.51.100.1", 1)
-	keys, used := countSecretKeys(t, client), apiFullUsedMemory(t, client)
+	keys, used := countSecretKeys(t, client), testctr.UsedMemory(t, client)
 
 	if got := flood("198.51.100.2", 3*calls); got != 2*calls {
 		t.Fatalf("%d of %d calls refused, want %d", got, 3*calls, 2*calls)
@@ -48,7 +49,7 @@ func TestValkeyOneAddressCreatesABoundedNumberOfCounters(t *testing.T) {
 	if got := countSecretKeys(t, client) - keys; got != 1+3*calls {
 		t.Fatalf("one address created %d keys, want %d", got, 1+3*calls)
 	}
-	t.Logf("one address: %d bytes", apiFullUsedMemory(t, client)-used)
+	t.Logf("one address: %d bytes", testctr.UsedMemory(t, client)-used)
 }
 
 // TestValkeyReadsSurviveACounterFlood spends every budget of new counters on a
@@ -62,14 +63,12 @@ func TestValkeyReadsSurviveACounterFlood(t *testing.T) {
 	h := bothFlowsServer(valkeystore.New(client, clk), valkeystore.NewRequests(client, clk), rl,
 		RateLimitConfig{CallsPerMinute: 300, ReadPerMinute: 10, FailedReadsPerMinute: 5, FailedReadsPerIDPerMinute: 50, MetaPerMinute: 60})
 	sec := setupReady(t, clk, h, 1)
-	apiFullFill(t, client)
+	testctr.SetMaxmemory(t, client, 1)
 
-	// A call that finds a moment of free memory is counted the normal way and
-	// spends no budget, so the flood is larger than the 10,000 of a budget.
 	var wg sync.WaitGroup
 	for w := range 50 {
 		wg.Go(func() {
-			for i := w; i < 12_000; i += 50 {
+			for i := w; i < 10_000; i += 50 {
 				key := fmt.Sprintf("flood:%d", i)
 				for _, scope := range []string{ratelimit.ScopeCalls, ratelimit.ScopeRead, ratelimit.ScopeMeta, ratelimit.ScopeFailed} {
 					if _, _, err := rl.AllowRead(t.Context(), ratelimit.ScopeKey(scope, key), 1, time.Minute); err != nil {

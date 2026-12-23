@@ -11,66 +11,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
-	"strings"
 	"testing"
-
-	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
-
-func apiFullUsedMemory(t *testing.T, client valkey.Client) int64 {
-	t.Helper()
-	info, err := client.Do(t.Context(), client.B().Info().Section("memory").Build()).ToString()
-	if err != nil {
-		t.Fatalf("info memory: %v", err)
-	}
-	for _, line := range strings.Split(info, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "used_memory:") {
-			n, err := strconv.ParseInt(strings.TrimPrefix(line, "used_memory:"), 10, 64)
-			if err != nil {
-				t.Fatalf("parse %q: %v", line, err)
-			}
-			return n
-		}
-	}
-	t.Fatalf("used_memory missing from INFO memory:\n%s", info)
-	return 0
-}
-
-func apiFullSetMaxmemory(t *testing.T, client valkey.Client, bytes int64) {
-	t.Helper()
-	cmd := client.B().ConfigSet().ParameterValue().ParameterValue("maxmemory", strconv.FormatInt(bytes, 10)).Build()
-	if err := client.Do(t.Context(), cmd).Error(); err != nil {
-		t.Fatalf("config set maxmemory %d: %v", bytes, err)
-	}
-}
-
-// apiFullFill puts the server at maxmemory and proves a write is refused.
-func apiFullFill(t *testing.T, client valkey.Client) {
-	t.Helper()
-	used := apiFullUsedMemory(t, client)
-	limit := used - 64
-	for limit > 0 {
-		apiFullSetMaxmemory(t, client, limit)
-		err := client.Do(t.Context(), client.B().Set().Key("sb:__oom_probe").Value("1").Build()).Error()
-		if err != nil {
-			if !strings.Contains(strings.ToLower(err.Error()), "oom") {
-				t.Fatalf("probe write failed with %v, want an OOM error", err)
-			}
-			return
-		}
-		if err := client.Do(t.Context(), client.B().Del().Key("sb:__oom_probe").Build()).Error(); err != nil {
-			t.Fatalf("delete probe key: %v", err)
-		}
-		limit -= 64
-	}
-	t.Fatal("could not put the server at maxmemory")
-}
 
 func TestValkeyAPIStoreFullReads(t *testing.T) {
 	client := newQuotaValkey(t)
@@ -111,7 +58,7 @@ func TestValkeyAPIStoreFullReads(t *testing.T) {
 		t.Fatalf("normal 503 setup: status %d, body %s", want503.Code, want503.Body.String())
 	}
 
-	apiFullFill(t, client)
+	testctr.SetMaxmemory(t, client, 1)
 
 	assertBody := func(name string, rec *httptest.ResponseRecorder, code int, body string) {
 		t.Helper()
