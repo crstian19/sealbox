@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.4.1](https://github.com/crstian19/sealbox/releases/tag/v0.4.1)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.0...v0.4.1)
+
+### Bug Fixes
+
+- **web**: delete the secret when a slow page misses the end of the hold (#54) ([3bd4cc1](https://github.com/crstian19/sealbox/commit/3bd4cc13591bfdecff504fd1c97d2737f2f7a0ab))
+
 ## [v0.4.0](https://github.com/crstian19/sealbox/releases/tag/v0.4.0)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.3.1...v0.4.0)
