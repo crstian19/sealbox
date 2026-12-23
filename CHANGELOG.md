@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.4.3](https://github.com/crstian19/sealbox/releases/tag/v0.4.3)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.2...v0.4.3)
+
+### Bug Fixes
+
+- **deps**: update module golang.org/x/crypto to v0.62.0 (#65) ([50aa544](https://github.com/crstian19/sealbox/commit/50aa5444e93383bbee440f3e2d1e31c5e162b1b1))
+
 ## [v0.4.2](https://github.com/crstian19/sealbox/releases/tag/v0.4.2)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.1...v0.4.2)
