@@ -11,6 +11,7 @@ import (
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
 	"github.com/crstian19/sealbox/internal/ratelimit/valkeylimit"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 // TestValkeyFileLimits runs the file routes on the production store: an upload
@@ -41,7 +42,7 @@ func TestValkeyFileLimits(t *testing.T) {
 		t.Fatalf("over the budget: %d %s", w.Code, w.Body)
 	}
 
-	apiFullFill(t, client)
+	testctr.SetMaxmemory(t, client, 1)
 	if w := full.get("198.51.100.2", "", 0); w.Code != http.StatusOK || w.Body.Len() != len(full.data) {
 		t.Fatalf("download at maxmemory: %d, %d bytes", w.Code, w.Body.Len())
 	}

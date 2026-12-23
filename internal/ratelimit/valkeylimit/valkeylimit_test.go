@@ -4,7 +4,6 @@ package valkeylimit_test
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -222,10 +221,8 @@ func TestValkeyFullCreatesABoundedNumberOfKeys(t *testing.T) {
 	if ok, _, err := l.AllowRead(ctx, "read|known", 2, time.Minute); err != nil || !ok {
 		t.Fatalf("allow read below maxmemory = %v, %v", ok, err)
 	}
-	if err := client.Do(ctx, client.B().ConfigSet().ParameterValue().ParameterValue("maxmemory", "1").Build()).Error(); err != nil {
-		t.Fatalf("set maxmemory: %v", err)
-	}
-	before := usedMemory(t, client)
+	testctr.SetMaxmemory(t, client, 1)
+	before := testctr.UsedMemory(t, client)
 
 	var refusedHits, refusedReads atomic.Int64
 	run := func(call func(i int)) {
@@ -266,7 +263,7 @@ func TestValkeyFullCreatesABoundedNumberOfKeys(t *testing.T) {
 	if got := refusedReads.Load(); got != 0 {
 		t.Fatalf("%d reads refused on a full server, want 0", got)
 	}
-	growth := usedMemory(t, client) - before
+	growth := testctr.UsedMemory(t, client) - before
 	t.Logf("growth past maxmemory: %d bytes for %d keys (%d per key)", growth, keys, growth/keys)
 	if perWindow := growth / 2; 2*4*perWindow > 32<<20 {
 		t.Fatalf("four scopes over two windows would take %d bytes, more than half of the 64 MiB headroom", 8*perWindow)
@@ -290,24 +287,4 @@ func TestValkeyFullCreatesABoundedNumberOfKeys(t *testing.T) {
 	if ok, _, err := l.Allow(ctx, "create|ip4:198.51.100.1", 2, time.Minute); err == nil || ok {
 		t.Fatalf("create on a full server = %v, %v, want an error", ok, err)
 	}
-}
-
-// usedMemory returns Valkey's used_memory in bytes.
-func usedMemory(t *testing.T, client valkey.Client) int64 {
-	t.Helper()
-	info, err := client.Do(t.Context(), client.B().Info().Section("memory").Build()).ToString()
-	if err != nil {
-		t.Fatalf("info memory: %v", err)
-	}
-	for line := range strings.SplitSeq(info, "\r\n") {
-		if v, ok := strings.CutPrefix(line, "used_memory:"); ok {
-			n, err := strconv.ParseInt(v, 10, 64)
-			if err != nil {
-				t.Fatalf("parse %q: %v", line, err)
-			}
-			return n
-		}
-	}
-	t.Fatal("used_memory missing from INFO memory")
-	return 0
 }
