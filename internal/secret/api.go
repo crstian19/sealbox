@@ -25,6 +25,7 @@ import (
 
 	"github.com/crstian19/sealbox/internal/audit"
 	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/errtype"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
@@ -291,7 +292,7 @@ func validateDeclaredFiles(in []declaredFile, maxFiles int, maxFileBytes, maxUpl
 	// a server fault, never a client error with zero as the upper bound.
 	maxBlob, err := suite1.BlobSize(maxFileBytes)
 	if err != nil {
-		slog.Error("config: the file limit has no declared size", "error_type", fmt.Sprintf("%T", err))
+		slog.Error("config: the file limit has no declared size", "error_type", errtype.Of(err))
 		return nil, 0, huma.Error503ServiceUnavailable("Service Unavailable")
 	}
 	minBlob, _ := suite1.BlobSize(0)
@@ -414,7 +415,10 @@ func storeError(err error) error {
 	}
 	// Any other error: generic 503, logged once. Only the error's type is
 	// logged: backend messages can quote keys, and keys carry secret ids.
-	slog.Error("store: unexpected failure", "error_type", fmt.Sprintf("%T", err))
+	if fault, ok := errors.AsType[countFault](err); ok {
+		err = fault.err
+	}
+	slog.Error("store: unexpected failure", "error_type", errtype.Of(err))
 	return huma.Error503ServiceUnavailable("Service Unavailable")
 }
 
@@ -648,7 +652,7 @@ func writeFileStoreError(w http.ResponseWriter, msg string, err error) {
 	}
 	// A client that left is not a fault worth a log line.
 	if !errors.Is(err, context.Canceled) {
-		slog.Error(msg, "error_type", fmt.Sprintf("%T", err))
+		slog.Error(msg, "error_type", errtype.Of(err))
 	}
 	writeUniform503(w)
 }

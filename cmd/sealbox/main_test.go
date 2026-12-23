@@ -33,6 +33,14 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// keepDefaultLogger restores the global logger when the test ends, since run
+// makes its injected logger the default.
+func keepDefaultLogger(t *testing.T) {
+	t.Helper()
+	prev := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(prev) })
+}
+
 func envOf(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
@@ -59,6 +67,7 @@ func listeningAddrs(t *testing.T, logs *syncBuffer) []string {
 }
 
 func TestRunServesAndDrains(t *testing.T) {
+	keepDefaultLogger(t)
 	const drain = 300 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -111,6 +120,7 @@ func TestRunServesAndDrains(t *testing.T) {
 }
 
 func TestRunPortTaken(t *testing.T) {
+	keepDefaultLogger(t)
 	var lc net.ListenConfig
 	taken, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -161,6 +171,7 @@ func TestRunNoValkeyNoDevErrors(t *testing.T) {
 // TestRunDevInMemoryStarts asserts the in-memory store path (SEALBOX_DEV=true)
 // serves /readyz 200 with no Valkey.
 func TestRunDevInMemoryStarts(t *testing.T) {
+	keepDefaultLogger(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	logs := &syncBuffer{}
@@ -187,6 +198,11 @@ func TestRunDevInMemoryStarts(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("readyz = %d, want 200", resp.StatusCode)
 	}
+	// Packages log through the slog default, so run must have set it.
+	slog.Error("probe")
+	if !strings.Contains(logs.String(), `"level":"ERROR","msg":"probe"`) {
+		t.Fatalf("the default logger does not write JSON to stdout:\n%s", logs.String())
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("run returned %v, want nil", err)
@@ -199,6 +215,7 @@ func TestRunDevInMemoryStarts(t *testing.T) {
 func TestRunWarnsOnMaxFailedAttempts(t *testing.T) {
 	start := func(t *testing.T, extra map[string]string) string {
 		t.Helper()
+		keepDefaultLogger(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		t.Cleanup(cancel)
 		logs := &syncBuffer{}
@@ -235,6 +252,7 @@ func TestRunWarnsOnMaxFailedAttempts(t *testing.T) {
 // and no blob env var the server starts with no blob store or janitor and
 // reports the file limit as zero.
 func TestRunTextOnlyStartsWithoutBlobBackend(t *testing.T) {
+	keepDefaultLogger(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	logs := &syncBuffer{}
@@ -280,6 +298,7 @@ func TestRunTextOnlyStartsWithoutBlobBackend(t *testing.T) {
 // TestRunClosedValkeyPortFails asserts that an unreachable Valkey stops
 // startup with an error instead of serving a store that cannot work.
 func TestRunClosedValkeyPortFails(t *testing.T) {
+	keepDefaultLogger(t)
 	// Grab a free port, then close the listener so nothing serves it.
 	var lc net.ListenConfig
 	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")

@@ -7,9 +7,13 @@ package secret
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -130,4 +134,122 @@ func TestCallsLimitAnswersAnOutage(t *testing.T) {
 			t.Fatalf("outage: %d %q after %s", rec.Code, rec.Body, took)
 		}
 	})
+}
+
+// leaveLimiter makes the request context end while it waits for an answer,
+// like a client that disconnected during a backend outage.
+type leaveLimiter struct {
+	*ratelimit.MemLimiter
+	leave func()
+}
+
+func (l leaveLimiter) AllowRead(ctx context.Context, _ string, _ int, _ time.Duration) (bool, time.Duration, error) {
+	l.leave()
+	<-ctx.Done()
+	return false, 0, ctx.Err()
+}
+
+// captureDefaultLogs sends the global logger into a buffer and restores the
+// previous default when the test ends.
+func captureDefaultLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &logs
+}
+
+// errorEntries parses the buffered JSON log lines and returns the ERROR ones.
+func errorEntries(t *testing.T, logs string) []map[string]any {
+	t.Helper()
+	var entries []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("log line is not JSON: %q: %v", line, err)
+		}
+		if entry["level"] == "ERROR" {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+// TestCallsLimitLogsItsOwnTimeoutOnce checks that a backend that hangs behind
+// the calls limit logs one error line when the deadline is ours, and none when
+// the client left first.
+func TestCallsLimitLogsItsOwnTimeoutOnce(t *testing.T) {
+	t.Run("our timeout", func(t *testing.T) {
+		logs := captureDefaultLogs(t)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			h := LimitCalls(hangingLimiter{}, RateLimitConfig{CallsPerMinute: 300})(http.NotFoundHandler())
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/secrets/x/files/y", nil))
+			if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != uniform503 {
+				t.Fatalf("outage: %d %q, want 503 %q", rec.Code, rec.Body.String(), uniform503)
+			}
+		})
+		entries := errorEntries(t, logs.String())
+		if len(entries) != 1 {
+			t.Fatalf("error lines = %d, want 1:\n%s", len(entries), logs.String())
+		}
+	})
+
+	t.Run("client left", func(t *testing.T) {
+		logs := captureDefaultLogs(t)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h := LimitCalls(leaveLimiter{leave: cancel}, RateLimitConfig{CallsPerMinute: 300})(http.NotFoundHandler())
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/secrets/x/files/y", nil))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("client left: %d %q, want the existing 400", rec.Code, rec.Body.String())
+			}
+		})
+		if entries := errorEntries(t, logs.String()); len(entries) != 0 {
+			t.Fatalf("client left logged %d error lines, want 0:\n%s", len(entries), logs.String())
+		}
+	})
+}
+
+// TestFileStoreErrorLogsInnermostTypeWithoutID checks the log of a failed file
+// route: the innermost error type, never the fmt wrapper, and no message that
+// could quote a secret id.
+func TestFileStoreErrorLogsInnermostTypeWithoutID(t *testing.T) {
+	logs := captureDefaultLogs(t)
+	const id = "c2VjcmV0LWlkLTEyMzQ1Njc4OTAxMjM0"
+	err := fmt.Errorf("store key sb:{%s}: %w", id, errors.New("dial failed for sb:{"+id+"}"))
+	rec := httptest.NewRecorder()
+	writeFileStoreError(rec, "secret: upload check failed", err)
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != uniform503 {
+		t.Fatalf("answer = %d %q, want 503 %q", rec.Code, rec.Body.String(), uniform503)
+	}
+	entries := errorEntries(t, logs.String())
+	if len(entries) != 1 {
+		t.Fatalf("error lines = %d, want 1:\n%s", len(entries), logs.String())
+	}
+	if typ := entries[0]["error_type"]; typ != "*errors.errorString" {
+		t.Fatalf("error_type = %v, want *errors.errorString:\n%s", typ, logs.String())
+	}
+	if strings.Contains(logs.String(), id) {
+		t.Fatalf("log leaks the id:\n%s", logs.String())
+	}
+}
+
+// TestCountFaultLogsItsCause checks that a failed counter names what broke it
+// and not only that a counter failed.
+func TestCountFaultLogsItsCause(t *testing.T) {
+	logs := captureDefaultLogs(t)
+	_ = storeError(countFault{err: fmt.Errorf("count: %w", context.DeadlineExceeded)})
+	entries := errorEntries(t, logs.String())
+	if len(entries) != 1 || entries[0]["error_type"] != "context.deadlineExceededError" {
+		t.Fatalf("logs = %s, want one line with the cause", logs.String())
+	}
 }

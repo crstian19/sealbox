@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/errtype"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/suite1"
@@ -111,7 +112,7 @@ func (d downloads) serve(w http.ResponseWriter, req *http.Request) {
 			// so read it from a range at the start.
 			writeRange416(w, blobSize(ctx, d.bs, key))
 		default:
-			slog.Error(d.label+": blob get failed", "error_type", fmt.Sprintf("%T", err))
+			slog.Error(d.label+": blob get failed", "error_type", errtype.Of(err))
 			writeUniform503(w)
 		}
 		return

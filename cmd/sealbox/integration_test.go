@@ -164,6 +164,7 @@ func readSecret(t *testing.T, baseURL string, client *http.Client, id, readToken
 // TestRunAgainstValkeyRoundTrip runs the server against a real Valkey and
 // pushes a random text payload through the full HTTP round trip.
 func TestRunAgainstValkeyRoundTrip(t *testing.T) {
+	keepDefaultLogger(t)
 	valkeyAddr := testctr.StartValkey(t)
 
 	ctx, cancel := context.WithCancel(t.Context())
@@ -307,6 +308,7 @@ func TestRunAgainstValkeyRoundTrip(t *testing.T) {
 // maxmemory-policy can evict a key: the startup fails with the setting to
 // change, and the process never serves (spec §6.1).
 func TestRunRefusesUnsafeEvictionPolicy(t *testing.T) {
+	keepDefaultLogger(t)
 	valkeyAddr := testctr.StartValkey(t, "--maxmemory-policy", "allkeys-lru")
 	logs := &syncBuffer{}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -339,6 +341,7 @@ func TestRunRefusesUnsafeEvictionPolicy(t *testing.T) {
 // SEALBOX_VALKEY_ALLOW_EVICTION=true: the same policy starts the server with a
 // warning instead of an error.
 func TestRunAllowsUnsafeEvictionPolicyWithOverride(t *testing.T) {
+	keepDefaultLogger(t)
 	valkeyAddr := testctr.StartValkey(t, "--maxmemory-policy", "allkeys-lru")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -366,6 +369,7 @@ func TestRunAllowsUnsafeEvictionPolicyWithOverride(t *testing.T) {
 // TestRunContinuesWhenConfigIsBlocked checks a managed Valkey that denies
 // CONFIG: the server warns and keeps serving instead of refusing to start.
 func TestRunContinuesWhenConfigIsBlocked(t *testing.T) {
+	keepDefaultLogger(t)
 	valkeyAddr := testctr.StartValkey(t, "--user", "noconfig", "on", ">pw", "~*", "+@all", "-config|get")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

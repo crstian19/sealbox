@@ -74,6 +74,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer) erro
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	slog.SetDefault(logger)
 
 	// Audit log (§10): off unless SEALBOX_AUDIT says otherwise. It records who
 	// did what, never anything that helps read a secret.

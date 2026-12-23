@@ -3,7 +3,6 @@ package secret
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +11,7 @@ import (
 	"golang.org/x/sync/semaphore"
 
 	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/errtype"
 	"github.com/crstian19/sealbox/internal/ratelimit"
 	"github.com/crstian19/sealbox/internal/store"
 )
@@ -283,7 +283,7 @@ func (u uploads) writePutError(ctx context.Context, w http.ResponseWriter, body 
 		// The client stalled or left: not a fault of the store.
 		writeProblem(w, http.StatusRequestTimeout, http.StatusText(http.StatusRequestTimeout))
 	default:
-		slog.Error(u.label+": blob put failed", "error_type", fmt.Sprintf("%T", err))
+		slog.Error(u.label+": blob put failed", "error_type", errtype.Of(err))
 		writeUniform503(w)
 	}
 }
