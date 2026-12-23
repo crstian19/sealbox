@@ -9,6 +9,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
+	"github.com/crstian19/sealbox/internal/testctr"
 )
 
 // setValkeyConfig runs CONFIG SET against the test container.
@@ -24,7 +25,7 @@ func setValkeyConfig(t *testing.T, client valkey.Client, param, value string) {
 // fails with an error that names the setting, the override passes, and both
 // maxmemory-policy and maxmemory are read.
 func TestValkeyEvictionPolicy(t *testing.T) {
-	client := newTestValkeyClient(t, startValkeyContainer(t), valkey.ClientOption{})
+	client := newTestValkeyClient(t, testctr.StartValkey(t), valkey.ClientOption{})
 	ctx := t.Context()
 
 	// Default configuration: noeviction and no memory limit.
@@ -91,7 +92,7 @@ func TestValkeyEvictionPolicy(t *testing.T) {
 // CONFIG: the read fails, so the caller warns and keeps serving instead of
 // refusing to start.
 func TestValkeyEvictionPolicyBlockedConfig(t *testing.T) {
-	addr := startValkeyContainer(t)
+	addr := testctr.StartValkey(t)
 	admin := newTestValkeyClient(t, addr, valkey.ClientOption{})
 	ctx := t.Context()
 	// A user that may run everything except CONFIG GET, like a managed

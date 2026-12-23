@@ -94,8 +94,13 @@ export default defineConfig({
 		{
 			name: 'mobile',
 			use: { ...devices['Pixel 7'] },
-			testIgnore:
+			// The second line runs once: retries, faults, dialogs and holds are the
+			// same code at every width, and the shared controls get their taps in
+			// the secret, request and details specs.
+			testIgnore: [
 				/\b(auth|github|logo|preset-lock|text-only|theme-off|style|style-env|theme-preset)\.spec\.ts$/,
+				/\b(network|reveal-errors|delete-outcome|respond-retry|leave-guard)\.spec\.ts$/,
+			],
 		},
 		{
 			name: 'auth',

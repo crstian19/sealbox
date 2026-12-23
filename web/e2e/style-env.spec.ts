@@ -1,21 +1,8 @@
-import { expect, type Page, test } from './fixtures.ts'
+import { expect, test } from './fixtures.ts'
+import { applied, token } from './theme.ts'
 
 // The instance runs with SEALBOX_THEME_STYLE=material: a fresh browser starts
 // in Material with no stored choice, and the style control shows it.
-
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
-
-async function applied(page: Page): Promise<void> {
-	await expect.poll(() => token(page, '--theme-seed')).toMatch(/^#[0-9a-f]{6}$/)
-}
 
 test('the env default starts the browser in Material', async ({ page }) => {
 	await page.goto('/')

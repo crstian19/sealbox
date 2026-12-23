@@ -5,7 +5,7 @@ import {
 	type Page,
 	test,
 } from './fixtures.ts'
-import { chooseViews, createSecret } from './forms.ts'
+import { createSecret as create, holdToDelete } from './forms.ts'
 import {
 	clearSelection,
 	doubleClickText,
@@ -17,33 +17,6 @@ import { touchTap } from './touch.ts'
 test.beforeEach(async ({ context, browserName }) => {
 	await allowClipboard(context, browserName)
 })
-
-async function create(
-	page: Page,
-	text: string,
-	opts: { views?: string; password?: string } = {},
-) {
-	await page.goto('/')
-	await page.getByLabel('Secret', { exact: true }).fill(text)
-	if (opts.views) await chooseViews(page, opts.views)
-	if (opts.password) {
-		// The form has a password kind in its value generator as well, so the
-		// switch is reached by its own name instead of the first text match.
-		await touchTap(page.getByRole('checkbox', { name: 'Password (optional)' }))
-		// The password field is an aurora PasswordField: a closed key that
-		// unfolds into the input on focus. The fill focuses it first.
-		await page.getByLabel('Password', { exact: true }).fill(opts.password)
-	}
-	await touchTap(page.getByRole('button', { name: 'Create link' }))
-	await expect(
-		page.getByRole('heading', { name: 'Your link is ready' }),
-	).toBeVisible()
-	const link = await page.locator('#link').inputValue()
-	const linkNoKey = await page.locator('#link-no-key').inputValue()
-	const key = await page.locator('#key-only').inputValue()
-	const manage = await page.locator('#manage').inputValue()
-	return { link, linkNoKey, key, manage }
-}
 
 test('create, reveal once, then gone', async ({ page }) => {
 	const secret = 'db-prod admin: Hk7!vR2#pLq9\n<script>alert(1)</script>'
@@ -303,14 +276,7 @@ test('created page deletes the secret with a mouse hold', async ({ page }) => {
 	const { link } = await create(page, 'delete-from-created-mouse')
 
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	const box = await settledBox(hold)
-	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-	await page.mouse.down()
-	await page.waitForTimeout(2200)
-	await page.mouse.up()
+	await mouseHoldToDelete(page)
 
 	await expect(
 		page.getByRole('heading', { name: 'The secret has been deleted.' }),
@@ -326,13 +292,7 @@ test('created page deletes the secret with the keyboard', async ({ page }) => {
 
 	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
 	await page.keyboard.press('Enter')
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(2200)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 
 	const deleted = page.getByRole('heading', {
 		name: 'The secret has been deleted.',
@@ -360,18 +320,7 @@ test('manage link shows the status and deletes the secret', async ({
 	await expect(page.getByText('1 / 2')).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
 	// The sheet refuses a single click: hold the key until the bar fills.
-	// The sheet slides in on a spring, so wait until the key stops moving
-	// before pressing, or the press lands where the key used to be.
-	{
-		const hold = page.getByRole('button', {
-			name: 'Hold to delete permanently',
-		})
-		const box = await settledBox(hold)
-		await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-		await page.mouse.down()
-		await page.waitForTimeout(2200)
-		await page.mouse.up()
-	}
+	await mouseHoldToDelete(page)
 	// The page reloads the status after the burn: the badge says so.
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 
@@ -409,15 +358,7 @@ test('manage page deletes the secret with the keyboard', async ({ page }) => {
 	await page.keyboard.press('Enter')
 
 	// Opening the sheet moves the focus to the hold key.
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-
-	// Space holds the key; releasing past the hold time burns the secret.
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(2200)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 
 	// The page reloads the status after the burn: the badge says so.
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
@@ -475,13 +416,7 @@ test('reduced motion still completes the reveal and delete flows', async ({
 	await expect(page.getByText('1 / 2')).toBeVisible()
 	await tabTo(page, page.getByRole('button', { name: 'Delete secret now' }))
 	await page.keyboard.press('Enter')
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(2200)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 })
 
@@ -642,7 +577,7 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 test('the copy keys never carry the secret or the link in the page', async ({
 	page,
 }) => {
-	const { link } = await createSecret(page, 'spoken aloud')
+	const { link } = await create(page, 'spoken aloud')
 	await expect(page.locator('.row:has(#link) button')).toHaveAttribute(
 		'aria-label',
 		'Copy: Link to send',
@@ -654,3 +589,17 @@ test('the copy keys never carry the secret or the link in the page', async ({
 	await expect(key).toBeVisible()
 	expect(await key.evaluate((el) => el.outerHTML)).not.toContain('spoken aloud')
 })
+
+/** mouseHoldToDelete holds the key of the delete sheet with the mouse until the
+ * page asks the server to delete. The sheet slides in on a spring, so it waits
+ * for the key to stop first, or the press lands where the key used to be. */
+async function mouseHoldToDelete(page: Page): Promise<void> {
+	const box = await settledBox(
+		page.getByRole('button', { name: /Hold to delete permanently/ }),
+	)
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+	const asked = page.waitForRequest((r) => r.method() === 'DELETE')
+	await page.mouse.down()
+	await asked
+	await page.mouse.up()
+}

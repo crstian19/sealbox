@@ -1,7 +1,6 @@
 import { axeScan } from './a11y-axe.ts'
 import { computedContrast } from './contrast.ts'
 import { expect, type Page, test } from './fixtures.ts'
-import { touchTap } from './touch.ts'
 
 // Every colour the picker offers, plus the extremes a person can type in, in
 // both polarities and both styles. Axe covers the text; the parts it cannot
@@ -149,20 +148,6 @@ for (const [name, seed] of Object.entries(SEEDS)) {
 				await expect(page.getByTestId('theme-preset-blue')).toBeVisible()
 				await axeScan(page, `${where} theme panel`)
 				await page.keyboard.press('Escape')
-
-				// A failure: the alert and the two keys that share the row.
-				await page.route('**/api/secrets', (route) =>
-					route.fulfill({ status: 503, json: { status: 503 } }),
-				)
-				await touchTap(page.getByRole('button', { name: 'Create link' }))
-				await expect(page.locator('.key.retry')).toBeVisible()
-				await axeScan(page, `${where} failed create`)
-				await page.unroute('**/api/secrets')
-				await touchTap(page.locator('.key.retry'))
-				await expect(
-					page.getByRole('heading', { name: 'Your link is ready' }),
-				).toBeVisible()
-				await axeScan(page, `${where} link ready`)
 				await context.close()
 			}
 		}

@@ -1,5 +1,5 @@
 import { allowClipboard, expect, type Page, test } from './fixtures.ts'
-import { createRequest, createSecret } from './forms.ts'
+import { createRequest, createSecret, holdToDelete } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 /**
@@ -50,13 +50,7 @@ test('the main flows raise no console error', async ({ page }) => {
 	await page.goto(manage)
 	await expect(page.getByText('1 / 2')).toBeVisible()
 	await touchTap(page.getByRole('button', { name: 'Delete secret now' }))
-	const hold = page.getByRole('button', {
-		name: /Hold to delete permanently/,
-	})
-	await expect(hold).toBeFocused()
-	await page.keyboard.down('Space')
-	await page.waitForTimeout(1900)
-	await page.keyboard.up('Space')
+	await holdToDelete(page)
 	await expect(page.locator('.badge[data-state="burned"]')).toBeVisible()
 
 	// Request flow: create the links, answer, reveal the answer and copy it.

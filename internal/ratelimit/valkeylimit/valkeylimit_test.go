@@ -3,9 +3,7 @@
 package valkeylimit_test
 
 import (
-	"context"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -13,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/crstian19/sealbox/internal/ratelimit"
@@ -25,44 +21,11 @@ import (
 
 // newValkeyClient starts a Valkey container on the pinned image and returns a
 // client for it. It skips the test when Docker is unavailable, and fails when
-// the CI env is set (integration must not silently pass without Valkey). cmd
-// replaces the image's default command.
-func newValkeyClient(t *testing.T, cmd ...string) valkey.Client {
+// the CI env is set (integration must not silently pass without Valkey). args
+// are extra server arguments.
+func newValkeyClient(t *testing.T, args ...string) valkey.Client {
 	t.Helper()
-	ctx := t.Context()
-
-	testctr.Pull(ctx, t, testctr.ValkeyImage)
-
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        testctr.ValkeyImage,
-			Cmd:          cmd,
-			ExposedPorts: []string{"6379/tcp"},
-			WaitingFor:   wait.ForLog("Ready to accept connections"),
-		},
-		Started: true,
-	})
-	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Docker not available in CI: %v", err)
-		}
-		t.Skipf("Docker not available: %v", err)
-	}
-	t.Cleanup(func() {
-		// The test context is already cancelled when cleanups run.
-		if err := container.Terminate(context.WithoutCancel(ctx)); err != nil {
-			t.Logf("terminate container: %v", err)
-		}
-	})
-	host, err := container.Host(ctx)
-	if err != nil {
-		t.Fatalf("container host: %v", err)
-	}
-	port, err := container.MappedPort(ctx, "6379")
-	if err != nil {
-		t.Fatalf("container port: %v", err)
-	}
-	client, err := valkey.NewClient(valkey.ClientOption{InitAddress: []string{fmt.Sprintf("%s:%s", host, port.Port())}})
+	client, err := valkey.NewClient(valkey.ClientOption{InitAddress: []string{testctr.StartValkey(t, args...)}})
 	if err != nil {
 		t.Fatalf("valkey client: %v", err)
 	}
@@ -213,7 +176,7 @@ func scanLimiterKeys(t *testing.T, client valkey.Client) []string {
 // so it must answer, while a count is a limiter fault and never a pass.
 func TestValkeyPeekAfterFailedSave(t *testing.T) {
 	// The server user cannot write to /, so the save fails.
-	client := newValkeyClient(t, "valkey-server", "--dir", "/", "--save", "3600 1")
+	client := newValkeyClient(t, "--dir", "/", "--save", "3600 1")
 	l := valkeylimit.New(client, newClock())
 	ctx := t.Context()
 

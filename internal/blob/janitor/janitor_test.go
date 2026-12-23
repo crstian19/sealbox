@@ -17,9 +17,10 @@ import (
 	"github.com/crstian19/sealbox/internal/store"
 )
 
-// fakeStore is a store.Store that tracks which ids are live and which have
-// tombstones. Tests inject their state.
+// fakeStore answers the three calls the janitor makes from the state a test
+// injects. Any other call hits the nil interface and fails the test.
 type fakeStore struct {
+	store.Store
 	liveIDs      map[string]bool
 	tombstoneIDs map[string]bool
 	// reclaims counts the sweeps that asked the store to free the bytes of
@@ -33,41 +34,11 @@ func (f *fakeStore) ReclaimExpired(context.Context) error {
 	return nil
 }
 
-func (f *fakeStore) Reserve(_ context.Context, _ store.Reservation) (store.Reserved, error) {
-	return store.Reserved{}, nil
-}
-func (f *fakeStore) Complete(_ context.Context, _ store.ID, _ []byte, _ store.Completion) error {
-	return nil
-}
-func (f *fakeStore) MarkFileUploaded(_ context.Context, _ store.ID, _ []byte, _ []byte) error {
-	return nil
-}
-func (f *fakeStore) Meta(_ context.Context, _ store.ID, _ []byte) (store.Meta, error) {
-	return store.Meta{}, nil
-}
-func (f *fakeStore) Read(_ context.Context, _ store.ID, _ []byte) (store.ReadResult, error) {
-	return store.ReadResult{}, nil
-}
-func (f *fakeStore) Envelope(_ context.Context, _ store.ID, _ []byte) (store.EnvelopeResult, error) {
-	return store.EnvelopeResult{}, nil
-}
-func (f *fakeStore) Status(_ context.Context, _ store.ID, _ []byte) (store.Status, error) {
-	return store.Status{}, nil
-}
-func (f *fakeStore) Burn(_ context.Context, _ store.ID, _ []byte) error                { return nil }
-func (f *fakeStore) AdminBurn(_ context.Context, _ store.ID) error                     { return nil }
-func (f *fakeStore) FileGrant(_ context.Context, _ store.ID, _ []byte, _ []byte) error { return nil }
 func (f *fakeStore) HasTombstone(_ context.Context, id store.ID) (bool, error) {
 	return f.tombstoneIDs[string(id)], nil
 }
 func (f *fakeStore) Exists(_ context.Context, id store.ID) (bool, error) {
 	return f.liveIDs[string(id)], nil
-}
-func (f *fakeStore) PendingUpload(_ context.Context, _ store.ID, _ []byte, _ []byte) (store.PendingUpload, error) {
-	return store.PendingUpload{}, nil
-}
-func (f *fakeStore) ExtendUpload(_ context.Context, _ store.ID, _ []byte, _ []byte) (store.PendingUpload, error) {
-	return store.PendingUpload{}, nil
 }
 
 // TestJanitorSweep verifies that the janitor deletes blobs whose secret has

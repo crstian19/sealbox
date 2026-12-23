@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import jsQR from 'jsqr'
-import { chooseViews } from './forms.ts'
+import { createSecret as create } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 /**
@@ -47,32 +47,6 @@ async function decodeQr(svg: Locator): Promise<string> {
 	const code = jsQR(data, size, size, { inversionAttempts: 'dontInvert' })
 	expect(code, 'the code must be readable').not.toBeNull()
 	return code?.data ?? ''
-}
-
-/** create shares a secret and returns its links; remember ticks the box that
- * keeps the manage link in this browser. */
-async function create(
-	page: Page,
-	text: string,
-	opts: { views?: string; remember?: boolean } = {},
-): Promise<{ link: string; key: string; manage: string }> {
-	await page.goto('/')
-	await page.getByLabel('Secret', { exact: true }).fill(text)
-	if (opts.views) await chooseViews(page, opts.views)
-	await touchTap(page.getByRole('button', { name: 'Create link' }))
-	await expect(
-		page.getByRole('heading', { name: 'Your link is ready' }),
-	).toBeVisible()
-	const link = await page.locator('#link').inputValue()
-	const key = await page.locator('#key-only').inputValue()
-	const manage = await page.locator('#manage').inputValue()
-	if (opts.remember) {
-		await touchTap(page.getByText('Remember on this device'))
-		await expect(
-			page.getByText('Adds the manage link to this browser'),
-		).toBeVisible()
-	}
-	return { link, key, manage }
 }
 
 /** storedLinks reads back what the page wrote to this browser. */

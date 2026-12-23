@@ -1,30 +1,14 @@
 import { expect, type Page, test } from './fixtures.ts'
+import { applied, token } from './theme.ts'
 
 // The Material You picker: one seed colour generates the palette. These tests
 // drive the real picker on the default instance (chromium and mobile) and
 // check the tokens the browser actually painted. The appearance switch is
 // aurora's SegmentedControl, so its options are radios.
 
-/** token reads one custom property the palette set on <html>. */
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
-
 /** accent is the colour the aurora keys light up with (--aurora-accent). */
 async function accent(page: Page): Promise<string> {
 	return token(page, '--aurora-accent')
-}
-
-/** applied waits for the palette: --theme-seed only exists once the theme
- * read the brand colour (the stylesheet the layout mounts) and painted. */
-async function applied(page: Page): Promise<void> {
-	await expect.poll(() => token(page, '--theme-seed')).toMatch(/^#[0-9a-f]{6}$/)
 }
 
 /** storedChoice reads the persisted theme choice. */

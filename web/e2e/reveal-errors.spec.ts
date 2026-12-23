@@ -1,4 +1,5 @@
 import { expect, test } from './fixtures.ts'
+import { createSecret as create } from './forms.ts'
 import { touchTap } from './touch.ts'
 
 /**
@@ -12,19 +13,6 @@ import { touchTap } from './touch.ts'
  * The faults are injected by intercepting the first call and letting the
  * second through to the real server, so the recovery is a real read.
  */
-
-/** create makes a text-only secret and returns its link. */
-async function create(page: import('@playwright/test').Page, text: string) {
-	await page.goto('/')
-	await page.getByLabel('Secret', { exact: true }).fill(text)
-	await touchTap(page.getByRole('button', { name: 'Create link' }))
-	await expect(
-		page.getByRole('heading', { name: 'Your link is ready' }),
-	).toBeVisible({ timeout: 20000 })
-	const link = await page.locator('#link').inputValue()
-	const manage = await page.locator('#manage').inputValue()
-	return { link, manage }
-}
 
 /** readCount counts the requests to the read route on this page. */
 function readCount(page: import('@playwright/test').Page) {

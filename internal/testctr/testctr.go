@@ -18,8 +18,8 @@ import (
 const (
 	// attempts is how many times Pull tries before it gives up.
 	attempts = 6
-	// wait is the pause before the second attempt; it doubles with each retry.
-	wait = 5 * time.Second
+	// firstWait is the pause before the second attempt; it doubles with each retry.
+	firstWait = 5 * time.Second
 )
 
 // Pull makes sure the daemon holds image before the test starts a container on
@@ -74,7 +74,7 @@ func pullImage(ctx context.Context, t *testing.T, image string) error {
 		}
 	}()
 
-	return pull(ctx, image, dockerRepo{provider: provider}, wait, t.Logf)
+	return pull(ctx, image, dockerRepo{provider: provider}, firstWait, t.Logf)
 }
 
 // repo is the part of the daemon pull needs: fetch an image, and tell whether

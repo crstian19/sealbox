@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto'
 import * as fs from 'node:fs'
 import { expect, type Page, test } from './fixtures.ts'
+import { createRequest } from './forms.ts'
 import {
 	clearSelection,
 	doubleClickText,
@@ -12,29 +13,6 @@ import { touchTap } from './touch.ts'
 // Request-a-secret e2e (spec §4): against the auth-off server on port 18091.
 // The browser does all the crypto, so the flows run through the real UI and
 // a real server instead of helpers.
-
-async function createRequest(page: Page, ttl?: string) {
-	await page.goto('/request')
-	await touchTap(page.getByRole('button', { name: 'Create request' }))
-	await expect(
-		page.getByRole('heading', {
-			name: 'How long should the request stay open?',
-		}),
-	).toBeVisible()
-	if (ttl) {
-		// The TTL choice is an aurora Select: a trigger that opens a
-		// listbox of the same options a classic select offered.
-		await touchTap(page.getByRole('button', { name: /^Expires after/ }))
-		await touchTap(page.getByRole('option', { name: ttl }))
-	}
-	await touchTap(page.getByRole('button', { name: 'Create the links' }))
-	await expect(
-		page.getByRole('heading', { name: 'Your request links are ready' }),
-	).toBeVisible()
-	const publicLink = await page.locator('#req-public').inputValue()
-	const privateLink = await page.locator('#req-private').inputValue()
-	return { publicLink, privateLink }
-}
 
 /** apiCalls records every /api/ request the page makes. */
 function apiCalls(page: Page): string[] {

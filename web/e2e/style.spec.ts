@@ -1,36 +1,10 @@
 import { expect, type Page, test } from './fixtures.ts'
+import { applied, openPanel, token } from './theme.ts'
 
 // The two theme styles: Neutral is the default (plain white or
 // near-black surfaces, the seed only as the accent) and Material tints the
 // whole interface from the seed. These tests drive the real picker on the
 // unbranded terminal instance and read the painted tokens.
-
-/** token reads one custom property the palette set on <html>. */
-async function token(page: Page, name: string): Promise<string> {
-	return page.evaluate(
-		(property) =>
-			getComputedStyle(document.documentElement)
-				.getPropertyValue(property)
-				.trim(),
-		name,
-	)
-}
-
-/** applied waits for the palette to land on <html>. */
-async function applied(page: Page): Promise<void> {
-	await expect.poll(() => token(page, '--theme-seed')).toMatch(/^#[0-9a-f]{6}$/)
-}
-
-/** openPanel opens the theme picker and returns the panel. */
-async function openPanel(page: Page) {
-	const panel = page.getByTestId('theme-panel')
-	if (!(await panel.isVisible())) {
-		await page.getByTestId('theme-picker').click()
-		await expect(panel).toBeVisible()
-	}
-	await expect(page.getByTestId('theme-preset-blue')).toBeAttached()
-	return panel
-}
 
 /** chooseStyle picks Neutral or Material in the Style segmented control. */
 async function chooseStyle(page: Page, style: 'Neutral' | 'Material') {
