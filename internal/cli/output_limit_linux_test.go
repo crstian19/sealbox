@@ -42,86 +42,43 @@ func withFileSizeLimit(t *testing.T) func() {
 	return restore
 }
 
-func TestOpenOutputReserveFailureBeforeTheView(t *testing.T) {
-	e := newTestEnv(t)
-	const text = "reserved before read"
-	link := e.share(text, "--views", "2")
-	path := filepath.Join(t.TempDir(), "out.txt")
-	restore := withFileSizeLimit(t)
-	res := e.run("", "open", link, "--output", path, "--json")
-	restore()
-	if res.err == nil {
-		t.Fatal("open --output succeeded with a file size limit below the reservation")
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("failed reservation left %q behind: %v", path, err)
-	}
-	if strings.Contains(res.stderr, text) || strings.Contains(res.stdout, text) {
-		t.Fatalf("reservation error leaks the secret: stdout=%q stderr=%q", res.stdout, res.stderr)
-	}
-	// The view was not spent: the link still opens and yields the secret.
-	if out := e.resultOf(e.runOK("", "open", link, "--json")); out["text"] != text {
-		t.Fatalf("open after a failed reservation = %v, want the secret intact", out)
-	}
-}
-
-func TestAnswerOutputReserveFailureBeforeTheView(t *testing.T) {
-	e := newTestEnv(t)
-	const answer = "reserved answer"
-	public, private, _ := e.requestLinks()
-	e.runOK("", "respond", public, "--text", answer)
-	path := filepath.Join(t.TempDir(), "answer.txt")
-	restore := withFileSizeLimit(t)
-	res := e.run("", "answer", private, "--output", path, "--json")
-	restore()
-	if res.err == nil {
-		t.Fatal("answer --output succeeded with a file size limit below the reservation")
-	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("failed reservation left %q behind: %v", path, err)
-	}
-	if out := e.resultOf(e.runOK("", "answer", private, "--json")); out["text"] != answer {
-		t.Fatalf("answer after a failed reservation = %v, want the answer intact", out)
-	}
+func TestOutputReserveFailureBeforeTheView(t *testing.T) {
+	eachDelivery(t, newTestEnv, func(t *testing.T, d *delivery) {
+		const text = "reserved before read"
+		d.send("--text", text)
+		path := filepath.Join(t.TempDir(), "out.txt")
+		restore := withFileSizeLimit(t)
+		res := d.run("", d.readArgs("--output", path, "--json")...)
+		restore()
+		if res.err == nil {
+			t.Fatalf("%s --output succeeded with a file size limit below the reservation", d.readCmd)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("failed reservation left %q behind: %v", path, err)
+		}
+		if strings.Contains(res.stderr, text) || strings.Contains(res.stdout, text) {
+			t.Fatalf("reservation error leaks the text: stdout=%q stderr=%q", res.stdout, res.stderr)
+		}
+		d.wantIntact(text)
+	})
 }
 
 // A disk without room for the declared sizes costs no view.
-func TestOpenOutputDirReserveFailureBeforeTheView(t *testing.T) {
-	e := newFilesEnv(t)
-	link := strings.TrimSpace(e.runOK("", "share", "--file", source(t, "a.txt", "alpha")).stdout)
-	dir := t.TempDir()
-	restore := withFileSizeLimit(t)
-	res := e.run("", "open", link, "--output-dir", dir, "--json")
-	restore()
-	fail := e.failureOf(res, "error")
-	if msg, _ := fail["message"].(string); !strings.Contains(msg, "no view was spent") {
-		t.Fatalf("message = %q", msg)
-	}
-	if list, err := os.ReadDir(dir); err != nil || len(list) != 0 {
-		t.Fatalf("directory = %v, %v; want it empty", list, err)
-	}
-	e.runOK("", "open", link, "--output-dir", dir)
-	wantFile(t, filepath.Join(dir, "a.txt"), "alpha")
-}
-
-// A disk without room for the declared response sizes costs no view.
-func TestAnswerOutputDirReserveFailureBeforeTheView(t *testing.T) {
-	e := newFilesEnv(t)
-	public, private, _ := e.requestLinks()
-	e.runOK("", "respond", "--file", source(t, "a.txt", "alpha"), public)
-	dir := t.TempDir()
-	restore := withFileSizeLimit(t)
-	res := e.run("", "answer", "--output-dir", dir, "--json", private)
-	restore()
-	fail := e.failureOf(res, "error")
-	if msg, _ := fail["message"].(string); !strings.Contains(msg, "no view was spent") {
-		t.Fatalf("message = %q", msg)
-	}
-	if list, err := os.ReadDir(dir); err != nil || len(list) != 0 {
-		t.Fatalf("directory = %v, %v; want it empty", list, err)
-	}
-	e.runOK("", "answer", "--output-dir", dir, private)
-	wantFile(t, filepath.Join(dir, "a.txt"), "alpha")
+func TestOutputDirReserveFailureBeforeTheView(t *testing.T) {
+	eachDelivery(t, newFilesEnv, func(t *testing.T, d *delivery) {
+		d.send("--file", source(t, "a.txt", "alpha"))
+		dir := t.TempDir()
+		restore := withFileSizeLimit(t)
+		res := d.run("", d.readArgs("--output-dir", dir, "--json")...)
+		restore()
+		fail := d.failureOf(res, "error")
+		if msg, _ := fail["message"].(string); !strings.Contains(msg, "no view was spent") {
+			t.Fatalf("message = %q", msg)
+		}
+		wantEmpty(t, dir)
+		d.runOK("", d.readArgs("--output-dir", dir)...)
+		wantFile(t, filepath.Join(dir, "a.txt"), "alpha")
+	})
 }
 
 // A named pipe would block the open until somebody writes to it.

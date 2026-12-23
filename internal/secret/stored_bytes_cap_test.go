@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/crstian19/sealbox/internal/ratelimit"
@@ -23,17 +22,9 @@ import (
 // controls, so a cap or a limiter can be the reason a reservation fails.
 func capServer(t *testing.T, st store.Store, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
 	t.Helper()
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(WithClientIP(rlCfg.TrustedProxies))
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		Register(humachi.New(api, hc), st, nil, fileConfig(), rl, rlCfg)
-	})
-	return r
+	return apiRouter(func(_ chi.Router, h huma.API) {
+		Register(h, st, nil, fileConfig(), rl, rlCfg)
+	}, WithClientIP(rlCfg.TrustedProxies))
 }
 
 // TestStoredBytesCapIsUniform429 pins that a reservation refused by the global

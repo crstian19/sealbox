@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -46,53 +47,43 @@ var defaultTestConfig = Config{
 	MaxFailedAttempts: 0,
 }
 
-// testServer builds the full stack: store, chi router, huma, secret endpoints.
-// The huma API is mounted under /api, mirroring server.New.
+// apiRouter mounts routes under /api with the headers and the uniform 404
+// that server.New gives every route.
+func apiRouter(routes func(api chi.Router, h huma.API), middleware ...func(http.Handler) http.Handler) http.Handler {
+	r := chi.NewRouter()
+	r.Route("/api", func(api chi.Router) {
+		api.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				next.ServeHTTP(w, r)
+			})
+		})
+		api.Use(middleware...)
+		hc := huma.DefaultConfig("sealbox", "test")
+		hc.OpenAPIPath = "/openapi"
+		hc.DocsPath = ""
+		hc.SchemasPath = ""
+		hc.CreateHooks = nil
+		api.NotFound(NotFoundHandler)
+		routes(api, humachi.New(api, hc))
+	})
+	return r
+}
+
+// testServer mounts the secret endpoints on a memory store.
 func testServer(t *testing.T, clk *fakeClock, cfg Config) (store.Store, http.Handler) {
 	t.Helper()
 	s := store.NewMemory(clk)
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "no-store")
-				next.ServeHTTP(w, r)
-			})
-		})
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		api.NotFound(NotFoundHandler)
-		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, s, nil, cfg, nil, RateLimitConfig{})
-	})
-	return s, r
+	return s, testServerWithStore(s, cfg)
 }
 
-// testServerWithStore builds the stack with a caller-supplied store, for
-// tests that need a fault-injecting store.
-func testServerWithStore(t *testing.T, st store.Store, _ *fakeClock, cfg Config) http.Handler {
-	t.Helper()
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "no-store")
-				next.ServeHTTP(w, r)
-			})
-		})
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		api.NotFound(NotFoundHandler)
-		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, nil, cfg, nil, RateLimitConfig{})
+// testServerWithStore is testServer on the given store, for tests that need a
+// fault-injecting one.
+func testServerWithStore(st store.Store, cfg Config) http.Handler {
+	return apiRouter(func(_ chi.Router, h huma.API) {
+		Register(h, st, nil, cfg, nil, RateLimitConfig{})
 	})
-	return r
 }
 
 // do makes one request against h and returns the recorder.
@@ -1086,7 +1077,7 @@ func TestStoreErrorPlainIs503(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	inner := store.NewMemory(clk)
 	fs := &faultStore{Store: inner, err: errors.New("disk on fire")}
-	h := testServerWithStore(t, fs, clk, defaultTestConfig)
+	h := testServerWithStore(fs, defaultTestConfig)
 
 	rec := do(h, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
 	if rec.Code != http.StatusServiceUnavailable {
@@ -1102,8 +1093,8 @@ func TestStoreErrorPlainIs503(t *testing.T) {
 // any other backend fault, so load cannot be told apart from failure.
 func TestStoreFullIs503(t *testing.T) {
 	clk := &fakeClock{now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	full := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: fmt.Errorf("wrapped: %w", store.ErrFull)}, clk, defaultTestConfig)
-	fault := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, clk, defaultTestConfig)
+	full := testServerWithStore(&faultStore{Store: store.NewMemory(clk), err: fmt.Errorf("wrapped: %w", store.ErrFull)}, defaultTestConfig)
+	fault := testServerWithStore(&faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, defaultTestConfig)
 
 	a := do(full, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
 	b := do(fault, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
@@ -1181,7 +1172,7 @@ func TestLimiterFaultIs503(t *testing.T) {
 	fault := errors.New("connection refused")
 
 	// The body a down store answers, to compare against.
-	storeFault := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, clk, defaultTestConfig)
+	storeFault := testServerWithStore(&faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, defaultTestConfig)
 	want := do(storeFault, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
 	if want.Code != http.StatusServiceUnavailable {
 		t.Fatalf("store fault: %d, want 503", want.Code)
@@ -1354,22 +1345,13 @@ func TestReserveNilBodyUsesDefaults(t *testing.T) {
 	}
 }
 
-// testServerWithLimiter builds the same stack as testServerWithStore plus the
-// client-IP middleware and a limiter, with the §9 secret defaults.
+// testServerWithLimiter is testServer with the client-IP middleware and a
+// limiter.
 func testServerWithLimiter(t *testing.T, clk *fakeClock, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
 	t.Helper()
-	st := store.NewMemory(clk)
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(WithClientIP(rlCfg.TrustedProxies))
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		Register(humachi.New(api, hc), st, nil, defaultTestConfig, rl, rlCfg)
-	})
-	return r
+	return apiRouter(func(_ chi.Router, h huma.API) {
+		Register(h, store.NewMemory(clk), nil, defaultTestConfig, rl, rlCfg)
+	}, WithClientIP(rlCfg.TrustedProxies))
 }
 
 func doFrom(h http.Handler, ip, method, path string, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -1564,8 +1546,7 @@ func TestRetryAfterRoundsUp(t *testing.T) {
 	}
 }
 
-// fileTestServer builds a router with the file upload/download routes mounted
-// alongside the secret routes, for file round-trip tests.
+// fileTestServer mounts the secret routes with the file upload and download.
 func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) http.Handler {
 	t.Helper()
 	return fileServerWithLimiter(t, st, bs, cfg, nil)
@@ -1574,29 +1555,10 @@ func fileTestServer(t *testing.T, st store.Store, bs blob.Store, cfg Config) htt
 // fileServerWithLimiter is fileTestServer with a limiter.
 func fileServerWithLimiter(t *testing.T, st store.Store, bs blob.Store, cfg Config, rl ratelimit.Limiter) http.Handler {
 	t.Helper()
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// The two headers server.New's stack provides for every
-				// route; the file handlers rely on them.
-				w.Header().Set("Cache-Control", "no-store")
-				w.Header().Set("X-Content-Type-Options", "nosniff")
-				next.ServeHTTP(w, r)
-			})
-		})
-		api.Use(WithClientIP(nil))
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		api.NotFound(NotFoundHandler)
-		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, bs, cfg, rl, RateLimitConfig{})
+	return apiRouter(func(api chi.Router, h huma.API) {
+		Register(h, st, bs, cfg, rl, RateLimitConfig{})
 		MountFileRoutes(api, st, bs, cfg, rl, RateLimitConfig{})
-	})
-	return r
+	}, WithClientIP(nil))
 }
 
 // fileConfig returns a Config with file limits for testing.
@@ -1608,152 +1570,72 @@ func fileConfig() Config {
 	return c
 }
 
-// TestFileRoundTrip is the full file round trip: reserve with a declared file,
-// upload the blob produced by suite1.NewFileEncryptor, complete, read (get
-// the download grant), download, and decrypt.
+// TestFileRoundTrip reserves, uploads, completes, reads and downloads one
+// file. The bytes that come back are the encrypted ones, and they decrypt.
 func TestFileRoundTrip(t *testing.T) {
-	clk := &fakeClock{now: time.Now()}
-	st := store.NewMemory(clk)
-	tmpDir := t.TempDir()
-	bs := fsblob.New(tmpDir)
-	cfg := fileConfig()
+	s := setupFileTest(t)
+	blobBytes := s.uploadAndComplete(t)
 
-	r := fileTestServer(t, st, bs, cfg)
-	ctx := context.Background()
-
-	// 1. Reserve a secret with a declared file.
-	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
-	paddedSize := int64(16 + 256 + 16) // minimum: 16 nonce + 256 padded + 16 tag
-
-	reserveBodyMap := map[string]any{
-		"files": []map[string]any{
-			{"file_id": encode(fileID), "padded_size": int(paddedSize)},
-		},
+	// The file grant names its file, so the client routes each download
+	// without another lookup; the envelope grant names none.
+	out := readFiles(t, s)
+	if len(out.FileGrants) != 1 || out.FileGrants[0].FileID != encode(s.fileID) {
+		t.Fatalf("file grants = %+v, want one for %s", out.FileGrants, encode(s.fileID))
 	}
-	body, _ := json.Marshal(reserveBodyMap)
-	rec := do(r, http.MethodPost, "/api/secrets", bytes.NewReader(body), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("reserve: status %d, body %s", rec.Code, rec.Body.String())
+	if out.EnvelopeGrant.FileID != "" {
+		t.Fatalf("envelope grant carries the file_id %q", out.EnvelopeGrant.FileID)
 	}
-	var reserveOut struct {
-		ID           string `json:"id"`
-		CreatorToken string `json:"creator_token"`
-	}
-	decode(t, rec, &reserveOut)
-	secretIDBytes := decodeB64(reserveOut.ID)
-	creatorToken := decodeB64(reserveOut.CreatorToken)
 
-	// 2. Upload the file blob BEFORE completing (MarkFileUploaded only works
-	// while pending, §3.1 step 4).
-	root := bytes.Repeat([]byte{0x01}, 32)
-	srv := bytes.Repeat([]byte{0x02}, 32)
-	plainLen := int64(100)
-	var blobBuf bytes.Buffer
-	enc, err := suite1.NewFileEncryptor(root, srv, secretIDBytes, fileID, &blobBuf, plainLen)
+	rec := s.download(s.uploadPath, decodeB64(out.FileGrants[0].Token), "")
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), blobBytes) {
+		t.Fatalf("download: status %d with %d bytes, want the %d uploaded", rec.Code, rec.Body.Len(), len(blobBytes))
+	}
+	for name, want := range map[string]string{
+		"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes",
+	} {
+		if got := rec.Header().Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if got := rec.Header().Get("Content-Disposition"); !strings.Contains(got, "attachment") {
+		t.Errorf("Content-Disposition = %q, want attachment", got)
+	}
+
+	dec, err := suite1.NewFileDecryptor(fileRoot, fileSrv, s.secretID, s.fileID, 100, rec.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := bytes.Repeat([]byte("X"), int(plainLen))
-	if _, err := enc.Write(plain); err != nil {
-		t.Fatal(err)
-	}
-	if err := enc.Close(); err != nil {
-		t.Fatal(err)
-	}
-	blobBytes := blobBuf.Bytes()
-	if int64(len(blobBytes)) != paddedSize {
-		t.Fatalf("blob size %d, want %d", len(blobBytes), paddedSize)
-	}
-
-	uploadPath := "/api/secrets/" + encode(secretIDBytes) + "/files/" + encode(fileID)
-	rec = httptest.NewRecorder()
-	req := httptest.NewRequestWithContext(ctx, http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Content-Length", fmt.Sprintf("%d", paddedSize))
-	req.Header.Set("Authorization", "Sealbox "+encode(creatorToken))
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload: status %d, body %s", rec.Code, rec.Body.String())
-	}
-
-	// 3. Complete the secret.
-	lookupHash := bytes.Repeat([]byte{0xBB}, 32)
-	readToken := bytes.Repeat([]byte{0xCC}, 32)
-	readHash := sha256.Sum256(readToken)
-	env := bytes.Repeat([]byte{0xDD}, 48)
-	completeBodyMap := map[string]any{
-		"lookup_hash": encode(lookupHash),
-		"read_hash":   encode(readHash[:]),
-		"envelope":    encode(env),
-	}
-	body, _ = json.Marshal(completeBodyMap)
-	rec = do(r, http.MethodPut, "/api/secrets/"+encode(secretIDBytes), bytes.NewReader(body), map[string]string{
-		"Authorization": "Sealbox " + encode(creatorToken),
-	})
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
-	}
-
-	// 4. Read to get download grants.
-	rec = do(r, http.MethodPost, "/api/secrets/"+encode(secretIDBytes)+"/read", nil, map[string]string{
-		"Authorization": "Sealbox " + encode(readToken),
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("read: status %d, body %s", rec.Code, rec.Body.String())
-	}
-	var readOut struct {
-		FileGrants []struct {
-			Token  string `json:"token"`
-			FileID string `json:"file_id"`
-		} `json:"file_grants"`
-	}
-	decode(t, rec, &readOut)
-	if len(readOut.FileGrants) == 0 {
-		t.Fatal("no file grants in read response")
-	}
-	downloadGrant := decodeB64(readOut.FileGrants[0].Token)
-
-	// 5. Download the file.
-	rec = do(r, http.MethodGet, uploadPath, nil, map[string]string{
-		"Authorization": "Sealbox " + encode(downloadGrant),
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("download: status %d, body %s", rec.Code, rec.Body.String())
-	}
-	gotBlob := rec.Body.Bytes()
-	if !bytes.Equal(gotBlob, blobBytes) {
-		t.Fatalf("downloaded blob mismatch: len %d vs %d", len(gotBlob), len(blobBytes))
-	}
-
-	// 6. Decrypt.
-	dec, err := suite1.NewFileDecryptor(root, srv, secretIDBytes, fileID, plainLen, bytes.NewReader(gotBlob))
-	if err != nil {
-		t.Fatal(err)
-	}
-	gotPlain, err := io.ReadAll(dec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(gotPlain, plain) {
-		t.Fatalf("decrypted plaintext mismatch: %d bytes", len(gotPlain))
+	if plain, err := io.ReadAll(dec); err != nil || !bytes.Equal(plain, bytes.Repeat([]byte("X"), 100)) {
+		t.Fatalf("decrypted %d bytes, %v; want the plaintext", len(plain), err)
 	}
 }
+
+// The key shares of every test file and the lookup token of its secret.
+var (
+	fileLookupToken = bytes.Repeat([]byte{0xBB}, store.TokenSize)
+
+	fileRoot = bytes.Repeat([]byte{0x01}, 32)
+	fileSrv  = bytes.Repeat([]byte{0x02}, 32)
+)
+
+// generateBlob encrypts a file of 100 bytes.
 func generateBlob(t *testing.T, secretID, fileID []byte) []byte {
 	t.Helper()
-	plainLen := int64(100)
+	return generateBlobOf(t, secretID, fileID, 100)
+}
+
+func generateBlobOf(t *testing.T, secretID, fileID []byte, plainLen int64) []byte {
+	t.Helper()
 	paddedSize, err := suite1.BlobSize(plainLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := bytes.Repeat([]byte{0x01}, 32)
-	srv := bytes.Repeat([]byte{0x02}, 32)
 	var buf bytes.Buffer
-	enc, err := suite1.NewFileEncryptor(root, srv, secretID, fileID, &buf, plainLen)
+	enc, err := suite1.NewFileEncryptor(fileRoot, fileSrv, secretID, fileID, &buf, plainLen)
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain := bytes.Repeat([]byte("X"), int(plainLen))
-	if _, err := enc.Write(plain); err != nil {
+	if _, err := enc.Write(bytes.Repeat([]byte("X"), int(plainLen))); err != nil {
 		t.Fatal(err)
 	}
 	if err := enc.Close(); err != nil {
@@ -1779,7 +1661,7 @@ type fileTestSetup struct {
 // setupFileTest reserves a secret with one declared file (all-0xAA id) whose
 // padded size is computed from suite1.BlobSize for a 100-byte plaintext, and
 // returns the router and identifiers.
-func setupFileTest(t *testing.T, _ *fakeClock) fileTestSetup {
+func setupFileTest(t *testing.T) fileTestSetup {
 	t.Helper()
 	st := store.NewMemory(&fakeClock{now: time.Now()})
 	bs := fsblob.New(t.TempDir())
@@ -1838,7 +1720,7 @@ func putBlob(t *testing.T, s fileTestSetup, blobBytes []byte, token []byte) *htt
 // deterministic hashes; the test only needs the record to become ready.
 func completeSecret(t *testing.T, s fileTestSetup) {
 	t.Helper()
-	lh := bytes.Repeat([]byte{0xBB}, 32)
+	lh := readHashBytes(fileLookupToken)
 	rh := sha256.Sum256(bytes.Repeat([]byte{0xCC}, 32))
 	env := bytes.Repeat([]byte{0xDD}, 48)
 	body, _ := json.Marshal(map[string]any{
@@ -1854,27 +1736,58 @@ func completeSecret(t *testing.T, s fileTestSetup) {
 	}
 }
 
-// getGrant reads the secret with the deterministic read token and returns
-// the first file grant.
-func getGrant(t *testing.T, s fileTestSetup) []byte {
+// uploadAndComplete uploads the declared file, makes the secret ready and
+// returns the uploaded bytes.
+func (s fileTestSetup) uploadAndComplete(t *testing.T) []byte {
 	t.Helper()
-	readToken := bytes.Repeat([]byte{0xCC}, 32)
+	blobBytes := generateBlob(t, s.secretID, s.fileID)
+	if rec := putBlob(t, s, blobBytes, s.creatorToken); rec.Code != http.StatusNoContent {
+		t.Fatalf("upload: status %d, body %s", rec.Code, rec.Body.String())
+	}
+	completeSecret(t, s)
+	return blobBytes
+}
+
+// download asks for path with a grant, and with a Range header unless empty.
+func (s fileTestSetup) download(path string, grant []byte, rng string) *httptest.ResponseRecorder {
+	headers := map[string]string{"Authorization": "Sealbox " + encode(grant)}
+	if rng != "" {
+		headers["Range"] = rng
+	}
+	return do(s.r, http.MethodGet, path, nil, headers)
+}
+
+type grantOut struct {
+	Token  string `json:"token"`
+	FileID string `json:"file_id"`
+}
+
+type readFilesOut struct {
+	FileGrants    []grantOut `json:"file_grants"`
+	EnvelopeGrant grantOut   `json:"envelope_grant"`
+}
+
+// readFiles spends the view with the token completeSecret set.
+func readFiles(t *testing.T, s fileTestSetup) readFilesOut {
+	t.Helper()
 	rec := do(s.r, http.MethodPost, "/api/secrets/"+encode(s.secretID)+"/read", nil, map[string]string{
-		"Authorization": "Sealbox " + encode(readToken),
+		"Authorization": "Sealbox " + encode(bytes.Repeat([]byte{0xCC}, 32)),
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("read: status %d, body %s", rec.Code, rec.Body.String())
 	}
-	var readOut struct {
-		FileGrants []struct {
-			Token string `json:"token"`
-		} `json:"file_grants"`
-	}
-	decode(t, rec, &readOut)
-	if len(readOut.FileGrants) == 0 {
+	var out readFilesOut
+	decode(t, rec, &out)
+	if len(out.FileGrants) == 0 {
 		t.Fatal("no file grants in read response")
 	}
-	return decodeB64(readOut.FileGrants[0].Token)
+	return out
+}
+
+// getGrant reads the secret and returns the first file grant.
+func getGrant(t *testing.T, s fileTestSetup) []byte {
+	t.Helper()
+	return decodeB64(readFiles(t, s).FileGrants[0].Token)
 }
 
 // ----------------------------------------------------------------
@@ -1917,82 +1830,67 @@ func TestUploadMarkBackendFaultIs503(t *testing.T) {
 	_ = r.Close()
 }
 
-// TestUploadWrongToken: a PUT with a token that is not the creator token
-// must return 404 (uniform) and must not store anything.
-func TestUploadWrongToken(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	wrongToken := bytes.Repeat([]byte{0xFF}, store.TokenSize)
-	rec := putBlob(t, s, blobBytes, wrongToken)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("wrong token: status %d, want 404", rec.Code)
+// TestUploadRejections: an upload that is not the declared file from its
+// creator is refused and stores nothing.
+func TestUploadRejections(t *testing.T) {
+	tests := []struct {
+		name  string
+		edit  func(s fileTestSetup, r *http.Request)
+		path  func(s fileTestSetup) string // empty for the declared file
+		bytes func(size int64) []byte      // empty for the right ones
+		want  int
+	}{
+		{name: "wrong token", want: http.StatusNotFound, edit: func(_ fileTestSetup, r *http.Request) {
+			r.Header.Set("Authorization", "Sealbox "+encode(bytes.Repeat([]byte{0xFF}, store.TokenSize)))
+		}},
+		{name: "a file never declared", want: http.StatusNotFound, path: func(s fileTestSetup) string {
+			return "/api/secrets/" + encode(s.secretID) + "/files/" + encode(bytes.Repeat([]byte{0xEE}, store.IDSize))
+		}},
+		{name: "short body", want: http.StatusBadRequest, bytes: func(int64) []byte {
+			return bytes.Repeat([]byte{0xAA}, 50)
+		}},
+		{name: "long body", want: http.StatusBadRequest, bytes: func(size int64) []byte {
+			return bytes.Repeat([]byte{0xAA}, int(size)+1000)
+		}},
+		{name: "no Content-Length", want: http.StatusBadRequest, edit: func(_ fileTestSetup, r *http.Request) {
+			r.Header.Del("Content-Length")
+			r.TransferEncoding = []string{"chunked"}
+			r.ContentLength = -1
+		}},
 	}
-}
-
-// TestUploadUnknownFile: a PUT for a file id that was never declared must
-// return 404.
-func TestUploadUnknownFile(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	unknownFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
-	unknownPath := "/api/secrets/" + encode(s.secretID) + "/files/" + encode(unknownFileID)
-	blobBytes := generateBlob(t, s.secretID, unknownFileID)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, unknownPath, bytes.NewReader(blobBytes))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
-	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
-	rec := httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("unknown file: status %d, want 404", rec.Code)
-	}
-}
-
-// TestUploadShortBody: sending fewer bytes than the declared Content-Length
-// must return 400 and must NOT mark the file uploaded.
-func TestUploadShortBody(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	shortBlob := bytes.Repeat([]byte{0xAA}, 50) // much less than paddedSize (288)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, bytes.NewReader(shortBlob))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Content-Length", fmt.Sprintf("%d", s.paddedSize))
-	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
-	rec := httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("short body: status %d, want 400", rec.Code)
-	}
-}
-
-// TestUploadLongBody: sending more bytes than declared must return 400.
-func TestUploadLongBody(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	longBlob := bytes.Repeat([]byte{0xAA}, int(s.paddedSize)+1000)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, bytes.NewReader(longBlob))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Content-Length", fmt.Sprintf("%d", s.paddedSize))
-	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
-	rec := httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("long body: status %d, want 400", rec.Code)
-	}
-}
-
-// TestUploadChunkedEncodingRejected: a PUT without Content-Length (chunked)
-// must return 400.
-func TestUploadChunkedEncodingRejected(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, s.uploadPath, nil)
-	req.TransferEncoding = []string{"chunked"}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
-	req.Body = io.NopCloser(bytes.NewReader(blobBytes))
-	req.ContentLength = -1
-	rec := httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("chunked: status %d, want 400", rec.Code)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			s := reserveFile(t, fileTestServer(t, store.NewMemory(&fakeClock{now: time.Now()}), fsblob.New(dir), fileConfig()))
+			path, body := s.uploadPath, generateBlob(t, s.secretID, s.fileID)
+			if tt.path != nil {
+				path = tt.path(s)
+			}
+			if tt.bytes != nil {
+				body = tt.bytes(s.paddedSize)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, path, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/octet-stream")
+			req.Header.Set("Content-Length", strconv.FormatInt(s.paddedSize, 10))
+			req.Header.Set("Authorization", "Sealbox "+encode(s.creatorToken))
+			if tt.edit != nil {
+				tt.edit(s, req)
+			}
+			rec := httptest.NewRecorder()
+			s.r.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Errorf("status %d, want %d", rec.Code, tt.want)
+			}
+			err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+				if err == nil && !d.IsDir() {
+					t.Errorf("the refused upload stored %s", path)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -2000,7 +1898,7 @@ func TestUploadChunkedEncodingRejected(t *testing.T) {
 // (ready) answers 204, like the retry it is (§5), and must not touch the blob
 // the ready record committed. A wrong token still gets the uniform 404.
 func TestUploadAfterReady(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	s := setupFileTest(t)
 	blobBytes := generateBlob(t, s.secretID, s.fileID)
 
 	// Upload while pending: succeeds.
@@ -2024,9 +1922,7 @@ func TestUploadAfterReady(t *testing.T) {
 	// The answer came before the blob store: the committed blob is intact and
 	// the reader still gets its bytes.
 	grant := getGrant(t, s)
-	rec = do(s.r, http.MethodGet, s.uploadPath, nil, map[string]string{
-		"Authorization": "Sealbox " + encode(grant),
-	})
+	rec = s.download(s.uploadPath, grant, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("download after the repeated upload: status %d, want 200", rec.Code)
 	}
@@ -2038,7 +1934,7 @@ func TestUploadAfterReady(t *testing.T) {
 // TestUploadSecondPUT: a second PUT of a committed file while pending answers
 // 204, so a retry whose first answer was lost succeeds.
 func TestUploadSecondPUT(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
+	s := setupFileTest(t)
 	blobBytes := generateBlob(t, s.secretID, s.fileID)
 
 	rec := putBlob(t, s, blobBytes, s.creatorToken)
@@ -2054,368 +1950,56 @@ func TestUploadSecondPUT(t *testing.T) {
 	}
 }
 
-// TestDownloadWrongGrant: a GET with a token that is not a file grant for
-// this file must return 404.
+// TestDownloadWrongGrant: only a file grant opens a file, and only its own.
 func TestDownloadWrongGrant(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload: status %d", rec.Code)
-	}
-	completeSecret(t, s)
-	_ = getGrant(t, s) // ensure a grant exists
-
-	wrongGrant := bytes.Repeat([]byte{0xFF}, 32)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
-	req.Header.Set("Authorization", "Sealbox "+encode(wrongGrant))
-	rec = httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("wrong grant: status %d, want 404", rec.Code)
-	}
-}
-
-// TestDownloadGrantForAnotherFile: a grant for a different file must not
-// grant access to this file.
-func TestDownloadGrantForAnotherFile(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload: status %d", rec.Code)
-	}
-	completeSecret(t, s)
-	grant := getGrant(t, s)
-
-	otherFileID := bytes.Repeat([]byte{0xEE}, store.IDSize)
-	otherPath := "/api/secrets/" + encode(s.secretID) + "/files/" + encode(otherFileID)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, otherPath, nil)
-	req.Header.Set("Authorization", "Sealbox "+encode(grant))
-	rec = httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("grant for another file: status %d, want 404", rec.Code)
-	}
-}
-
-// TestDownloadEnvelopeGrantAsFileGrant: an envelope grant must not be
-// accepted as a file grant.
-func TestDownloadEnvelopeGrantAsFileGrant(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload: status %d", rec.Code)
-	}
-	completeSecret(t, s)
-
-	readToken := bytes.Repeat([]byte{0xCC}, 32)
-	rec = do(s.r, http.MethodPost, "/api/secrets/"+encode(s.secretID)+"/read", nil, map[string]string{
-		"Authorization": "Sealbox " + encode(readToken),
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("read: status %d", rec.Code)
-	}
-	var readOut struct {
-		EnvelopeGrant struct {
-			Token string `json:"token"`
-		} `json:"envelope_grant"`
-	}
-	decode(t, rec, &readOut)
-	envelopeGrant := decodeB64(readOut.EnvelopeGrant.Token)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
-	req.Header.Set("Authorization", "Sealbox "+encode(envelopeGrant))
-	rec = httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("envelope grant as file grant: status %d, want 404", rec.Code)
-	}
-}
-
-// TestDownloadHeaders: a successful download must carry the required
-// security and content headers.
-func TestDownloadHeaders(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload: status %d", rec.Code)
-	}
-	completeSecret(t, s)
-	grant := getGrant(t, s)
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
-	req.Header.Set("Authorization", "Sealbox "+encode(grant))
-	rec = httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("download: status %d", rec.Code)
-	}
-	if rec.Header().Get("Cache-Control") != "no-store" {
-		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
-	}
-	if !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
-		t.Errorf("Content-Disposition = %q, want attachment", rec.Header().Get("Content-Disposition"))
-	}
-	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Errorf("X-Content-Type-Options = %q, want nosniff", rec.Header().Get("X-Content-Type-Options"))
-	}
-	if rec.Header().Get("Accept-Ranges") != "bytes" {
-		t.Errorf("Accept-Ranges = %q, want bytes", rec.Header().Get("Accept-Ranges"))
-	}
-}
-
-// TestRangeShapes covers every Range header shape required by item 12.
-func TestRangeShapes(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload: status %d", rec.Code)
-	}
-	completeSecret(t, s)
-	grant := getGrant(t, s)
-
-	getWithRange := func(rangeHdr string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
-		req.Header.Set("Authorization", "Sealbox "+encode(grant))
-		if rangeHdr != "" {
-			req.Header.Set("Range", rangeHdr)
+	s := setupFileTest(t)
+	s.uploadAndComplete(t)
+	out := readFiles(t, s)
+	otherPath := "/api/secrets/" + encode(s.secretID) + "/files/" + encode(bytes.Repeat([]byte{0xEE}, store.IDSize))
+	for _, tt := range []struct {
+		name  string
+		path  string
+		grant []byte
+	}{
+		{"unknown grant", s.uploadPath, bytes.Repeat([]byte{0xFF}, 32)},
+		{"grant for another file", otherPath, decodeB64(out.FileGrants[0].Token)},
+		{"envelope grant", s.uploadPath, decodeB64(out.EnvelopeGrant.Token)},
+	} {
+		if len(tt.grant) != store.TokenSize {
+			t.Fatalf("%s: a grant of %d bytes proves nothing", tt.name, len(tt.grant))
 		}
-		rec := httptest.NewRecorder()
-		s.r.ServeHTTP(rec, req)
-		return rec
-	}
-
-	// No range: full 200.
-	rec = getWithRange("")
-	if rec.Code != http.StatusOK {
-		t.Errorf("no range: status %d, want 200", rec.Code)
-	}
-
-	// Valid boundary: start=16 is the first chunk boundary (nonce size).
-	rec = getWithRange("bytes=16-")
-	if rec.Code != http.StatusPartialContent {
-		t.Errorf("valid boundary: status %d, want 206", rec.Code)
-	}
-
-	// Non-boundary: start=20 is not 16 + k*(ChunkSize+16).
-	rec = getWithRange("bytes=20-")
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Errorf("non-boundary: status %d, want 416", rec.Code)
-	}
-
-	// Multiple ranges: not supported.
-	rec = getWithRange("bytes=0-10,20-30")
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Errorf("multiple ranges: status %d, want 416", rec.Code)
-	}
-
-	// Malformed: no bytes= prefix.
-	rec = getWithRange("0-100")
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Errorf("malformed: status %d, want 416", rec.Code)
-	}
-
-	// Leading +: rejected.
-	rec = getWithRange("bytes=+16-")
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Errorf("leading +: status %d, want 416", rec.Code)
-	}
-
-	// Offset == size: 416 with real size in Content-Range.
-	rec = getWithRange(fmt.Sprintf("bytes=%d-", s.paddedSize))
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Errorf("offset==size: status %d, want 416", rec.Code)
-	}
-	cr := rec.Header().Get("Content-Range")
-	if cr == "" {
-		t.Error("offset==size: Content-Range missing")
-	} else if !strings.Contains(cr, fmt.Sprintf("*/%d", s.paddedSize)) {
-		t.Errorf("offset==size: Content-Range = %q, want */%d", cr, s.paddedSize)
-	}
-
-	// Offset > size: 416.
-	rec = getWithRange(fmt.Sprintf("bytes=%d-", s.paddedSize+100))
-	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Errorf("offset>size: status %d, want 416", rec.Code)
+		if rec := s.download(tt.path, tt.grant, ""); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", tt.name, rec.Code)
+		}
 	}
 }
 
-// TestSizeMismatch400: a body whose actual byte count differs from the
-// declared size must return 400 and must NOT delete an earlier good blob.
-func TestSizeMismatch400(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	goodBlob := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, goodBlob, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("good upload: status %d", rec.Code)
-	}
-	completeSecret(t, s)
+// TestRangeShapes covers every Range header shape.
+func TestRangeShapes(t *testing.T) {
+	s := setupFileTest(t)
+	s.uploadAndComplete(t)
 	grant := getGrant(t, s)
-
-	// Download the good blob: must still be intact.
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, s.uploadPath, nil)
-	req.Header.Set("Authorization", "Sealbox "+encode(grant))
-	rec = httptest.NewRecorder()
-	s.r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("download good blob: status %d", rec.Code)
+	for _, tt := range []struct {
+		name, rng string
+		want      int
+	}{
+		{"no range", "", http.StatusOK},
+		{"first chunk boundary", "bytes=16-", http.StatusPartialContent},
+		{"not a boundary", "bytes=20-", http.StatusRequestedRangeNotSatisfiable},
+		{"multiple ranges", "bytes=0-10,20-30", http.StatusRequestedRangeNotSatisfiable},
+		{"no unit", "0-100", http.StatusRequestedRangeNotSatisfiable},
+		{"leading plus", "bytes=+16-", http.StatusRequestedRangeNotSatisfiable},
+		{"offset at the size", fmt.Sprintf("bytes=%d-", s.paddedSize), http.StatusRequestedRangeNotSatisfiable},
+		{"offset past the size", fmt.Sprintf("bytes=%d-", s.paddedSize+100), http.StatusRequestedRangeNotSatisfiable},
+	} {
+		if rec := s.download(s.uploadPath, grant, tt.rng); rec.Code != tt.want {
+			t.Errorf("%s: status %d, want %d", tt.name, rec.Code, tt.want)
+		}
 	}
-	gotDownloaded := rec.Body.Bytes()
-	if !bytes.Equal(gotDownloaded, goodBlob) {
-		t.Fatal("downloaded blob differs from uploaded blob")
-	}
-}
-
-// TestUploadOrderDeclaredBeforePut: PendingUpload is called before
-// blob.Put, so a wrong token never reaches the blob store.
-func TestUploadOrderDeclaredBeforePut(t *testing.T) {
-	tmpDir := t.TempDir()
-	st := store.NewMemory(&fakeClock{now: time.Now()})
-	bs := fsblob.New(tmpDir)
-	r := fileTestServer(t, st, bs, fileConfig())
-	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
-	paddedSize := int64(16 + 256 + 16)
-	body, _ := json.Marshal(map[string]any{
-		"files": []map[string]any{{"file_id": encode(fileID), "padded_size": int(paddedSize)}},
-	})
-	rec := do(r, http.MethodPost, "/api/secrets", strings.NewReader(string(body)), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("reserve: status %d", rec.Code)
-	}
-	var out struct {
-		ID           string `json:"id"`
-		CreatorToken string `json:"creator_token"`
-	}
-	decode(t, rec, &out)
-	sid := decodeB64(out.ID)
-	uploadPath := "/api/secrets/" + encode(sid) + "/files/" + encode(fileID)
-
-	wrongToken := bytes.Repeat([]byte{0xFF}, store.TokenSize)
-	blobBytes := generateBlob(t, sid, fileID)
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Content-Length", fmt.Sprintf("%d", len(blobBytes)))
-	req.Header.Set("Authorization", "Sealbox "+encode(wrongToken))
-	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("wrong token: status %d, want 404", rec.Code)
-	}
-
-	// Blob dir must be empty: nothing was stored.
-	entries, err := os.ReadDir(tmpDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(entries) != 0 {
-		t.Errorf("blob dir not empty after wrong token: %d entries", len(entries))
-	}
-}
-
-// TestTransferDeadlineHooks: a normal upload succeeds with the default
-// (non-zero) transfer deadline hooks.
-func TestTransferDeadlineHooks(t *testing.T) {
-	s := setupFileTest(t, &fakeClock{now: time.Now()})
-	blobBytes := generateBlob(t, s.secretID, s.fileID)
-	rec := putBlob(t, s, blobBytes, s.creatorToken)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("upload with default deadlines: status %d", rec.Code)
-	}
-}
-
-// TestFileGrantsCarryFileID asserts that file grants in the read response
-// carry the declared file_id, so the client routes each download without a
-// separate lookup.
-func TestFileGrantsCarryFileID(t *testing.T) {
-	clk := &fakeClock{now: time.Now()}
-	st := store.NewMemory(clk)
-	tmpDir := t.TempDir()
-	bs := fsblob.New(tmpDir)
-	cfg := fileConfig()
-	r := fileTestServer(t, st, bs, cfg)
-	ctx := t.Context()
-
-	fileID := bytes.Repeat([]byte{0xAA}, store.IDSize)
-	paddedSize, err := suite1.BlobSize(100)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. Reserve with one declared file.
-	reserveBody, _ := json.Marshal(map[string]any{
-		"files": []map[string]any{
-			{"file_id": encode(fileID), "padded_size": int(paddedSize)},
-		},
-	})
-	rec := do(r, http.MethodPost, "/api/secrets", bytes.NewReader(reserveBody), nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("reserve: %d, body %s", rec.Code, rec.Body.String())
-	}
-	var reserveOut struct {
-		ID           string `json:"id"`
-		CreatorToken string `json:"creator_token"`
-	}
-	decode(t, rec, &reserveOut)
-	secretID := decodeB64(reserveOut.ID)
-	creatorToken := decodeB64(reserveOut.CreatorToken)
-
-	// 2. Upload the blob (suite1 encryption, same as TestFileRoundTrip).
-	blobBytes := generateBlob(t, secretID, fileID)
-	uploadPath := "/api/secrets/" + encode(secretID) + "/files/" + encode(fileID)
-	up := httptest.NewRequestWithContext(ctx, http.MethodPut, uploadPath, bytes.NewReader(blobBytes))
-	up.Header.Set("Content-Type", "application/octet-stream")
-	up.Header.Set("Content-Length", fmt.Sprintf("%d", paddedSize))
-	up.Header.Set("Authorization", "Sealbox "+encode(creatorToken))
-	upRec := httptest.NewRecorder()
-	r.ServeHTTP(upRec, up)
-	if upRec.Code != http.StatusNoContent {
-		t.Fatalf("upload: %d, body %s", upRec.Code, upRec.Body.String())
-	}
-
-	// 3. Complete.
-	readToken := bytes.Repeat([]byte{0xCC}, 32)
-	completeBody, _ := json.Marshal(map[string]any{
-		"lookup_hash": encode(bytes.Repeat([]byte{0xBB}, 32)),
-		"read_hash":   encode(readHashBytes(readToken)),
-		"envelope":    encode(bytes.Repeat([]byte{0xDD}, 48)),
-	})
-	rec = do(r, http.MethodPut, "/api/secrets/"+encode(secretID), bytes.NewReader(completeBody), map[string]string{
-		"Authorization": "Sealbox " + encode(creatorToken),
-	})
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("complete: %d, body %s", rec.Code, rec.Body.String())
-	}
-
-	// 4. Read: the file grant must carry the declared file_id.
-	rec = do(r, http.MethodPost, "/api/secrets/"+encode(secretID)+"/read", nil, map[string]string{
-		"Authorization": "Sealbox " + encode(readToken),
-	})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("read: %d, body %s", rec.Code, rec.Body.String())
-	}
-	var readOut struct {
-		FileGrants []struct {
-			Token  string `json:"token"`
-			FileID string `json:"file_id"`
-		} `json:"file_grants"`
-		EnvelopeGrant *struct {
-			Token  string `json:"token"`
-			FileID string `json:"file_id"`
-		} `json:"envelope_grant"`
-	}
-	decode(t, rec, &readOut)
-	if len(readOut.FileGrants) != 1 {
-		t.Fatalf("file grants = %d, want 1", len(readOut.FileGrants))
-	}
-	if got := readOut.FileGrants[0].FileID; got != encode(fileID) {
-		t.Fatalf("file grant file_id = %q, want %q", got, encode(fileID))
-	}
-	if readOut.EnvelopeGrant != nil && readOut.EnvelopeGrant.FileID != "" {
-		t.Fatalf("envelope grant must not carry file_id, got %q", readOut.EnvelopeGrant.FileID)
+	// The 416 tells the real size.
+	want := fmt.Sprintf("*/%d", s.paddedSize)
+	if got := s.download(s.uploadPath, grant, fmt.Sprintf("bytes=%d-", s.paddedSize)).Header().Get("Content-Range"); !strings.Contains(got, want) {
+		t.Errorf("Content-Range = %q, want %s", got, want)
 	}
 }
 
@@ -2589,56 +2173,18 @@ func TestMetaExposesPaddedFileSizes(t *testing.T) {
 	sid, creator, fileIDs, padded := reserveTwoFiles(t, r)
 
 	// Upload both blobs so the record can become ready (§3.1).
-	root := bytes.Repeat([]byte{0x01}, 32)
-	srv := bytes.Repeat([]byte{0x02}, 32)
+	s := fileTestSetup{r: r, secretID: sid, creatorToken: creator}
 	for i, fileID := range fileIDs {
-		plainLen := int64(100 * (i + 1))
-		var buf bytes.Buffer
-		enc, err := suite1.NewFileEncryptor(root, srv, sid, fileID, &buf, plainLen)
-		if err != nil {
-			t.Fatal(err)
-		}
-		plain := bytes.Repeat([]byte("X"), int(plainLen))
-		if _, err := enc.Write(plain); err != nil {
-			t.Fatal(err)
-		}
-		if err := enc.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if int64(buf.Len()) != padded[i] {
-			t.Fatalf("blob %d size %d, want %d", i, buf.Len(), padded[i])
-		}
-		uploadPath := "/api/secrets/" + encode(sid) + "/files/" + encode(fileID)
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, uploadPath, bytes.NewReader(buf.Bytes()))
-		req.Header.Set("Content-Type", "application/octet-stream")
-		req.Header.Set("Content-Length", fmt.Sprintf("%d", len(buf.Bytes())))
-		req.Header.Set("Authorization", "Sealbox "+encode(creator))
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNoContent {
+		s.uploadPath = "/api/secrets/" + encode(sid) + "/files/" + encode(fileID)
+		blobBytes := generateBlobOf(t, sid, fileID, int64(100*(i+1)))
+		if rec := putBlob(t, s, blobBytes, creator); rec.Code != http.StatusNoContent {
 			t.Fatalf("upload %d: status %d, body %s", i, rec.Code, rec.Body.String())
 		}
 	}
+	completeSecret(t, s)
 
-	// Complete with deterministic hashes (the test only needs a ready record).
-	lookupToken := bytes.Repeat([]byte{0xBB}, store.TokenSize)
-	lh := sha256.Sum256(lookupToken)
-	rh := sha256.Sum256(bytes.Repeat([]byte{0xCC}, store.TokenSize))
-	env := bytes.Repeat([]byte{0xDD}, 48)
-	completeBody, _ := json.Marshal(map[string]any{
-		"lookup_hash": encode(lh[:]),
-		"read_hash":   encode(rh[:]),
-		"envelope":    encode(env),
-	})
-	rec := do(r, http.MethodPut, "/api/secrets/"+encode(sid), strings.NewReader(string(completeBody)), map[string]string{
-		"Authorization": "Sealbox " + encode(creator),
-	})
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("complete: status %d, body %s", rec.Code, rec.Body.String())
-	}
-
-	rec = do(r, http.MethodGet, "/api/secrets/"+encode(sid)+"/meta", nil, map[string]string{
-		"Authorization": "Sealbox " + encode(lookupToken),
+	rec := do(r, http.MethodGet, "/api/secrets/"+encode(sid)+"/meta", nil, map[string]string{
+		"Authorization": "Sealbox " + encode(fileLookupToken),
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("meta: status %d, body %s", rec.Code, rec.Body.String())
