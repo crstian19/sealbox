@@ -4,12 +4,12 @@ package janitor
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/crstian19/sealbox/internal/blob"
+	"github.com/crstian19/sealbox/internal/errtype"
 	"github.com/crstian19/sealbox/internal/store"
 )
 
@@ -163,7 +163,7 @@ func (j *Janitor) Sweep(ctx context.Context) {
 		if j.interrupted(ctx) {
 			return
 		}
-		j.logger.Error("blob janitor: list failed", "error_type", fmt.Sprintf("%T", err))
+		j.logger.Error("blob janitor: list failed", "error_type", errtype.Of(err))
 		return
 	}
 
@@ -178,7 +178,7 @@ func (j *Janitor) Sweep(ctx context.Context) {
 				if j.interrupted(ctx) {
 					return
 				}
-				j.logger.Error("blob janitor: delete failed", "error_type", fmt.Sprintf("%T", err))
+				j.logger.Error("blob janitor: delete failed", "error_type", errtype.Of(err))
 			} else {
 				deleted++
 			}
@@ -210,7 +210,7 @@ func (j *Janitor) reclaimBytes(ctx context.Context) {
 			if j.interrupted(ctx) {
 				return
 			}
-			j.logger.Error("blob janitor: reclaim expired stored bytes failed", "error_type", fmt.Sprintf("%T", err))
+			j.logger.Error("blob janitor: reclaim expired stored bytes failed", "error_type", errtype.Of(err))
 		}
 	}
 }
@@ -224,7 +224,7 @@ func (j *Janitor) removeStaleTemp() {
 		return
 	}
 	if err := sweeper.RemoveStaleTemp(); err != nil {
-		j.logger.Error("blob janitor: stale temp sweep failed", "error_type", fmt.Sprintf("%T", err))
+		j.logger.Error("blob janitor: stale temp sweep failed", "error_type", errtype.Of(err))
 	}
 }
 

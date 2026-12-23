@@ -23,6 +23,7 @@ import (
 	"github.com/crstian19/sealbox/internal/blob/fsblob"
 	"github.com/crstian19/sealbox/internal/blob/s3blob"
 	"github.com/crstian19/sealbox/internal/config"
+	"github.com/crstian19/sealbox/internal/errtype"
 	"github.com/crstian19/sealbox/internal/store"
 	"github.com/crstian19/sealbox/internal/store/valkeystore"
 )
@@ -84,12 +85,12 @@ func Burn(ctx context.Context, dep Deps, id store.ID) (bool, error) {
 	err := dep.Secrets.AdminBurn(ctx, id)
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			return false, fmt.Errorf("store operation failed: %T", err)
+			return false, fmt.Errorf("store operation failed: %s", errtype.Of(err))
 		}
 		err = dep.Requests.AdminBurn(ctx, id)
 		if err != nil {
 			if !errors.Is(err, store.ErrNotFound) {
-				return false, fmt.Errorf("store operation failed: %T", err)
+				return false, fmt.Errorf("store operation failed: %s", errtype.Of(err))
 			}
 			return false, nil
 		}

@@ -3,6 +3,7 @@ package secret
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -34,6 +35,8 @@ func LimitCalls(rl ratelimit.Limiter, rlCfg RateLimitConfig) func(http.Handler) 
 				cancel()
 				if err != nil && timedOut {
 					// Our deadline, so a backend fault and not a client that left.
+					// storeError logs no context error, so it is logged here.
+					slog.Error("store: no answer in time", "timeout", fileStoreTimeout)
 					writeUniform503(w)
 					return
 				}
