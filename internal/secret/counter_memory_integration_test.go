@@ -64,10 +64,12 @@ func TestValkeyReadsSurviveACounterFlood(t *testing.T) {
 	sec := setupReady(t, clk, h, 1)
 	apiFullFill(t, client)
 
+	// A call that finds a moment of free memory is counted the normal way and
+	// spends no budget, so the flood is larger than the 10,000 of a budget.
 	var wg sync.WaitGroup
 	for w := range 50 {
 		wg.Go(func() {
-			for i := w; i < 10_000; i += 50 {
+			for i := w; i < 12_000; i += 50 {
 				key := fmt.Sprintf("flood:%d", i)
 				for _, scope := range []string{ratelimit.ScopeCalls, ratelimit.ScopeRead, ratelimit.ScopeMeta, ratelimit.ScopeFailed} {
 					if _, _, err := rl.AllowRead(t.Context(), ratelimit.ScopeKey(scope, key), 1, time.Minute); err != nil {
