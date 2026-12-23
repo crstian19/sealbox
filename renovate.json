@@ -3,6 +3,11 @@
   "extends": ["local>crstian19/.github:renovate-config", ":semanticCommits"],
   "packageRules": [
     {
+      "description": "Bun is pinned twice, for local tasks and CI in mise.toml and for the image in the Dockerfile. Both move in one pull request.",
+      "matchDepNames": ["bun", "oven/bun"],
+      "groupName": "Bun"
+    },
+    {
       "description": "Go toolchain and indirect (security) updates change the shipped binary, so they are fixes and cut a patch release.",
       "matchManagers": ["gomod"],
       "matchDepTypes": ["golang", "toolchain", "indirect"],
