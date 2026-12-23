@@ -35,9 +35,13 @@ type testServer struct {
 // newTestServer mounts the real API and counts what the CLI sends.
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
-	h := clienttest.NewHandler()
+	return countCalls(t, clienttest.NewHandler())
+}
+
+func countCalls(t *testing.T, api http.Handler) *testServer {
+	t.Helper()
 	ts := &testServer{}
-	counter := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ts.requests.Add(1)
 		if r.Method == http.MethodPut {
 			ts.puts.Add(1)
@@ -45,9 +49,8 @@ func newTestServer(t *testing.T) *testServer {
 		if r.Method == http.MethodPost {
 			ts.posts.Add(1)
 		}
-		h.ServeHTTP(w, r)
-	})
-	ts.Server = httptest.NewServer(counter)
+		api.ServeHTTP(w, r)
+	}))
 	t.Cleanup(ts.Close)
 	return ts
 }

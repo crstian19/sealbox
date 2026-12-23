@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/crstian19/sealbox/internal/blob"
@@ -53,26 +52,10 @@ func testRequestServerStore(t *testing.T, clk *fakeClock, cfg RequestConfig, rl 
 func testRequestServerStoreWithBlob(t *testing.T, clk *fakeClock, cfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig, bs blob.Store) (store.RequestStore, http.Handler, blob.Store) {
 	t.Helper()
 	st := store.NewRequestMemory(clk)
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Cache-Control", "no-store")
-				next.ServeHTTP(w, r)
-			})
-		})
-		api.Use(WithClientIP(nil))
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		api.NotFound(NotFoundHandler)
-		apiHuma := humachi.New(api, hc)
-		RegisterRequests(apiHuma, st, cfg, rl, rlCfg)
+	return st, apiRouter(func(api chi.Router, h huma.API) {
+		RegisterRequests(h, st, cfg, rl, rlCfg)
 		MountRequestFileRoutes(api, st, bs, cfg, rl, rlCfg)
-	})
-	return st, r, bs
+	}, WithClientIP(nil)), bs
 }
 
 // newXWingPK returns a fresh, valid X-Wing public key: ML-KEM-768

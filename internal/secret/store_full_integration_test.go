@@ -105,7 +105,7 @@ func TestValkeyAPIStoreFullReads(t *testing.T) {
 
 	// The uniform 503 body from a store fault, to compare the full-store
 	// refusals against.
-	faultH := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("down")}, clk, defaultTestConfig)
+	faultH := testServerWithStore(&faultStore{Store: store.NewMemory(clk), err: errors.New("down")}, defaultTestConfig)
 	want503 := doFrom(faultH, "198.51.100.11", http.MethodPost, "/api/secrets", `{}`, nil)
 	if want503.Code != http.StatusServiceUnavailable {
 		t.Fatalf("normal 503 setup: status %d, body %s", want503.Code, want503.Body.String())

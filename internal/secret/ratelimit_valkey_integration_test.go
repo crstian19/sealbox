@@ -104,7 +104,7 @@ func TestValkeyLimiterFaultIs503(t *testing.T) {
 		t.Error("a 503 carries Retry-After, only a 429 may")
 	}
 
-	storeFault := testServerWithStore(t, &faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, clk, defaultTestConfig)
+	storeFault := testServerWithStore(&faultStore{Store: store.NewMemory(clk), err: errors.New("disk on fire")}, defaultTestConfig)
 	want := do(storeFault, http.MethodPost, "/api/secrets", strings.NewReader(`{"views":1}`), nil)
 	if want.Code != http.StatusServiceUnavailable {
 		t.Fatalf("store fault: %d, want 503", want.Code)

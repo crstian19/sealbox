@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
 	"github.com/crstian19/sealbox/internal/ratelimit"
@@ -68,22 +67,12 @@ func bothFlowsServer(st store.Store, reqSt store.RequestStore, rl ratelimit.Limi
 
 // bothFlowsServerWith is bothFlowsServer with the limits of the test.
 func bothFlowsServerWith(st store.Store, reqSt store.RequestStore, cfg Config, reqCfg RequestConfig, rl ratelimit.Limiter, rlCfg RateLimitConfig) http.Handler {
-	r := chi.NewRouter()
-	r.Route("/api", func(api chi.Router) {
-		api.Use(WithClientIP(rlCfg.TrustedProxies))
-		api.Use(LimitCalls(rl, rlCfg))
-		hc := huma.DefaultConfig("sealbox", "test")
-		hc.OpenAPIPath = "/openapi"
-		hc.DocsPath = ""
-		hc.SchemasPath = ""
-		hc.CreateHooks = nil
-		apiHuma := humachi.New(api, hc)
-		Register(apiHuma, st, nil, cfg, rl, rlCfg)
+	return apiRouter(func(_ chi.Router, h huma.API) {
+		Register(h, st, nil, cfg, rl, rlCfg)
 		if reqSt != nil {
-			RegisterRequests(apiHuma, reqSt, reqCfg, rl, rlCfg)
+			RegisterRequests(h, reqSt, reqCfg, rl, rlCfg)
 		}
-	})
-	return r
+	}, WithClientIP(rlCfg.TrustedProxies), LimitCalls(rl, rlCfg))
 }
 
 // TestUploadQuotaUnderAtOver reserves the largest number of padded bytes the
