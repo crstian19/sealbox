@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       # `go test -race` needs cgo, so make sure a C compiler is present. It
       # already is on ubuntu-latest; this stays defensive if the runner changes.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       # `go test -race` needs cgo, so make sure a C compiler is present. It
       # already is on ubuntu-latest; this stays defensive if the runner changes.
       - run: command -v gcc >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gcc libc6-dev; }
@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       - run: just web-install
       - run: just web-lint
       - run: just web-test
@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       # helm-unittest comes from the v1.3.0 release tarball, checked against
       # the sha256 pinned here: the release tag is mutable, this hash is not,
       # and this runner also runs PR code. The tarball content goes straight
@@ -135,7 +135,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       # Only this branch's history: other branches have their own allowlists.
       - run: gitleaks git --redact --verbose --log-opts=HEAD
       # A path under a home directory is a machine-local leftover (a
@@ -207,7 +207,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       - run: just web-install build
       # Only the two engines this job runs: Chromium stays in the e2e job.
       - run: cd web && bunx playwright install --with-deps firefox webkit
@@ -224,7 +224,7 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.14
+          version: 2026.12.15
       - run: just web-install build
       - run: cd web && bunx playwright install --with-deps --only-shell chromium
       - run: just web-e2e
