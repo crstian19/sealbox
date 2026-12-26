@@ -12,7 +12,7 @@
 	},
 	"devDependencies": {
 		"@axe-core/playwright": "4.14.1",
-		"@biomejs/biome": "2.6.11",
+		"@biomejs/biome": "2.6.12",
 		"@playwright/test": "1.66.1",
 		"@sveltejs/adapter-static": "4.0.1",
 		"@sveltejs/kit": "3.6.0",
