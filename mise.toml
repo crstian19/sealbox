@@ -4,7 +4,7 @@ bun = "1.5.0"
 just = "1.60.0"
 lefthook = "2.3.3"
 # Release binaries for sealbox-cli; the release workflow uses this pin too.
-goreleaser = "2.20.6"
+goreleaser = "2.20.7"
 # The container image; the release workflow uses this pin too.
 "aqua:ko-build/ko" = "0.19.2"
 gitleaks = "8.30.1"
