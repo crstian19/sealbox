@@ -1,51 +1,53 @@
 <script lang="ts">
-import '../app.css'
-import ActionKey from '#lib/ActionKey.svelte'
-import { getMe, logout, me } from '#lib/auth.svelte.ts'
-import {
-	brandingData,
-	DEFAULT_BRAND_NAME,
-	loadBranding,
-} from '#lib/branding.svelte.ts'
-import DotField from '#lib/DotField.svelte'
-import Icon from '#lib/Icon.svelte'
-import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
-import Logo from '#lib/Logo.svelte'
-import ThemePicker from '#lib/ThemePicker.svelte'
-import ThemeToggle from '#lib/ThemeToggle.svelte'
-import { initTheme } from '#lib/theme/theme.svelte.ts'
-import { docTitle } from '#lib/title.svelte.ts'
+	import '../app.css'
+	import ActionKey from '#lib/ActionKey.svelte'
+	import { getMe, logout, me } from '#lib/auth.svelte.ts'
+	import {
+		brandingData,
+		DEFAULT_BRAND_NAME,
+		loadBranding,
+	} from '#lib/branding.svelte.ts'
+	import DotField from '#lib/DotField.svelte'
+	import Icon from '#lib/Icon.svelte'
+	import { i18n, LANGS, type Lang, setLang, t } from '#lib/i18n.svelte.ts'
+	import Logo from '#lib/Logo.svelte'
+	import ThemePicker from '#lib/ThemePicker.svelte'
+	import ThemeToggle from '#lib/ThemeToggle.svelte'
+	import { initTheme } from '#lib/theme/theme.svelte.ts'
+	import { docTitle } from '#lib/title.svelte.ts'
 
-let { children } = $props()
+	let { children } = $props()
 
-// Start the branding fetch as soon as the layout module runs, before the
-// first paint: fire-and-forget, brandingData updates reactively when it
-// arrives, and the defaults keep the page correct if it fails.
-loadBranding()
+	// Start the branding fetch as soon as the layout module runs, before the
+	// first paint: fire-and-forget, brandingData updates reactively when it
+	// arrives, and the defaults keep the page correct if it fails.
+	loadBranding()
 
-// The Material You palette: apply the stored seed before the first paint.
-initTheme()
+	// The Material You palette: apply the stored seed before the first paint.
+	initTheme()
 
-// Auth: me() runs at startup and updates the exported state. The header
-// reads it reactively via getMe().
-me()
+	// Auth: me() runs at startup and updates the exported state. The header
+	// reads it reactively via getMe().
+	me()
 
-/** truncateEmail shortens a long email for the header display. */
-function truncateEmail(email: string): string {
-	if (email.length <= 32) return email
-	const [local, domain] = email.split('@')
-	if (!local || !domain) return email
-	return `${local.substring(0, 8)}…@${domain.substring(0, 10)}…`
-}
+	/** truncateEmail shortens a long email for the header display. */
+	function truncateEmail(email: string): string {
+		if (email.length <= 32) return email
+		const [local, domain] = email.split('@')
+		if (!local || !domain) return email
+		return `${local.substring(0, 8)}…@${domain.substring(0, 10)}…`
+	}
 
-/** auth state derived from getMe(): $derived.by tracks the $state mutation
- * inside getMe() when me() finishes (a plain $derived(getMe()) would not). */
-let auth = $derived.by(() => getMe())
+	/** auth state derived from getMe(): $derived.by tracks the $state mutation
+	 * inside getMe() when me() finishes (a plain $derived(getMe()) would not). */
+	let auth = $derived.by(() => getMe())
 </script>
 
 <svelte:head>
 	<title>
-		{docTitle.title ? `${docTitle.title} · ${brandingData.name}` : brandingData.name}
+		{docTitle.title
+			? `${docTitle.title} · ${brandingData.name}`
+			: brandingData.name}
 	</title>
 	<meta name="referrer" content="no-referrer" />
 	{#if brandingData.hasFavicon}
@@ -82,12 +84,16 @@ let auth = $derived.by(() => getMe())
 				<span class="recent-label">{t('recentLink')}</span>
 			</a>
 			{#if auth && auth.authenticated && auth.email}
-				<span class="email" title={auth.email}>{truncateEmail(auth.email)}</span>
+				<span class="email" title={auth.email}>
+					{truncateEmail(auth.email)}
+				</span>
 				<ActionKey label={t('signOut')} onrun={() => logout()}>
 					{#snippet icon()}<Icon name="logout" />{/snippet}
 				</ActionKey>
 			{:else if auth && !auth.authenticated}
-				<a class="sign-in-link" href="/auth/login?return_to=/">{t('signInButton')}</a>
+				<a class="sign-in-link" href="/auth/login?return_to=/">
+					{t('signInButton')}
+				</a>
 			{/if}
 			<ThemeToggle />
 			<ThemePicker />
@@ -115,7 +121,9 @@ let auth = $derived.by(() => getMe())
 			<a href={link.url} rel="noopener noreferrer">{link.label}</a>
 		{/each}
 		<span>{t('footer')}</span>
-		<a class="sig" href="https://sealbox.fyi" rel="noopener noreferrer"><Logo variant="tile" height={16} />sealbox</a>
+		<a class="sig" href="https://sealbox.fyi" rel="noopener noreferrer">
+			<Logo variant="tile" height={16} />sealbox
+		</a>
 	</footer>
 </div>
 

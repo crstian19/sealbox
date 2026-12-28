@@ -264,12 +264,12 @@ test('every Remove button on the recent list names its row', async ({
 		els.map((el) => el.getAttribute('aria-label') ?? ''),
 	)
 	// Rows made in the same minute carry their row number too (WCAG 2.4.6).
-	expect(labels.some((label) => label.startsWith('Remove link 1, created '))).toBe(
-		true,
-	)
-	expect(labels.some((label) => label.startsWith('Remove link 2, created '))).toBe(
-		true,
-	)
+	expect(
+		labels.some((label) => label.startsWith('Remove link 1, created ')),
+	).toBe(true)
+	expect(
+		labels.some((label) => label.startsWith('Remove link 2, created ')),
+	).toBe(true)
 	const manages = page.getByRole('link', {
 		name: /Manage link [12], created/,
 	})

@@ -1,20 +1,20 @@
 <!-- Sign-in card: used on the create page when auth is on but the user is not logged in. -->
 <script lang="ts">
-import { ActionButton } from '@crstian/aurora-ui'
-import { signIn } from '#lib/auth.svelte.ts'
-import Icon from '#lib/Icon.svelte'
-import { t } from '#lib/i18n.svelte.ts'
+	import { ActionButton } from '@crstian/aurora-ui'
+	import { signIn } from '#lib/auth.svelte.ts'
+	import Icon from '#lib/Icon.svelte'
+	import { t } from '#lib/i18n.svelte.ts'
 
-let { authMode, returnTo = '/' }: { authMode: string; returnTo?: string } =
-	$props()
+	let { authMode, returnTo = '/' }: { authMode: string; returnTo?: string } =
+		$props()
 
-let label = $derived(
-	authMode === 'github' ? t('signInGitHub') : t('signInButton'),
-)
+	let label = $derived(
+		authMode === 'github' ? t('signInGitHub') : t('signInButton'),
+	)
 
-function onClick(): void {
-	signIn(returnTo)
-}
+	function onClick(): void {
+		signIn(returnTo)
+	}
 </script>
 
 <section class="card flow appear" aria-labelledby="sign-in-title">
