@@ -44,7 +44,7 @@ async function settle(page: Page): Promise<void> {
 				.join(' ')
 		const deadline = performance.now() + 5000
 		let last = boxes()
-		for (let still = 0; still < 4; ) {
+		for (let still = 0; still < 4;) {
 			if (performance.now() > deadline)
 				throw new Error('the page is still moving after 5 s')
 			await new Promise(requestAnimationFrame)

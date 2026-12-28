@@ -6,7 +6,7 @@
  */
 
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 import { de } from './i18n/de'
 import { en } from './i18n/en'
 import { es } from './i18n/es'

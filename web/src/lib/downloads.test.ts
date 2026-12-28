@@ -4,7 +4,7 @@
  * the browser has no File System Access API.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 import { blobSize } from './crypto/stream'
 import {
 	canReveal,

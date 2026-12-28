@@ -4,7 +4,7 @@
  * writes them. The suite 2 crypto itself is covered by crypto/suite2.test.ts.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 
 import { requestLinks, ttlChoices } from './requests'
 

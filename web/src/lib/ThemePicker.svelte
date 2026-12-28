@@ -1,116 +1,118 @@
 <script lang="ts">
-// The Material You picker: one seed colour generates the whole palette. The
-// panel is a native popover, so Escape, the light dismiss and the top layer
-// come from the platform; the triggers stay ordinary buttons and radios, so
-// the keyboard and a screen reader work without a focus trap.
-import { SegmentedControl } from '@crstian/aurora-ui'
-import { tick } from 'svelte'
-import { brandingData } from '#lib/branding.svelte.ts'
-import type { Key } from '#lib/i18n/en.ts'
-import { t } from '#lib/i18n.svelte.ts'
-import Tooltip from '#lib/Tooltip.svelte'
-import { PRESETS } from '#lib/theme/presets.ts'
-import { THEME_STYLES, type ThemeStyle } from '#lib/theme/styles.ts'
-import {
-	activeSeed,
-	brandSeedForSwatch,
-	MODES,
-	setThemeMode,
-	setThemeSeed,
-	setThemeStyle,
-	type ThemeMode,
-	theme,
-} from '#lib/theme/theme.svelte.ts'
+	// The Material You picker: one seed colour generates the whole palette. The
+	// panel is a native popover, so Escape, the light dismiss and the top layer
+	// come from the platform; the triggers stay ordinary buttons and radios, so
+	// the keyboard and a screen reader work without a focus trap.
+	import { SegmentedControl } from '@crstian/aurora-ui'
+	import { tick } from 'svelte'
+	import { brandingData } from '#lib/branding.svelte.ts'
+	import type { Key } from '#lib/i18n/en.ts'
+	import { t } from '#lib/i18n.svelte.ts'
+	import Tooltip from '#lib/Tooltip.svelte'
+	import { PRESETS } from '#lib/theme/presets.ts'
+	import { THEME_STYLES, type ThemeStyle } from '#lib/theme/styles.ts'
+	import {
+		activeSeed,
+		brandSeedForSwatch,
+		MODES,
+		setThemeMode,
+		setThemeSeed,
+		setThemeStyle,
+		type ThemeMode,
+		theme,
+	} from '#lib/theme/theme.svelte.ts'
 
-const PANEL_ID = 'theme-panel'
+	const PANEL_ID = 'theme-panel'
 
-const MODE_LABELS: Record<ThemeMode, Key> = {
-	light: 'themeLight',
-	dark: 'themeDark',
-	system: 'themeSystem',
-}
-
-const STYLE_LABELS: Record<ThemeStyle, Key> = {
-	neutral: 'themeNeutral',
-	material: 'themeMaterial',
-}
-
-/** seedValue is the colour input value: the chosen seed or the brand one. */
-let seedValue = $derived(activeSeed())
-/** open follows the native popover: aurora's controls measure their own
- * pixels on mount, and inside a closed popover every measurement is zero. */
-let open = $state(false)
-
-/** modeOptions and modeIndex drive aurora's SegmentedControl. */
-const modeOptions = $derived(MODES.map((mode) => t(MODE_LABELS[mode])))
-const modeIndex = $derived(MODES.indexOf(theme.mode))
-/** chooseMode maps the segmented row back to the stored mode. */
-function chooseMode(index: number): void {
-	const mode = MODES[index]
-	if (mode) setThemeMode(mode)
-}
-
-/** styleOptions and styleIndex drive the style SegmentedControl. */
-const styleOptions = $derived(
-	THEME_STYLES.map((style) => t(STYLE_LABELS[style])),
-)
-const styleIndex = $derived(THEME_STYLES.indexOf(theme.style))
-/** chooseStyle maps the style row back to the stored style. */
-function chooseStyle(index: number): void {
-	const style = THEME_STYLES[index]
-	if (style) setThemeStyle(style)
-}
-
-// The trigger and the panel elements, for the aria-expanded state and the
-// focus handover: opening moves focus into the panel, closing returns it to
-// the trigger (WCAG 4.1.2, 2.4.3).
-let triggerEl = $state<HTMLButtonElement>()
-let panelEl = $state<HTMLDivElement>()
-
-function onToggle(event: ToggleEvent): void {
-	open = event.newState === 'open'
-	if (open) {
-		// The panel content renders once `open` flips; focus its first control
-		// after the DOM has it.
-		void tick().then(() => {
-			panelEl?.querySelector<HTMLElement>('button, input, [tabindex]')?.focus()
-		})
-	} else if (
-		// Close only pulls focus back when it landed nowhere useful: Escape
-		// or the removed panel content. A click outside already moved focus
-		// on purpose and keeps it.
-		document.activeElement === null ||
-		document.activeElement === document.body ||
-		panelEl?.contains(document.activeElement)
-	) {
-		triggerEl?.focus()
+	const MODE_LABELS: Record<ThemeMode, Key> = {
+		light: 'themeLight',
+		dark: 'themeDark',
+		system: 'themeSystem',
 	}
-}
 
-/** onPanelFocusOut closes the panel as soon as focus moves out of it, so an
- * open popover never stays on top of the next control (WCAG 2.4.11). */
-function onPanelFocusOut(event: FocusEvent): void {
-	const next = event.relatedTarget as Node | null
-	if (next && panelEl?.contains(next)) return
-	if (panelEl?.matches(':popover-open')) panelEl.hidePopover()
-}
+	const STYLE_LABELS: Record<ThemeStyle, Key> = {
+		neutral: 'themeNeutral',
+		material: 'themeMaterial',
+	}
+
+	/** seedValue is the colour input value: the chosen seed or the brand one. */
+	let seedValue = $derived(activeSeed())
+	/** open follows the native popover: aurora's controls measure their own
+	 * pixels on mount, and inside a closed popover every measurement is zero. */
+	let open = $state(false)
+
+	/** modeOptions and modeIndex drive aurora's SegmentedControl. */
+	const modeOptions = $derived(MODES.map((mode) => t(MODE_LABELS[mode])))
+	const modeIndex = $derived(MODES.indexOf(theme.mode))
+	/** chooseMode maps the segmented row back to the stored mode. */
+	function chooseMode(index: number): void {
+		const mode = MODES[index]
+		if (mode) setThemeMode(mode)
+	}
+
+	/** styleOptions and styleIndex drive the style SegmentedControl. */
+	const styleOptions = $derived(
+		THEME_STYLES.map((style) => t(STYLE_LABELS[style])),
+	)
+	const styleIndex = $derived(THEME_STYLES.indexOf(theme.style))
+	/** chooseStyle maps the style row back to the stored style. */
+	function chooseStyle(index: number): void {
+		const style = THEME_STYLES[index]
+		if (style) setThemeStyle(style)
+	}
+
+	// The trigger and the panel elements, for the aria-expanded state and the
+	// focus handover: opening moves focus into the panel, closing returns it to
+	// the trigger (WCAG 4.1.2, 2.4.3).
+	let triggerEl = $state<HTMLButtonElement>()
+	let panelEl = $state<HTMLDivElement>()
+
+	function onToggle(event: ToggleEvent): void {
+		open = event.newState === 'open'
+		if (open) {
+			// The panel content renders once `open` flips; focus its first control
+			// after the DOM has it.
+			void tick().then(() => {
+				panelEl
+					?.querySelector<HTMLElement>('button, input, [tabindex]')
+					?.focus()
+			})
+		} else if (
+			// Close only pulls focus back when it landed nowhere useful: Escape
+			// or the removed panel content. A click outside already moved focus
+			// on purpose and keeps it.
+			document.activeElement === null ||
+			document.activeElement === document.body ||
+			panelEl?.contains(document.activeElement)
+		) {
+			triggerEl?.focus()
+		}
+	}
+
+	/** onPanelFocusOut closes the panel as soon as focus moves out of it, so an
+	 * open popover never stays on top of the next control (WCAG 2.4.11). */
+	function onPanelFocusOut(event: FocusEvent): void {
+		const next = event.relatedTarget as Node | null
+		if (next && panelEl?.contains(next)) return
+		if (panelEl?.matches(':popover-open')) panelEl.hidePopover()
+	}
 </script>
 
 {#if brandingData.themePicker}
 	<div class="picker">
 		<Tooltip text={t('theme')} disabled={open}>
-		<button
-			type="button"
-			class="trigger"
-			bind:this={triggerEl}
-			popovertarget={PANEL_ID}
-			aria-label={t('theme')}
-			aria-expanded={open}
-			aria-controls={PANEL_ID}
-			data-testid="theme-picker"
-		>
-			<span class="dot" aria-hidden="true"></span>
-		</button>
+			<button
+				type="button"
+				class="trigger"
+				bind:this={triggerEl}
+				popovertarget={PANEL_ID}
+				aria-label={t('theme')}
+				aria-expanded={open}
+				aria-controls={PANEL_ID}
+				data-testid="theme-picker"
+			>
+				<span class="dot" aria-hidden="true"></span>
+			</button>
 		</Tooltip>
 
 		<div
@@ -125,58 +127,62 @@ function onPanelFocusOut(event: FocusEvent): void {
 			data-testid="theme-panel"
 		>
 			{#if open}
-			<div class="group">
-				<p class="group-label" id="theme-presets-label">
-					{t('themePresets')}
-				</p>
-				<div class="swatches" role="group" aria-labelledby="theme-presets-label">
-					{#each PRESETS as preset (preset.id)}
-						<button
-							type="button"
-							class="swatch"
-							style:background={preset.seed ?? brandSeedForSwatch()}
-							aria-label={t(preset.label)}
-							title={t(preset.label)}
-							aria-pressed={preset.seed === theme.seed}
-							data-testid="theme-preset-{preset.id}"
-							onclick={() => setThemeSeed(preset.seed)}
-						></button>
-					{/each}
+				<div class="group">
+					<p class="group-label" id="theme-presets-label">
+						{t('themePresets')}
+					</p>
+					<div
+						class="swatches"
+						role="group"
+						aria-labelledby="theme-presets-label"
+					>
+						{#each PRESETS as preset (preset.id)}
+							<button
+								type="button"
+								class="swatch"
+								style:background={preset.seed ?? brandSeedForSwatch()}
+								aria-label={t(preset.label)}
+								title={t(preset.label)}
+								aria-pressed={preset.seed === theme.seed}
+								data-testid="theme-preset-{preset.id}"
+								onclick={() => setThemeSeed(preset.seed)}
+							></button>
+						{/each}
+					</div>
 				</div>
-			</div>
 
-			<label class="custom">
-				<span class="group-label">{t('themeCustom')}</span>
-				<input
-					class="colour"
-					type="color"
-					value={seedValue}
-					data-testid="theme-custom"
-					oninput={(event) => setThemeSeed(event.currentTarget.value)}
-				/>
-			</label>
+				<label class="custom">
+					<span class="group-label">{t('themeCustom')}</span>
+					<input
+						class="colour"
+						type="color"
+						value={seedValue}
+						data-testid="theme-custom"
+						oninput={(event) => setThemeSeed(event.currentTarget.value)}
+					/>
+				</label>
 
-			<div class="group">
-				<p class="group-label">{t('themeAppearance')}</p>
-				<SegmentedControl
-					options={modeOptions}
-					selected={modeIndex}
-					label={t('themeAppearance')}
-					onchange={chooseMode}
-					indicator="plain"
-				/>
-			</div>
+				<div class="group">
+					<p class="group-label">{t('themeAppearance')}</p>
+					<SegmentedControl
+						options={modeOptions}
+						selected={modeIndex}
+						label={t('themeAppearance')}
+						onchange={chooseMode}
+						indicator="plain"
+					/>
+				</div>
 
-			<div class="group style-group">
-				<p class="group-label">{t('themeStyle')}</p>
-				<SegmentedControl
-					options={styleOptions}
-					selected={styleIndex}
-					label={t('themeStyle')}
-					onchange={chooseStyle}
-					indicator="plain"
-				/>
-			</div>
+				<div class="group style-group">
+					<p class="group-label">{t('themeStyle')}</p>
+					<SegmentedControl
+						options={styleOptions}
+						selected={styleIndex}
+						label={t('themeStyle')}
+						onchange={chooseStyle}
+						indicator="plain"
+					/>
+				</div>
 			{/if}
 		</div>
 	</div>

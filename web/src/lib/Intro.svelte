@@ -1,43 +1,43 @@
 <!-- What sealbox is, below the form: who sees what, then (full mode) the same
      for an agent, and the questions people ask. -->
 <script lang="ts">
-import { CopyButton } from '@crstian/aurora-ui'
-import { copyFailedLabel } from '#lib/clipboard.ts'
-import { t } from '#lib/i18n.svelte.ts'
-import type { IntroMode } from '#lib/intro.ts'
+	import { CopyButton } from '@crstian/aurora-ui'
+	import { copyFailedLabel } from '#lib/clipboard.ts'
+	import { t } from '#lib/i18n.svelte.ts'
+	import type { IntroMode } from '#lib/intro.ts'
 
-const README = 'https://github.com/crstian19/sealbox#use-with-ai-agents'
+	const README = 'https://github.com/crstian19/sealbox#use-with-ai-agents'
 
-let { mode }: { mode: IntroMode } = $props()
+	let { mode }: { mode: IntroMode } = $props()
 
-// What one secret looks like to each side. The readable one is plain words
-// (introSample): a random password would look encrypted already.
-const SEALED = 'q8Zt0fVb2KxWn3Lr7A'
-const SAVED = 'db-password.txt · 24 bytes'
+	// What one secret looks like to each side. The readable one is plain words
+	// (introSample): a random password would look encrypted already.
+	const SEALED = 'q8Zt0fVb2KxWn3Lr7A'
+	const SAVED = 'db-password.txt · 24 bytes'
 
-/** config connects an agent to this very instance, ready to paste. */
-const config = $derived(
-	mode === 'full'
-		? JSON.stringify(
-				{
-					mcpServers: {
-						sealbox: {
-							command: 'sealbox-cli',
-							args: [
-								'mcp',
-								'--server',
-								location.origin,
-								'--files-dir',
-								'/path/to/private-folder',
-							],
+	/** config connects an agent to this very instance, ready to paste. */
+	const config = $derived(
+		mode === 'full'
+			? JSON.stringify(
+					{
+						mcpServers: {
+							sealbox: {
+								command: 'sealbox-cli',
+								args: [
+									'mcp',
+									'--server',
+									location.origin,
+									'--files-dir',
+									'/path/to/private-folder',
+								],
+							},
 						},
 					},
-				},
-				null,
-				2,
-			)
-		: '',
-)
+					null,
+					2,
+				)
+			: '',
+	)
 </script>
 
 {#if mode !== 'off'}
@@ -79,7 +79,9 @@ const config = $derived(
 				</div>
 				<ol class="talk" aria-label={t('introAgentExample')}>
 					<li class="ask">{t('introAgentAsk')}</li>
-					<li><code>create_request</code><span>{t('introAgentStep1')}</span></li>
+					<li>
+						<code>create_request</code><span>{t('introAgentStep1')}</span>
+					</li>
 					<li><code>save_answer</code><span>{t('introAgentStep2')}</span></li>
 					<li class="result">
 						<span>{t('introAgentSees')}</span>
@@ -89,14 +91,28 @@ const config = $derived(
 			</div>
 
 			<div class="questions">
-				<details><summary>{t('introQ1')}</summary><p>{t('introA1')}</p></details>
-				<details><summary>{t('introQ2')}</summary><p>{t('introA2')}</p></details>
-				<details><summary>{t('introQ3')}</summary><p>{t('introA3')}</p></details>
+				<details>
+					<summary>{t('introQ1')}</summary>
+					<p>{t('introA1')}</p>
+				</details>
+				<details>
+					<summary>{t('introQ2')}</summary>
+					<p>{t('introA2')}</p>
+				</details>
+				<details>
+					<summary>{t('introQ3')}</summary>
+					<p>{t('introA3')}</p>
+				</details>
 				<details>
 					<summary>{t('introQ4')}</summary>
 					<p>
 						{t('introA4Lead')}
-						<a href="https://github.com/crstian19/sealbox" rel="noopener noreferrer">{t('introA4Link')}</a>
+						<a
+							href="https://github.com/crstian19/sealbox"
+							rel="noopener noreferrer"
+						>
+							{t('introA4Link')}
+						</a>
 					</p>
 				</details>
 			</div>
@@ -268,7 +284,7 @@ const config = $derived(
 		display: none;
 	}
 	summary::after {
-		content: "";
+		content: '';
 		flex: none;
 		width: 8px;
 		height: 8px;

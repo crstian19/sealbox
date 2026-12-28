@@ -5,20 +5,20 @@
      come from the platform, and it is not a button, so the aurora rule stays
      intact. -->
 <script lang="ts">
-import { t } from './i18n.svelte.ts'
-import { qrGeometry } from './qr.ts'
+	import { t } from './i18n.svelte.ts'
+	import { qrGeometry } from './qr.ts'
 
-let {
-	text,
-	id,
-}: {
-	/** The link to encode, key fragment included: that is what a phone needs. */
-	text: string
-	/** DOM id of the disclosure, so a page can label or test it. */
-	id: string
-} = $props()
+	let {
+		text,
+		id,
+	}: {
+		/** The link to encode, key fragment included: that is what a phone needs. */
+		text: string
+		/** DOM id of the disclosure, so a page can label or test it. */
+		id: string
+	} = $props()
 
-let qr = $derived(qrGeometry(text))
+	let qr = $derived(qrGeometry(text))
 </script>
 
 <details class="qr" {id} data-testid="qr">

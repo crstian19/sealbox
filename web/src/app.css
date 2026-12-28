@@ -1,11 +1,11 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 @plugin "daisyui" {
 	themes: false;
 }
 /* One sealbox theme, driven by the tokens below: a SEALBOX_BRAND_* colour or
  * a mounted brand stylesheet recolours every daisyUI component. */
 @plugin "daisyui/theme" {
-	name: "sealbox";
+	name: 'sealbox';
 	default: true;
 	prefersdark: true;
 	color-scheme: light;
@@ -42,40 +42,48 @@
 
 /* Self-hosted variable fonts: one file per subset serves every weight. */
 @font-face {
-	font-family: "Geist";
+	font-family: 'Geist';
 	font-style: normal;
 	font-weight: 100 900;
 	font-display: swap;
-	src: url("/fonts/geist-latin.woff2") format("woff2");
+	src: url('/fonts/geist-latin.woff2') format('woff2');
 	unicode-range:
-		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+		U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-	font-family: "Geist";
+	font-family: 'Geist';
 	font-style: normal;
 	font-weight: 100 900;
 	font-display: swap;
-	src: url("/fonts/geist-latin-ext.woff2") format("woff2");
+	src: url('/fonts/geist-latin-ext.woff2') format('woff2');
 	unicode-range:
-		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+		U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 @font-face {
-	font-family: "Geist Mono";
+	font-family: 'Geist Mono';
 	font-style: normal;
 	font-weight: 100 900;
 	font-display: swap;
-	src: url("/fonts/geist-mono-latin.woff2") format("woff2");
+	src: url('/fonts/geist-mono-latin.woff2') format('woff2');
 	unicode-range:
-		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+		U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212,
+		U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-	font-family: "Geist Mono";
+	font-family: 'Geist Mono';
 	font-style: normal;
 	font-weight: 100 900;
 	font-display: swap;
-	src: url("/fonts/geist-mono-latin-ext.woff2") format("woff2");
+	src: url('/fonts/geist-mono-latin-ext.woff2') format('woff2');
 	unicode-range:
-		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+		U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+		U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+		U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 /*
@@ -117,8 +125,8 @@
 	--radius: 14px;
 	--radius-sm: 10px;
 
-	--font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-	--font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+	--font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+	--font-mono: 'Geist Mono', ui-monospace, 'SFMono-Regular', monospace;
 
 	/* Type scale: the root stays the browser default so text scaling applies. */
 	--text-caption: 0.875rem;
@@ -217,7 +225,7 @@ body {
 }
 /* Headings take focus from script so a screen reader announces the new state.
  * They are not controls: a ring around them would look like one. */
-:is(h1, h2)[tabindex="-1"]:focus-visible {
+:is(h1, h2)[tabindex='-1']:focus-visible {
 	outline: none;
 }
 
@@ -254,15 +262,15 @@ a {
 }
 .key-wrap.main-key .px,
 .key-wrap.main-key .tray {
-	/* biome-ignore lint/complexity/noImportantStyles: the library sets the width inline */
+	/* !important: the library sets the width inline */
 	width: 100% !important;
 }
 .key-wrap.main-key .key {
-	/* biome-ignore lint/complexity/noImportantStyles: the library sets the width inline; 10px is the tray's own 5px inset on both sides */
+	/* !important: the library sets the width inline; 10px is the tray's own 5px inset on both sides */
 	width: calc(100% - 10px) !important;
 }
 .key-wrap.main-key .face {
-	/* biome-ignore lint/complexity/noImportantStyles: the library sets the offset inline */
+	/* !important: the library sets the offset inline */
 	left: 50% !important;
 	transform: translate(-50%, -50%);
 }
@@ -276,7 +284,7 @@ a {
 	position: relative;
 	flex: 1 1 0;
 	min-width: 0;
-	/* biome-ignore lint/complexity/noImportantStyles: the library places both keys inline */
+	/* !important: the library places both keys inline */
 	transform: none !important;
 }
 /* Nothing to send yet: a tint of the brand still shows where the form ends, and
@@ -324,9 +332,9 @@ textarea {
 		 * endless loop from turning at 0.01 ms in engines that leave it
 		 * pending, and stops every implicit `transition: all` from being
 		 * created at all. */
-		/* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component animation, whatever its specificity */
+		/* !important: reduced motion must override every component animation, whatever its specificity */
 		animation: none !important;
-		/* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component transition, whatever its specificity */
+		/* !important: reduced motion must override every component transition, whatever its specificity */
 		transition: none !important;
 	}
 	/* Still reads as in progress without turning: the three-quarter ring
@@ -485,16 +493,16 @@ textarea {
 }
 
 /* An invalid field stays red while hovered or focused (WCAG: state not by colour of text alone). */
-.input[aria-invalid="true"],
-.textarea[aria-invalid="true"],
-.input[aria-invalid="true"]:hover,
-.textarea[aria-invalid="true"]:hover,
-.input[aria-invalid="true"]:focus-visible,
-.textarea[aria-invalid="true"]:focus-visible {
+.input[aria-invalid='true'],
+.textarea[aria-invalid='true'],
+.input[aria-invalid='true']:hover,
+.textarea[aria-invalid='true']:hover,
+.input[aria-invalid='true']:focus-visible,
+.textarea[aria-invalid='true']:focus-visible {
 	border-color: var(--danger);
 }
-.input[aria-invalid="true"]:focus-visible,
-.textarea[aria-invalid="true"]:focus-visible {
+.input[aria-invalid='true']:focus-visible,
+.textarea[aria-invalid='true']:focus-visible {
 	outline-color: var(--danger);
 }
 

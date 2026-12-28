@@ -1,28 +1,32 @@
 <script lang="ts">
-// The light and dark switch of the header. It shows the theme on the page (sun
-// or moon) and names what a press does. Until the first press the page follows
-// the system; the theme panel still offers "System" to go back to that. It is
-// not part of the picker: an instance that locks its colour keeps this switch,
-// because light or dark is the reader's comfort, not the brand.
-import Icon from '#lib/Icon.svelte'
-import { t } from '#lib/i18n.svelte.ts'
-import Tooltip from '#lib/Tooltip.svelte'
-import { painted, setThemeMode } from '#lib/theme/theme.svelte.ts'
+	// The light and dark switch of the header. It shows the theme on the page (sun
+	// or moon) and names what a press does. Until the first press the page follows
+	// the system; the theme panel still offers "System" to go back to that. It is
+	// not part of the picker: an instance that locks its colour keeps this switch,
+	// because light or dark is the reader's comfort, not the brand.
+	import Icon from '#lib/Icon.svelte'
+	import { t } from '#lib/i18n.svelte.ts'
+	import Tooltip from '#lib/Tooltip.svelte'
+	import { painted, setThemeMode } from '#lib/theme/theme.svelte.ts'
 
-let label = $derived(t(painted.dark ? 'themeToLight' : 'themeToDark'))
+	let label = $derived(t(painted.dark ? 'themeToLight' : 'themeToDark'))
 </script>
 
 <Tooltip text={label}>
-<button
-	type="button"
-	class="toggle-theme"
-	aria-label={label}
-	data-testid="theme-toggle"
-	onclick={() => setThemeMode(painted.dark ? 'light' : 'dark')}
->
-	<span class="glyph" class:shown={!painted.dark}><Icon name="sun" size={20} /></span>
-	<span class="glyph" class:shown={painted.dark}><Icon name="moon" size={20} /></span>
-</button>
+	<button
+		type="button"
+		class="toggle-theme"
+		aria-label={label}
+		data-testid="theme-toggle"
+		onclick={() => setThemeMode(painted.dark ? 'light' : 'dark')}
+	>
+		<span class="glyph" class:shown={!painted.dark}>
+			<Icon name="sun" size={20} />
+		</span>
+		<span class="glyph" class:shown={painted.dark}>
+			<Icon name="moon" size={20} />
+		</span>
+	</button>
 </Tooltip>
 
 <style>

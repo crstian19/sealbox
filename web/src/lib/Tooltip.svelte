@@ -1,85 +1,86 @@
 <script lang="ts">
-// The words behind an icon-only control, for people who see the icon and
-// wonder. It repeats the control's accessible name, so it is hidden from
-// assistive technology instead of being announced twice. It opens on hover and
-// on keyboard focus, stays while the pointer is on it and closes with Escape
-// (WCAG 1.4.13). Touch never opens it: there is no hover to end it with.
-import type { Snippet } from 'svelte'
+	// The words behind an icon-only control, for people who see the icon and
+	// wonder. It repeats the control's accessible name, so it is hidden from
+	// assistive technology instead of being announced twice. It opens on hover and
+	// on keyboard focus, stays while the pointer is on it and closes with Escape
+	// (WCAG 1.4.13). Touch never opens it: there is no hover to end it with.
+	import type { Snippet } from 'svelte'
 
-let {
-	text,
-	disabled = false,
-	children,
-}: {
-	/** The same words as the accessible name of the control inside. */
-	text: string
-	/** Keeps it closed, for example while the control's own panel is open. */
-	disabled?: boolean
-	children: Snippet
-} = $props()
+	let {
+		text,
+		disabled = false,
+		children,
+	}: {
+		/** The same words as the accessible name of the control inside. */
+		text: string
+		/** Keeps it closed, for example while the control's own panel is open. */
+		disabled?: boolean
+		children: Snippet
+	} = $props()
 
-let hovered = $state(false)
-let focused = $state(false)
-let dismissed = $state(false)
-let shown = $derived((hovered || focused) && !dismissed && !disabled)
+	let hovered = $state(false)
+	let focused = $state(false)
+	let dismissed = $state(false)
+	let shown = $derived((hovered || focused) && !dismissed && !disabled)
 
-/** EDGE is the room the bubble keeps to each side of the page. */
-const EDGE = 8
-let host = $state<HTMLSpanElement>()
-/** anchor is where the control sat when the tooltip opened. */
-let anchor = $state({ left: 0, width: 0, page: 0 })
-let width = $state(0)
-// Centred under the control, then moved in when that would leave the page: a
-// phone has no room to spare on either side of the header.
-let offset = $derived.by(() => {
-	const centred = anchor.left + (anchor.width - width) / 2
-	const last = anchor.page - width - EDGE
-	return Math.max(EDGE, Math.min(centred, last)) - anchor.left
-})
-let arrow = $derived(anchor.width / 2 - offset)
+	/** EDGE is the room the bubble keeps to each side of the page. */
+	const EDGE = 8
+	let host = $state<HTMLSpanElement>()
+	/** anchor is where the control sat when the tooltip opened. */
+	let anchor = $state({ left: 0, width: 0, page: 0 })
+	let width = $state(0)
+	// Centred under the control, then moved in when that would leave the page: a
+	// phone has no room to spare on either side of the header.
+	let offset = $derived.by(() => {
+		const centred = anchor.left + (anchor.width - width) / 2
+		const last = anchor.page - width - EDGE
+		return Math.max(EDGE, Math.min(centred, last)) - anchor.left
+	})
+	let arrow = $derived(anchor.width / 2 - offset)
 
-/** locate reads the control's place before the bubble opens under it. */
-function locate(): void {
-	const box = host?.getBoundingClientRect()
-	if (!box) return
-	const page = document.documentElement.clientWidth
-	if (box.left === anchor.left && page === anchor.page) return
-	anchor = { left: box.left, width: box.width, page }
-}
-
-/** follow keeps the bubble under a control that is still moving: the keys
- * beside it spring to a new width when the language changes. */
-let following = false
-function follow(): void {
-	if (following) return
-	following = true
-	const step = (): void => {
-		if (!shown) {
-			following = false
-			return
-		}
-		locate()
-		requestAnimationFrame(step)
+	/** locate reads the control's place before the bubble opens under it. */
+	function locate(): void {
+		const box = host?.getBoundingClientRect()
+		if (!box) return
+		const page = document.documentElement.clientWidth
+		if (box.left === anchor.left && page === anchor.page) return
+		anchor = { left: box.left, width: box.width, page }
 	}
-	step()
-}
 
-function onEnter(event: PointerEvent): void {
-	if (event.pointerType === 'touch') return
-	locate()
-	dismissed = false
-	hovered = true
-	follow()
-}
+	/** follow keeps the bubble under a control that is still moving: the keys
+	 * beside it spring to a new width when the language changes. */
+	let following = false
+	function follow(): void {
+		if (following) return
+		following = true
+		const step = (): void => {
+			if (!shown) {
+				following = false
+				return
+			}
+			locate()
+			requestAnimationFrame(step)
+		}
+		step()
+	}
 
-function onFocusIn(event: FocusEvent): void {
-	const target = event.target
-	if (!(target instanceof Element) || !target.matches(':focus-visible')) return
-	locate()
-	dismissed = false
-	focused = true
-	follow()
-}
+	function onEnter(event: PointerEvent): void {
+		if (event.pointerType === 'touch') return
+		locate()
+		dismissed = false
+		hovered = true
+		follow()
+	}
+
+	function onFocusIn(event: FocusEvent): void {
+		const target = event.target
+		if (!(target instanceof Element) || !target.matches(':focus-visible'))
+			return
+		locate()
+		dismissed = false
+		focused = true
+		follow()
+	}
 </script>
 
 <svelte:window

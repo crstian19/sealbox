@@ -6,7 +6,7 @@
  * separately in the browser e2e suite.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 
 import { checkLimits, formatBytes, planFiles, sanitiseFileName } from './files'
 import type { Limits } from './sealbox'

@@ -1,5 +1,5 @@
 import fc from 'fast-check'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { i18n } from './i18n.svelte'
 import { approxChars, shortcutKeys, textBytes } from './text'
 

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 
 // The shell links the tab icons and the web manifest by hand (web/src/app.html)
 // and nothing else checks them, so a renamed or missing file leaves a broken

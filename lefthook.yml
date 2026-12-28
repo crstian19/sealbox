@@ -9,14 +9,14 @@ pre-commit:
     lint:
       glob: "*.go"
       run: golangci-lint run ./...
-    biome:
-      glob: "web/**/*.{ts,js,svelte,json,jsonc,css}"
-      # lefthook passes paths relative to the repo root; biome runs inside
-      # web/, so strip the "web/" prefix from each staged file.
+    web:
+      glob: "web/**/*.{ts,js,svelte,json,css,html}"
+      # lefthook passes paths relative to the repo root; vp runs inside web/,
+      # so strip the "web/" prefix from each staged file.
       run: |
         cd web && files=""
         for f in {staged_files}; do files="$files ${f#web/}"; done
-        bunx biome check --no-errors-on-unmatched --files-ignore-unknown=true $files
+        bunx vp check --no-error-on-unmatched-pattern $files
 
 commit-msg:
   commands:

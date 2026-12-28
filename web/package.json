@@ -3,16 +3,15 @@
 	"private": true,
 	"version": "0.0.1",
 	"scripts": {
-		"dev": "vite dev",
-		"build": "vite build && touch build/.gitkeep",
-		"lint": "biome check .",
-		"lint:fix": "biome check --fix .",
+		"dev": "vp dev",
+		"build": "vp build && touch build/.gitkeep",
+		"lint": "svelte-kit sync && vp check",
+		"lint:fix": "vp check --fix",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
-		"test": "vitest run"
+		"test": "vp test run"
 	},
 	"devDependencies": {
 		"@axe-core/playwright": "4.14.1",
-		"@biomejs/biome": "2.6.12",
 		"@playwright/test": "1.66.1",
 		"@sveltejs/adapter-static": "4.0.2",
 		"@sveltejs/kit": "3.7.0",
@@ -26,8 +25,11 @@
 		"svelte-check": "4.8.2",
 		"tailwindcss": "4.3.5",
 		"typescript": "6.0.3",
-		"vite": "8.4.6",
-		"vitest": "5.1.2"
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+		"vite-plus": "1.12.0"
+	},
+	"overrides": {
+		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
 	},
 	"type": "module",
 	"dependencies": {

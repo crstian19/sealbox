@@ -1,48 +1,66 @@
 <script lang="ts">
-import { CopyButton } from '@crstian/aurora-ui'
-import { copyFailedLabel } from './clipboard.ts'
-import { t } from './i18n.svelte'
+	import { CopyButton } from '@crstian/aurora-ui'
+	import { copyFailedLabel } from './clipboard.ts'
+	import { t } from './i18n.svelte'
 
-let {
-	label,
-	value,
-	primary = false,
-	id,
-	oncopied,
-}: {
-	label: string
-	value: string
-	primary?: boolean
-	id: string
-	/** Runs once the value is really on the clipboard. */
-	oncopied?: () => void
-} = $props()
-/** oncopy runs after CopyButton wrote (or tried to) the clipboard: a copy
- * that worked counts for the guard; a refused one selects the field so the
- * reader can copy it by hand. CopyButton already announces the outcome, so
- * this field never adds a second status region. */
-function oncopy(_value: string, ok: boolean) {
-	if (!ok) {
-		const input = document.getElementById(id) as HTMLInputElement | null
-		input?.focus()
-		input?.select()
-		return
+	let {
+		label,
+		value,
+		primary = false,
+		id,
+		oncopied,
+	}: {
+		label: string
+		value: string
+		primary?: boolean
+		id: string
+		/** Runs once the value is really on the clipboard. */
+		oncopied?: () => void
+	} = $props()
+	/** oncopy runs after CopyButton wrote (or tried to) the clipboard: a copy
+	 * that worked counts for the guard; a refused one selects the field so the
+	 * reader can copy it by hand. CopyButton already announces the outcome, so
+	 * this field never adds a second status region. */
+	function oncopy(_value: string, ok: boolean) {
+		if (!ok) {
+			const input = document.getElementById(id) as HTMLInputElement | null
+			input?.focus()
+			input?.select()
+			return
+		}
+		oncopied?.()
 	}
-	oncopied?.()
-}
 
-/** onManualCopy counts Ctrl+C on the whole value like the copy key. */
-function onManualCopy(e: ClipboardEvent & { currentTarget: HTMLInputElement }) {
-	const { selectionStart, selectionEnd } = e.currentTarget
-	if (selectionStart === 0 && selectionEnd === value.length) oncopied?.()
-}
+	/** onManualCopy counts Ctrl+C on the whole value like the copy key. */
+	function onManualCopy(
+		e: ClipboardEvent & { currentTarget: HTMLInputElement },
+	) {
+		const { selectionStart, selectionEnd } = e.currentTarget
+		if (selectionStart === 0 && selectionEnd === value.length) oncopied?.()
+	}
 </script>
 
 <div class="field">
 	<label for={id}>{label}</label>
 	<div class="row" class:primary>
-		<input class="input" {id} readonly {value} spellcheck="false" onfocus={(e) => e.currentTarget.select()} oncopy={onManualCopy} />
-		<CopyButton {value} showValue={false} label={t('copy')} ariaLabel={`${t('copy')}: ${label}`} copiedLabel={t('copied')} failedLabel={copyFailedLabel()} oncopy={oncopy} />
+		<input
+			class="input"
+			{id}
+			readonly
+			{value}
+			spellcheck="false"
+			onfocus={(e) => e.currentTarget.select()}
+			oncopy={onManualCopy}
+		/>
+		<CopyButton
+			{value}
+			showValue={false}
+			label={t('copy')}
+			ariaLabel={`${t('copy')}: ${label}`}
+			copiedLabel={t('copied')}
+			failedLabel={copyFailedLabel()}
+			{oncopy}
+		/>
 	</div>
 </div>
 
