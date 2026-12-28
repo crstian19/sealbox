@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.4.4](https://github.com/crstian19/sealbox/releases/tag/v0.4.4)
+
+[Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.3...v0.4.4)
+
+### Bug Fixes
+
+- **chart**: move every Valkey image pin to the current 9.2 build (#85) ([fa5a18d](https://github.com/crstian19/sealbox/commit/fa5a18ddc2530e3548f8c658e4a6eb5e1c41b722))
+
 ## [v0.4.3](https://github.com/crstian19/sealbox/releases/tag/v0.4.3)
 
 [Compare to previous version](https://github.com/crstian19/sealbox/compare/v0.4.2...v0.4.3)
