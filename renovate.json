@@ -12,6 +12,25 @@
       "matchManagers": ["gomod"],
       "matchDepTypes": ["golang", "toolchain", "indirect"],
       "semanticCommitType": "fix"
+    },
+    {
+      "description": "The regex manager below moves the tag and the digest of the bundled Valkey together; the chart manager only knows the tag.",
+      "matchManagers": ["helm-values"],
+      "matchDepNames": ["valkey/valkey"],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Valkey image is also pinned in the chart and in the integration tests. A Go test fails when they differ from compose.yaml, so all of them move in one pull request.",
+      "managerFilePatterns": ["charts/sealbox/values.yaml", "internal/testctr/images.go"],
+      "matchStrings": [
+        "valkey/valkey:(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
+        "repository: valkey/valkey\\n[^\\n]*\\n\\s+tag: \"(?<currentValue>[^\"]+)\"\\n[^\\n]*\\n\\s+digest: (?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "depNameTemplate": "valkey/valkey",
+      "datasourceTemplate": "docker"
     }
   ]
 }
