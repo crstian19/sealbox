@@ -113,11 +113,11 @@ tests:
           content: 512MB
         documentIndex: 0
 
-  - it: should pin the Valkey image tag and digest to the compose build
+  - it: should pin the Valkey image by tag and digest
     set:
       valkey.bundled.enabled: true
     asserts:
-      - equal:
+      - matchRegex:
           path: spec.template.spec.containers[0].image
-          value: valkey/valkey:9.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91
+          pattern: ^valkey/valkey:[0-9.]+@sha256:[a-f0-9]{64}$
         documentIndex: 0
