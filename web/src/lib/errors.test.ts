@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vite-plus/test'
 import { deleteFailure, failure, rateLimitMessage } from './errors'
 import { de } from './i18n/de'
 import { en } from './i18n/en'

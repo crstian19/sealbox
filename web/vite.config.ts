@@ -1,7 +1,7 @@
 import adapter from '@sveltejs/adapter-static'
 import { sveltekit } from '@sveltejs/kit/vite'
 import tailwindcss from '@tailwindcss/vite'
-import { defineConfig } from 'vite'
+import { defineConfig, lazyPlugins } from 'vite-plus'
 
 // Where the dev server sends /api. The default matches `just dev`;
 // SEALBOX_API_URL points `bun run dev` at any other Go server (another port,
@@ -9,7 +9,52 @@ import { defineConfig } from 'vite'
 const apiTarget = process.env.SEALBOX_API_URL ?? 'http://127.0.0.1:8080'
 
 export default defineConfig({
-	plugins: [
+	fmt: {
+		useTabs: true,
+		singleQuote: true,
+		semi: false,
+		printWidth: 80,
+		// Off by default: without it .svelte files are skipped in silence.
+		svelte: true,
+		sortPackageJson: false,
+	},
+	lint: {
+		jsPlugins: [{ name: 'vite-plus', specifier: 'vite-plus/oxlint-plugin' }],
+		rules: {
+			'vite-plus/prefer-vite-plus-imports': 'error',
+			'typescript/no-non-null-assertion': 'error',
+			// Spreading a string to walk its code points is what we want.
+			'typescript/no-misused-spread': 'off',
+			'no-restricted-globals': [
+				'error',
+				{
+					name: '$effect',
+					message:
+						'Derive values with $derived. For DOM or third-party sync use an attachment ({@attach}) or an event handler. If an effect is really needed, add an oxlint-disable-next-line with the reason.',
+				},
+			],
+		},
+		overrides: [
+			{
+				// No tsconfig covers this folder yet, so rules that need the type
+				// of a value only see `any` here.
+				files: ['e2e/**'],
+				rules: {
+					'typescript/no-base-to-string': 'off',
+					'typescript/no-redundant-type-constituents': 'off',
+					'typescript/restrict-template-expressions': 'off',
+				},
+			},
+		],
+		// svelte-check owns type errors: it also reads the templates.
+		options: {
+			typeAware: true,
+			typeCheck: false,
+			denyWarnings: true,
+			reportUnusedDisableDirectives: 'error',
+		},
+	},
+	plugins: lazyPlugins(() => [
 		tailwindcss(),
 		sveltekit({
 			compilerOptions: {
@@ -52,7 +97,7 @@ export default defineConfig({
 				},
 			},
 		}),
-	],
+	]),
 	build: {
 		outDir: 'build',
 	},

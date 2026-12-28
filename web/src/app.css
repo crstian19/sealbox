@@ -254,15 +254,15 @@ a {
 }
 .key-wrap.main-key .px,
 .key-wrap.main-key .tray {
-	/* biome-ignore lint/complexity/noImportantStyles: the library sets the width inline */
+	/* !important: the library sets the width inline */
 	width: 100% !important;
 }
 .key-wrap.main-key .key {
-	/* biome-ignore lint/complexity/noImportantStyles: the library sets the width inline; 10px is the tray's own 5px inset on both sides */
+	/* !important: the library sets the width inline; 10px is the tray's own 5px inset on both sides */
 	width: calc(100% - 10px) !important;
 }
 .key-wrap.main-key .face {
-	/* biome-ignore lint/complexity/noImportantStyles: the library sets the offset inline */
+	/* !important: the library sets the offset inline */
 	left: 50% !important;
 	transform: translate(-50%, -50%);
 }
@@ -276,7 +276,7 @@ a {
 	position: relative;
 	flex: 1 1 0;
 	min-width: 0;
-	/* biome-ignore lint/complexity/noImportantStyles: the library places both keys inline */
+	/* !important: the library places both keys inline */
 	transform: none !important;
 }
 /* Nothing to send yet: a tint of the brand still shows where the form ends, and
@@ -324,9 +324,9 @@ textarea {
 		 * endless loop from turning at 0.01 ms in engines that leave it
 		 * pending, and stops every implicit `transition: all` from being
 		 * created at all. */
-		/* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component animation, whatever its specificity */
+		/* !important: reduced motion must override every component animation, whatever its specificity */
 		animation: none !important;
-		/* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component transition, whatever its specificity */
+		/* !important: reduced motion must override every component transition, whatever its specificity */
 		transition: none !important;
 	}
 	/* Still reads as in progress without turning: the three-quarter ring

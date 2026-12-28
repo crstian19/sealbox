@@ -3,7 +3,7 @@
 // radius) and prove it for every input, not only the ones the screenshots show.
 
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 import { capPixelRatio, falloff, mixRgb, pull, rgba, tint } from './dotfield'
 
 describe('falloff', () => {

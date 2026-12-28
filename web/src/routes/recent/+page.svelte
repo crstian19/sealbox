@@ -54,7 +54,7 @@ onMount(() => {
 })
 
 // The document title names the page (WCAG 2.4.2), in the current language.
-// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+// oxlint-disable-next-line no-restricted-globals -- the document title follows the page state and the language; the layout renders it into <title>.
 $effect(() => {
 	setTitle(t('recentTitle'))
 })

@@ -7,7 +7,7 @@
  */
 
 import jsQR from 'jsqr'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 import { MARGIN, qrGeometry, qrModules } from './qr'
 
 /** rows turns a picture of the matrix into booleans: '1' is dark. */
@@ -109,7 +109,7 @@ describe('qr code', () => {
 		// matrix, so a run that is one module wide, offset or overlapping
 		// cannot pass as "close enough".
 		const drawn = Array.from({ length: geometry.dim }, () =>
-			new Array<boolean>(geometry.dim).fill(false),
+			Array.from({ length: geometry.dim }, () => false),
 		)
 		for (const run of geometry.runs) {
 			expect(run.w).toBeGreaterThan(0)

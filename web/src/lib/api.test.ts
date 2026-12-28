@@ -4,7 +4,7 @@
  * pages turn that into a clear message instead of the generic failure.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { uploadResponseFile } from './requests'
 import {

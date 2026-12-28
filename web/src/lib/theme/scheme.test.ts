@@ -1,6 +1,6 @@
 import { Hct } from '@material/material-color-utilities'
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 import { contrastRatio, MIN_CONTRAST_AA } from './contrast'
 import { BRAND_PRESET_SEEDS, DEFAULT_SEED, PRESETS } from './presets'
 import { CONTENT_PAIRS, generateTheme, type ThemeScheme } from './scheme'

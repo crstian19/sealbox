@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { de } from './i18n/de'
 import { en } from './i18n/en'
 import { es } from './i18n/es'

@@ -294,6 +294,7 @@ test('a file that went away mid-send gives the draft back', async ({
 	await page.evaluate(() => {
 		// The second file can no longer be read in full, as when it is edited
 		// or deleted after it was picked.
+		// oxlint-disable-next-line typescript/unbound-method -- the patched method calls it with its own `this`.
 		const read = File.prototype.arrayBuffer
 		File.prototype.arrayBuffer = function () {
 			return this.name === 'two.txt'

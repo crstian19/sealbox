@@ -57,7 +57,7 @@ onMount(() => {
 
 // The document title says what this page is (WCAG 2.4.2), in the current
 // language: the status card or the invalid-link card.
-// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+// oxlint-disable-next-line no-restricted-globals -- the document title follows the page state and the language; the layout renders it into <title>.
 $effect(() => {
 	setTitle(
 		gone ? t('goneTitle') : reopen ? t('reopenTitle') : t('manageHeading'),

@@ -36,7 +36,7 @@ let {
 	 * alert stay. */
 	icon?: Snippet
 	/** Runs the action; resolve false to show the failure and the retry. */
-	// biome-ignore lint/suspicious/noConfusingVoidType: it mirrors aurora's own onrun type, where a returning handler resolves void.
+	// `void` on purpose: it mirrors aurora's own onrun type, where a returning handler resolves void.
 	onrun?: () => boolean | void | Promise<boolean | void>
 	/** `primary` fills the key with the accent: one per page, the main action. */
 	variant?: 'default' | 'primary'

@@ -4,7 +4,7 @@ import { setTitle } from '#lib/title.svelte.ts'
 
 // The document title names the error page (WCAG 2.4.2), in the current
 // language. Nothing from the failed address is shown or put in the title.
-// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+// oxlint-disable-next-line no-restricted-globals -- the document title follows the page state and the language; the layout renders it into <title>.
 $effect(() => {
 	setTitle(t('notFoundTitle'))
 })

@@ -137,7 +137,7 @@ onMount(() => {
 
 // The document title follows the page state (WCAG 2.4.2): the form, the ready
 // card and the deleted card each name themselves, in the current language.
-// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+// oxlint-disable-next-line no-restricted-globals -- the document title follows the page state and the language; the layout renders it into <title>.
 $effect(() => {
 	setTitle(
 		created && deleted
@@ -182,7 +182,7 @@ function onPasswordToggle(e: Event) {
 // The open password field carries the same required flag and description as
 // the switch: the hint explains why it is needed and the missing notice sits
 // beside it (WCAG 3.3.1, 1.3.1).
-// biome-ignore lint/style/noRestrictedGlobals: aurora's PasswordField takes no description or required props yet, so the rendered input is wired once it exists.
+// oxlint-disable-next-line no-restricted-globals -- aurora's PasswordField takes no description or required props yet, so the rendered input is wired once it exists.
 $effect(() => {
 	const input = passwordBox?.querySelector<HTMLInputElement>('input')
 	if (!input) return

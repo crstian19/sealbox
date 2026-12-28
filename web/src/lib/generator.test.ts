@@ -13,7 +13,7 @@
  */
 
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vite-plus/test'
 
 import {
 	API_KEY_BYTES,
@@ -248,7 +248,7 @@ describe('uniformIndex', () => {
 				},
 			),
 			// Every draw lands on 65535, the one value size 257 rejects.
-			{ examples: [[257, new Array<number>(8).fill(255)]] },
+			{ examples: [[257, Array.from({ length: 8 }, () => 255)]] },
 		)
 	})
 
@@ -258,7 +258,7 @@ describe('uniformIndex', () => {
 		// past it, and a correct one fails it about once in a million runs.
 		const draws = 12_000
 		const size = 6
-		const counts = new Array<number>(size).fill(0)
+		const counts = Array.from({ length: size }, () => 0)
 		for (let i = 0; i < draws; i++) {
 			const value = uniformIndex(size)
 			counts[value] = (counts[value] ?? 0) + 1

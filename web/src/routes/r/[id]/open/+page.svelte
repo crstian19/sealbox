@@ -104,7 +104,7 @@ onMount(() => {
 })
 
 // The document title follows the phase (WCAG 2.4.2), in the current language.
-// biome-ignore lint/style/noRestrictedGlobals: the document title follows the page state and the language; the layout renders it into <title>.
+// oxlint-disable-next-line no-restricted-globals -- the document title follows the page state and the language; the layout renders it into <title>.
 $effect(() => {
 	setTitle(
 		phase === 'revealed'
@@ -121,7 +121,7 @@ $effect(() => {
 
 // One polite warning a minute before the download window closes; never a
 // second-by-second countdown (WCAG 2.2.1). It only runs while files are shown.
-// biome-ignore lint/style/noRestrictedGlobals: a timer around a state-driven deadline is a side effect the DOM cannot express.
+// oxlint-disable-next-line no-restricted-globals -- a timer around a state-driven deadline is a side effect the DOM cannot express.
 $effect(() => {
 	const deadline = fileExpiresAt
 	if (phase !== 'revealed' || revealedFiles.length === 0 || !deadline) return

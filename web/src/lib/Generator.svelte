@@ -286,7 +286,7 @@ async function undo(): Promise<void> {
 			max-width: 100%;
 		}
 		.pick :global(.tray) {
-			/* biome-ignore lint/complexity/noImportantStyles: the library sets the tray offset inline, so the clamped phone layout overrides it */
+			/* !important: the library sets the tray offset inline, so the clamped phone layout overrides it */
 			left: 0 !important;
 		}
 	}

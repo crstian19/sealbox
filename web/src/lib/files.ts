@@ -76,7 +76,7 @@ export function sanitiseFileName(name: string): string {
 	// Drop any path component: only the last segment survives.
 	const base = name.split(/[/\\]/).pop() ?? ''
 	// Strip control characters (C0, C1, DEL).
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: sanitising file names must strip control chars (spec §3.6)
+	// oxlint-disable-next-line no-control-regex -- sanitising file names must strip control chars (spec §3.6)
 	const cleaned = base.replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
 	// Truncate to 255 bytes of UTF-8 without splitting a code point.
 	const encoder = new TextEncoder()
