@@ -12,7 +12,7 @@
  * folding it back with a modulo, which is what would bias a tiny alphabet.
  */
 
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vite-plus/test'
 
 import {
@@ -55,8 +55,8 @@ describe('wordlist', () => {
 })
 
 describe('password', () => {
-	it('is exactly the requested length, drawn only from the chosen alphabet', () => {
-		fc.assert(
+	it('is exactly the requested length, drawn only from the chosen alphabet', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: PASSWORD_MIN, max: PASSWORD_MAX }),
 				fc.boolean(),
@@ -76,8 +76,8 @@ describe('password', () => {
 		)
 	})
 
-	it('clamps a length outside the bounds instead of trusting it', () => {
-		fc.assert(
+	it('clamps a length outside the bounds instead of trusting it', async () => {
+		await fc.assert(
 			fc.property(fc.integer({ min: -500, max: 500 }), (length) => {
 				const out = generatePassword({ length, symbols: true })
 				expect(out.length).toBeGreaterThanOrEqual(PASSWORD_MIN)
@@ -100,8 +100,8 @@ describe('password', () => {
 })
 
 describe('passphrase', () => {
-	it('is as many listed words as asked, joined by the separator', () => {
-		fc.assert(
+	it('is as many listed words as asked, joined by the separator', async () => {
+		await fc.assert(
 			fc.property(
 				fc.constantFrom(...SEPARATORS),
 				fc.integer({ min: WORDS_MIN, max: WORDS_MAX }),
@@ -116,8 +116,8 @@ describe('passphrase', () => {
 		)
 	})
 
-	it('falls back to a dash when the separator is unknown', () => {
-		fc.assert(
+	it('falls back to a dash when the separator is unknown', async () => {
+		await fc.assert(
 			fc.property(
 				fc.string().filter((s) => !isSeparator(s)),
 				fc.integer({ min: WORDS_MIN, max: WORDS_MAX }),
@@ -142,8 +142,8 @@ describe('passphrase', () => {
 })
 
 describe('api key', () => {
-	it('writes 32 bytes as base64url or hex', () => {
-		fc.assert(
+	it('writes 32 bytes as base64url or hex', async () => {
+		await fc.assert(
 			fc.property(fc.constantFrom('base64url', 'hex' as const), (format) => {
 				const out = generateApiKey(format)
 				if (format === 'hex') {
@@ -175,8 +175,8 @@ describe('uniformIndex', () => {
 		}
 	}
 
-	it('spreads a walking byte source evenly for every size a byte covers', () => {
-		fc.assert(
+	it('spreads a walking byte source evenly for every size a byte covers', async () => {
+		await fc.assert(
 			fc.property(fc.integer({ min: 2, max: 256 }), (size) => {
 				const source = walks()
 				// One full walk holds 256 values; the ones at or above the last
@@ -223,8 +223,8 @@ describe('uniformIndex', () => {
 		expect(uniformIndex(257, source)).toBe(0)
 	})
 
-	it('draws from the whole two-byte space above 256', () => {
-		fc.assert(
+	it('draws from the whole two-byte space above 256', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 257, max: 65536 }),
 				fc.array(fc.integer({ min: 0, max: 255 }), {

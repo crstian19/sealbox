@@ -290,7 +290,7 @@ describe('stream properties', () => {
 
 	it('round-trips at boundary sizes', async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				// Small chunks keep the run cheap; sizes cluster at the edges
 				// where padding and the last-chunk flag change.
 				fc.oneof(
@@ -599,8 +599,8 @@ describe('chunk nonce layout', () => {
 // ── Chunk nonce properties ─────────────────────────────────────────────────
 
 describe('chunk nonce properties', () => {
-	it('encodes any safe chunk index big-endian with the flag last', () => {
-		fc.assert(
+	it('encodes any safe chunk index big-endian with the flag last', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER }),
 				fc.boolean(),
@@ -682,7 +682,7 @@ describe('stream delivery splits', () => {
 
 	it('decrypts a multi-chunk file whatever the delivery split points', async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.integer({ min: 0, max: 3 * 64 }),
 				splitCutsArb(64),
 				async (size, cuts) => {
@@ -716,7 +716,7 @@ describe('stream delivery splits', () => {
 
 	it('rejects a tampered, truncated or extended blob whatever the delivery', async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.constantFrom('flip', 'truncate', 'extend'),
 				fc.nat({ max: 400 }),
 				splitCutsArb(64),

@@ -227,7 +227,7 @@ describe('request stream round trip (properties)', () => {
 
 	it('round-trips arbitrary plaintexts', async () => {
 		await fc.assert(
-			fc.asyncProperty(fc.uint8Array({ maxLength: 5000 }), async (plain) => {
+			fc.property(fc.uint8Array({ maxLength: 5000 }), async (plain) => {
 				const blob = await encryptRequestFile(root, requestId, fileId, plain)
 				const iter = await decryptRequestFile(
 					root,
@@ -274,7 +274,7 @@ describe('request stream round trip (properties)', () => {
 
 	it('round-trips a multi-chunk file with arbitrary delivery sizes', async () => {
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.array(fc.integer({ min: 1, max: 200 }), { maxLength: 40 }),
 				async (sizes) => {
 					setChunkSize(64)

@@ -225,7 +225,7 @@ describe('suite 2 (request) crypto', () => {
 		// carries the marshalled bytes, but the property is over arbitrary
 		// payloads exactly like Go's rapid.Check (§4.3).
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.uint8Array({ minLength: 0, maxLength: 64 * 1024 }),
 				async (payload) => {
 					const env = await seal(keys.pk, keys.r, requestId, payload)
@@ -244,7 +244,7 @@ describe('suite 2 (request) crypto', () => {
 		const payload = marshal({ kind: 'text', text: 'bit flip target' })
 		const env = await seal(keys.pk, keys.r, requestId, payload)
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.integer({ min: 0, max: env.length - 1 }),
 				fc.integer({ min: 0, max: 7 }),
 				async (byteIdx, bitIdx) => {

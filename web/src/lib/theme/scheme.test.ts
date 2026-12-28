@@ -1,5 +1,5 @@
 import { Hct } from '@material/material-color-utilities'
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vite-plus/test'
 import { contrastRatio, MIN_CONTRAST_AA } from './contrast'
 import { BRAND_PRESET_SEEDS, DEFAULT_SEED, PRESETS } from './presets'
@@ -282,8 +282,8 @@ describe('generateTheme', () => {
 		}
 	})
 
-	it('clears WCAG AA for any seed (property)', () => {
-		fc.assert(
+	it('clears WCAG AA for any seed (property)', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 0, max: 0xffffff }),
 				fc.boolean(),
@@ -335,8 +335,8 @@ describe('generateTheme', () => {
 		)
 	})
 
-	it('keeps body text readable on the page and on cards (property)', () => {
-		fc.assert(
+	it('keeps body text readable on the page and on cards (property)', async () => {
+		await fc.assert(
 			fc.property(
 				fc.integer({ min: 0, max: 0xffffff }),
 				fc.boolean(),

@@ -2,7 +2,7 @@
 // disc, a lean that never exceeds a few pixels, a tint that ends exactly at the
 // radius) and prove it for every input, not only the ones the screenshots show.
 
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vite-plus/test'
 import { capPixelRatio, falloff, mixRgb, pull, rgba, tint } from './dotfield'
 
@@ -15,8 +15,8 @@ describe('falloff', () => {
 		expect(falloff(139, 140)).toBeLessThan(0.01)
 	})
 
-	it('never falls outside 0..1 and never grows with distance', () => {
-		fc.assert(
+	it('never falls outside 0..1 and never grows with distance', async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: 0, max: 400, noNaN: true }),
 				fc.double({ min: 0, max: 400, noNaN: true }),
@@ -32,8 +32,8 @@ describe('falloff', () => {
 		)
 	})
 
-	it('reaches exactly zero at the radius, for any radius', () => {
-		fc.assert(
+	it('reaches exactly zero at the radius, for any radius', async () => {
+		await fc.assert(
 			fc.property(fc.double({ min: 0.1, max: 2000, noNaN: true }), (radius) => {
 				expect(falloff(radius, radius)).toBe(0)
 				expect(falloff(radius * 1.5, radius)).toBe(0)
@@ -65,8 +65,8 @@ describe('pull', () => {
 		expect(pull(0, 0, 140, 6)).toEqual({ x: 0, y: 0 })
 	})
 
-	it('returns zero displacement when the grid must stay still', () => {
-		fc.assert(
+	it('returns zero displacement when the grid must stay still', async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: -400, max: 400, noNaN: true }),
 				fc.double({ min: -400, max: 400, noNaN: true }),
@@ -77,8 +77,8 @@ describe('pull', () => {
 		)
 	})
 
-	it('never moves a dot further than the maximum, for any pointer', () => {
-		fc.assert(
+	it('never moves a dot further than the maximum, for any pointer', async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: -2000, max: 2000, noNaN: true }),
 				fc.double({ min: -2000, max: 2000, noNaN: true }),
@@ -103,8 +103,8 @@ describe('tint', () => {
 		expect(tint(0, 140, 0.6)).toBeCloseTo(0.6, 10)
 	})
 
-	it('stays inside 0..max', () => {
-		fc.assert(
+	it('stays inside 0..max', async () => {
+		await fc.assert(
 			fc.property(
 				fc.double({ min: 0, max: 2000, noNaN: true }),
 				fc.double({ min: 0, max: 300, noNaN: true }),
@@ -147,8 +147,8 @@ describe('mixRgb', () => {
 		expect(mixRgb(base, primary, 0.5)).toEqual({ r: 70, g: 90, b: 110 })
 	})
 
-	it('stays between the two colours for any weight', () => {
-		fc.assert(
+	it('stays between the two colours for any weight', async () => {
+		await fc.assert(
 			fc.property(fc.double({ min: 0, max: 1, noNaN: true }), (t) => {
 				const mixed = mixRgb(base, primary, t)
 				expect(mixed.r).toBeGreaterThanOrEqual(base.r)
