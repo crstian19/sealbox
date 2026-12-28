@@ -8,6 +8,11 @@
       "groupName": "Bun"
     },
     {
+      "description": "vite is an alias of the Vite+ core and has its own version numbers, but both must move together or vp refuses to run.",
+      "matchPackageNames": ["vite-plus", "@voidzero-dev/vite-plus-core"],
+      "groupName": "Vite+"
+    },
+    {
       "description": "Go toolchain and indirect (security) updates change the shipped binary, so they are fixes and cut a patch release.",
       "matchManagers": ["gomod"],
       "matchDepTypes": ["golang", "toolchain", "indirect"],
