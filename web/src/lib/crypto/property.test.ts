@@ -316,8 +316,8 @@ describe('suite 1 (text) crypto', () => {
 		}
 	})
 
-	it('round-trips text payloads through marshal/unmarshal', () => {
-		fc.assert(
+	it('round-trips text payloads through marshal/unmarshal', async () => {
+		await fc.assert(
 			fc.property(fc.string(), (text) => {
 				const payload: Payload = { kind: 'text', text }
 				const bytes = marshal(payload)
@@ -328,8 +328,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('round-trips files payloads through marshal/unmarshal', () => {
-		fc.assert(
+	it('round-trips files payloads through marshal/unmarshal', async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(
 					fc.record({
@@ -369,8 +369,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('rejects unknown payload kinds', () => {
-		fc.assert(
+	it('rejects unknown payload kinds', async () => {
+		await fc.assert(
 			fc.property(
 				fc.string().filter((s) => s !== 'text' && s !== 'files'),
 				(kind) => {
@@ -381,8 +381,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('rejects text payloads with files', () => {
-		fc.assert(
+	it('rejects text payloads with files', async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(
 					fc.record({
@@ -419,8 +419,8 @@ describe('suite 1 (text) crypto', () => {
 		expect(() => marshal(payload)).toThrow(ErrInvalidPayload)
 	})
 
-	it('unpad is strict: rejects bad padding markers', () => {
-		fc.assert(
+	it('unpad is strict: rejects bad padding markers', async () => {
+		await fc.assert(
 			fc.property(fc.uint8Array({ minLength: 1 }), (bytes) => {
 				// Force a non-canonical padding by removing the 0x80 marker.
 				const padded = new Uint8Array(bytes.length + 1)
@@ -431,16 +431,16 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('paddedLen always returns at least 256', () => {
-		fc.assert(
+	it('paddedLen always returns at least 256', async () => {
+		await fc.assert(
 			fc.property(fc.nat({ max: 1 << 29 }), (n) => {
 				expect(paddedLen(n)).toBeGreaterThanOrEqual(256)
 			}),
 		)
 	})
 
-	it('pad and unpad round-trip for all valid lengths', () => {
-		fc.assert(
+	it('pad and unpad round-trip for all valid lengths', async () => {
+		await fc.assert(
 			fc.property(fc.uint8Array({ minLength: 0, maxLength: 1024 }), (data) => {
 				const padded = pad(data)
 				expect(padded.length).toBe(paddedLen(data.length))
@@ -450,8 +450,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('b64u round-trips for arbitrary byte arrays', () => {
-		fc.assert(
+	it('b64u round-trips for arbitrary byte arrays', async () => {
+		await fc.assert(
 			fc.property(fc.uint8Array({ minLength: 0, maxLength: 256 }), (bytes) => {
 				const encoded = b64uEncode(bytes)
 				const decoded = b64uDecode(encoded)
@@ -460,8 +460,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('b64u decode rejects invalid characters', () => {
-		fc.assert(
+	it('b64u decode rejects invalid characters', async () => {
+		await fc.assert(
 			fc.property(
 				fc.string().filter((s) => !/^[A-Za-z0-9_-]*$/.test(s)),
 				(s) => {
@@ -471,8 +471,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('b64u decode rejects invalid lengths (len % 4 === 1)', () => {
-		fc.assert(
+	it('b64u decode rejects invalid lengths (len % 4 === 1)', async () => {
+		await fc.assert(
 			fc.property(
 				fc
 					.array(fc.constantFrom('A', 'B', 'C', 'D', 'E', 'F', 'G'))
@@ -485,8 +485,8 @@ describe('suite 1 (text) crypto', () => {
 		)
 	})
 
-	it('validateKDF accepts only valid parameter ranges', () => {
-		fc.assert(
+	it('validateKDF accepts only valid parameter ranges', async () => {
+		await fc.assert(
 			fc.property(
 				fc.nat({ max: 256 * 1024 }),
 				fc.nat({ max: 10 }),
@@ -519,7 +519,7 @@ describe('suite 1 (text) crypto', () => {
 		)
 
 		await fc.assert(
-			fc.asyncProperty(
+			fc.property(
 				fc.uint8Array({ minLength: 0, maxLength: 512 }),
 				async (plaintext) => {
 					const desc: KDFDesc = {}

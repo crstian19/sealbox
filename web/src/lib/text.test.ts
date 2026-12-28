@@ -1,4 +1,4 @@
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { i18n } from './i18n.svelte'
 import { approxChars, shortcutKeys, textBytes } from './text'
@@ -33,8 +33,8 @@ describe('approxChars', () => {
 		expect(approxChars(text, bytes)).toBe(want)
 	})
 
-	it('gives back every character for all the bytes of a text', () => {
-		fc.assert(
+	it('gives back every character for all the bytes of a text', async () => {
+		await fc.assert(
 			fc.property(fc.string({ minLength: 1, unit: 'binary' }), (s) => {
 				expect(approxChars(s, textBytes(s))).toBe([...s].length)
 			}),

@@ -5,7 +5,7 @@
  * other. These tests read the URL back the way a mail client does.
  */
 
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vite-plus/test'
 import { de } from './i18n/de'
 import { en } from './i18n/en'
@@ -70,8 +70,8 @@ describe('mailto sharing', () => {
 		expect(parseMailto(href).body).toContain(link)
 	})
 
-	it('survives any link, for any characters it may carry', () => {
-		fc.assert(
+	it('survives any link, for any characters it may carry', async () => {
+		await fc.assert(
 			fc.property(
 				fc.webUrl(),
 				fc.string({ minLength: 1, maxLength: 60 }),

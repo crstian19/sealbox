@@ -5,7 +5,7 @@
  * which refuses storage breaks nothing.
  */
 
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import {
 	entryFromCreated,
@@ -221,8 +221,8 @@ describe('recent links', () => {
 		])
 	})
 
-	it('drops every row with the wrong expiry, for any generated list', () => {
-		fc.assert(
+	it('drops every row with the wrong expiry, for any generated list', async () => {
+		await fc.assert(
 			fc.property(
 				fc.array(
 					fc.record({
