@@ -24,7 +24,7 @@
 		"svelte": "5.63.0",
 		"svelte-check": "4.8.2",
 		"tailwindcss": "4.3.5",
-		"typescript": "6.0.3",
+		"typescript": "7.1.2",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
 		"vite-plus": "1.12.0"
 	},
