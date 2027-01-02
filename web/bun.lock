@@ -6,7 +6,7 @@
       "name": "sealbox",
       "dependencies": {
         "@crstian/aurora-ui": "0.0.14",
-        "@hpke/core": "1.10.1",
+        "@hpke/core": "1.11.0",
         "@hpke/hybridkem-x-wing": "0.7.1",
         "@material/material-color-utilities": "0.4.0",
         "hash-wasm": "4.13.0",
@@ -48,9 +48,9 @@
 
     "@crstian/aurora-ui": ["@crstian/aurora-ui@0.0.14", "", { "peerDependencies": { "svelte": "^5.0.0" } }, "sha512-2BuE9IRrmWq5tGcySMVlKOgdALMouvHzwXMqBOeJ+nwbSO0QPg4vLqGaX9YNCHd/MhAw6PwbJXgIBWYOFiiNSA=="],
 
-    "@hpke/common": ["@hpke/common@1.13.0", "", {}, "sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA=="],
+    "@hpke/common": ["@hpke/common@1.14.0", "", {}, "sha512-F+jfBayy9ot0eXsIuaSAcJgv7VNv9+yG1I7HCHFoB2DhpGS4VBH0nFBvG4KnTcJMTAw0pm180wwn8dvIzv6d2Q=="],
 
-    "@hpke/core": ["@hpke/core@1.10.1", "", { "dependencies": { "@hpke/common": "^1.13.0" } }, "sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg=="],
+    "@hpke/core": ["@hpke/core@1.11.0", "", { "dependencies": { "@hpke/common": "^1.14.0" } }, "sha512-pD2p8H4gDYOz3oJTvuh8xJmMbfeScl14h8agHdOCta8Q61/AHOj1gzu+b7pdGjCU6PwYRoC2kqbOAGm5VSNt9Q=="],
 
     "@hpke/hybridkem-x-wing": ["@hpke/hybridkem-x-wing@0.7.1", "", { "dependencies": { "@hpke/common": "^1.13.0", "mlkem": "^2.7.0" } }, "sha512-8BdZnfIagg8MFuShruSbVuj7/ujg63eNaRx/EE8dJzMg1keh2Vm8BPAigEu5Zzskgu9zv001yHYdV7PK8K0+aA=="],
 
@@ -455,6 +455,8 @@
     "yuku": ["yuku@0.30.2", "", { "optionalDependencies": { "@yuku-toolchain/darwin-arm64": "0.30.2", "@yuku-toolchain/darwin-x64": "0.30.2", "@yuku-toolchain/linux-arm64": "0.30.2", "@yuku-toolchain/linux-x64": "0.30.2", "@yuku-toolchain/win32-arm64": "0.30.2", "@yuku-toolchain/win32-x64": "0.30.2" }, "peerDependencies": { "@yuku-toolchain/wasm": "0.30.2" }, "optionalPeers": ["@yuku-toolchain/wasm"] }, "sha512-kKeUUOX5Y8a0Yl21BVoNQKn0peozBH9TNmu2Y/8JR6ZaHwB4oMwhGq2MPbyvXt/ikIs0cSJo6BB8UATceEKW6A=="],
 
     "zimmerframe": ["zimmerframe@1.1.5", "", {}, "sha512-msJxIvYDYcoNL+PJsu+7qmpDWsYmAxTY+2TNYXXF0hzBzBk0BMecOqDOG/EckUoKCuKwObfbugIl8QpqHDXeFA=="],
+
+    "@hpke/hybridkem-x-wing/@hpke/common": ["@hpke/common@1.13.0", "", {}, "sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA=="],
 
     "@tailwindcss/oxide-wasm32-wasi/@emnapi/core": ["@emnapi/core@1.11.3", "", { "dependencies": { "@emnapi/wasi-threads": "1.2.3", "tslib": "^2.4.0" }, "bundled": true }, "sha512-zLpS5asjEb7lq8jYLq37N6XKaE41DIexlY1rF/z4/tIl3wo13Sqm28fRyfIsKZD+NZ8mM5RoKkpW/rBcuoSZSg=="],
 
